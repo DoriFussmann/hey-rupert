@@ -65,6 +65,8 @@ export function notificationLabel(type: string) {
     return "Requested List Changes";
   }
   if (type === "email_copy_confirmed") return "Confirmed Email Copy";
+  if (type === "inbox_connected") return "Connected the Sending Inbox";
+  if (type === "monthly_invoice_paid") return "Paid the First Monthly Invoice";
   if (type === "went_live") return "Went Live";
   if (type === "launch_requested") return "Approved the Launch";
   if (type === "email_copy_changes_requested") return "Requested Email Changes";
@@ -112,6 +114,8 @@ export function notificationAction(type: string) {
     return "asked for changes to the investor list";
   }
   if (type === "email_copy_confirmed") return "confirmed the email copy";
+  if (type === "inbox_connected") return "connected their sending inbox";
+  if (type === "monthly_invoice_paid") return "paid the first monthly invoice";
   if (type === "went_live") return "is live: the investor campaign is sending";
   if (type === "launch_requested") return "approved the launch: click Go Live within 24 hours";
   if (type === "email_copy_changes_requested") {

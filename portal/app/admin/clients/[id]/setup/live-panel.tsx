@@ -32,26 +32,10 @@ import { formatDateTime } from "@/lib/format";
 import { LiveBanner } from "@/components/live-banner";
 import { SendingPlanTable } from "@/components/sending-plan-table";
 import { NextBatchCard } from "@/app/admin/clients/[id]/setup/next-batch-card";
-import { batchComplete, firstSendWindow } from "@/lib/outreach/presend";
+import { batchComplete, firstSendText } from "@/lib/outreach/presend";
 
 type Message = { kind: "ok" | "error"; text: string } | null;
 type StateResult = { ok: true; state: LiveState; [key: string]: unknown } | { ok: false; error: string };
-
-const clockText = (hhmm: string) => {
-  const [h, m] = hhmm.split(":").map(Number);
-  return `${((h + 11) % 12) + 1}${m ? `:${String(m).padStart(2, "0")}` : ""}${h < 12 ? "am" : "pm"}`;
-};
-const zoneText = (tz: string) => (tz === "America/Detroit" || tz === "America/New_York" ? "Eastern" : tz);
-
-/** "today, right away (until 5pm Eastern)" or "Monday, Nov 30, from 9am Eastern". */
-function firstSendText(settings: LiveSettings, now = Date.now()) {
-  const w = firstSendWindow(now, settings);
-  const zone = zoneText(settings.timezone);
-  if (w.today && w.startsNow) return `today, right away (sending window until ${clockText(w.to)} ${zone})`;
-  if (w.today) return `today, from ${clockText(w.from)} ${zone}`;
-  const day = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "short", day: "numeric", timeZone: "UTC" }).format(new Date(`${w.day}T12:00:00Z`));
-  return `${day}, from ${clockText(w.from)} ${zone}`;
-}
 
 function Check({ done, label, detail }: { done: boolean; label: string; detail?: React.ReactNode }) {
   return (

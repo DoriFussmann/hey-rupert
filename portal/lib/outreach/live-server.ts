@@ -36,7 +36,7 @@ import { asEmailCopy } from "@/lib/setup";
 import { loadSetupStep, loadSetupSteps } from "@/lib/setup-server";
 import { loadOutreachMessages } from "@/lib/outreach/core-server";
 import type { OutreachMessageView } from "@/lib/outreach/core-server";
-import { pushInstant, targetSendDay, upcomingDays, type UpcomingDay } from "@/lib/outreach/presend";
+import { firstSendText, launchProgressText, pushInstant, targetSendDay, upcomingDays, type UpcomingDay } from "@/lib/outreach/presend";
 import { isApproved } from "@/lib/outreach/core";
 import {
   asLiveSettings,
@@ -432,7 +432,7 @@ export async function checkInbox(supabase: ServiceClient, clientId: string): Pro
 export async function pollInboxConnect(
   supabase: ServiceClient,
   clientId: string,
-): Promise<Result<{ state: "pending" | "connected" | "failed"; message?: string }>> {
+): Promise<Result<{ state: "pending" | "connected" | "failed"; message?: string; justConnected?: boolean }>> {
   const row = await loadLiveRow(supabase, clientId);
   if (!row.ok) return row;
   const session = row.value.oauth_session_id;
@@ -452,7 +452,8 @@ export async function pollInboxConnect(
     if (!saved.ok) return saved;
     await enableWarmup([value.email]);
     await checkInbox(supabase, clientId);
-    return { ok: true, value: { state: "connected" } };
+    // Only this call saw the sign-in complete: later polls answer "connected" without the flag.
+    return { ok: true, value: { state: "connected", justConnected: true } };
   }
   await saveLive(supabase, clientId, { oauth_session_id: null, oauth_expires_at: null });
   if (value.status === "error" && value.error === "account_exists") {
@@ -523,27 +524,63 @@ export async function markInvoicePaid(supabase: ServiceClient, clientId: string,
   return saveLive(supabase, clientId, { invoice_paid_at: paid ? new Date().toISOString() : null, invoice_marked_by: paid ? actor : null });
 }
 
-/** Stripe invoice.paid: marks a client's first monthly invoice paid when the link matches. */
-export async function recordCampaignInvoicePayment(supabase: ServiceClient, invoice: PaidInvoice): Promise<"recorded" | "already_paid" | "unmatched" | "error"> {
-  if (invoice.kind === "setup_fee") return "unmatched";
+/**
+ * Rupert's Go Live emails: where the client stands on their three steps
+ * (inbox, invoice, approval). Empty when the campaign can't be read.
+ */
+export async function launchProgressDetails(supabase: ServiceClient, clientId: string) {
+  const row = await loadLiveRow(supabase, clientId);
+  if (!row.ok) return "";
+  return launchProgressText({
+    inbox: row.value.inbox_email,
+    invoicePaid: Boolean(row.value.invoice_paid_at),
+    approved: Boolean(row.value.launch_requested_at),
+  });
+}
+
+/** Rupert's "is live" email: when the first emails go out, and how many contacts are in the first batch. */
+export async function wentLiveDetails(supabase: ServiceClient, clientId: string, now: number = Date.now()) {
+  const row = await loadLiveRow(supabase, clientId);
+  if (!row.ok) return "";
+  const count = row.value.leads_added_count;
+  return [
+    `The first emails go out ${firstSendText(row.value.settings, now)}.`,
+    count ? `${count} contact${count === 1 ? "" : "s"} in the first batch. The next batches are added each Business Day.` : "",
+    "The client was emailed that they're live.",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+/**
+ * Stripe invoice.paid: marks a client's first monthly invoice paid when the link matches.
+ * `clientId` is set when a campaign's invoice matched.
+ */
+export async function recordCampaignInvoicePayment(
+  supabase: ServiceClient,
+  invoice: PaidInvoice,
+): Promise<{ outcome: "recorded" | "already_paid" | "unmatched" | "error"; clientId: string | null }> {
+  const none = (outcome: "unmatched" | "error") => ({ outcome, clientId: null });
+  if (invoice.kind === "setup_fee") return none("unmatched");
   const { data, error } = await supabase.from("outreach_campaigns").select("client_id, invoice_url, invoice_paid_at");
-  if (error) return "error";
+  if (error) return none("error");
   const rows = (data ?? []) as { client_id: string; invoice_url: string | null; invoice_paid_at: string | null }[];
   const ids = rows.filter((row) => row.invoice_url).map((row) => row.client_id);
   const emails = new Map<string, string | null>();
   if (ids.length > 0) {
     const clients = await supabase.from("clients").select("id, email").in("id", ids);
-    if (clients.error) return "error";
+    if (clients.error) return none("error");
     for (const c of clients.data ?? []) emails.set(String(c.id), c.email ? String(c.email) : null);
   }
   const match = matchCampaignInvoice(
     rows.map((row) => ({ ...row, email: emails.get(row.client_id) ?? null })),
     invoice,
   );
-  if (!match) return "unmatched";
-  if (match.invoice_paid_at) return "already_paid";
-  const saved = await saveLive(supabase, String(match.client_id), { invoice_paid_at: new Date().toISOString(), invoice_marked_by: "stripe" });
-  return saved.ok ? "recorded" : "error";
+  if (!match) return none("unmatched");
+  const clientId = String(match.client_id);
+  if (match.invoice_paid_at) return { outcome: "already_paid", clientId };
+  const saved = await saveLive(supabase, clientId, { invoice_paid_at: new Date().toISOString(), invoice_marked_by: "stripe" });
+  return { outcome: saved.ok ? "recorded" : "error", clientId };
 }
 
 export async function saveLiveSettings(supabase: ServiceClient, clientId: string, value: unknown): Promise<Result<LiveSettings>> {
