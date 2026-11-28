@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { flushSync } from "react-dom";
 import { useRouter } from "next/navigation";
-import { approveLaunchAction, sendMeTestAction } from "@/app/portal/setup/actions";
+import { approveLaunchAction, sendMeTestAction, setInboxWarmupAction } from "@/app/portal/setup/actions";
 import { formatDateTime } from "@/lib/format";
 import { LiveBanner } from "@/components/live-banner";
 import { ConnectInbox } from "@/app/portal/setup/go-live/connect-inbox";
@@ -34,10 +34,67 @@ function Step({ n, done, title, vt, children }: { n: number; done: boolean; titl
   );
 }
 
+/**
+ * Inbox warm-up: the client's choice, off by default. The switch shows the
+ * new position at once and goes back if the change didn't go through.
+ */
+function WarmupSwitch({ initial, readOnly }: { initial: boolean; readOnly: boolean }) {
+  const [on, setOn] = useState(initial);
+  const [saving, setSaving] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  async function toggle() {
+    const next = !on;
+    setOn(next);
+    setSaving(true);
+    setProblem(null);
+    try {
+      const result = await setInboxWarmupAction(next);
+      if (!result.ok) {
+        setOn(!next);
+        setProblem(result.error);
+      } else setOn(result.warmup);
+    } catch {
+      setOn(!next);
+      setProblem("That didn't go through. Try again.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="mt-md max-w-prose border-t border-border pt-md">
+      <div className="flex items-center gap-sm">
+        <button
+          type="button"
+          role="switch"
+          aria-checked={on}
+          aria-label="Inbox warm-up"
+          disabled={readOnly || saving}
+          onClick={toggle}
+          className={`relative h-6 w-11 shrink-0 rounded-full transition-colors duration-hover disabled:opacity-40 ${on ? "bg-primary" : "bg-border"}`}
+        >
+          <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition-all duration-hover ${on ? "left-[22px]" : "left-0.5"}`} />
+        </button>
+        <span className="text-heading">Inbox warm-up: {on ? "On" : "Off"}</span>
+        <span className="text-muted">Optional. Off unless you switch it on.</span>
+      </div>
+      <p className="mt-xs text-muted">
+        When it&apos;s on, your inbox automatically trades a few emails a day with other inboxes on our sending platform. That builds
+        its sending reputation, which helps your investor emails reach the inbox and not the spam folder. You may notice those
+        automated emails in your mailbox. Leave it off if you&apos;d rather not have them; your campaign runs either way, and
+        you can change this at any time.
+      </p>
+      {problem ? <p role="alert" className="mt-xs text-error">{problem}</p> : null}
+    </div>
+  );
+}
+
 export function GoLiveView({
   readOnly,
   campaignReady,
   inbox,
+  warmup,
   invoice,
   live,
   gaps,
@@ -58,6 +115,8 @@ export function GoLiveView({
   readOnly: boolean;
   campaignReady: boolean;
   inbox: { email: string; healthy: boolean } | null;
+  /** Inbox warm-up on the sending platform: the client's choice, off by default. */
+  warmup: boolean;
   invoice: { url: string | null; paidAt: string | null };
   live: { at: string } | null;
   gaps: string[];
@@ -252,6 +311,7 @@ export function GoLiveView({
           ) : (
             <ConnectInbox readOnly={readOnly} company={company} defaultEmail={contactEmail} defaultName={contactName} />
           )}
+          <WarmupSwitch initial={warmup} readOnly={readOnly} />
         </Step>
         <Step n={2} done={Boolean(invoice.paidAt)} title="Pay the First Monthly Invoice" vt={LAUNCH_VT.invoice}>
           {invoice.paidAt ? (

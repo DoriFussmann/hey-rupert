@@ -27,6 +27,7 @@ export default async function GoLivePage() {
           readOnly={viewAs}
           campaignReady={state.campaignReady}
           inbox={state.inbox ? { email: state.inbox.email, healthy: state.inbox.healthy } : null}
+          warmup={state.warmup}
           invoice={state.invoice}
           live={state.live ? { at: state.live.at } : null}
           gaps={state.gaps}

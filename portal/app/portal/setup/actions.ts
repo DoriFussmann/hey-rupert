@@ -51,7 +51,7 @@ import {
 import { commitFundFlag, type FlagPatch } from "@/lib/investor-flags";
 import { rebuildAfterCopyConfirmed, setWarmIntro } from "@/lib/outreach/campaign-server";
 import { markRepliesRead } from "@/lib/outreach/replies-server";
-import { connectInboxWithAppPassword, launchProgressDetails, loadLiveState, pollInboxConnect, requestLaunch, sendTest, startInboxConnect } from "@/lib/outreach/live-server";
+import { connectInboxWithAppPassword, launchProgressDetails, loadLiveState, pollInboxConnect, requestLaunch, sendTest, setInboxWarmup, startInboxConnect } from "@/lib/outreach/live-server";
 import { confirmGoLiveStep } from "@/lib/outreach/go-live-step-server";
 import { kickPresend } from "@/lib/outreach/presend-kick";
 import { answerFounderQuestion } from "@/lib/brief-server";
@@ -932,6 +932,21 @@ export async function pollInboxConnectAction(): Promise<
   if (polled.value.justConnected) await notifyInboxConnected(access.supabase, access.user.id);
   if (polled.value.state === "connected") revalidatePath("/portal/setup/go-live");
   return { ok: true, state: polled.value.state, ...(polled.value.message ? { message: polled.value.message } : {}) };
+}
+
+/**
+ * The client switches inbox warm-up on or off (Go Live, step 1). Off by
+ * default. Rupert sees the change in his notifications.
+ */
+export async function setInboxWarmupAction(on: boolean): Promise<{ ok: true; warmup: boolean } | { ok: false; error: string }> {
+  const access = await requirePortalService();
+  if (!access.ok) return access;
+  const set = await setInboxWarmup(access.supabase, access.user.id, Boolean(on));
+  if (!set.ok) return set;
+  await notifyGoLive(access.supabase, access.user.id, set.value.warmup ? "warmup_on" : "warmup_off", { email: false });
+  revalidatePath("/portal/setup/go-live");
+  revalidatePath("/admin", "layout");
+  return { ok: true, warmup: set.value.warmup };
 }
 
 /** A Go Live step: Rupert is told the client's sending inbox is connected, with what is still open. */

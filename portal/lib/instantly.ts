@@ -103,6 +103,10 @@ export function enableWarmup(emails: string[]) {
   return call<unknown>("POST", "/accounts/warmup/enable", { emails });
 }
 
+export function disableWarmup(emails: string[]) {
+  return call<unknown>("POST", "/accounts/warmup/disable", { emails });
+}
+
 // ---------------------------------------------------------------------------
 // Campaigns and leads
 
