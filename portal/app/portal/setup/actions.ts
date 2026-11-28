@@ -56,6 +56,7 @@ import { confirmGoLiveStep } from "@/lib/outreach/go-live-step-server";
 import { kickPresend } from "@/lib/outreach/presend-kick";
 import { answerFounderQuestion } from "@/lib/brief-server";
 import { notifyAdmin as notifyGoLive } from "@/lib/notify";
+import { sameInbox } from "@/lib/outreach/inbox-connect";
 import { BUCKET_LABEL, asSourceBucket } from "@/lib/outreach/source-copy";
 import {
   loadSetupStep,
@@ -917,19 +918,19 @@ export async function connectInboxAppPasswordAction(input: { email: string; name
     password: String(input?.password ?? ""),
   });
   if (!connected.ok) return connected;
-  await notifyInboxConnected(access.supabase, access.user.id);
+  await notifyInboxConnected(access.supabase, access.user.id, access.user.email ?? null);
   revalidatePath("/portal/setup/go-live");
   return { ok: true, email: connected.value.email };
 }
 
-export async function pollInboxConnectAction(): Promise<
+export async function pollInboxConnectAction(wantedInbox?: string): Promise<
   { ok: true; state: "pending" | "connected" | "failed"; message?: string } | { ok: false; error: string }
 > {
   const access = await requirePortalService();
   if (!access.ok) return access;
-  const polled = await pollInboxConnect(access.supabase, access.user.id);
+  const polled = await pollInboxConnect(access.supabase, access.user.id, typeof wantedInbox === "string" ? wantedInbox : undefined);
   if (!polled.ok) return polled;
-  if (polled.value.justConnected) await notifyInboxConnected(access.supabase, access.user.id);
+  if (polled.value.justConnected) await notifyInboxConnected(access.supabase, access.user.id, access.user.email ?? null);
   if (polled.value.state === "connected") revalidatePath("/portal/setup/go-live");
   return { ok: true, state: polled.value.state, ...(polled.value.message ? { message: polled.value.message } : {}) };
 }
@@ -950,11 +951,18 @@ export async function setInboxWarmupAction(on: boolean): Promise<{ ok: true; war
 }
 
 /** A Go Live step: Rupert is told the client's sending inbox is connected, with what is still open. */
-async function notifyInboxConnected(supabase: Parameters<typeof launchProgressDetails>[0], clientId: string) {
-  await notifyGoLive(supabase, clientId, "inbox_connected", {
-    email: true,
-    details: await launchProgressDetails(supabase, clientId),
-  });
+async function notifyInboxConnected(supabase: Parameters<typeof launchProgressDetails>[0], clientId: string, accountEmail: string | null) {
+  // The sending inbox is the client's choice and can differ from the email they sign in to the portal with.
+  const live = await loadLiveState(supabase, clientId);
+  const inbox = live.ok ? live.value.inbox?.email ?? null : null;
+  const differs = inbox && accountEmail && !sameInbox(accountEmail, inbox);
+  const details = [
+    differs ? `They chose a different inbox for the campaign: ${inbox}. Their portal sign-in is still ${accountEmail}; nothing else changed.` : "",
+    await launchProgressDetails(supabase, clientId),
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+  await notifyGoLive(supabase, clientId, "inbox_connected", { email: true, details });
   revalidatePath("/admin", "layout");
 }
 

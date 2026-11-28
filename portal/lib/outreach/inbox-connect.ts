@@ -77,3 +77,16 @@ export function appPasswordFailure(status: number | undefined, message: string):
   }
   return "The inbox couldn't be connected just now. Try again in a minute; Rupert has been told if it keeps failing.";
 }
+
+/**
+ * The inbox that connected is the one the client asked for. Nothing asked for
+ * (Rupert connecting a test inbox): any inbox is accepted.
+ */
+export function sameInbox(wanted: string | null | undefined, connected: string) {
+  const want = String(wanted ?? "").trim().toLowerCase();
+  return !want || want === connected.trim().toLowerCase();
+}
+
+export function looksLikeEmail(value: string) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
+}

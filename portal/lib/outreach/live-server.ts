@@ -6,6 +6,7 @@ import {
   addLeads,
   createCampaign,
   createWebhook,
+  deleteAccount,
   disableWarmup,
   enableWarmup,
   getAccount,
@@ -21,7 +22,7 @@ import {
 import { advanceStage } from "@/lib/kickoff";
 import { loadCampaignState, rebuildAfterCopyConfirmed } from "@/lib/outreach/campaign-server";
 import { federalHolidayOn } from "@/lib/outreach/holidays";
-import { appPasswordFailure, checkAppPasswordForm, type AppPasswordInput } from "@/lib/outreach/inbox-connect";
+import { appPasswordFailure, checkAppPasswordForm, type AppPasswordInput, sameInbox } from "@/lib/outreach/inbox-connect";
 import {
   launchStage,
   resolveStuck,
@@ -37,6 +38,7 @@ import { asEmailCopy } from "@/lib/setup";
 import { loadSetupStep, loadSetupSteps } from "@/lib/setup-server";
 import { loadOutreachMessages } from "@/lib/outreach/core-server";
 import type { OutreachMessageView } from "@/lib/outreach/core-server";
+import { campaignRunning, checkStop, type StopReason, type StoppedBy } from "@/lib/outreach/stop";
 import { firstSendText, launchProgressText, pushInstant, targetSendDay, upcomingDays, type UpcomingDay } from "@/lib/outreach/presend";
 import { isApproved } from "@/lib/outreach/core";
 import {
@@ -127,6 +129,10 @@ export type LiveRow = {
   holiday_paused_at: string | null;
   /** The client chose inbox warm-up in Instantly. Off unless they switch it on. */
   warmup_enabled: boolean;
+  /** Stop Campaign: who stopped it and why. Null while running, and for a pause from before this existed. */
+  stopped_by: StoppedBy | null;
+  stop_reason: string | null;
+  stop_note: string | null;
 };
 
 const s = (value: unknown) => (value == null || value === "" ? null : String(value));
@@ -164,8 +170,15 @@ async function loadLiveRow(supabase: ServiceClient, clientId: string): Promise<R
       leads_add_note: s(row.leads_add_note),
       holiday_paused_at: s(row.holiday_paused_at),
       warmup_enabled: row.warmup_enabled === true,
+      stopped_by: row.stopped_by === "client" || row.stopped_by === "admin" ? row.stopped_by : null,
+      stop_reason: s(row.stop_reason),
+      stop_note: s(row.stop_note),
     },
   };
+}
+
+function stopOf(row: LiveRow) {
+  return row.paused_at && row.stopped_by ? { by: row.stopped_by, reason: row.stop_reason, note: row.stop_note } : null;
 }
 
 function launchRowOf(row: LiveRow): LaunchRow {
@@ -238,6 +251,8 @@ export type LiveState = {
     pausedAt: string | null;
     /** Paused for a US federal holiday; starts again on the next Business Day. */
     holidayPausedAt: string | null;
+    /** Stop Campaign: who stopped it and why, while it is stopped. */
+    stop: { by: StoppedBy; reason: string | null; note: string | null } | null;
   } | null;
   gaps: string[];
   counts: { funds: number; wave1: number; wave2: number; pushed: number; waiting: number };
@@ -365,7 +380,7 @@ export async function loadLiveState(supabase: ServiceClient, clientId: string): 
       invoice: { url: r.invoice_url, paidAt: r.invoice_paid_at },
       settings: r.settings,
       live: r.live_at
-        ? { at: r.live_at, by: r.live_by, campaignId: r.instantly_campaign_id, wave2PushedAt: r.wave2_pushed_at, pausedAt: r.paused_at, holidayPausedAt: r.holiday_paused_at }
+        ? { at: r.live_at, by: r.live_by, campaignId: r.instantly_campaign_id, wave2PushedAt: r.wave2_pushed_at, pausedAt: r.paused_at, holidayPausedAt: r.holiday_paused_at, stop: stopOf(r) }
         : null,
       gaps: goLiveGaps({
         campaignReady,
@@ -441,6 +456,8 @@ export async function checkInbox(supabase: ServiceClient, clientId: string): Pro
 export async function pollInboxConnect(
   supabase: ServiceClient,
   clientId: string,
+  /** The inbox the client said they want to send from. Another account signed in: refused. */
+  wantedInbox?: string,
 ): Promise<Result<{ state: "pending" | "connected" | "failed"; message?: string; justConnected?: boolean }>> {
   const row = await loadLiveRow(supabase, clientId);
   if (!row.ok) return row;
@@ -451,6 +468,21 @@ export async function pollInboxConnect(
   const value = status.value;
   if (value.status === "pending") return { ok: true, value: { state: "pending" } };
   if (value.status === "success") {
+    if (!sameInbox(wantedInbox, value.email)) {
+      // They signed in to another account than the one they asked for. It was added to the
+      // sending workspace by this sign-in a moment ago: take it out again, so nothing sends
+      // from it and the right account can be connected (or this one, if they change the field).
+      const removed = await deleteAccount(value.email);
+      if (!removed.ok) console.error(`Wrong inbox ${value.email} for ${clientId} not removed from Instantly: ${removed.error}`);
+      await saveLive(supabase, clientId, { oauth_session_id: null, oauth_expires_at: null });
+      return {
+        ok: true,
+        value: {
+          state: "failed",
+          message: `You signed in as ${value.email}, but the inbox to send from is ${String(wantedInbox).trim()}. Nothing was connected. Sign in again with ${String(wantedInbox).trim()}, or change the inbox above to ${value.email} and connect again.`,
+        },
+      };
+    }
     const saved = await saveLive(supabase, clientId, {
       inbox_email: value.email,
       inbox_account_id: value.account_id ?? null,
@@ -1203,7 +1235,58 @@ export async function setPaused(supabase: ServiceClient, clientId: string, pause
   if (!row.value.live_at || !id) return { ok: false, error: "The campaign isn't live." };
   const result = paused ? await pauseCampaign(id) : await activateCampaign(id);
   if (!result.ok) return result;
-  return saveLive(supabase, clientId, { paused_at: paused ? new Date().toISOString() : null });
+  const at = paused ? new Date().toISOString() : null;
+  // A restart clears who stopped it and why. Before campaign_stop.sql has run those columns don't exist.
+  const saved = paused ? { ok: false as const } : await saveLive(supabase, clientId, { paused_at: at, stopped_by: null, stop_reason: null, stop_note: null });
+  return saved.ok ? saved : saveLive(supabase, clientId, { paused_at: at });
+}
+
+/**
+ * Stop Campaign (the red button): pauses the campaign in Instantly now, so no
+ * first email or follow-up goes out and no new contacts are added, and records
+ * who stopped it and why. Only while it is running. Only Rupert restarts it.
+ */
+export async function stopCampaign(
+  supabase: ServiceClient,
+  clientId: string,
+  by: StoppedBy,
+  input: { reason: unknown; note: unknown },
+): Promise<Result<{ reason: StopReason; note: string; at: string }>> {
+  const checked = checkStop(input);
+  if (!checked.ok) return checked;
+  const row = await loadLiveRow(supabase, clientId);
+  if (!row.ok) return row;
+  const id = row.value.instantly_campaign_id;
+  if (!campaignRunning({ liveAt: row.value.live_at, pausedAt: row.value.paused_at }) || !id) {
+    return { ok: false, error: row.value.paused_at ? "The campaign is already stopped." : "The campaign isn't live." };
+  }
+  const paused = await pauseCampaign(id);
+  if (!paused.ok) return { ok: false, error: `The campaign couldn't be stopped: ${paused.error}` };
+  const at = new Date().toISOString();
+  const saved = await saveLive(supabase, clientId, { paused_at: at, stopped_by: by, stop_reason: checked.reason, stop_note: checked.note || null });
+  if (!saved.ok) {
+    // It is stopped in Instantly: record at least that, so nothing here restarts or adds to it.
+    const fallback = await saveLive(supabase, clientId, { paused_at: at });
+    if (!fallback.ok) return { ok: false, error: `The campaign is stopped in Instantly, but that wasn't recorded here: ${fallback.error}` };
+  }
+  return { ok: true, value: { reason: checked.reason, note: checked.note, at } };
+}
+
+/** The client's Live Campaign page: is the campaign running, and if it was stopped, by whom and why. */
+export async function loadStopState(
+  supabase: ServiceClient,
+  clientId: string,
+): Promise<Result<{ running: boolean; stoppedAt: string | null; stop: { by: StoppedBy; reason: string | null; note: string | null } | null }>> {
+  const row = await loadLiveRow(supabase, clientId);
+  if (!row.ok) return row;
+  return {
+    ok: true,
+    value: {
+      running: campaignRunning({ liveAt: row.value.live_at, pausedAt: row.value.paused_at }),
+      stoppedAt: row.value.live_at ? row.value.paused_at : null,
+      stop: stopOf(row.value),
+    },
+  };
 }
 
 /**
