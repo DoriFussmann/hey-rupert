@@ -6,6 +6,7 @@ import {
   addLeads,
   createCampaign,
   createWebhook,
+  disableWarmup,
   enableWarmup,
   getAccount,
   isInstantlyConfigured,
@@ -85,6 +86,8 @@ function tableError(message: string, code?: string) {
     : message;
 }
 
+const WARMUP_MISSING = "The warm-up switch is not set up yet. Run portal/supabase/inbox_warmup.sql in the Supabase SQL editor.";
+
 const LIVE_STAGES_FROM = ["setup"];
 
 const TIER_NAMES: Record<number, string> = { 1: "Core", 2: "Sphere", 3: "Tier 3", 4: "Tier 4" };
@@ -122,6 +125,8 @@ export type LiveRow = {
   leads_added_count: number | null;
   leads_add_note: string | null;
   holiday_paused_at: string | null;
+  /** The client chose inbox warm-up in Instantly. Off unless they switch it on. */
+  warmup_enabled: boolean;
 };
 
 const s = (value: unknown) => (value == null || value === "" ? null : String(value));
@@ -158,6 +163,7 @@ async function loadLiveRow(supabase: ServiceClient, clientId: string): Promise<R
       leads_added_count: row.leads_added_count == null ? null : Number(row.leads_added_count),
       leads_add_note: s(row.leads_add_note),
       holiday_paused_at: s(row.holiday_paused_at),
+      warmup_enabled: row.warmup_enabled === true,
     },
   };
 }
@@ -220,6 +226,8 @@ export type LiveState = {
   /** Why the campaign isn't ready, for Rupert. */
   campaignNote: string | null;
   inbox: { email: string; connectedAt: string | null; status: number | null; statusText: string; healthy: boolean; checkedAt: string | null } | null;
+  /** Inbox warm-up in Instantly: the client's choice, off by default. */
+  warmup: boolean;
   invoice: { url: string | null; paidAt: string | null };
   settings: LiveSettings;
   live: {
@@ -353,6 +361,7 @@ export async function loadLiveState(supabase: ServiceClient, clientId: string): 
       inbox: r.inbox_email
         ? { email: r.inbox_email, connectedAt: r.inbox_connected_at, status: r.inbox_status, statusText: inboxStatusText(r.inbox_status), healthy, checkedAt: r.inbox_checked_at }
         : null,
+      warmup: r.warmup_enabled,
       invoice: { url: r.invoice_url, paidAt: r.invoice_paid_at },
       settings: r.settings,
       live: r.live_at
@@ -450,7 +459,7 @@ export async function pollInboxConnect(
       oauth_expires_at: null,
     });
     if (!saved.ok) return saved;
-    await enableWarmup([value.email]);
+    await applyWarmup(value.email, row.value.warmup_enabled);
     await checkInbox(supabase, clientId);
     // Only this call saw the sign-in complete: later polls answer "connected" without the flag.
     return { ok: true, value: { state: "connected", justConnected: true } };
@@ -489,9 +498,39 @@ export async function connectInboxWithAppPassword(supabase: ServiceClient, clien
     oauth_expires_at: null,
   });
   if (!saved.ok) return saved;
-  await enableWarmup([form.email]);
+  await applyWarmup(form.email, row.value.warmup_enabled);
   await checkInbox(supabase, clientId);
   return { ok: true, value: { email: form.email } };
+}
+
+/**
+ * Sets the inbox's warm-up in Instantly to the client's choice. Off is sent
+ * too, so a new inbox never warms up unless the client asked for it.
+ */
+async function applyWarmup(email: string, on: boolean) {
+  const result = on ? await enableWarmup([email]) : await disableWarmup([email]);
+  if (!result.ok) console.error(`Inbox warm-up not ${on ? "enabled" : "disabled"} for ${email}: ${result.error}`);
+  return result;
+}
+
+/**
+ * The client (or Rupert) switches inbox warm-up on or off. With an inbox
+ * connected, Instantly is changed first and the choice is saved only if that
+ * worked, so the portal never shows a state Instantly isn't in. Before an
+ * inbox is connected the choice is saved and applied when it connects.
+ */
+export async function setInboxWarmup(supabase: ServiceClient, clientId: string, on: boolean): Promise<Result<{ warmup: boolean }>> {
+  const row = await loadLiveRow(supabase, clientId);
+  if (!row.ok) return row;
+  const email = row.value.inbox_email;
+  if (email) {
+    if (!isInstantlyConfigured()) return { ok: false, error: "Sending isn't set up yet. Rupert has been told." };
+    const applied = await applyWarmup(email, on);
+    if (!applied.ok) return { ok: false, error: `Warm-up couldn't be switched ${on ? "on" : "off"} right now. Try again in a minute.` };
+  }
+  const saved = await saveLive(supabase, clientId, { warmup_enabled: on });
+  if (!saved.ok) return { ok: false, error: /warmup_enabled/.test(saved.error) || saved.error === OUTREACH_LIVE_MISSING ? WARMUP_MISSING : saved.error };
+  return { ok: true, value: { warmup: on } };
 }
 
 /** Rupert links an inbox that is already in the Instantly workspace. */

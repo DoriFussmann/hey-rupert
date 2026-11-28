@@ -21,6 +21,7 @@ import {
   saveLiveSettings,
   sendTest,
   setInvoiceUrl,
+  setInboxWarmup,
   setPaused,
   startWave2,
   wentLiveDetails,
@@ -73,6 +74,15 @@ export async function checkInboxAction(clientId: string) {
   if (!access.ok) return access;
   const checked = await checkInbox(access.supabase, clientId);
   if (!checked.ok) return checked;
+  return withState(clientId, access.supabase);
+}
+
+/** Rupert switches the client's inbox warm-up in Instantly on or off. */
+export async function setWarmupAction(clientId: string, on: boolean) {
+  const access = await requireAdmin(clientId);
+  if (!access.ok) return access;
+  const set = await setInboxWarmup(access.supabase, clientId, Boolean(on));
+  if (!set.ok) return set;
   return withState(clientId, access.supabase);
 }
 

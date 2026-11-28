@@ -14,6 +14,7 @@ import {
   pollTestInboxAction,
   startTestInboxAction,
   checkInboxAction,
+  setWarmupAction,
   linkInboxAction,
   loadLiveAction,
   markInvoiceAction,
@@ -332,6 +333,16 @@ export function LivePanel({ clientId }: { clientId: string }) {
                   {state.inbox.checkedAt ? ` · checked ${formatDateTime(state.inbox.checkedAt)}` : ""} ·{" "}
                   <button type="button" className="text-primary hover:text-primary-hover" disabled={busy} onClick={() => run(() => checkInboxAction(clientId), () => "Checked.")}>
                     Check Again
+                  </button>
+                  <br />
+                  Instantly warm-up: <span className="text-heading">{state.warmup ? "On" : "Off"}</span> (the client&apos;s choice, off by default) ·{" "}
+                  <button
+                    type="button"
+                    className="text-primary hover:text-primary-hover"
+                    disabled={busy}
+                    onClick={() => run(() => setWarmupAction(clientId, !state.warmup), () => `Warm-up switched ${state.warmup ? "off" : "on"} in Instantly.`)}
+                  >
+                    Switch {state.warmup ? "Off" : "On"}
                   </button>
                 </>
               ) : (

@@ -66,6 +66,8 @@ export function notificationLabel(type: string) {
   }
   if (type === "email_copy_confirmed") return "Confirmed Email Copy";
   if (type === "inbox_connected") return "Connected the Sending Inbox";
+  if (type === "warmup_on") return "Switched Inbox Warm-up On";
+  if (type === "warmup_off") return "Switched Inbox Warm-up Off";
   if (type === "monthly_invoice_paid") return "Paid the First Monthly Invoice";
   if (type === "went_live") return "Went Live";
   if (type === "launch_requested") return "Approved the Launch";
@@ -115,6 +117,8 @@ export function notificationAction(type: string) {
   }
   if (type === "email_copy_confirmed") return "confirmed the email copy";
   if (type === "inbox_connected") return "connected their sending inbox";
+  if (type === "warmup_on") return "switched inbox warm-up on";
+  if (type === "warmup_off") return "switched inbox warm-up off";
   if (type === "monthly_invoice_paid") return "paid the first monthly invoice";
   if (type === "went_live") return "is live: the investor campaign is sending";
   if (type === "launch_requested") return "approved the launch: click Go Live within 24 hours";
