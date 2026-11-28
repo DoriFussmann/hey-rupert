@@ -15,6 +15,7 @@ import {
   startTestInboxAction,
   checkInboxAction,
   setWarmupAction,
+  stopCampaignAdminAction,
   linkInboxAction,
   loadLiveAction,
   markInvoiceAction,
@@ -34,6 +35,8 @@ import { LiveBanner } from "@/components/live-banner";
 import { SendingPlanTable } from "@/components/sending-plan-table";
 import { NextBatchCard } from "@/app/admin/clients/[id]/setup/next-batch-card";
 import { batchComplete, firstSendText } from "@/lib/outreach/presend";
+import { stopReasonLabel } from "@/lib/outreach/stop";
+import { StopCampaign } from "@/components/stop-campaign";
 
 type Message = { kind: "ok" | "error"; text: string } | null;
 type StateResult = { ok: true; state: LiveState; [key: string]: unknown } | { ok: false; error: string };
@@ -499,7 +502,12 @@ export function LivePanel({ clientId }: { clientId: string }) {
           ) : (
             <div className="grid gap-sm">
               <p className="text-secondary">
-                Live{live.pausedAt ? ` · paused ${formatDateTime(live.pausedAt)}` : ""}
+                Live
+                {live.pausedAt
+                  ? live.stop
+                    ? ` · stopped by ${live.stop.by === "client" ? "the client" : "you"} ${formatDateTime(live.pausedAt)} (${stopReasonLabel(live.stop.reason)}${live.stop.note ? `: ${live.stop.note}` : ""})`
+                    : ` · paused ${formatDateTime(live.pausedAt)}`
+                  : ""}
                 {live.holidayPausedAt && !live.pausedAt ? " · paused today for a federal holiday, starts again on the next Business Day" : ""} ·{" "}
                 {state.counts.pushed} contacts in Instantly · {state.counts.waiting} waiting
                 {` (emails a day: ${[...settings.ramp, settings.daily_limit].join(" → ")}, follow-ups first${state.testMode ? "" : ", weekdays"})`} ·{" "}
@@ -517,21 +525,38 @@ export function LivePanel({ clientId }: { clientId: string }) {
                 <button type="button" className={secondaryButton} disabled={busy} onClick={() => run(() => pushApprovedAction(clientId), (r) => `${r.pushed} contact${r.pushed === 1 ? "" : "s"} added.`)}>
                   Add Next Batch Now
                 </button>
-                <button
-                  type="button"
-                  className={secondaryButton}
-                  disabled={busy}
-                  onClick={async () => {
-                    if (!live.pausedAt && !(await askConfirm("Pause the campaign? No emails go out until you resume."))) return;
-                    void run(() => setPausedAction(clientId, !live.pausedAt), () => (live.pausedAt ? "Resumed." : "Paused."));
-                  }}
-                >
-                  {live.pausedAt ? "Resume" : "Pause"}
-                </button>
+                {live.pausedAt ? (
+                  <button
+                    type="button"
+                    className={secondaryButton}
+                    disabled={busy}
+                    onClick={async () => {
+                      if (!(await askConfirm("Resume the campaign? Emails start going out again in the next sending window."))) return;
+                      void run(() => setPausedAction(clientId, false), () => "Resumed.");
+                    }}
+                  >
+                    Resume
+                  </button>
+                ) : null}
                 <button type="button" className={secondaryButton} disabled={busy} onClick={() => run(() => sendSummaryNowAction(clientId), () => "Today's summary is on its way to your inbox.")}>
                   Email Me Today&apos;s Summary
                 </button>
               </div>
+              {!live.pausedAt ? (
+                <StopCampaign
+                  disabled={busy}
+                  explain="No emails go out from the client's inbox, first emails or follow-ups, and no new contacts are added, until you click Resume. The client isn't emailed about it."
+                  onStop={async (input) => {
+                    let result: { ok: true } | { ok: false; error: string } = { ok: true };
+                    await run(async () => {
+                      const stopped = await stopCampaignAdminAction(clientId, input);
+                      if (!stopped.ok) result = { ok: false, error: stopped.error };
+                      return stopped;
+                    }, () => "Stopped. No emails go out until you resume.");
+                    return result;
+                  }}
+                />
+              ) : null}
             </div>
           )}
         </div>

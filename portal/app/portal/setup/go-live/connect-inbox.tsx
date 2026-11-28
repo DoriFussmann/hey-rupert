@@ -11,6 +11,7 @@ import {
   GOOGLE_ADMIN_URL,
   GOOGLE_APP_PASSWORDS_URL,
   SENDING_APP_NAME,
+  looksLikeEmail,
 } from "@/lib/outreach/inbox-connect";
 
 // Go Live, step 1: connect the inbox. Sign in with Google or Microsoft; when
@@ -104,6 +105,11 @@ export function ConnectInbox({
   async function connect(provider: "google" | "microsoft") {
     setError(null);
     stopWaiting();
+    const wanted = email.trim();
+    if (!looksLikeEmail(wanted)) {
+      setError("Enter the inbox you want your investor emails sent from, then connect.");
+      return;
+    }
     // Opened on the click itself, so the browser doesn't block it.
     const popup = window.open("about:blank", "rupert-inbox", "width=520,height=680");
     popupRef.current = popup;
@@ -121,7 +127,8 @@ export function ConnectInbox({
     if (provider === "google") nudgeTimer.current = setTimeout(() => setNudge(true), NUDGE_MS);
     const until = Date.now() + POLL_LIMIT_MS;
     const poll = async () => {
-      const result = await pollInboxConnectAction();
+      // The inbox that signs in has to be the one in the field: another account is refused.
+      const result = await pollInboxConnectAction(wanted);
       if (!result.ok) {
         stopWaiting();
         setError(result.error);
@@ -201,9 +208,24 @@ export function ConnectInbox({
 
   return (
     <>
-      <p className="max-w-prose">
-        Sign in with the email account you use with investors. You sign in with Google or Microsoft directly; Rupert never sees your
-        password.
+      <label className="block max-w-prose">
+        <span className="text-heading">Inbox to send from</span>
+        <span className="block text-muted">
+          Your investor emails go out from this inbox. Use another one if you prefer. It only sets where the campaign sends from:
+          your portal sign-in stays the same.
+        </span>
+        <input
+          className={field}
+          type="email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          disabled={readOnly || connecting || saving}
+          autoComplete="email"
+          placeholder="you@company.com"
+        />
+      </label>
+      <p className="mt-sm max-w-prose">
+        Then sign in with that account. You sign in with Google or Microsoft directly; Rupert never sees your password.
       </p>
       <div className="mt-sm flex flex-wrap gap-sm">
         <button type="button" className={secondary} disabled={readOnly || connecting || saving} onClick={() => connect("google")}>

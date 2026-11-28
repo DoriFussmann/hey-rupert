@@ -17,7 +17,7 @@ export function isInstantlyConfigured() {
   return Boolean(process.env.INSTANTLY_API_KEY);
 }
 
-async function call<T>(method: "GET" | "POST" | "PATCH", path: string, body?: unknown): Promise<InstantlyResult<T>> {
+async function call<T>(method: "GET" | "POST" | "PATCH" | "DELETE", path: string, body?: unknown): Promise<InstantlyResult<T>> {
   const key = process.env.INSTANTLY_API_KEY;
   if (!key) return { ok: false, error: "Instantly is not configured (INSTANTLY_API_KEY)." };
   try {
@@ -101,6 +101,11 @@ export function createGoogleAccountWithAppPassword(input: { email: string; first
 
 export function enableWarmup(emails: string[]) {
   return call<unknown>("POST", "/accounts/warmup/enable", { emails });
+}
+
+/** Removes an account from the sending workspace: an inbox connected by mistake a moment ago. */
+export function deleteAccount(email: string) {
+  return call<unknown>("DELETE", `/accounts/${encodeURIComponent(email)}`);
 }
 
 export function disableWarmup(emails: string[]) {

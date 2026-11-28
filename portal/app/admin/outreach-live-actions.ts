@@ -24,6 +24,7 @@ import {
   setInboxWarmup,
   setPaused,
   startWave2,
+  stopCampaign,
   wentLiveDetails,
   type LiveState,
 } from "@/lib/outreach/live-server";
@@ -184,6 +185,16 @@ export async function setPausedAction(clientId: string, paused: boolean) {
   if (!access.ok) return access;
   const saved = await setPaused(access.supabase, clientId, Boolean(paused));
   if (!saved.ok) return saved;
+  return withState(clientId, access.supabase);
+}
+
+/** Rupert presses Stop Campaign: paused in Instantly now, with his reason on record. */
+export async function stopCampaignAdminAction(clientId: string, input: { reason: string; note: string }) {
+  const access = await requireAdmin(clientId);
+  if (!access.ok) return access;
+  const stopped = await stopCampaign(access.supabase, clientId, "admin", { reason: input?.reason, note: input?.note });
+  if (!stopped.ok) return stopped;
+  revalidatePath("/portal", "layout");
   return withState(clientId, access.supabase);
 }
 

@@ -188,6 +188,7 @@ export type AdminEmailType =
   | "monthly_invoice_paid"
   | "launch_requested"
   | "went_live"
+  | "campaign_stopped"
   | "client_stalled";
 
 export type EmailTemplateKey =
@@ -569,6 +570,10 @@ const ADMIN_TEMPLATES: EmailTemplateDefinition[] = [
   {
     ...adminTemplate("launch_requested", "Launch approved: Go Live within 24 hours", "approved the launch"),
     trigger: "When a client approves the launch on their Go Live page. They were told it goes live within 24 hours; you click Go Live.",
+  },
+  {
+    ...adminTemplate("campaign_stopped", "Client stopped the campaign", "stopped their campaign"),
+    trigger: "When a client presses Stop Campaign on their Live Campaign page. The email carries their reason. Only you can restart it.",
   },
   {
     ...adminTemplate("went_live", "Campaign is live", "is live"),
