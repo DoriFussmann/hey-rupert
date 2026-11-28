@@ -23,6 +23,7 @@ import {
   setInvoiceUrl,
   setPaused,
   startWave2,
+  wentLiveDetails,
   type LiveState,
 } from "@/lib/outreach/live-server";
 import { decideReply } from "@/lib/outreach/replies-server";
@@ -267,7 +268,7 @@ export async function activateNowAction(clientId: string) {
   if (!started.ok) return started;
   if (started.value.already) return withState(clientId, access.supabase, { emailError: null, already: true });
   await confirmGoLiveStep(access.supabase, clientId, access.actor);
-  await notifyAdmin(access.supabase, clientId, "went_live", { email: false });
+  await notifyAdmin(access.supabase, clientId, "went_live", { email: true, details: await wentLiveDetails(access.supabase, clientId) });
   const emailed = await notifyClient(access.supabase, clientId, "campaign_live");
   revalidateClient(clientId);
   revalidatePath("/portal/live-campaign");

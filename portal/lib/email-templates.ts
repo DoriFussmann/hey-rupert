@@ -184,7 +184,10 @@ export type AdminEmailType =
   | "investor_list_changes_requested"
   | "email_copy_confirmed"
   | "email_copy_changes_requested"
+  | "inbox_connected"
+  | "monthly_invoice_paid"
   | "launch_requested"
+  | "went_live"
   | "client_stalled";
 
 export type EmailTemplateKey =
@@ -556,8 +559,20 @@ const ADMIN_TEMPLATES: EmailTemplateDefinition[] = [
     "asked for changes to the email copy",
   ),
   {
+    ...adminTemplate("inbox_connected", "Go Live: sending inbox connected", "connected their sending inbox"),
+    trigger: "When a client connects their sending inbox on their Go Live page. The email says which Go Live steps are still open.",
+  },
+  {
+    ...adminTemplate("monthly_invoice_paid", "Go Live: first monthly invoice paid", "paid the first monthly invoice"),
+    trigger: "When Stripe reports the client's first monthly invoice as paid. The email says which Go Live steps are still open.",
+  },
+  {
     ...adminTemplate("launch_requested", "Launch approved: Go Live within 24 hours", "approved the launch"),
     trigger: "When a client approves the launch on their Go Live page. They were told it goes live within 24 hours; you click Go Live.",
+  },
+  {
+    ...adminTemplate("went_live", "Campaign is live", "is live"),
+    trigger: "When you click Activate. The email says when the first emails go out.",
   },
   {
     ...adminTemplate(

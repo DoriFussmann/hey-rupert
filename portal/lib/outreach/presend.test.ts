@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { batchComplete, firstSendWindow, presendVerdict, spareFor, stepsVerdict, targetSendDay } from "./presend.ts";
+import { batchComplete, firstSendText, firstSendWindow, launchProgressText, presendVerdict, spareFor, stepsVerdict, targetSendDay } from "./presend.ts";
 
 const NOW = Date.parse("2026-11-24T04:00:00Z");
 const daysAgo = (n: number) => new Date(NOW - n * 86_400_000).toISOString();
@@ -100,4 +100,32 @@ test("firstSendWindow: today while the window is open or not yet open; else the 
   assert.equal(firstSendWindow(Date.parse("2026-11-27T23:00:00Z"), w).day, "2026-11-30");
   // Thanksgiving (a federal holiday): the next Business Day.
   assert.equal(firstSendWindow(Date.parse("2026-11-26T15:00:00Z"), w).day, "2026-11-27");
+});
+
+test("the first send in words, on the campaign's clock", () => {
+  const settings = { timezone: "America/New_York", from: "09:00", to: "17:00" };
+  // Monday Nov 30, 2026, 10:30 Eastern: the window is open.
+  assert.equal(firstSendText(settings, Date.parse("2026-11-30T15:30:00Z")), "today, right away (sending window until 5pm Eastern)");
+  // Monday 07:00 Eastern: later today.
+  assert.equal(firstSendText(settings, Date.parse("2026-11-30T12:00:00Z")), "today, from 9am Eastern");
+  // Saturday: Monday.
+  assert.equal(firstSendText(settings, Date.parse("2026-11-28T15:30:00Z")), "Monday, Nov 30, from 9am Eastern");
+  // Friday after the window closed: Monday.
+  assert.equal(firstSendText(settings, Date.parse("2026-12-04T23:00:00Z")), "Monday, Dec 7, from 9am Eastern");
+  // Thanksgiving (a federal holiday): the next Business Day.
+  assert.equal(firstSendText(settings, Date.parse("2026-11-26T15:30:00Z")), "Friday, Nov 27, from 9am Eastern");
+});
+
+test("Go Live progress for Rupert's emails: what is done, what is left, whose move", () => {
+  assert.equal(
+    launchProgressText({ inbox: "liron@wearedex.com", invoicePaid: true, approved: false }),
+    "Go Live steps done: 2 of 3: inbox connected (liron@wearedex.com), first monthly invoice paid.\nStill with the client: approve the launch.",
+  );
+  assert.equal(
+    launchProgressText({ inbox: null, invoicePaid: false, approved: false }),
+    "Go Live steps done: 0 of 3.\nStill with the client: connect the inbox, pay the first monthly invoice, approve the launch.",
+  );
+  const all = launchProgressText({ inbox: "a@b.co", invoicePaid: true, approved: true });
+  assert.match(all, /^Go Live steps done: 3 of 3: inbox connected \(a@b\.co\), first monthly invoice paid, launch approved\.\nAll three are in\. Activation is manual/);
+  assert.match(all, /Nothing is sent until you activate\.$/);
 });

@@ -199,6 +199,46 @@ export function firstSendWindow(now: number, settings: { timezone: string; from:
   return { day: nextBusinessDay(today), today: false, startsNow: false, from: settings.from, to: settings.to };
 }
 
+const clockText = (hhmm: string) => {
+  const [h, m] = hhmm.split(":").map(Number);
+  return `${((h + 11) % 12) + 1}${m ? `:${String(m).padStart(2, "0")}` : ""}${h < 12 ? "am" : "pm"}`;
+};
+const zoneText = (tz: string) => (tz === "America/Detroit" || tz === "America/New_York" ? "Eastern" : tz);
+
+/** firstSendWindow in words: "today, right away (sending window until 5pm Eastern)" or "Monday, Nov 30, from 9am Eastern". */
+export function firstSendText(settings: { timezone: string; from: string; to: string }, now: number = Date.now()) {
+  const w = firstSendWindow(now, settings);
+  const zone = zoneText(settings.timezone);
+  if (w.today && w.startsNow) return `today, right away (sending window until ${clockText(w.to)} ${zone})`;
+  if (w.today) return `today, from ${clockText(w.from)} ${zone}`;
+  const day = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "short", day: "numeric", timeZone: "UTC" }).format(new Date(`${w.day}T12:00:00Z`));
+  return `${day}, from ${clockText(w.from)} ${zone}`;
+}
+
+/**
+ * Where the client stands on their three Go Live steps, for Rupert's emails:
+ * what is done, what is left, and whose move it is once all three are in.
+ */
+export function launchProgressText(steps: { inbox: string | null; invoicePaid: boolean; approved: boolean }) {
+  const done = [
+    steps.inbox ? `inbox connected (${steps.inbox})` : null,
+    steps.invoicePaid ? "first monthly invoice paid" : null,
+    steps.approved ? "launch approved" : null,
+  ].filter(Boolean);
+  const left = [
+    steps.inbox ? null : "connect the inbox",
+    steps.invoicePaid ? null : "pay the first monthly invoice",
+    steps.approved ? null : "approve the launch",
+  ].filter(Boolean);
+  const lines = [`Go Live steps done: ${done.length} of 3${done.length ? `: ${done.join(", ")}` : ""}.`];
+  lines.push(
+    left.length
+      ? `Still with the client: ${left.join(", ")}.`
+      : "All three are in. Activation is manual: Add leads (paused), check them in Instantly, then Activate. Nothing is sent until you activate.",
+  );
+  return lines.join("\n");
+}
+
 export type UpcomingDay = {
   day: string;
   /** New investors whose first email goes out that day. */

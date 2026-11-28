@@ -51,7 +51,7 @@ import {
 import { commitFundFlag, type FlagPatch } from "@/lib/investor-flags";
 import { rebuildAfterCopyConfirmed, setWarmIntro } from "@/lib/outreach/campaign-server";
 import { markRepliesRead } from "@/lib/outreach/replies-server";
-import { connectInboxWithAppPassword, loadLiveState, pollInboxConnect, requestLaunch, sendTest, startInboxConnect } from "@/lib/outreach/live-server";
+import { connectInboxWithAppPassword, launchProgressDetails, loadLiveState, pollInboxConnect, requestLaunch, sendTest, startInboxConnect } from "@/lib/outreach/live-server";
 import { confirmGoLiveStep } from "@/lib/outreach/go-live-step-server";
 import { kickPresend } from "@/lib/outreach/presend-kick";
 import { answerFounderQuestion } from "@/lib/brief-server";
@@ -917,6 +917,7 @@ export async function connectInboxAppPasswordAction(input: { email: string; name
     password: String(input?.password ?? ""),
   });
   if (!connected.ok) return connected;
+  await notifyInboxConnected(access.supabase, access.user.id);
   revalidatePath("/portal/setup/go-live");
   return { ok: true, email: connected.value.email };
 }
@@ -928,8 +929,18 @@ export async function pollInboxConnectAction(): Promise<
   if (!access.ok) return access;
   const polled = await pollInboxConnect(access.supabase, access.user.id);
   if (!polled.ok) return polled;
+  if (polled.value.justConnected) await notifyInboxConnected(access.supabase, access.user.id);
   if (polled.value.state === "connected") revalidatePath("/portal/setup/go-live");
-  return { ok: true, ...polled.value };
+  return { ok: true, state: polled.value.state, ...(polled.value.message ? { message: polled.value.message } : {}) };
+}
+
+/** A Go Live step: Rupert is told the client's sending inbox is connected, with what is still open. */
+async function notifyInboxConnected(supabase: Parameters<typeof launchProgressDetails>[0], clientId: string) {
+  await notifyGoLive(supabase, clientId, "inbox_connected", {
+    email: true,
+    details: await launchProgressDetails(supabase, clientId),
+  });
+  revalidatePath("/admin", "layout");
 }
 
 /**
