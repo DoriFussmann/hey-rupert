@@ -337,16 +337,19 @@ export function LivePanel({ clientId }: { clientId: string }) {
                   <button type="button" className="text-primary hover:text-primary-hover" disabled={busy} onClick={() => run(() => checkInboxAction(clientId), () => "Checked.")}>
                     Check Again
                   </button>
-                  <br />
-                  Instantly warm-up: <span className="text-heading">{state.warmup ? "On" : "Off"}</span> (the client&apos;s choice, off by default) ·{" "}
-                  <button
-                    type="button"
-                    className="text-primary hover:text-primary-hover"
-                    disabled={busy}
-                    onClick={() => run(() => setWarmupAction(clientId, !state.warmup), () => `Warm-up switched ${state.warmup ? "off" : "on"} in Instantly.`)}
-                  >
-                    Switch {state.warmup ? "Off" : "On"}
-                  </button>
+                  <span className="mt-xs flex flex-wrap items-center gap-sm">
+                    <span>
+                      Instantly warm-up: <span className="text-heading">{state.warmup ? "On" : "Off"}</span> (the client&apos;s choice, off by default)
+                    </span>
+                    <button
+                      type="button"
+                      className={secondaryButton}
+                      disabled={busy}
+                      onClick={() => run(() => setWarmupAction(clientId, !state.warmup), () => `Warm-up switched ${state.warmup ? "off" : "on"} in Instantly.`)}
+                    >
+                      {state.warmup ? "Turn Warm-up Off" : "Turn Warm-up On"}
+                    </button>
+                  </span>
                 </>
               ) : (
                 "They sign in with Google or Microsoft on their Go Live page."
