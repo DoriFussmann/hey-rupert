@@ -255,7 +255,7 @@ export function LivePanel({ clientId }: { clientId: string }) {
                 </p>
                 <p className="text-body-sm text-secondary">
                   In Instantly, open “{state.redirected ? "TEST · " : ""}… · investor outreach”
-                  {state.launch.campaignId ? ` (id ${state.launch.campaignId})` : ""} → Leads, and check every address
+                  {state.launch.campaignId ? ` (${state.launch.campaignId.includes(",") ? "ids" : "id"} ${state.launch.campaignId})` : ""} → Leads, and check every address
                   {state.redirected && state.testRecipient ? ` is ${state.testRecipient.replace("@", "+…@")}` : ""}. Then activate.
                 </p>
                 {state.launch.note ? <p className="text-body-sm text-warning">{state.launch.note}</p> : null}
