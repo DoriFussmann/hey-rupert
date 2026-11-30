@@ -21,8 +21,8 @@ import {
 } from "@/lib/instantly";
 import { advanceStage } from "@/lib/kickoff";
 import { ensureContactGroups, loadCampaignState, loadGroupCopy, rebuildAfterCopyConfirmed } from "@/lib/outreach/campaign-server";
-import { groupCampaignName, groupLeadFor, groupSequenceSteps, matchesGroup } from "@/lib/outreach/group-campaign";
-import { asSourceBucket, SOURCE_BUCKETS, type SourceBucket, type SourceGroupCopy } from "@/lib/outreach/source-copy";
+import { groupCampaignName, groupEmails, groupLeadFor, groupSequenceSteps, matchesGroup } from "@/lib/outreach/group-campaign";
+import { asSourceBucket, BUCKET_LABEL, SOURCE_BUCKETS, type SourceBucket, type SourceGroupCopy } from "@/lib/outreach/source-copy";
 import { federalHolidayOn } from "@/lib/outreach/holidays";
 import { appPasswordFailure, checkAppPasswordForm, type AppPasswordInput, sameInbox } from "@/lib/outreach/inbox-connect";
 import {
@@ -294,6 +294,8 @@ export type LiveState = {
     stop: { by: StoppedBy; reason: string | null; note: string | null } | null;
   } | null;
   gaps: string[];
+  /** The copy groups and their Instantly campaigns (null: not created yet). */
+  groupCampaigns: { bucket: SourceBucket; label: string; id: string | null }[];
   counts: { funds: number; wave1: number; wave2: number; pushed: number; waiting: number };
   /** Pre-send email check, for contacts not yet in Instantly: passed, failed (moved out), not checked yet. */
   presend: { passed: number; failed: number; unchecked: number; lastAt: string | null };
@@ -357,11 +359,12 @@ async function loadConfirmed(supabase: ServiceClient, clientId: string) {
 export async function loadLiveState(supabase: ServiceClient, clientId: string): Promise<Result<LiveState>> {
   // A copy the client re-confirmed after the build: rebuild before reading, so neither side waits on the other.
   await rebuildAfterCopyConfirmed(supabase, clientId);
-  const [row, campaign, messages, confirmed] = await Promise.all([
+  const [row, campaign, messages, confirmed, groups] = await Promise.all([
     loadLiveRow(supabase, clientId),
     loadCampaignState(supabase, clientId),
     loadOutreachMessages(supabase, clientId),
     loadConfirmed(supabase, clientId),
+    loadGroupCopy(supabase, clientId),
   ]);
   if (!row.ok) return row;
   if (!campaign.ok) return campaign;
@@ -429,6 +432,10 @@ export async function loadLiveState(supabase: ServiceClient, clientId: string): 
         alreadyLive: Boolean(r.live_at),
       }),
       step,
+      groupCampaigns: SOURCE_BUCKETS.filter((bucket) => {
+        const group = groups.get(bucket);
+        return Boolean(group && groupEmails(group).length > 0);
+      }).map((bucket) => ({ bucket, label: BUCKET_LABEL[bucket], id: r.group_campaigns[bucket]?.id ?? null })),
       counts: {
         funds: c.summary?.funds ?? 0,
         wave1: c.summary?.wave1 ?? 0,
@@ -866,6 +873,14 @@ async function pushBatchDetailed(supabase: ServiceClient, clientId: string, opti
     start: options.start,
     steps: followups + 1,
   };
+  // Every copy group gets its campaign now, even one with no contact in this batch, so all of
+  // the client's emails can be read in Instantly from the first push on.
+  for (const bucket of SOURCE_BUCKETS) {
+    const group = groups.get(bucket);
+    if (!group || groupEmails(group).length === 0 || ctx.row.group_campaigns[bucket]) continue;
+    const made = await ensureGroupCampaign(supabase, clientId, bucket, { ...ctx, group });
+    if (!made.ok) return fail(made.error);
+  }
   let pushed = 0;
   for (const bucket of SOURCE_BUCKETS) {
     const leads = routed.filter((r) => r.bucket === bucket).map((r) => r.message);
@@ -894,6 +909,53 @@ async function pushBatchDetailed(supabase: ServiceClient, clientId: string, opti
   }
   if (held.length) console.error(`Push for ${clientId}: held back ${held.length}: ${held.join("; ")}`);
   return { ok: true, pushed, held };
+}
+
+/**
+ * Creates the Instantly campaign of every copy group that doesn't have one yet, with the group's
+ * real text and no leads, so the emails can be read in Instantly before anyone is added. A new
+ * campaign starts only if the client is live and running (an empty running campaign sends nothing);
+ * otherwise it waits, like the others, for Activate or Resume.
+ */
+export async function ensureAllGroupCampaigns(supabase: ServiceClient, clientId: string): Promise<Result<{ created: string[] }>> {
+  if (!isInstantlyConfigured() || !process.env.INSTANTLY_WEBHOOK_SECRET) {
+    return { ok: false, error: "Sending isn't set up yet (INSTANTLY_API_KEY, INSTANTLY_WEBHOOK_SECRET)." };
+  }
+  const [row, messages, testMode, groups] = await Promise.all([
+    loadLiveRow(supabase, clientId),
+    loadOutreachMessages(supabase, clientId),
+    isTestPilot(supabase, clientId),
+    loadGroupCopy(supabase, clientId),
+  ]);
+  if (!row.ok) return row;
+  if (!messages.ok) return messages;
+  if (!row.value.inbox_email) return { ok: false, error: "Connect the client's inbox first: each campaign sends from it." };
+  const missing = SOURCE_BUCKETS.filter((bucket) => {
+    const group = groups.get(bucket);
+    return group && groupEmails(group).length > 0 && !row.value.group_campaigns[bucket];
+  });
+  if (missing.length === 0) return { ok: true, value: { created: [] } };
+  if (Object.keys(row.value.group_campaigns).length === 0) {
+    const reachable = await checkWebhookReachable();
+    if (!reachable.ok) return reachable;
+  }
+  const [optOut, postalAddress] = await Promise.all([optOutLine(supabase, clientId), postalAddressOf(supabase, clientId)]);
+  const ctx = {
+    row: row.value,
+    optOut,
+    postalAddress,
+    testMode,
+    redirected: Boolean(row.value.settings.redirect_to_test_inbox),
+    start: Boolean(row.value.live_at) && !row.value.paused_at && !row.value.holiday_paused_at,
+    steps: emailsPerContact(messages.value),
+  };
+  const created: string[] = [];
+  for (const bucket of missing) {
+    const made = await ensureGroupCampaign(supabase, clientId, bucket, { ...ctx, group: groups.get(bucket)! });
+    if (!made.ok) return { ok: false, error: created.length ? `${made.error} (created before this: ${created.join(", ")})` : made.error };
+    created.push(BUCKET_LABEL[bucket]);
+  }
+  return { ok: true, value: { created } };
 }
 
 async function companyName(supabase: ServiceClient, clientId: string) {
