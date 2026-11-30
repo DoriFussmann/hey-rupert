@@ -18,6 +18,7 @@ import {
   loadLiveState,
   markInvoicePaid,
   pushNewlyApproved,
+  ensureAllGroupCampaigns,
   saveLiveSettings,
   sendTest,
   setInvoiceUrl,
@@ -134,6 +135,15 @@ export async function pushApprovedAction(clientId: string) {
   const pushed = await pushNewlyApproved(access.supabase, clientId);
   if (!pushed.ok) return pushed;
   return withState(clientId, access.supabase, { pushed: pushed.value });
+}
+
+/** Creates the Instantly campaign of every copy group that has none yet (no leads), to read the emails there. */
+export async function createGroupCampaignsAction(clientId: string) {
+  const access = await requireAdmin(clientId);
+  if (!access.ok) return access;
+  const made = await ensureAllGroupCampaigns(access.supabase, clientId);
+  if (!made.ok) return made;
+  return withState(clientId, access.supabase, { created: made.value.created });
 }
 
 /** Runs the pre-send email check for this client now (the nightly one, for its next send day), and emails the summary. */

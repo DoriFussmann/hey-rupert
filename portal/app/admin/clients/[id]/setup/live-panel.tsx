@@ -20,6 +20,7 @@ import {
   loadLiveAction,
   markInvoiceAction,
   pushApprovedAction,
+  createGroupCampaignsAction,
   saveLiveSettingsAction,
   sendTestAction,
   setPausedAction,
@@ -205,6 +206,36 @@ export function LivePanel({ clientId }: { clientId: string }) {
           <p className="mt-sm text-body-sm text-warning">
             Instantly isn&apos;t set up: add INSTANTLY_API_KEY and INSTANTLY_WEBHOOK_SECRET in Vercel.
           </p>
+        ) : null}
+        {state.inbox && state.groupCampaigns.length > 0 ? (
+          <div className="mt-sm flex flex-wrap items-center gap-sm text-body-sm">
+            <span className="text-secondary">
+              Instantly campaigns:{" "}
+              {state.groupCampaigns.map((g, i) => (
+                <span key={g.bucket}>
+                  {i > 0 ? " · " : ""}
+                  {g.label} <span className={g.id ? "text-heading" : "text-warning"}>{g.id ? "created" : "not yet"}</span>
+                </span>
+              ))}
+            </span>
+            {state.instantlyReady && state.groupCampaigns.some((g) => !g.id) ? (
+              <button
+                type="button"
+                className={secondaryButton}
+                disabled={busy}
+                title="Creates the missing campaigns with the group's real text and no leads, so you can read the emails in Instantly. Nothing is sent."
+                onClick={async () => {
+                  if (!(await askConfirm("Create the missing Instantly campaigns with this client's copy and no leads? Nothing is sent; you can read the emails in Instantly."))) return;
+                  void run(() => createGroupCampaignsAction(clientId), (r) => {
+                    const created = (r as { created?: string[] }).created ?? [];
+                    return created.length ? `Created in Instantly: ${created.join(", ")}. No leads added.` : "Every group already has its campaign.";
+                  });
+                }}
+              >
+                Create Campaigns in Instantly
+              </button>
+            ) : null}
+          </div>
         ) : null}
       </div>
 
