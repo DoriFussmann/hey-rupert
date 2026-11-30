@@ -90,3 +90,19 @@ export function sameInbox(wanted: string | null | undefined, connected: string) 
 export function looksLikeEmail(value: string) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
 }
+
+/**
+ * The lines of Rupert's "inbox connected" email: which inbox (and whether it is the default, the
+ * email the client signs in to the portal with), how it was connected, and the warm-up setting.
+ */
+export function inboxConnectedLines(input: { inbox: string | null; accountEmail: string | null; method: "sign-in" | "app-password"; warmup: boolean }) {
+  const { inbox, accountEmail } = input;
+  const isDefault = Boolean(inbox && accountEmail && sameInbox(accountEmail, inbox));
+  return [
+    `Inbox: ${inbox ?? "unknown"}${
+      isDefault ? " (the default: the email they sign in to the portal with)." : accountEmail ? ` (not the default: they sign in to the portal as ${accountEmail}).` : "."
+    }`,
+    `Connected with: ${input.method === "app-password" ? "a Google app password (Google blocked the sign-in)." : "Google or Microsoft sign-in."}`,
+    `Warm-up: ${input.warmup ? "On. They turned it on (the default is off)." : "Off (the default)."}`,
+  ];
+}

@@ -56,7 +56,7 @@ import { confirmGoLiveStep } from "@/lib/outreach/go-live-step-server";
 import { kickPresend } from "@/lib/outreach/presend-kick";
 import { answerFounderQuestion } from "@/lib/brief-server";
 import { notifyAdmin as notifyGoLive } from "@/lib/notify";
-import { sameInbox } from "@/lib/outreach/inbox-connect";
+import { inboxConnectedLines } from "@/lib/outreach/inbox-connect";
 import { BUCKET_LABEL, asSourceBucket } from "@/lib/outreach/source-copy";
 import {
   loadSetupStep,
@@ -918,7 +918,7 @@ export async function connectInboxAppPasswordAction(input: { email: string; name
     password: String(input?.password ?? ""),
   });
   if (!connected.ok) return connected;
-  await notifyInboxConnected(access.supabase, access.user.id, access.user.email ?? null);
+  await notifyInboxConnected(access.supabase, access.user.id, access.user.email ?? null, "app-password");
   revalidatePath("/portal/setup/go-live");
   return { ok: true, email: connected.value.email };
 }
@@ -930,7 +930,7 @@ export async function pollInboxConnectAction(wantedInbox?: string): Promise<
   if (!access.ok) return access;
   const polled = await pollInboxConnect(access.supabase, access.user.id, typeof wantedInbox === "string" ? wantedInbox : undefined);
   if (!polled.ok) return polled;
-  if (polled.value.justConnected) await notifyInboxConnected(access.supabase, access.user.id, access.user.email ?? null);
+  if (polled.value.justConnected) await notifyInboxConnected(access.supabase, access.user.id, access.user.email ?? null, "sign-in");
   if (polled.value.state === "connected") revalidatePath("/portal/setup/go-live");
   return { ok: true, state: polled.value.state, ...(polled.value.message ? { message: polled.value.message } : {}) };
 }
@@ -944,20 +944,32 @@ export async function setInboxWarmupAction(on: boolean): Promise<{ ok: true; war
   if (!access.ok) return access;
   const set = await setInboxWarmup(access.supabase, access.user.id, Boolean(on));
   if (!set.ok) return set;
-  await notifyGoLive(access.supabase, access.user.id, set.value.warmup ? "warmup_on" : "warmup_off", { email: false });
+  // Emailed too: the warm-up changes the sending pace Rupert plans for.
+  await notifyGoLive(access.supabase, access.user.id, set.value.warmup ? "warmup_on" : "warmup_off", {
+    email: true,
+    details: set.value.warmup ? "They turned the inbox warm-up on (the default is off)." : "They turned the inbox warm-up back off (the default).",
+  });
   revalidatePath("/portal/setup/go-live");
   revalidatePath("/admin", "layout");
   return { ok: true, warmup: set.value.warmup };
 }
 
-/** A Go Live step: Rupert is told the client's sending inbox is connected, with what is still open. */
-async function notifyInboxConnected(supabase: Parameters<typeof launchProgressDetails>[0], clientId: string, accountEmail: string | null) {
-  // The sending inbox is the client's choice and can differ from the email they sign in to the portal with.
+/**
+ * A Go Live step: Rupert is told the client's sending inbox is connected: which inbox (and whether
+ * it is the default, the email they sign in to the portal with), how it was connected, and the
+ * warm-up setting (off unless they turned it on), with what is still open.
+ */
+async function notifyInboxConnected(
+  supabase: Parameters<typeof launchProgressDetails>[0],
+  clientId: string,
+  accountEmail: string | null,
+  method: "sign-in" | "app-password",
+) {
   const live = await loadLiveState(supabase, clientId);
   const inbox = live.ok ? live.value.inbox?.email ?? null : null;
-  const differs = inbox && accountEmail && !sameInbox(accountEmail, inbox);
+  const warmup = live.ok ? live.value.warmup : false;
   const details = [
-    differs ? `They chose a different inbox for the campaign: ${inbox}. Their portal sign-in is still ${accountEmail}; nothing else changed.` : "",
+    inboxConnectedLines({ inbox, accountEmail, method, warmup }).join("\n"),
     await launchProgressDetails(supabase, clientId),
   ]
     .filter(Boolean)
