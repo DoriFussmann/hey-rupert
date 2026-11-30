@@ -371,7 +371,7 @@ export function GoLiveView({
               </div>
               <label className="mt-md flex max-w-prose items-start gap-sm">
                 <input type="checkbox" className="mt-1" checked={consent} disabled={readOnly || !ready} onChange={(e) => setConsent(e.target.checked)} />
-                <span>I have read and confirm the Launch Confirmation above. {consentText}</span>
+                <span>I have read and confirm the Launch Confirmation above, on behalf of my company, and I am authorized to do so. {consentText}</span>
               </label>
             </>
           ) : (
