@@ -188,16 +188,23 @@ export function campaignBody(
   name: string,
   inbox: string,
   settings: LiveSettings,
-  options: { test?: boolean; testMode?: boolean; redirected?: boolean; steps?: number } = {},
+  options: {
+    test?: boolean;
+    testMode?: boolean;
+    redirected?: boolean;
+    steps?: number;
+    /** A group campaign: its real sequence (group-campaign.ts), given the delays and their unit. */
+    sequence?: (delays: number[], delayUnit: "days" | "minutes") => unknown[];
+  } = {},
 ) {
   // A test send, or a Test Pilot campaign in test mode: every day, minutes instead of days.
   const fast = Boolean(options.test || options.testMode);
   const days = Object.fromEntries(["0", "1", "2", "3", "4", "5", "6"].map((key) => [key, fast ? true : key >= "1" && key <= "5"]));
-  const delayUnit = fast ? "minutes" : "days";
+  const delayUnit: "days" | "minutes" = fast ? "minutes" : "days";
   // Test send: 2 minutes apart. Test mode: the settings' days, read as minutes.
   const delays = options.test ? [2, 2] : settings.followup_days;
   const count = Math.max(1, Math.min(3, Math.round(options.steps ?? 3)));
-  const steps = Array.from({ length: count }, (_, i) => ({
+  const steps = options.sequence ? options.sequence(delays, delayUnit) : Array.from({ length: count }, (_, i) => ({
     type: "email",
     delay: i < count - 1 ? delays[i] : 0,
     delay_unit: delayUnit,

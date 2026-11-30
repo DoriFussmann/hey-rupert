@@ -125,6 +125,9 @@ export type Delivery = {
   meeting_at: string | null;
   /** What Rupert did after a bounce (bounce-server.ts). */
   bounce: BounceRecord | null;
+  /** The copy group (competitor, lookalike, market) and its hook: the contact's Instantly campaign and variable. */
+  bucket: string | null;
+  hook: string | null;
 };
 
 /** The nightly pre-send check's verdict (presend-server.ts); the morning push adds only "pass". */
@@ -145,6 +148,8 @@ function deliveryOf(row: Record<string, unknown>): Delivery {
     unsubscribed_at: at(row.unsubscribed_at),
     meeting_at: at(row.meeting_at),
     bounce: row.bounce && typeof row.bounce === "object" ? (row.bounce as BounceRecord) : null,
+    bucket: row.bucket ? String(row.bucket) : null,
+    hook: row.hook ? String(row.hook) : null,
   };
 }
 

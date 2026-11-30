@@ -7,6 +7,7 @@ import { emailsPerContact } from "@/lib/outreach/campaign";
 import { isApproved } from "@/lib/outreach/core";
 import { computeAnalytics, contactActivity, type Activity, type Analytics, type AnalyticsEvent, type AnalyticsMessage, type AnalyticsReply } from "@/lib/outreach/analytics";
 import { replyLabelText } from "@/lib/outreach/live";
+import { campaignIdsOf } from "@/lib/outreach/live-server";
 import {
   addDays,
   asLiveSettings,
@@ -58,14 +59,14 @@ export type CampaignData = {
 export async function loadCampaignData(supabase: ServiceClient, clientId: string): Promise<Result<CampaignData | null>> {
   const { data: live, error } = await supabase
     .from("outreach_campaigns")
-    .select("live_at, settings, paused_at, instantly_campaign_id")
+    .select("live_at, settings, paused_at, instantly_campaign_id, instantly_campaign_ids, group_campaigns")
     .eq("client_id", clientId)
     .maybeSingle();
   if (error) return { ok: false, error: error.message };
-  if (!live?.live_at || !live.instantly_campaign_id) return { ok: true, value: null };
+  const campaignIds = live ? campaignIdsOf(live) : [];
+  if (!live?.live_at || campaignIds.length === 0) return { ok: true, value: null };
   const settings = asLiveSettings(live.settings);
   const tz = settings.timezone;
-  const campaignId = String(live.instantly_campaign_id);
 
   const [messages, events, replies] = await Promise.all([
     loadOutreachMessages(supabase, clientId),
@@ -74,7 +75,7 @@ export async function loadCampaignData(supabase: ServiceClient, clientId: string
         .from("outreach_events")
         .select("event_type, lead_email, step, received_at")
         .eq("client_id", clientId)
-        .eq("instantly_campaign_id", campaignId)
+        .in("instantly_campaign_id", campaignIds)
         .in("event_type", ["email_sent", "email_bounced", "email_opened"])
         .order("id")
         .range(from, to),

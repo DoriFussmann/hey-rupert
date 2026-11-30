@@ -1,6 +1,7 @@
 import "server-only";
 import { recordDeliveryEvent } from "@/lib/outreach/presend-server";
 import { recoverBounce } from "@/lib/outreach/bounce-server";
+import { campaignIdsOf } from "@/lib/outreach/live-server";
 import type { createServiceClient } from "@/lib/supabase/admin";
 import { sendAdminEmail } from "@/lib/email";
 import { selectAll } from "@/lib/match/db-server";
@@ -39,8 +40,8 @@ export async function handleInstantlyEvent(supabase: ServiceClient, payload: Rec
 
   const { data: owner } = await supabase
     .from("outreach_campaigns")
-    .select("client_id, instantly_campaign_id, test_campaign_id")
-    .or(`instantly_campaign_id.eq.${campaignId},test_campaign_id.eq.${campaignId}`)
+    .select("client_id, instantly_campaign_id, instantly_campaign_ids, group_campaigns, test_campaign_id")
+    .or(`instantly_campaign_id.eq.${campaignId},test_campaign_id.eq.${campaignId},instantly_campaign_ids.cs.{${campaignId}}`)
     .limit(1)
     .maybeSingle();
   const clientId = owner?.client_id ? String(owner.client_id) : null;
@@ -57,7 +58,8 @@ export async function handleInstantlyEvent(supabase: ServiceClient, payload: Rec
     payload,
   });
   if (logged.error) return "error";
-  if (!clientId || owner?.instantly_campaign_id !== campaignId) return "ignored";
+  // A real campaign of the client's (one of its group campaigns, or its single one from before groups); a test send is only logged.
+  if (!clientId || !owner || !campaignIdsOf(owner).includes(campaignId)) return "ignored";
 
   const messages = await loadOutreachMessages(supabase, clientId);
   if (!messages.ok) return "error";
