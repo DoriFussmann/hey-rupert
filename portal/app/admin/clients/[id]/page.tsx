@@ -339,7 +339,7 @@ export default async function ClientDetailPage({
     );
   }
 
-  const arranged = arrangeSteps(panels);
+  const arranged = arrangeSteps(panels, { pin: client.stage === "live" ? "go_live" : null });
   const currentPanel = arranged.current;
   // Rupert's own open steps stay in view next to the current one (e.g. Core
   // contacts, which the Email Copy push waits for); only the client's or
@@ -499,6 +499,11 @@ export default async function ClientDetailPage({
           claudeReady={claudeReady}
         />
       )}
+      {arranged.pinned.map((panel) => (
+        <div key={panel.key} id="live-controls" className="scroll-mt-lg">
+          {panel.node}
+        </div>
+      ))}
       {currentPanel ? (
         <div id="current-step" className="scroll-mt-lg">
           {currentPanel.node}
