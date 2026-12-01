@@ -34,7 +34,7 @@ export async function GET(request: NextRequest) {
             after: async () => {
               const pushed = await runDueWaves(supabase);
               return [
-                `Pushed to Instantly: ${pushed.added} contact${pushed.added === 1 ? "" : "s"} across ${pushed.started} campaign${pushed.started === 1 ? "" : "s"}, for the next send day.`,
+                `Pushed to Instantly: ${pushed.added} contact${pushed.added === 1 ? "" : "s"} for ${pushed.started} client${pushed.started === 1 ? "" : "s"}, for the next send day.`,
                 ...pushed.errors.map((e) => `Push problem: ${e}`),
               ];
             },

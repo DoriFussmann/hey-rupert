@@ -598,9 +598,10 @@ export async function checkPresend(
   const now = options.now ?? started;
   const delivered = await markDelivered(supabase, now);
 
-  // Nightly: campaigns that are live, have leads in Instantly, or whose client
-  // has approved the launch (so the first batch is checked before Rupert adds
-  // it). The admin button checks one client whatever its state.
+  // The evening run: only campaigns Rupert has activated (live), and not paused.
+  // A client who approved the launch but isn't activated yet is checked once, when
+  // they approve (?client=), and from the admin button, which checks one client
+  // whatever its state.
   let query = supabase
     .from("outreach_campaigns")
     .select("client_id, live_at, leads_added_at, launch_requested_at, settings, paused_at, wave2_pushed_at, instantly_campaign_id, send_start_day");
@@ -610,7 +611,7 @@ export async function checkPresend(
 
   const rows: Record<string, unknown>[] = [];
   for (const row of data ?? []) {
-    if (!options.clientId && !row.live_at && !row.leads_added_at && !row.launch_requested_at) continue;
+    if (!options.clientId && !row.live_at) continue;
     if (row.paused_at && !options.clientId) continue;
     if (await isTestPilot(supabase, String(row.client_id))) continue;
     rows.push(row as Record<string, unknown>);
@@ -639,7 +640,7 @@ export function summarySubject(campaigns: CampaignOutcome[]) {
   const failed = campaigns.reduce((n, c) => n + c.outcomes.filter((o) => !o.pass && !o.replacement).length, 0);
   const short = campaigns.filter((c) => c.ready < c.room).length;
   const day = campaigns[0]?.day;
-  const flags = [failed ? plural(failed, "failed") : "", short ? `${plural(short, "campaign")} short` : ""].filter(Boolean).join(", ");
+  const flags = [failed ? `${failed} failed` : "", short ? `${plural(short, "campaign")} short` : ""].filter(Boolean).join(", ");
   return `Pre-send check for ${day ? dayText(day) : "the next send"}: ${flags || "all clear"}`;
 }
 
