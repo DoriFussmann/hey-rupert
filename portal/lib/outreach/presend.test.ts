@@ -91,31 +91,33 @@ test("batchComplete: Add Leads opens when the batch is full, or as full as the l
   assert.equal(batchComplete({ room: 0, ready: 0, unchecked: 10 }), false);
 });
 
-test("firstSendWindow: today while the window is open or not yet open; else the next Business Day", () => {
+test("firstSendWindow: never at once; today only before the window opens, else the next Business Day", () => {
   const w = { timezone: "America/Detroit", from: "09:00", to: "17:00" };
-  // Fri Nov 27 2026, 2:48pm Eastern: window open, sends now.
-  assert.deepEqual(firstSendWindow(Date.parse("2026-11-27T19:48:00Z"), w), { day: "2026-11-27", today: true, startsNow: true, from: "09:00", to: "17:00" });
+  // Fri Nov 27 2026, 2:48pm Eastern: the window has opened, so Monday.
+  assert.deepEqual(firstSendWindow(Date.parse("2026-11-27T19:48:00Z"), w), { day: "2026-11-30", today: false, startsNow: false, from: "09:00", to: "17:00" });
+  // 9:05am Eastern: just opened, so the next Business Day.
+  assert.equal(firstSendWindow(Date.parse("2026-12-01T14:05:00Z"), w).day, "2026-12-02");
   // 7am Eastern: today, from 9.
-  assert.equal(firstSendWindow(Date.parse("2026-11-27T12:00:00Z"), w).startsNow, false);
   assert.equal(firstSendWindow(Date.parse("2026-11-27T12:00:00Z"), w).today, true);
+  assert.equal(firstSendWindow(Date.parse("2026-11-27T12:00:00Z"), w).day, "2026-11-27");
   // 6pm Eastern Friday: Monday.
   assert.equal(firstSendWindow(Date.parse("2026-11-27T23:00:00Z"), w).day, "2026-11-30");
-  // Thanksgiving (a federal holiday): the next Business Day.
-  assert.equal(firstSendWindow(Date.parse("2026-11-26T15:00:00Z"), w).day, "2026-11-27");
+  // Thanksgiving (a federal holiday), before 9: the next Business Day.
+  assert.equal(firstSendWindow(Date.parse("2026-11-26T12:00:00Z"), w).day, "2026-11-27");
 });
 
 test("the first send in words, on the campaign's clock", () => {
   const settings = { timezone: "America/New_York", from: "09:00", to: "17:00" };
-  // Monday Nov 30, 2026, 10:30 Eastern: the window is open.
-  assert.equal(firstSendText(settings, Date.parse("2026-11-30T15:30:00Z")), "today, right away (sending window until 5pm Eastern)");
+  // Monday Nov 30, 2026, 4:40pm Pacific (7:40pm Eastern): Tuesday.
+  assert.equal(firstSendText(settings, Date.parse("2026-12-01T00:40:00Z")), "Tuesday, Dec 1, from 9am Eastern");
+  // Tuesday 10:30 Eastern: the window is open, so Wednesday.
+  assert.equal(firstSendText(settings, Date.parse("2026-12-01T15:30:00Z")), "Wednesday, Dec 2, from 9am Eastern");
   // Monday 07:00 Eastern: later today.
   assert.equal(firstSendText(settings, Date.parse("2026-11-30T12:00:00Z")), "today, from 9am Eastern");
   // Saturday: Monday.
   assert.equal(firstSendText(settings, Date.parse("2026-11-28T15:30:00Z")), "Monday, Nov 30, from 9am Eastern");
   // Friday after the window closed: Monday.
   assert.equal(firstSendText(settings, Date.parse("2026-12-04T23:00:00Z")), "Monday, Dec 7, from 9am Eastern");
-  // Thanksgiving (a federal holiday): the next Business Day.
-  assert.equal(firstSendText(settings, Date.parse("2026-11-26T15:30:00Z")), "Friday, Nov 27, from 9am Eastern");
 });
 
 test("Go Live progress for Rupert's emails: what is done, what is left, whose move", () => {

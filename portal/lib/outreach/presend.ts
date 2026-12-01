@@ -191,15 +191,16 @@ function localClock(now: number, timeZone: string) {
 }
 
 /**
- * When the first emails go out if the campaign is activated at `now`: today, if it is a Business Day
- * and the sending window hasn't closed (`startsNow` when the window is already open), else from the
- * window's opening on the next Business Day. Times are on the campaign's clock (`timeZone`).
+ * When the first emails go out if the campaign is activated at `now`. Activate never sends at once:
+ * before the sending window opens on a Business Day, from its opening that day; once it has opened
+ * (or after it closed, or on a day off), from its opening on the next Business Day. Activate sets
+ * the campaigns' start date in Instantly to `day`. Times are on the campaign's clock (`timeZone`).
  */
 export function firstSendWindow(now: number, settings: { timezone: string; from: string; to: string }) {
   const today = localDate(now, settings.timezone);
   const clock = localClock(now, settings.timezone);
-  if (isBusinessDay(today) && clock < settings.to) {
-    return { day: today, today: true, startsNow: clock >= settings.from, from: settings.from, to: settings.to };
+  if (isBusinessDay(today) && clock < settings.from) {
+    return { day: today, today: true, startsNow: false, from: settings.from, to: settings.to };
   }
   return { day: nextBusinessDay(today), today: false, startsNow: false, from: settings.from, to: settings.to };
 }
@@ -210,11 +211,10 @@ const clockText = (hhmm: string) => {
 };
 const zoneText = (tz: string) => (tz === "America/Detroit" || tz === "America/New_York" ? "Eastern" : tz);
 
-/** firstSendWindow in words: "today, right away (sending window until 5pm Eastern)" or "Monday, Nov 30, from 9am Eastern". */
+/** firstSendWindow in words: "today, from 9am Eastern" or "Monday, Nov 30, from 9am Eastern". */
 export function firstSendText(settings: { timezone: string; from: string; to: string }, now: number = Date.now()) {
   const w = firstSendWindow(now, settings);
   const zone = zoneText(settings.timezone);
-  if (w.today && w.startsNow) return `today, right away (sending window until ${clockText(w.to)} ${zone})`;
   if (w.today) return `today, from ${clockText(w.from)} ${zone}`;
   const day = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "short", day: "numeric", timeZone: "UTC" }).format(new Date(`${w.day}T12:00:00Z`));
   return `${day}, from ${clockText(w.from)} ${zone}`;

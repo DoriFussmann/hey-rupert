@@ -421,11 +421,14 @@ export function newInvestorRoom(
   settings: Pick<LiveSettings, "followup_days" | "timezone"> & { to?: string },
   cap: number,
   followups = 2,
+  /** The campaign's start date in Instantly (Activate): nothing goes out before it. */
+  startDay?: string | null,
 ) {
   let used = 0;
   for (const c of contacts) {
     if (c.slot !== "active" || !c.pushed_at) continue;
-    const first = firstEmailDay(c.pushed_at, settings);
+    const added = firstEmailDay(c.pushed_at, settings);
+    const first = startDay && startDay > added ? startDay : added;
     if (first === day) {
       used += 1;
       continue;

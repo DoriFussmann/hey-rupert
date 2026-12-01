@@ -41,7 +41,7 @@ import { loadSetupStep, loadSetupSteps } from "@/lib/setup-server";
 import { loadOutreachMessages } from "@/lib/outreach/core-server";
 import type { OutreachMessageView } from "@/lib/outreach/core-server";
 import { campaignRunning, checkStop, type StopReason, type StoppedBy } from "@/lib/outreach/stop";
-import { firstSendText, launchProgressText, pushInstant, targetSendDay, upcomingDays, type UpcomingDay } from "@/lib/outreach/presend";
+import { firstSendText, firstSendWindow, launchProgressText, pushInstant, targetSendDay, upcomingDays, type UpcomingDay } from "@/lib/outreach/presend";
 import { isApproved } from "@/lib/outreach/core";
 import {
   asLiveSettings,
@@ -121,6 +121,8 @@ export type LiveRow = {
   instantly_campaign_ids: string[];
   /** Campaigns stopped for good (Rupert started fresh): kept for replies and analytics, never started, paused or capped again. */
   retired_campaign_ids: string[];
+  /** The campaigns' start date in Instantly, set by Activate: the first send day. */
+  send_start_day: string | null;
   live_at: string | null;
   live_by: string | null;
   wave2_pushed_at: string | null;
@@ -205,6 +207,7 @@ async function loadLiveRow(supabase: ServiceClient, clientId: string): Promise<R
       group_campaigns: asGroupCampaigns(row.group_campaigns),
       instantly_campaign_ids: Array.isArray(row.instantly_campaign_ids) ? row.instantly_campaign_ids.map(String).filter(Boolean) : [],
       retired_campaign_ids: Array.isArray(row.retired_campaign_ids) ? row.retired_campaign_ids.map(String).filter(Boolean) : [],
+      send_start_day: s(row.send_start_day),
       live_at: s(row.live_at),
       live_by: s(row.live_by),
       wave2_pushed_at: s(row.wave2_pushed_at),
@@ -269,7 +272,7 @@ function nextBatchOf(messages: OutreachMessageView[], r: LiveRow, now = Date.now
   const day = targetSendDay(now, tz);
   const week = r.live_at ? campaignWeek(localDate(r.live_at, tz), day) : 1;
   const cap = capForWeek(settings, week);
-  const room = newInvestorRoom(messages, day, settings, cap, emailsPerContact(messages) - 1);
+  const room = newInvestorRoom(messages, day, settings, cap, emailsPerContact(messages) - 1, r.send_start_day);
   const queue = dripQueue(messages, { delayDays: settings.wave2_delay_days, releasedEarly: Boolean(r.wave2_pushed_at), limit: 0, now: pushInstant(day) });
   return {
     day,
@@ -843,7 +846,7 @@ async function pushBatchDetailed(supabase: ServiceClient, clientId: string, opti
   const today = firstEmailDay(new Date().toISOString(), settings);
   const week = row.value.live_at ? campaignWeek(localDate(row.value.live_at, tz), today) : 1;
   const followups = emailsPerContact(messages.value) - 1;
-  const room = newInvestorRoom(messages.value, today, settings, capForWeek(settings, week), followups);
+  const room = newInvestorRoom(messages.value, today, settings, capForWeek(settings, week), followups, row.value.send_start_day);
   // A test run's contact limit (test runs only): never more than that many contacts in Instantly.
   const redirect = testMode || settings.redirect_to_test_inbox;
   const pushedSoFar = messages.value.filter((m) => m.pushed_at).length;
@@ -1265,10 +1268,23 @@ export async function activateLaunch(supabase: ServiceClient, clientId: string, 
   const row = await loadLiveRow(supabase, clientId);
   if (!row.ok) return row;
   const ids = activeCampaignIdsOf(row.value);
+  const testMode = await isTestPilot(supabase, clientId);
   const result = await runActivate(launchRowOf(row.value), {
     now: () => new Date().toISOString(),
     async activate() {
       if (ids.length === 0) return { ok: false, error: "No Instantly campaign." };
+      // Activate never sends at once: each campaign's start date in Instantly is the first send
+      // day (today only before the window opens). Set before starting; if it can't be set, nothing starts.
+      // Test Pilot campaigns run on their fast test schedule and start at once.
+      if (!testMode && !row.value.settings.redirect_to_test_inbox) {
+        const settings = row.value.settings;
+        const startDay = firstSendWindow(Date.now(), settings).day;
+        const schedule = campaignBody("", row.value.inbox_email ?? "", settings).campaign_schedule;
+        const dated = await forEachCampaign(ids, (id) => updateCampaign(id, { campaign_schedule: { ...schedule, start_date: startDay } }));
+        if (!dated.ok) return { ok: false, error: `Nothing was started: the start date (${startDay}) couldn't be set in Instantly. ${dated.error}` };
+        const saved = await saveLive(supabase, clientId, { send_start_day: startDay });
+        if (!saved.ok) return { ok: false, error: `Nothing was started: ${saved.error}` };
+      }
       const started = await forEachCampaign(ids, (id) => activateCampaign(id));
       return started.ok ? { ok: true } : started;
     },
