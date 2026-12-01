@@ -913,11 +913,12 @@ async function pushBatchDetailed(supabase: ServiceClient, clientId: string, opti
 
 /**
  * Creates the Instantly campaign of every copy group that doesn't have one yet, with the group's
- * real text and no leads, so the emails can be read in Instantly before anyone is added. A new
- * campaign starts only if the client is live and running (an empty running campaign sends nothing);
- * otherwise it waits, like the others, for Activate or Resume.
+ * real text and no leads, so the emails can be read in Instantly before anyone is added, and writes
+ * the group's current text into the campaigns that already exist. A new campaign starts only if
+ * the client is live and running (an empty running campaign sends nothing); otherwise it waits,
+ * like the others, for Activate or Resume.
  */
-export async function ensureAllGroupCampaigns(supabase: ServiceClient, clientId: string): Promise<Result<{ created: string[] }>> {
+export async function ensureAllGroupCampaigns(supabase: ServiceClient, clientId: string): Promise<Result<{ created: string[]; updated: string[] }>> {
   if (!isInstantlyConfigured() || !process.env.INSTANTLY_WEBHOOK_SECRET) {
     return { ok: false, error: "Sending isn't set up yet (INSTANTLY_API_KEY, INSTANTLY_WEBHOOK_SECRET)." };
   }
@@ -930,12 +931,14 @@ export async function ensureAllGroupCampaigns(supabase: ServiceClient, clientId:
   if (!row.ok) return row;
   if (!messages.ok) return messages;
   if (!row.value.inbox_email) return { ok: false, error: "Connect the client's inbox first: each campaign sends from it." };
-  const missing = SOURCE_BUCKETS.filter((bucket) => {
+  const withCopy = SOURCE_BUCKETS.filter((bucket) => {
     const group = groups.get(bucket);
-    return group && groupEmails(group).length > 0 && !row.value.group_campaigns[bucket];
+    return Boolean(group && groupEmails(group).length > 0);
   });
-  if (missing.length === 0) return { ok: true, value: { created: [] } };
-  if (Object.keys(row.value.group_campaigns).length === 0) {
+  const missing = withCopy.filter((bucket) => !row.value.group_campaigns[bucket]);
+  const existing = withCopy.filter((bucket) => row.value.group_campaigns[bucket]);
+  if (withCopy.length === 0) return { ok: true, value: { created: [], updated: [] } };
+  if (missing.length > 0 && Object.keys(row.value.group_campaigns).length === 0) {
     const reachable = await checkWebhookReachable();
     if (!reachable.ok) return reachable;
   }
@@ -950,12 +953,26 @@ export async function ensureAllGroupCampaigns(supabase: ServiceClient, clientId:
     steps: emailsPerContact(messages.value),
   };
   const created: string[] = [];
+  const updated: string[] = [];
+  const done = () => [created.length ? `created: ${created.join(", ")}` : "", updated.length ? `updated: ${updated.join(", ")}` : ""].filter(Boolean).join("; ");
+  for (const bucket of existing) {
+    // The same sequence a new campaign gets (campaignBody), written over the campaign's steps.
+    const body = campaignBody("", row.value.inbox_email, row.value.settings, {
+      testMode,
+      redirected: ctx.redirected,
+      steps: ctx.steps,
+      sequence: (delays, delayUnit) => groupSequenceSteps(groups.get(bucket)!, { optOutLine: optOut, postalAddress, delays, delayUnit }),
+    });
+    const result = await updateCampaign(row.value.group_campaigns[bucket]!.id, { sequences: body.sequences });
+    if (!result.ok) return { ok: false, error: `${BUCKET_LABEL[bucket]}: text not updated in Instantly: ${result.error}${done() ? ` (${done()})` : ""}` };
+    updated.push(BUCKET_LABEL[bucket]);
+  }
   for (const bucket of missing) {
     const made = await ensureGroupCampaign(supabase, clientId, bucket, { ...ctx, group: groups.get(bucket)! });
-    if (!made.ok) return { ok: false, error: created.length ? `${made.error} (created before this: ${created.join(", ")})` : made.error };
+    if (!made.ok) return { ok: false, error: `${made.error}${done() ? ` (${done()})` : ""}` };
     created.push(BUCKET_LABEL[bucket]);
   }
-  return { ok: true, value: { created } };
+  return { ok: true, value: { created, updated } };
 }
 
 async function companyName(supabase: ServiceClient, clientId: string) {

@@ -21,6 +21,7 @@ import {
   replyText,
   suggestsRelease,
   toInstantlyHtml,
+  toInstantlySequenceHtml,
 } from "./live.ts";
 import { emailsHash } from "./core.ts";
 
@@ -77,6 +78,7 @@ test("a lead carries its own emails as HTML variables, opt-out on the first only
   assert.equal(withAddress.custom_variables.body_2, "One more.<br/><br/>Dana");
   assert.equal(leadFor(message("a"), "", "dori@test.com").email, "dori@test.com");
   assert.equal(toInstantlyHtml("a & b\r\nc"), "a &amp; b<br/>c");
+  assert.equal(toInstantlySequenceHtml("Hi {{firstName}},\n\na & b\r\nc"), "<div>Hi {{firstName}},</div><div><br /></div><div>a &amp; b</div><div>c</div>");
 });
 
 test("waves push approved, unpushed, active contacts once each", () => {

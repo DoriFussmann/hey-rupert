@@ -239,7 +239,20 @@ function escapeHtml(value: string) {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
-/** Plain text as Instantly HTML: line breaks become <br/>. */
+/**
+ * Plain text as the HTML of an Instantly sequence step: one <div> per line, an empty line as
+ * <div><br /></div>, as Instantly's own editor writes it. Instantly keeps only what is inside an
+ * element in a sequence body: bare text between <br/> tags is dropped, leaving an empty email.
+ */
+export function toInstantlySequenceHtml(value: string) {
+  return value
+    .trim()
+    .split(/\r?\n/)
+    .map((line) => (line.trim() ? `<div>${escapeHtml(line)}</div>` : "<div><br /></div>"))
+    .join("");
+}
+
+/** Plain text as Instantly HTML for a lead variable: line breaks become <br/>. */
 export function toInstantlyHtml(value: string) {
   return escapeHtml(value.trim()).replace(/\r?\n/g, "<br/>");
 }

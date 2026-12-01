@@ -218,21 +218,22 @@ export function LivePanel({ clientId }: { clientId: string }) {
                 </span>
               ))}
             </span>
-            {state.instantlyReady && state.groupCampaigns.some((g) => !g.id) ? (
+            {state.instantlyReady ? (
               <button
                 type="button"
                 className={secondaryButton}
                 disabled={busy}
-                title="Creates the missing campaigns with the group's real text and no leads, so you can read the emails in Instantly. Nothing is sent."
+                title="Creates any missing campaign and writes the current copy into every group campaign. Adds no leads and sends nothing."
                 onClick={async () => {
-                  if (!(await askConfirm("Create the missing Instantly campaigns with this client's copy and no leads? Nothing is sent; you can read the emails in Instantly."))) return;
+                  const missing = state.groupCampaigns.some((g) => !g.id);
+                  if (!(await askConfirm(`${missing ? "Create the missing Instantly campaigns and write" : "Write"} this client's current copy into every group campaign in Instantly? No leads are added and nothing is sent.`))) return;
                   void run(() => createGroupCampaignsAction(clientId), (r) => {
-                    const created = (r as { created?: string[] }).created ?? [];
-                    return created.length ? `Created in Instantly: ${created.join(", ")}. No leads added.` : "Every group already has its campaign.";
+                    const { created = [], updated = [] } = r as { created?: string[]; updated?: string[] };
+                    return [created.length ? `Created: ${created.join(", ")}.` : "", updated.length ? `Text updated: ${updated.join(", ")}.` : ""].filter(Boolean).join(" ") + " No leads added.";
                   });
                 }}
               >
-                Create Campaigns in Instantly
+                {state.groupCampaigns.some((g) => !g.id) ? "Create Campaigns in Instantly" : "Update Text in Instantly"}
               </button>
             ) : null}
           </div>
