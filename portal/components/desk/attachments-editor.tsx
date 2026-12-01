@@ -75,7 +75,15 @@ export function AttachmentsEditor({
           problems.push(`${file.name}: upload failed (${error.message}).`);
           continue;
         }
-        added.push({ kind: "file", path: ticket.path, name: file.name, size: file.size, type: file.type });
+        // Rupert's uploads go on the client's asset shelf by default; untick to keep one in the message only.
+        added.push({
+          kind: "file",
+          path: ticket.path,
+          name: file.name,
+          size: file.size,
+          type: file.type,
+          ...(admin ? { asset: { title: file.name.replace(/\.[a-z0-9]+$/i, ""), version: 1 } } : {}),
+        });
       } catch (err) {
         problems.push(`${file.name}: ${err instanceof Error ? err.message : "upload failed."}`);
       }
