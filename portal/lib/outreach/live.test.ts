@@ -343,3 +343,12 @@ test("firstEmailDay and the room: an evening push counts for the next weekday; a
   assert.equal(newInvestorRoom(stopped, "2026-12-04", s, 15, 1), 15, "no follow-up is coming");
   assert.equal(newInvestorRoom([{ slot: "active", pushed_at: "2026-11-27T19:41:00Z" }], "2026-12-04", s, 15, 1), 14);
 });
+
+test("newInvestorRoom: contacts added before the campaign's start date count for the start date", () => {
+  const s = { timezone: "America/Detroit", to: "17:00", followup_days: [7, 7] as [number, number] };
+  // Added Monday evening (Tuesday's room), activated Tuesday 10am: Instantly starts them Wednesday.
+  const added = Array.from({ length: 15 }, () => ({ slot: "active", pushed_at: "2026-12-01T00:31:00Z" }));
+  assert.equal(newInvestorRoom(added, "2026-12-02", s, 15, 1, "2026-12-02"), 0, "Wednesday is full");
+  assert.equal(newInvestorRoom(added, "2026-12-01", s, 15, 1, "2026-12-02"), 15);
+  assert.equal(newInvestorRoom(added, "2026-12-02", s, 15, 1), 15, "without a start date: Tuesday's");
+});

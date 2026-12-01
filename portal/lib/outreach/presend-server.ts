@@ -498,7 +498,7 @@ async function checkCampaign(
     }
     const messages = loaded.value;
     const week = row.live_at ? campaignWeek(localDate(String(row.live_at), tz), day) : 1;
-    const room = newInvestorRoom(messages, day, settings, capForWeek(settings, week), emailsPerContact(messages) - 1);
+    const room = newInvestorRoom(messages, day, settings, capForWeek(settings, week), emailsPerContact(messages) - 1, row.send_start_day ? String(row.send_start_day) : null);
     const pushed = messages.filter((m) => m.pushed_at).length;
     const redirect = settings.redirect_to_test_inbox;
     outcome.room = redirect && settings.contact_limit > 0 ? Math.max(0, Math.min(room, settings.contact_limit - pushed)) : room;
@@ -603,7 +603,7 @@ export async function checkPresend(
   // it). The admin button checks one client whatever its state.
   let query = supabase
     .from("outreach_campaigns")
-    .select("client_id, live_at, leads_added_at, launch_requested_at, settings, paused_at, wave2_pushed_at, instantly_campaign_id");
+    .select("client_id, live_at, leads_added_at, launch_requested_at, settings, paused_at, wave2_pushed_at, instantly_campaign_id, send_start_day");
   if (options.clientId) query = query.eq("client_id", options.clientId);
   const { data, error } = await query;
   if (error) return { campaigns: [], delivered: delivered.marked, error: error.message };
