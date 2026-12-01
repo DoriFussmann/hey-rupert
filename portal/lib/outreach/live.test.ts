@@ -22,6 +22,7 @@ import {
   suggestsRelease,
   toInstantlyHtml,
   toInstantlySequenceHtml,
+  firstEmailDay,
 } from "./live.ts";
 import { emailsHash } from "./core.ts";
 
@@ -328,4 +329,17 @@ test("dripQueue: a contact back in line with a new address after a bounce goes f
   const back = { ...qm("c", "C", 1, 0), bounce: { action: "new_address" } };
   const queue = dripQueue([a, b, back], { delayDays: 7, releasedEarly: false, limit: 0 });
   assert.equal(queue[0].id, back.id);
+});
+
+test("firstEmailDay and the room: an evening push counts for the next weekday; a stopped sequence has no follow-ups", () => {
+  const s = { timezone: "America/Detroit", to: "17:00", followup_days: [7, 7] as [number, number] };
+  assert.equal(firstEmailDay("2026-11-30T15:00:00Z", s), "2026-11-30", "10am Eastern: today");
+  assert.equal(firstEmailDay("2026-12-01T01:00:00Z", s), "2026-12-01", "8pm Eastern Monday: Tuesday");
+  assert.equal(firstEmailDay("2026-11-28T01:00:00Z", s), "2026-11-30", "8pm Eastern Friday: Monday");
+  const evening = Array.from({ length: 5 }, () => ({ slot: "active", pushed_at: "2026-12-01T01:00:00Z" }));
+  assert.equal(newInvestorRoom(evening, "2026-12-01", s, 15, 1), 10, "Monday evening's 5 take Tuesday's room");
+  assert.equal(newInvestorRoom(evening, "2026-11-30", s, 15, 1), 15);
+  const stopped = [{ slot: "active", pushed_at: "2026-11-27T19:41:00Z", sequence_stopped_at: "2026-12-01T00:30:00Z" }];
+  assert.equal(newInvestorRoom(stopped, "2026-12-04", s, 15, 1), 15, "no follow-up is coming");
+  assert.equal(newInvestorRoom([{ slot: "active", pushed_at: "2026-11-27T19:41:00Z" }], "2026-12-04", s, 15, 1), 14);
 });

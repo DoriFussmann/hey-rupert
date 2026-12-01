@@ -61,17 +61,19 @@ test("steps: catch-all servers pass only when the firm's format matches", () => 
   assert.equal(stepsVerdict({ role: role("confirmed"), public: notFound }), null, "Hunter still to run");
 });
 
-test("the send day: tonight checks the next Business Day; before the push, today", () => {
+test("the send day: the evening run (5pm PT, 01:00 UTC) checks and pushes for the next Business Day", () => {
   const tz = "America/Los_Angeles";
-  // Mon Nov 23, 8pm PT (Tue 04:00 UTC): Tuesday.
-  assert.equal(targetSendDay(Date.parse("2026-11-24T04:00:00Z"), tz), "2026-11-24");
-  // Tue Nov 24, 5am PT (13:00 UTC), before the 15:00 UTC push: still Tuesday.
-  assert.equal(targetSendDay(Date.parse("2026-11-24T13:00:00Z"), tz), "2026-11-24");
-  // Wed Nov 25, 8pm PT: Thursday is Thanksgiving, so Friday.
-  assert.equal(targetSendDay(Date.parse("2026-11-26T04:00:00Z"), tz), "2026-11-27");
-  // Fri Nov 27, 8pm PT: Monday.
-  assert.equal(targetSendDay(Date.parse("2026-11-28T04:00:00Z"), tz), "2026-11-30");
-  assert.equal(targetSendDay(Date.parse("2026-11-24T04:00:00Z"), "America/New_York"), "2026-11-24");
+  // Mon Nov 30, 5pm PT (Tue 01:00 UTC): Tuesday.
+  assert.equal(targetSendDay(Date.parse("2026-12-01T01:00:00Z"), tz), "2026-12-01");
+  // Still the same run 40 minutes in: Tuesday.
+  assert.equal(targetSendDay(Date.parse("2026-12-01T01:40:00Z"), tz), "2026-12-01");
+  // Tue 5am PT (13:00 UTC): the next run is Tuesday evening, for Wednesday.
+  assert.equal(targetSendDay(Date.parse("2026-12-01T13:00:00Z"), tz), "2026-12-02");
+  // Wed Nov 25, 5pm PT: Thursday is Thanksgiving, so Friday.
+  assert.equal(targetSendDay(Date.parse("2026-11-26T01:00:00Z"), tz), "2026-11-27");
+  // Fri Nov 27, 5pm PT: Monday.
+  assert.equal(targetSendDay(Date.parse("2026-11-28T01:00:00Z"), tz), "2026-11-30");
+  assert.equal(targetSendDay(Date.parse("2026-12-01T01:00:00Z"), "America/Detroit"), "2026-12-01");
 });
 
 test("spares: about 30% more than the day's room, at least 3", () => {

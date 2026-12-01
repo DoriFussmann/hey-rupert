@@ -59,6 +59,7 @@ import {
   MAX_DAILY_EMAILS,
   newInvestorRoom,
   nextWeekday,
+  firstEmailDay,
   sendingPlan,
   type LiveSettings,
   type PlanWeek,
@@ -118,6 +119,8 @@ export type LiveRow = {
   group_campaigns: GroupCampaigns;
   /** Every Instantly campaign of the client: the group campaigns, and a single one from before groups. */
   instantly_campaign_ids: string[];
+  /** Campaigns stopped for good (Rupert started fresh): kept for replies and analytics, never started, paused or capped again. */
+  retired_campaign_ids: string[];
   live_at: string | null;
   live_by: string | null;
   wave2_pushed_at: string | null;
@@ -164,6 +167,12 @@ export function campaignIdsOf(row: { instantly_campaign_id?: unknown; instantly_
   return Array.from(new Set(ids.filter(Boolean)));
 }
 
+/** The campaigns Rupert still runs: every campaign but the retired ones. Activate, pause, the holiday guard and the cap act on these. */
+export function activeCampaignIdsOf(row: { instantly_campaign_id?: unknown; instantly_campaign_ids?: unknown; group_campaigns?: unknown; retired_campaign_ids?: unknown }) {
+  const retired = new Set(Array.isArray(row.retired_campaign_ids) ? row.retired_campaign_ids.map(String) : []);
+  return campaignIdsOf(row).filter((id) => !retired.has(id));
+}
+
 /** Runs one Instantly call per campaign; the first failure is reported (the rest still run). */
 async function forEachCampaign(ids: string[], call: (id: string) => Promise<{ ok: true } | { ok: false; error: string }>): Promise<{ ok: true } | { ok: false; error: string }> {
   let failed: string | null = null;
@@ -195,6 +204,7 @@ async function loadLiveRow(supabase: ServiceClient, clientId: string): Promise<R
       instantly_webhook_id: s(row.instantly_webhook_id),
       group_campaigns: asGroupCampaigns(row.group_campaigns),
       instantly_campaign_ids: Array.isArray(row.instantly_campaign_ids) ? row.instantly_campaign_ids.map(String).filter(Boolean) : [],
+      retired_campaign_ids: Array.isArray(row.retired_campaign_ids) ? row.retired_campaign_ids.map(String).filter(Boolean) : [],
       live_at: s(row.live_at),
       live_by: s(row.live_by),
       wave2_pushed_at: s(row.wave2_pushed_at),
@@ -828,7 +838,9 @@ async function pushBatchDetailed(supabase: ServiceClient, clientId: string, opti
   // Today's room under this week's email cap (the ramp, then full pace; never
   // above 30): follow-ups due today and first emails already added come first.
   const tz = settings.timezone;
-  const today = localDate(Date.now(), tz);
+  // The day these contacts' first emails go out: today in the sending window, the next weekday
+  // after it closes (the evening push).
+  const today = firstEmailDay(new Date().toISOString(), settings);
   const week = row.value.live_at ? campaignWeek(localDate(row.value.live_at, tz), today) : 1;
   const followups = emailsPerContact(messages.value) - 1;
   const room = newInvestorRoom(messages.value, today, settings, capForWeek(settings, week), followups);
@@ -1252,7 +1264,7 @@ export async function addLeadsPaused(
 export async function activateLaunch(supabase: ServiceClient, clientId: string, actor: string | null): Promise<Result<{ already: boolean }>> {
   const row = await loadLiveRow(supabase, clientId);
   if (!row.ok) return row;
-  const ids = campaignIdsOf(row.value);
+  const ids = activeCampaignIdsOf(row.value);
   const result = await runActivate(launchRowOf(row.value), {
     now: () => new Date().toISOString(),
     async activate() {
@@ -1329,38 +1341,30 @@ export async function pushNewlyApproved(supabase: ServiceClient, clientId: strin
   return pushBatch(supabase, clientId, { start: !row.value.paused_at });
 }
 
-/** Saturday or Sunday in the campaign's timezone. */
-function isWeekend(timeZone: string, now = new Date()) {
-  try {
-    const day = new Intl.DateTimeFormat("en-US", { timeZone, weekday: "short" }).format(now);
-    return day === "Sat" || day === "Sun";
-  } catch {
-    return false;
-  }
-}
-
-/** Daily: adds the next mixed batch to every live, unpaused campaign. */
+/** Each evening (after the pre-send check): adds the next send day's mixed batch to every live, unpaused campaign. */
 export async function runDueWaves(supabase: ServiceClient) {
   const { data, error } = await supabase
     .from("outreach_campaigns")
-    .select("client_id, live_at, settings, paused_at, instantly_campaign_id, instantly_campaign_ids, group_campaigns, inbox_email")
+    .select("client_id, live_at, settings, paused_at, instantly_campaign_id, instantly_campaign_ids, group_campaigns, retired_campaign_ids, inbox_email")
     .not("live_at", "is", null);
   if (error) return { started: 0, added: 0, errors: [tableError(error.message, error.code)] };
   let started = 0;
   let added = 0;
   const errors: string[] = [];
   for (const row of data ?? []) {
-    if (row.paused_at || campaignIdsOf(row).length === 0) continue;
+    if (row.paused_at || activeCampaignIdsOf(row).length === 0) continue;
     const settings = asLiveSettings(row.settings);
-    // Real campaigns send on Business Days: no new contacts on a weekend or a
-    // federal holiday, so the next Business Day isn't doubled.
+    // The evening push: these contacts first go out on the next weekday. Each day's room counts
+    // what is already added for it, so a run on a weekend evening adds nothing twice. No new
+    // contacts for a federal holiday (the campaign is paused that day).
+    const day = firstEmailDay(new Date().toISOString(), settings);
     const realClient = !(await isTestPilot(supabase, String(row.client_id)));
-    if (realClient && (isWeekend(settings.timezone) || federalHolidayOn(localDate(Date.now(), settings.timezone)))) continue;
-    // This week's email cap in Instantly: 10, then 20, then 30 (never more).
-    const week = campaignWeek(localDate(String(row.live_at), settings.timezone), localDate(Date.now(), settings.timezone));
+    if (realClient && federalHolidayOn(day)) continue;
+    // That day's email cap in Instantly: the ramp, then full pace (never more than 30).
+    const week = campaignWeek(localDate(String(row.live_at), settings.timezone), day);
     // Each group campaign, and the inbox itself (which holds the total across them), at this week's cap.
     const cap = capForWeek(settings, week);
-    const limited = await forEachCampaign(campaignIdsOf(row), (id) => updateCampaign(id, { daily_limit: cap }));
+    const limited = await forEachCampaign(activeCampaignIdsOf(row), (id) => updateCampaign(id, { daily_limit: cap }));
     if (!limited.ok) errors.push(`${row.client_id}: daily limit not updated: ${limited.error}`);
     if (row.inbox_email) {
       const capped = await updateAccount(String(row.inbox_email), { daily_limit: Math.min(MAX_DAILY_EMAILS, cap) });
@@ -1385,14 +1389,14 @@ export async function runDueWaves(supabase: ServiceClient) {
 export async function runHolidayGuard(supabase: ServiceClient, now = Date.now()) {
   const { data, error } = await supabase
     .from("outreach_campaigns")
-    .select("client_id, live_at, settings, paused_at, holiday_paused_at, instantly_campaign_id, instantly_campaign_ids, group_campaigns")
+    .select("client_id, live_at, settings, paused_at, holiday_paused_at, instantly_campaign_id, instantly_campaign_ids, group_campaigns, retired_campaign_ids")
     .not("live_at", "is", null);
   if (error) return { paused: [] as string[], resumed: [] as string[], errors: [tableError(error.message, error.code)] };
   const paused: string[] = [];
   const resumed: string[] = [];
   const errors: string[] = [];
   for (const row of data ?? []) {
-    const ids = campaignIdsOf(row);
+    const ids = activeCampaignIdsOf(row);
     const clientId = String(row.client_id);
     if (ids.length === 0 || (await isTestPilot(supabase, clientId))) continue;
     const settings = asLiveSettings(row.settings);
@@ -1425,7 +1429,7 @@ export async function runHolidayGuard(supabase: ServiceClient, now = Date.now())
 export async function setPaused(supabase: ServiceClient, clientId: string, paused: boolean): Promise<Result<null>> {
   const row = await loadLiveRow(supabase, clientId);
   if (!row.ok) return row;
-  const ids = campaignIdsOf(row.value);
+  const ids = activeCampaignIdsOf(row.value);
   if (!row.value.live_at || ids.length === 0) return { ok: false, error: "The campaign isn't live." };
   const result = await forEachCampaign(ids, (id) => (paused ? pauseCampaign(id) : activateCampaign(id)));
   if (!result.ok) return result;
@@ -1450,7 +1454,7 @@ export async function stopCampaign(
   if (!checked.ok) return checked;
   const row = await loadLiveRow(supabase, clientId);
   if (!row.ok) return row;
-  const ids = campaignIdsOf(row.value);
+  const ids = activeCampaignIdsOf(row.value);
   if (!campaignRunning({ liveAt: row.value.live_at, pausedAt: row.value.paused_at }) || ids.length === 0) {
     return { ok: false, error: row.value.paused_at ? "The campaign is already stopped." : "The campaign isn't live." };
   }

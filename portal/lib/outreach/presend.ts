@@ -33,8 +33,13 @@ const DAY_MS = 86_400_000;
 export const FRESH_MS = VERIFY_FRESH_DAYS * DAY_MS;
 /** Sent and no bounce for this long: delivered. */
 export const DELIVERED_AFTER_MS = 72 * 60 * 60 * 1000;
-/** The morning push (vercel.json, /api/cron/outreach) runs at this UTC hour. */
-export const PUSH_HOUR_UTC = 15;
+/**
+ * The evening push (vercel.json, /api/cron/presend, right after the check) runs at this UTC hour:
+ * 5pm Pacific in winter (PST), 6pm in summer. Its contacts first go out the next Business Day.
+ */
+export const PUSH_HOUR_UTC = 1;
+/** A check started this long after the push hour is still for that push (the cron runs both in one call). */
+const PUSH_GRACE_MS = 2 * 60 * 60 * 1000;
 
 export type DeliveryProof = {
   last_sent_at: string | null;
@@ -145,15 +150,15 @@ export function nextBusinessDay(day: string) {
 }
 
 /**
- * The day of the next morning push this check is for, in the campaign's
- * timezone: the next push at PUSH_HOUR_UTC, moved to a Business Day.
+ * The send day this check is for, in the campaign's timezone: the next evening push at
+ * PUSH_HOUR_UTC (or the one that started under two hours ago), whose contacts first go out the
+ * next Business Day after that evening.
  */
 export function targetSendDay(now: number, timeZone: string) {
   const d = new Date(now);
   const pushToday = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), PUSH_HOUR_UTC);
-  const push = now < pushToday ? pushToday : pushToday + DAY_MS;
-  const day = localDate(push, timeZone);
-  return isBusinessDay(day) ? day : nextBusinessDay(day);
+  const push = now < pushToday + PUSH_GRACE_MS ? pushToday : pushToday + DAY_MS;
+  return nextBusinessDay(localDate(push, timeZone));
 }
 
 /** The push instant on a day, for the queue's "now". */
