@@ -10,7 +10,7 @@ import { renderSourceContact } from "./campaign.ts";
 import { BUCKET_LABEL, HOOK_FIELD, type SourceBucket, type SourceGroupCopy } from "./source-copy.ts";
 import { optOutFor } from "./copy.ts";
 import type { CopyEmail } from "../setup.ts";
-import { toInstantlyHtml } from "./live.ts";
+import { toInstantlySequenceHtml } from "./live.ts";
 
 /** Rupert's merge fields → Instantly's variables. */
 const INSTANTLY_FIELD: Record<string, string> = {
@@ -43,7 +43,7 @@ export function groupSequenceSteps(
       type: "email",
       delay: i < emails.length - 1 ? options.delays[i] ?? 7 : 0,
       delay_unit: options.delayUnit,
-      variants: [{ subject: i === 0 ? toInstantlyVariables(email.subject.trim()) : "", body: toInstantlyHtml(toInstantlyVariables(body)) }],
+      variants: [{ subject: i === 0 ? toInstantlyVariables(email.subject.trim()) : "", body: toInstantlySequenceHtml(toInstantlyVariables(body)) }],
     };
   });
 }

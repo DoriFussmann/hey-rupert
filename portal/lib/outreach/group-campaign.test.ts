@@ -18,9 +18,11 @@ test("groupSequenceSteps: the real text, variables, footer under the first email
   const steps = groupSequenceSteps(group, { optOutLine: "If this isn't relevant, tell me.", postalAddress: "230 Frankel Ln", delays: [7], delayUnit: "days" });
   assert.equal(steps.length, 2);
   assert.equal(steps[0].variants[0].subject, "Post-acute care for health plans");
-  assert.match(steps[0].variants[0].body, /^Hi \{\{firstName\}\},<br\/><br\/>Since you invest in \{\{focus\}\}/);
+  // Every line inside an element: Instantly drops bare text in a sequence body.
+  assert.match(steps[0].variants[0].body, /^<div>Hi \{\{firstName\}\},<\/div><div><br \/><\/div><div>Since you invest in \{\{focus\}\}/);
   assert.match(steps[0].variants[0].body, /If this isn&#39;t relevant|If this isn't relevant/);
-  assert.match(steps[0].variants[0].body, /230 Frankel Ln$/);
+  assert.match(steps[0].variants[0].body, /<div>230 Frankel Ln<\/div>$/);
+  assert.doesNotMatch(steps[0].variants[0].body.replace(/<div>[^<]*<\/div>|<div><br \/><\/div>/g, ""), /\S/);
   assert.equal(steps[0].delay, 7);
   assert.equal(steps[1].variants[0].subject, "");
   assert.doesNotMatch(steps[1].variants[0].body, /Frankel/);
