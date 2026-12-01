@@ -121,6 +121,8 @@ export type Delivery = {
   opened_at: string | null;
   replied_at: string | null;
   bounced_at: string | null;
+  /** Their campaign was stopped for good: no follow-ups are coming. */
+  sequence_stopped_at: string | null;
   unsubscribed_at: string | null;
   meeting_at: string | null;
   /** What Rupert did after a bounce (bounce-server.ts). */
@@ -145,6 +147,7 @@ function deliveryOf(row: Record<string, unknown>): Delivery {
     opened_at: at(row.opened_at),
     replied_at: at(row.replied_at),
     bounced_at: at(row.bounced_at),
+    sequence_stopped_at: at(row.sequence_stopped_at),
     unsubscribed_at: at(row.unsubscribed_at),
     meeting_at: at(row.meeting_at),
     bounce: row.bounce && typeof row.bounce === "object" ? (row.bounce as BounceRecord) : null,

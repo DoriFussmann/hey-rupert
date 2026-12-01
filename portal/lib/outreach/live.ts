@@ -384,7 +384,31 @@ export type PacedContact = {
   replied_at?: string | null;
   bounced_at?: string | null;
   unsubscribed_at?: string | null;
+  /** Their campaign was stopped for good: no follow-ups are coming, so none takes a day's room. */
+  sequence_stopped_at?: string | null;
 };
+
+/** HH:MM on the clock of `timeZone`. */
+function clockIn(at: string | number, timeZone: string) {
+  try {
+    const parts = new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(at));
+    const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "00";
+    return `${get("hour")}:${get("minute")}`;
+  } catch {
+    return new Date(at).toISOString().slice(11, 16);
+  }
+}
+
+/**
+ * The day a contact's first email goes out: the day they were added, or, when they were added after
+ * the sending window closed (the evening push) or on a weekend, the next weekday.
+ */
+export function firstEmailDay(pushedAt: string, settings: { timezone: string; to?: string }) {
+  const day = localDate(pushedAt, settings.timezone);
+  if (isWeekendDay(day)) return nextWeekday(day);
+  if (settings.to && clockIn(pushedAt, settings.timezone) >= settings.to) return nextWeekday(addDays(day, 1));
+  return day;
+}
 
 /**
  * How many new investors fit on `day`: the cap, minus the follow-ups due that
@@ -394,19 +418,19 @@ export type PacedContact = {
 export function newInvestorRoom(
   contacts: PacedContact[],
   day: string,
-  settings: Pick<LiveSettings, "followup_days" | "timezone">,
+  settings: Pick<LiveSettings, "followup_days" | "timezone"> & { to?: string },
   cap: number,
   followups = 2,
 ) {
   let used = 0;
   for (const c of contacts) {
     if (c.slot !== "active" || !c.pushed_at) continue;
-    const first = localDate(c.pushed_at, settings.timezone);
+    const first = firstEmailDay(c.pushed_at, settings);
     if (first === day) {
       used += 1;
       continue;
     }
-    if (c.replied_at || c.bounced_at || c.unsubscribed_at) continue;
+    if (c.replied_at || c.bounced_at || c.unsubscribed_at || c.sequence_stopped_at) continue;
     if (followupDaysFor(first, settings.followup_days, followups).includes(day)) used += 1;
   }
   return Math.max(0, cap - used);
