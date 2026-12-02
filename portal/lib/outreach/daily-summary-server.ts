@@ -30,7 +30,7 @@ import { CLAIM_NOTE } from "@/lib/outreach/bounce";
 
 type ServiceClient = ReturnType<typeof createServiceClient>;
 
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const plural = (n: number, word: string) => `${n} ${n === 1 ? word : word.endsWith("y") ? `${word.slice(0, -1)}ies` : `${word}s`}`;
 
 type ClientSummary = { text: string; sent: number; pending: number; bounces: number; planned: number; bounced: number; unhandled: number; pendingSwaps: number };
 
@@ -58,7 +58,12 @@ function summarize(data: CampaignData, company: string, test: boolean, inbox: st
 
   const pending = data.replies.filter((r) => r.visibility === "pending" && !r.auto);
   const bouncedToday = data.messages.filter((m) => sameDay(m.bounced_at));
-  const startedToday = data.messages.filter((m) => sameDay(m.pushed_at));
+  // Investors whose first email went out today: added the evening before (or earlier, held for the campaign's start day).
+  const firstDayOf = (pushedAt: string) => {
+    const added = firstEmailDay(pushedAt, data.settings);
+    return data.sendStartDay && data.sendStartDay > added ? data.sendStartDay : added;
+  };
+  const startedToday = data.messages.filter((m) => m.slot === "active" && m.pushed_at && firstDayOf(m.pushed_at) === today);
   const byTier = [1, 2, 3, 4]
     .map((t) => [TIER_LABEL[t], startedToday.filter((m) => m.tier === t).length] as const)
     .filter(([, n]) => n > 0)
@@ -101,7 +106,7 @@ function summarize(data: CampaignData, company: string, test: boolean, inbox: st
     data.pausedAt
       ? "Tomorrow: paused, nothing goes out."
       : `Tomorrow (${weekLabel(tomorrow, tomorrow)}): up to ${tomorrowCap} emails: ${tomorrowCap - tomorrowRoom} follow-ups and ${tomorrowNew} new investor${tomorrowNew === 1 ? "" : "s"}, ${data.settings.from}–${data.settings.to} Eastern.`,
-    `Analytics: ${PORTAL_URL}/admin/clients/${data.clientId}/view`,
+    `Analytics: ${PORTAL_URL}/admin/clients/${data.clientId}/analytics`,
   ];
   const todayCap = capForWeek(data.settings, campaignWeek(data.launchDay, today));
   // What the day was set to deliver: its scheduled emails (a bounced one included), less the places a
