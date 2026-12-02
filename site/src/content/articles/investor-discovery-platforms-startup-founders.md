@@ -33,6 +33,8 @@ internalLinks:
     anchor: "The Biggest VC Firms in 2026: Ranked by AUM, Stage, Sector"
   - slug: early-stage-investor-report
     anchor: "Early-Stage Investors in 2026: What 10,000 Funds Invest In"
+  - slug: investor-database
+    anchor: investor database
 externalLinks:
   - label: "Crunchbase Pricing and Review (2026): Plans, Exports and API"
     url: "https://crustdata.com/reviews/crunchbase-pricing"
@@ -83,7 +85,7 @@ faqs:
 
 Before evaluating any specific platform, it is worth being honest about where the actual gap is in your process. Most founders who are preparing to raise have a reasonable grasp of the vocabulary: they know what a lead investor is, what stage and sector fit means, and roughly how a round comes together. What they haven't done is the operational work of sourcing investors firsthand. That gap — between conceptual familiarity and practical execution — is exactly where the category of tool you choose matters most.
 
-The right starting point is to study the landscape of investor outreach paths before committing to any one of them. The categories differ not just in price but in who does the work, and that difference has real consequences for how much of your time fundraising will consume. An investor database tells you who exists. A CRM helps you track the conversations you're already having. A managed outreach service takes the research and the writing off your plate entirely. Each category solves a different problem, and none of them solves all three.
+The right starting point is to study the landscape of investor outreach paths before committing to any one of them. The categories differ not just in price but in who does the work, and that difference has real consequences for how much of your time fundraising will consume. An [investor database](/articles/investor-database/) tells you who exists. A CRM helps you track the conversations you're already having. A managed outreach service takes the research and the writing off your plate entirely. Each category solves a different problem, and none of them solves all three.
 
 **Databases and research tools** are platforms where you search a structured dataset of investors, filter by stage, sector, geography, and check size, and produce a list you then work through yourself. The founder does all the qualifying, all the writing, and all the follow-up.
 
