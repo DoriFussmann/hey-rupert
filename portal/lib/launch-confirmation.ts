@@ -117,22 +117,25 @@ This Launch Confirmation is between The Night Ventures, LLC, doing business as H
 
 **4. Test emails.** Before launch, Client may send itself a test from the Rupert Client Portal. A test sends two emails from the Approved Inbox to Client's own address only: one contact's first email, then its follow-up a few minutes later in the same thread. No investor receives a test.
 
-**5. Inbox reputation and provider action.** Rupert takes reasonable measures to protect the Approved Inbox: verified contact addresses, warm-up, a gradual start, daily limits, sending on Business Days only, an opt-out in each first email, and no further emails to anyone who replies or opts out. Email providers (such as Google or Microsoft) decide on their own whether to filter, limit, suspend or block an inbox or domain, and Rupert does not control or guarantee their decisions. Client accepts that risk as the owner of the Approved Inbox and sender of the campaign. Rupert is not responsible for any such action or its effects, as set out in the Service Order (Sections 4.6, 6.4, 7.6 and 9.3). Client will tell Rupert promptly of any warning or restriction it receives from its provider.
+**5. Inbox reputation and provider action.** Rupert takes reasonable measures to protect the Approved Inbox: checked contact addresses, warm-up, a gradual start, daily limits, sending on Business Days only, an opt-out in each first email, and no further emails to anyone who replies or opts out. Email providers (such as Google or Microsoft) decide on their own whether to filter, limit, suspend or block an inbox or domain, and Rupert does not control or guarantee their decisions. Client accepts that risk as the owner of the Approved Inbox and sender of the campaign. Rupert is not responsible for any such action or its effects, as set out in the Service Order (Sections 4.6, 6.4, 7.6 and 9.3). Client will tell Rupert promptly of any warning or restriction it receives from its provider.
 
 **6. Postal address.** Each campaign email carries an opt-out line and this postal address for Client: [CLIENT_POSTAL_ADDRESS]. Client confirms the address is valid and its own.
 
 **7. Sending Plan.** Client confirms it understands and accepts how the campaign is sent:
 
 - Emails are sent on Business Days only (Monday to Friday, excluding US federal holidays).
-- For the first 10 Business Days: up to 15 emails per Business Day.
-- After that: up to 30 emails per Business Day.
+- For the first 10 Business Days: up to 15 delivered emails per Business Day.
+- After that: up to 30 delivered emails per Business Day.
+- An email is delivered when the recipient's email server accepts it, that is, when it does not bounce. Rupert does not control, and cannot see, whether a delivered email lands in the recipient's inbox, a spam folder or another tab. When an email bounces, Rupert tries to send to another contact at the same fund in its place, the same day where possible, otherwise the next Business Day.
 - Each contact receives a first email and at most one follow-up, 5 Business Days later. Both count toward the daily limits.
 - Rupert decides the order, timing and daily volume. The limits are maximums, not commitments.
 - Client may not require faster sending, or the campaign compressed into a shorter period.
 - Unused capacity does not carry over. Sending stops at the end of the last paid Service Month. A contact whose follow-up would fall after that date does not receive it.
 - A pause requested by Client, or caused by a problem with the Approved Inbox, does not extend or credit the Service Month.
 
-**8. Illustrative plan.** At this pace, as an estimate and not a commitment:
+**8. Contact data and bounces.** Contact addresses come from Rupert's own database. Before an address is used, Rupert checks it by web search and, where that does not confirm it, with a third-party email verification service. No check is perfect and people change jobs and addresses, so some emails will bounce. Client accepts this, and Rupert does not commit to any bounce rate. A bounce is not a breach of the Service Order and gives no credit, extension or refund. Rupert may slow or pause sending if bounces put the Approved Inbox at risk (Service Order 4.4 and 4.6).
+
+**9. Illustrative plan.** At this pace, as an estimate and not a commitment:
 
 - Month 1 (includes warm-up): about 510 emails, reaching about 255 contacts
 - Month 2: about 660 emails, about 585 contacts reached in total
@@ -140,17 +143,17 @@ This Launch Confirmation is between The Night Ventures, LLC, doing business as H
 
 Client's approved list of [CONTACT_COUNT] contacts would take about [PLAN_MONTHS] months at this pace. This plan commits neither party beyond the Service Month Client has paid for.
 
-**9. Month to month.** The Monthly Campaign Fee is [MONTHLY_FEE] per Service Month, paid in advance. The first Service Month begins on the Launch Date. The fee pays for a Service Month of campaign management, not for a number of emails or contacts. Client decides each month whether to continue, by paying the next invoice or giving notice under the Service Order.
+**10. Month to month.** The Monthly Campaign Fee is [MONTHLY_FEE] per Service Month, paid in advance. The first Service Month begins on the Launch Date. The fee pays for a Service Month of campaign management, not for a number of emails or contacts. Client decides each month whether to continue, by paying the next invoice or giving notice under the Service Order.
 
-**10. Fund names and contact details.** The names of the funds on the approved list are Client's to keep. The contact details of individuals at those funds are Rupert's property and are used only inside the campaign Rupert runs; Client will not extract or use them outside it. When an investor replies, that reply and that contact belong to Client.
+**11. Fund names and contact details.** The names of the funds on the approved list are Client's to keep. The contact details of individuals at those funds are Rupert's property and are used only inside the campaign Rupert runs; Client will not extract or use them outside it. When an investor replies, that reply and that contact belong to Client.
 
-**11. Release.** To the fullest extent the law allows, Client releases Rupert from all claims arising from the content Client approved, the investors on the approved list, Client's offering, the use of the Approved Inbox, actions by email providers, and investor responses or the lack of them. Any other claim remains subject to Sections 9.3 and 9.4 of the Service Order.
+**12. Release.** To the fullest extent the law allows, Client releases Rupert from all claims arising from the content Client approved, the investors on the approved list, Client's offering, the use of the Approved Inbox, actions by email providers, and investor responses or the lack of them. Any other claim remains subject to Sections 9.3 and 9.4 of the Service Order.
 
-**12. Authority and record.** The person confirming represents that they are authorized to confirm this Launch Confirmation on Client's behalf and to bind Client to it. The Rupert Client Portal records who confirmed it, when, and from where, together with the text confirmed and its version; that record is evidence of Client's confirmation.
+**13. Authority and record.** The person confirming represents that they are authorized to confirm this Launch Confirmation on Client's behalf and to bind Client to it. The Rupert Client Portal records who confirmed it, when, and from where, together with the text confirmed and its version; that record is evidence of Client's confirmation.
 
-**13. Launch.** The campaign launches after Client confirms this Launch Confirmation and pays the first Monthly Campaign Fee invoice.
+**14. Launch.** The campaign launches after Client confirms this Launch Confirmation and pays the first Monthly Campaign Fee invoice.
 
-**14. Part of the Service Order.** This Launch Confirmation is part of the Service Order. Rupert issues it through the Rupert Client Portal, which is Rupert's signature to it.
+**15. Part of the Service Order.** This Launch Confirmation is part of the Service Order. Rupert issues it through the Rupert Client Portal, which is Rupert's signature to it.
 
-**15. Current terms.** [Include only for a Client who signed an earlier Service Order version.] Service Order version [SERVICE_ORDER_VERSION], available in the Rupert Client Portal, replaces the Service Order Client signed on [SERVICE_ORDER_SIGNED_DATE]. The Setup Fee and Monthly Campaign Fee stay as Client signed them. The NDA between the parties is unchanged.
+**16. Current terms.** [Include only for a Client who signed an earlier Service Order version.] Service Order version [SERVICE_ORDER_VERSION], available in the Rupert Client Portal, replaces the Service Order Client signed on [SERVICE_ORDER_SIGNED_DATE]. The Setup Fee and Monthly Campaign Fee stay as Client signed them. The NDA between the parties is unchanged.
 `;
