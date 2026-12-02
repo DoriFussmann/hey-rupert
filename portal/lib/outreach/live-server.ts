@@ -1375,8 +1375,13 @@ export async function pushSwapToday(supabase: ServiceClient, clientId: string): 
   if (SAME_DAY_SWAP_OVER_CAP) {
     const messages = await loadOutreachMessages(supabase, clientId);
     if (!messages.ok) return messages;
+    // Every email that bounced today leaves its place free (the room below frees the same ones): a
+    // first email or a follow-up, and one whose contact went back in line with a new address.
+    const tz = settings.timezone;
     const freed = messages.value.filter(
-      (m) => m.slot === "active" && m.pushed_at && m.bounced_at && firstEmailDay(m.pushed_at, settings) === today && localDate(m.bounced_at, settings.timezone) === today,
+      (m) =>
+        (m.pushed_at && m.bounced_at && localDate(m.bounced_at, tz) === today) ||
+        (!m.pushed_at && m.bounce?.action === "new_address" && m.bounce.at && localDate(m.bounce.at, tz) === today),
     ).length;
     if (freed > 0) {
       const week = campaignWeek(localDate(row.value.live_at, settings.timezone), today);

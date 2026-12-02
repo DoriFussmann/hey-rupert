@@ -87,7 +87,7 @@ export function LaunchTimeline({
               </span>
             </div>
             <p className="mt-sm text-body text-heading">
-              Up to <span className="font-mono">{week.cap}</span> emails a day
+              Up to <span className="font-mono">{week.cap}</span> delivered emails a day
               {week.phase === "Warm-up" ? ", to start your inbox gently" : week.phase === "Ramp-up" ? ", building up" : ""}.
             </p>
             <p className="mt-xs text-body-sm text-secondary">
@@ -122,7 +122,7 @@ export function LaunchTimeline({
         <p className="text-h4 text-heading">All Along</p>
         <p className="mt-xs max-w-prose text-body-sm text-secondary">
           Rupert reads every reply first. The ones that need you appear in your Investor Inbox, and you answer from your own email, in
-          the same thread. Never more than 30 emails a day leave your inbox.
+          the same thread. Never more than 30 delivered emails a day leave your inbox; when one bounces, another partner at that fund is Swapped in the same day when there&apos;s time, so the day still reaches its number.
         </p>
       </Entry>
     </ol>
