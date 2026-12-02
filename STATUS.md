@@ -55,7 +55,21 @@ There are no site lint, typecheck or test scripts, and no CI build workflow.
 
 ## Current state
 - HEAD at setup: `da6e36b` "Fixes from the Dayroom run (#191)".
-- Builds and tests have not yet been verified by Claude. The first session should establish a known-good baseline.
+- 2026-12-02 baseline: `npm test -w portal` passes (526), `tsc --noEmit` and `next lint` are clean. A local `next build` fails only because the sandbox can't fetch Google Fonts; Vercel builds it.
+- Preview deploys need a portal login on the preview domain. Claude verifies on production via the signed-in built-in browser plus admin "view as client".
+
+## Bounces and the Web & Hunter Check (since #224, 2026-12-02)
+- **Web & Hunter Check** (nightly pre-send, `lib/outreach/presend*.ts`): Web first (a page shows the exact address, and the person is still at the fund), then Hunter. Hunter "valid" passes only if the address follows the firm's format; if the format differs, Hunter's lookup runs in the firm's format, otherwise the contact is Swapped. Data on Dec 2: valid + format differs bounced 2 of 4; every other pass, 0 of 55.
+- **Swapped** (the term used everywhere): the next contact at the same fund takes the failed or bounced contact's *position* (it becomes the fund's first contact and goes first in the queue).
+- **Bounce** (`bounce-server.ts`): the webhook kicks `/api/cron/presend?client=&swap=1`. That claims the bounce, then:
+  - a first-email bounce gets Hunter's lookup; a new address is checked again and sent first in the next batch, and the fund database is corrected for every client;
+  - otherwise it Swaps (a follow-up bounce, or a corrected address that bounces too, Swaps directly);
+  - then it checks the Swap and pushes only Swaps, the same day if ≥60 min remain in the window and the day has room.
+  The nightly run retries claims older than 15 minutes.
+- `SAME_DAY_SWAP_OVER_CAP` (`live.ts`), **off**: counting only delivered emails toward the cap would let a Swap go out the same day on a full day. Waiting on a CEO decision (it changes the Service Order wording).
+- Fund-database address corrections (`contact_corrections.email`, unflagged) apply to every client's unsent rows (`applyAddressCorrections`), including at the start of each nightly check.
+- Client view: bounces are not red, show the fund only, and use calm wording ("Bounced · Swapped"). The Day Summary card on `/portal/live-campaign` has Day / 7 Days / 30 Days / Week to Date / Month to Date / Custom. Campaign Analytics has the same presets.
 
 ## Open work
-- (none recorded yet)
+- CEO decision: same-day Swap over the cap (`SAME_DAY_SWAP_OVER_CAP`).
+- Analytics: when a corrected address bounces too, the record no longer lists the first address, so that first bounce event isn't tied to the fund.

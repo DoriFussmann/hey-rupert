@@ -6,3 +6,21 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
 - **Why:** run work through Claude as tech lead with sub-agents; CEO sets goals, Claude owns execution and quality.
 - **Key terms (CEO decisions):** Claude merges to main on green checks; silence on a plan = go; additive DB migrations may be applied straight to production (no paid Supabase branches); model choice per agent is Claude's call.
 - **Rejected:** Claude Code as the working environment (CEO preference: Claude app chat).
+
+## 2026-12-02 · Bounces: "Swapped", the Web & Hunter Check, client transparency (#224)
+- **Decided (CEO):**
+  - "Swapped" is the term.
+  - Clients see "another partner at <fund>", never names. Focus is funds, not people.
+  - Bounces are shown calmly, without red.
+  - A Day Summary with period presets.
+  - The Ping Li data fix (Argentl and Dex World now use pli@accel.com; Ping Li replaces Miles Clements as Argentl's Swap at Accel).
+- **Decided (Claude):**
+  - Hunter valid + firm format differs is no longer a pass (2 of 4 bounced vs 0 of 55).
+  - A Swap takes the bounced contact's position.
+  - A same-day Swap pushes only Swaps (Instantly skip_if_in_campaign); each bounce is claimed first; the webhook hands recovery to its own request (Hunter can outlast the 90s webhook).
+  - Corrections apply to every client.
+  - Greta Anderson (Dayroom Labs, Balderton) is moved to position 0, the same as a new Swap.
+- **Pending CEO:** same-day Swap over the daily cap (count delivered emails only). Built behind `SAME_DAY_SWAP_OVER_CAP`, off.
+- **Rejected:**
+  - Pushing the whole queue mid-day: it could exceed the cap and double-push.
+  - Changing `skip_if_in_campaign` globally: it was left as is for the existing pushes.
