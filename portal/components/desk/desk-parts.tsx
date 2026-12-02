@@ -53,6 +53,7 @@ export function ItemRow({
   side,
   now,
   lead,
+  action,
 }: {
   item: DeskItem;
   href: string;
@@ -60,14 +61,16 @@ export function ItemRow({
   now: Date;
   /** Shown before the title: the client's name in the cross-client inbox. */
   lead?: string;
+  /** A control beside the row, outside its link (the inbox's Archive button). */
+  action?: React.ReactNode;
 }) {
   const mine = side === "client" ? item.status === "waiting_client" : item.status === "waiting_us";
   const days = mine ? daysWaiting(item.lastMessageAt, now) : 0;
   return (
-    <li>
+    <li className={action ? "flex items-center" : undefined}>
       <Link
         href={href}
-        className="flex flex-wrap items-center justify-between gap-x-md gap-y-xs px-lg py-md no-underline transition-colors duration-hover hover:bg-background"
+        className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-md gap-y-xs px-lg py-md no-underline transition-colors duration-hover hover:bg-background"
       >
         <span className="min-w-0 flex-1">
           <span className="block truncate text-body-sm text-heading">
@@ -83,6 +86,7 @@ export function ItemRow({
           <StatusChip status={item.status} side={side} />
         </span>
       </Link>
+      {action ? <span className="shrink-0 pr-lg">{action}</span> : null}
     </li>
   );
 }

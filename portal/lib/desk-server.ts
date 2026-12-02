@@ -197,13 +197,13 @@ export async function countWaitingOnUs(supabase: ServiceClient) {
 
 export type InboxItem = DeskItem & { company: string; person: string };
 
-/** The cross-client inbox: every open item waiting on us, oldest first. */
+/** The cross-client inbox: every open item waiting on us, newest first. */
 export async function listWaitingOnUs(supabase: ServiceClient): Promise<DeskResult<InboxItem[]>> {
   const { data, error } = await supabase
     .from("desk_items")
     .select(ITEM_COLUMNS)
     .eq("status", "waiting_us")
-    .order("last_message_at", { ascending: true })
+    .order("last_message_at", { ascending: false })
     .limit(500);
   if (error) return { ok: false, error: deskError(error.message, error.code) };
   const items = (data ?? []).map((row) => asItem(row as Record<string, unknown>));
