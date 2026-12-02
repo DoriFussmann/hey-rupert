@@ -1,5 +1,7 @@
 "use server";
 
+import { alertInboxDown } from "@/lib/outreach/inbox-health-server";
+import { inboxDown } from "@/lib/outreach/inbox-health";
 import { revalidatePath } from "next/cache";
 import { getAuthContext } from "@/lib/auth";
 import { isClaudeConfigured } from "@/lib/anthropic";
@@ -76,6 +78,8 @@ export async function checkInboxAction(clientId: string) {
   if (!access.ok) return access;
   const checked = await checkInbox(access.supabase, clientId);
   if (!checked.ok) return checked;
+  // Found disconnected: the client is emailed how to reconnect (once per outage).
+  if (inboxDown(checked.value.status)) await alertInboxDown(access.supabase, clientId);
   return withState(clientId, access.supabase);
 }
 
@@ -284,6 +288,7 @@ export async function addLeadsPausedAction(clientId: string) {
   if (!access.ok) return access;
   const added = await addLeadsPaused(access.supabase, clientId);
   if (!added.ok) {
+    await alertInboxDown(access.supabase, clientId);
     revalidatePath(`/admin/clients/${clientId}`);
     return withState(clientId, access.supabase, { added: 0, already: false, note: added.error, failed: true });
   }
@@ -296,7 +301,10 @@ export async function activateNowAction(clientId: string) {
   const access = await requireAdmin(clientId);
   if (!access.ok) return access;
   const started = await activateLaunch(access.supabase, clientId, access.actor);
-  if (!started.ok) return started;
+  if (!started.ok) {
+    await alertInboxDown(access.supabase, clientId);
+    return started;
+  }
   if (started.value.already) return withState(clientId, access.supabase, { emailError: null, already: true });
   await confirmGoLiveStep(access.supabase, clientId, access.actor);
   await notifyAdmin(access.supabase, clientId, "went_live", { email: true, details: await wentLiveDetails(access.supabase, clientId) });

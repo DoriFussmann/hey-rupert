@@ -40,6 +40,7 @@ import { asEmailCopy } from "@/lib/setup";
 import { loadSetupStep, loadSetupSteps } from "@/lib/setup-server";
 import { loadOutreachMessages } from "@/lib/outreach/core-server";
 import type { OutreachMessageView } from "@/lib/outreach/core-server";
+import { inboxBlockText, inboxDown } from "@/lib/outreach/inbox-health";
 import { campaignRunning, checkStop, type StopReason, type StoppedBy } from "@/lib/outreach/stop";
 import { firstSendText, firstSendWindow, launchProgressText, pushInstant, targetSendDay, upcomingDays, type UpcomingDay } from "@/lib/outreach/presend";
 import { isApproved } from "@/lib/outreach/core";
@@ -292,7 +293,7 @@ export type LiveState = {
   campaignReady: boolean;
   /** Why the campaign isn't ready, for Rupert. */
   campaignNote: string | null;
-  inbox: { email: string; connectedAt: string | null; status: number | null; statusText: string; healthy: boolean; checkedAt: string | null } | null;
+  inbox: { email: string; connectedAt: string | null; status: number | null; statusText: string; healthy: boolean; /** Disconnected in Instantly: the client has to reconnect it. */ down: boolean; checkedAt: string | null } | null;
   /** Inbox warm-up in Instantly: the client's choice, off by default. */
   warmup: boolean;
   invoice: { url: string | null; paidAt: string | null };
@@ -431,7 +432,7 @@ export async function loadLiveState(supabase: ServiceClient, clientId: string): 
       campaignReady,
       campaignNote,
       inbox: r.inbox_email
-        ? { email: r.inbox_email, connectedAt: r.inbox_connected_at, status: r.inbox_status, statusText: inboxStatusText(r.inbox_status), healthy, checkedAt: r.inbox_checked_at }
+        ? { email: r.inbox_email, connectedAt: r.inbox_connected_at, status: r.inbox_status, statusText: inboxStatusText(r.inbox_status), healthy, down: inboxDown(r.inbox_status), checkedAt: r.inbox_checked_at }
         : null,
       warmup: r.warmup_enabled,
       invoice: { url: r.invoice_url, paidAt: r.invoice_paid_at },
@@ -494,7 +495,9 @@ export async function startInboxConnect(supabase: ServiceClient, clientId: strin
   if (!isInstantlyConfigured()) return { ok: false, error: "Sending isn't set up yet. Rupert has been told." };
   const row = await loadLiveRow(supabase, clientId);
   if (!row.ok) return row;
-  if (row.value.live_at) return { ok: false, error: "Your campaign is live. Ask Rupert before changing the inbox." };
+  // A disconnected inbox is reconnected by signing in again, live or not.
+  const reconnecting = await clearBrokenInbox(supabase, clientId, row.value.inbox_email);
+  if (row.value.live_at && !reconnecting) return { ok: false, error: "Your campaign is live. Ask Rupert before changing the inbox." };
   const init = await oauthInit(provider);
   if (!init.ok) return init;
   const saved = await saveLive(supabase, clientId, { oauth_session_id: init.value.session_id, oauth_expires_at: init.value.expires_at });
@@ -508,10 +511,53 @@ export async function checkInbox(supabase: ServiceClient, clientId: string): Pro
   if (!row.ok) return row;
   if (!row.value.inbox_email) return { ok: false, error: "No inbox is connected." };
   const account = await getAccount(row.value.inbox_email);
-  if (!account.ok) return account;
-  const status = typeof account.value.status === "number" ? account.value.status : null;
+  // Gone from Instantly counts as disconnected: it can't send, and reconnecting fixes it.
+  if (!account.ok && account.status !== 404) return account;
+  const status = account.ok ? (typeof account.value.status === "number" ? account.value.status : null) : -1;
   const saved = await saveLive(supabase, clientId, { inbox_status: status, inbox_checked_at: new Date().toISOString() });
   return saved.ok ? { ok: true, value: { status } } : saved;
+}
+
+/**
+ * Asks Instantly now whether the client's inbox can send. Anything but Active
+ * stops Add leads and Activate: a campaign must never be built on, or started
+ * from, an inbox that can't send.
+ */
+async function requireActiveInbox(supabase: ServiceClient, clientId: string, email: string | null): Promise<Result<null>> {
+  if (!email) return { ok: false, error: "No inbox connected." };
+  const checked = await checkInbox(supabase, clientId);
+  if (!checked.ok) return { ok: false, error: `The sending inbox couldn't be checked in Instantly: ${checked.error}` };
+  return checked.value.status === 1 ? { ok: true, value: null } : { ok: false, error: inboxBlockText(email, checked.value.status) };
+}
+
+/**
+ * The client's own inbox is disconnected and they are signing in again.
+ * Instantly refuses to connect an address it already has, so the broken
+ * account is taken out first; the sign-in then adds it back, working.
+ * Only ever for an inbox Instantly itself reports as broken right now.
+ */
+async function clearBrokenInbox(supabase: ServiceClient, clientId: string, email: string | null): Promise<boolean> {
+  if (!email) return false;
+  const checked = await checkInbox(supabase, clientId);
+  if (!checked.ok || !inboxDown(checked.value.status)) return false;
+  const removed = await deleteAccount(email);
+  if (!removed.ok && removed.status !== 404) console.error(`Broken inbox ${email} for ${clientId} not removed from Instantly: ${removed.error}`);
+  return true;
+}
+
+/** After a (re)connect: every campaign of the client sends from this inbox, with the client's warm-up choice. */
+async function attachInbox(row: LiveRow, email: string) {
+  for (const id of activeCampaignIdsOf(row)) {
+    const set = await updateCampaign(id, { email_list: [email] });
+    if (!set.ok) console.error(`Campaign ${id} not set to send from ${email}: ${set.error}`);
+  }
+  await applyWarmup(email, row.warmup_enabled);
+}
+
+/** Another client's connected inbox: never to be removed from Instantly on this client's behalf. */
+async function isAnotherClientsInbox(supabase: ServiceClient, clientId: string, email: string) {
+  const { data } = await supabase.from("outreach_campaigns").select("client_id").ilike("inbox_email", email.trim()).neq("client_id", clientId).limit(1);
+  return (data ?? []).length > 0;
 }
 
 export async function pollInboxConnect(
@@ -529,18 +575,28 @@ export async function pollInboxConnect(
   const value = status.value;
   if (value.status === "pending") return { ok: true, value: { state: "pending" } };
   if (value.status === "success") {
-    if (!sameInbox(wantedInbox, value.email)) {
-      // They signed in to another account than the one they asked for. It was added to the
+    // A live campaign keeps its inbox: reconnecting means the same address.
+    const wanted = row.value.live_at && row.value.inbox_email ? row.value.inbox_email : wantedInbox;
+    if (!sameInbox(wanted, value.email)) {
+      // They signed in to another account than the one asked for. It was added to the
       // sending workspace by this sign-in a moment ago: take it out again, so nothing sends
       // from it and the right account can be connected (or this one, if they change the field).
-      const removed = await deleteAccount(value.email);
-      if (!removed.ok) console.error(`Wrong inbox ${value.email} for ${clientId} not removed from Instantly: ${removed.error}`);
+      // Never an address that is another client's connected inbox.
+      if (await isAnotherClientsInbox(supabase, clientId, value.email)) {
+        console.error(`Sign-in for ${clientId} returned ${value.email}, another client's inbox: left alone.`);
+      } else {
+        const removed = await deleteAccount(value.email);
+        if (!removed.ok) console.error(`Wrong inbox ${value.email} for ${clientId} not removed from Instantly: ${removed.error}`);
+      }
       await saveLive(supabase, clientId, { oauth_session_id: null, oauth_expires_at: null });
+      const want = String(wanted).trim();
       return {
         ok: true,
         value: {
           state: "failed",
-          message: `You signed in as ${value.email}, but the inbox to send from is ${String(wantedInbox).trim()}. Nothing was connected. Sign in again with ${String(wantedInbox).trim()}, or change the inbox above to ${value.email} and connect again.`,
+          message: row.value.live_at
+            ? `You signed in as ${value.email}, but your campaign sends from ${want}. Nothing was connected. Sign in again with ${want}.`
+            : `You signed in as ${value.email}, but the inbox to send from is ${want}. Nothing was connected. Sign in again with ${want}, or change the inbox above to ${value.email} and connect again.`,
         },
       };
     }
@@ -552,7 +608,7 @@ export async function pollInboxConnect(
       oauth_expires_at: null,
     });
     if (!saved.ok) return saved;
-    await applyWarmup(value.email, row.value.warmup_enabled);
+    await attachInbox(row.value, value.email);
     await checkInbox(supabase, clientId);
     // Only this call saw the sign-in complete: later polls answer "connected" without the flag.
     return { ok: true, value: { state: "connected", justConnected: true } };
@@ -578,7 +634,12 @@ export async function connectInboxWithAppPassword(supabase: ServiceClient, clien
   if (!form.ok) return form;
   const row = await loadLiveRow(supabase, clientId);
   if (!row.ok) return row;
-  if (row.value.live_at) return { ok: false, error: "Your campaign is live. Ask Rupert before changing the inbox." };
+  if (row.value.live_at && row.value.inbox_email && !sameInbox(row.value.inbox_email, form.email)) {
+    return { ok: false, error: `Your campaign sends from ${row.value.inbox_email}. Reconnect that inbox, or ask Rupert before changing it.` };
+  }
+  // A disconnected inbox is reconnected by connecting it again, live or not.
+  const reconnecting = await clearBrokenInbox(supabase, clientId, row.value.inbox_email);
+  if (row.value.live_at && !reconnecting) return { ok: false, error: "Your campaign is live. Ask Rupert before changing the inbox." };
   const created = await createGoogleAccountWithAppPassword(form);
   if (!created.ok) {
     console.error(`Inbox connect by app password failed for ${clientId} (${form.email}): ${created.status ?? ""} ${created.error}`);
@@ -591,7 +652,7 @@ export async function connectInboxWithAppPassword(supabase: ServiceClient, clien
     oauth_expires_at: null,
   });
   if (!saved.ok) return saved;
-  await applyWarmup(form.email, row.value.warmup_enabled);
+  await attachInbox(row.value, form.email);
   await checkInbox(supabase, clientId);
   return { ok: true, value: { email: form.email } };
 }
@@ -1202,6 +1263,8 @@ export async function addLeadsPaused(
   const launch = launchRowOf(row.value);
   // Already claimed, added or live: no checks needed, runAddLeads answers without touching Instantly.
   if (launchStage(launch) === "ready") {
+    const inbox = await requireActiveInbox(supabase, clientId, row.value.inbox_email);
+    if (!inbox.ok) return inbox;
     const state = await loadLiveState(supabase, clientId);
     if (!state.ok) return state;
     if (state.value.gaps.length > 0) return { ok: false, error: state.value.gaps.join(" ") };
@@ -1276,6 +1339,10 @@ export async function activateLaunch(supabase: ServiceClient, clientId: string, 
   if (!row.ok) return row;
   const ids = activeCampaignIdsOf(row.value);
   const testMode = await isTestPilot(supabase, clientId);
+  if (!row.value.live_at) {
+    const inbox = await requireActiveInbox(supabase, clientId, row.value.inbox_email);
+    if (!inbox.ok) return inbox;
+  }
   const result = await runActivate(launchRowOf(row.value), {
     now: () => new Date().toISOString(),
     async activate() {
@@ -1542,7 +1609,7 @@ export async function stopCampaign(
 export async function loadStopState(
   supabase: ServiceClient,
   clientId: string,
-): Promise<Result<{ running: boolean; stoppedAt: string | null; stop: { by: StoppedBy; reason: string | null; note: string | null } | null }>> {
+): Promise<Result<{ running: boolean; stoppedAt: string | null; stop: { by: StoppedBy; reason: string | null; note: string | null } | null; /** The sending inbox, when it is disconnected. */ inboxDown: string | null }>> {
   const row = await loadLiveRow(supabase, clientId);
   if (!row.ok) return row;
   return {
@@ -1551,6 +1618,7 @@ export async function loadStopState(
       running: campaignRunning({ liveAt: row.value.live_at, pausedAt: row.value.paused_at }),
       stoppedAt: row.value.live_at ? row.value.paused_at : null,
       stop: stopOf(row.value),
+      inboxDown: row.value.inbox_email && inboxDown(row.value.inbox_status) ? row.value.inbox_email : null,
     },
   };
 }

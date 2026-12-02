@@ -114,7 +114,8 @@ export function GoLiveView({
   contactName: string;
   readOnly: boolean;
   campaignReady: boolean;
-  inbox: { email: string; healthy: boolean } | null;
+  /** `down`: the inbox is disconnected and has to be reconnected before anything can be sent. */
+  inbox: { email: string; healthy: boolean; down?: boolean } | null;
   /** Inbox warm-up on the sending platform: the client's choice, off by default. */
   warmup: boolean;
   invoice: { url: string | null; paidAt: string | null };
@@ -251,9 +252,32 @@ export function GoLiveView({
     </details>
   ) : null;
 
+  // The inbox dropped its connection: reconnecting comes before everything else on this page.
+  const reconnectBlock = inbox?.down ? (
+    <section role="alert" className="mb-lg rounded-card border border-error bg-surface px-lg py-lg text-body-sm">
+      <h2 className="text-h3 text-heading">Reconnect Your Inbox</h2>
+      <p className="mt-xs max-w-prose text-secondary">
+        <span className="text-heading">{inbox.email}</span> is no longer connected, so no investor emails can go out from it
+        {live ? " and your campaign is on hold" : ""}. This usually happens after a password change, when your Google or
+        Microsoft admin changes which apps are allowed, or when the sign-in simply expires. Nothing is wrong with your campaign.
+        Sign in again below and it picks up where it left off.
+      </p>
+      <div className="mt-md">
+        <ConnectInbox
+          readOnly={readOnly}
+          company={company}
+          defaultEmail={inbox.email}
+          defaultName={contactName}
+          lockEmail={Boolean(live)}
+        />
+      </div>
+    </section>
+  ) : null;
+
   if (live) {
     return (
       <>
+        {reconnectBlock}
         <div className="mb-lg">{doneRow(false)}</div>
         <LiveBanner since={live.at}>
           <p className="max-w-prose text-body-sm text-secondary">
@@ -273,6 +297,7 @@ export function GoLiveView({
   if (approved) {
     return (
       <>
+        {reconnectBlock}
         <div className="mb-lg">{doneRow(celebrating)}</div>
         <div className={celebrating ? "launch-rise launch-rise-1" : ""}>
           <LiveBanner since={approved.at} word="Ready" sincePrefix="You approved the launch on">
@@ -292,6 +317,7 @@ export function GoLiveView({
 
   return (
     <>
+      {reconnectBlock}
       {!campaignReady ? (
         <p className="mb-md rounded-card border border-border bg-primary-tint px-lg py-md text-body-sm text-heading">
           Rupert is finishing your campaign. You can connect your inbox now.
@@ -305,8 +331,8 @@ export function GoLiveView({
         <Step n={1} done={Boolean(inbox?.healthy)} title="Connect Your Inbox" vt={LAUNCH_VT.inbox}>
           {inbox ? (
             <p>
-              Connected: <span className="text-heading">{inbox.email}</span>
-              {inbox.healthy ? "" : ". Rupert is checking it and will be in touch if anything is needed."}
+              {inbox.down ? "Needs reconnecting" : "Connected"}: <span className="text-heading">{inbox.email}</span>
+              {inbox.down ? ". Use Reconnect Your Inbox at the top of this page." : inbox.healthy ? "" : ". Rupert is checking it and will be in touch if anything is needed."}
             </p>
           ) : (
             <ConnectInbox readOnly={readOnly} company={company} defaultEmail={contactEmail} defaultName={contactName} />
