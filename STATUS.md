@@ -70,6 +70,13 @@ There are no site lint, typecheck or test scripts, and no CI build workflow.
 - Fund-database address corrections (`contact_corrections.email`, unflagged) apply to every client's unsent rows (`applyAddressCorrections`), including at the start of each nightly check.
 - Client view: bounces are not red, show the fund only, and use calm wording ("Bounced · Swapped"). The Day Summary card on `/portal/live-campaign` has Day / 7 Days / 30 Days / Week to Date / Month to Date / Custom. Campaign Analytics has the same presets.
 
+## Day done email (since 2026-12-02)
+- One email per live client per day: "Day done · <client> · X of Y delivered · All well / Needs a look".
+  - Y is the day's scheduled emails; a same-day Swap fills its bounce's place.
+  - Each send or bounce webhook kicks `/api/cron/daily-summary?client=`. That request checks whether the day is finished (delivered ≥ planned, no Swap pending), waits 90s and sends.
+  - The weekday 5pm ET cron sends any not yet sent, short days included. This replaces the old combined daily email.
+  - Deduped on `outreach_campaigns.day_summary_on` (additive column, `supabase/day_summary_emailed.sql`). The admin "send summary now" button resends.
+
 ## Open work
 - Legal templates (Service Order 4.2 and package line, Statement of Work, Launch Confirmation) still say "up to 30 emails". Replacement wording has been drafted; the CEO publishes it as new versions in admin.
 - Analytics: when a corrected address bounces too, the record no longer lists the first address, so that first bounce event isn't tied to the fund.

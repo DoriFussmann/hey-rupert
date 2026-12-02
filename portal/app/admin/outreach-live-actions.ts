@@ -32,7 +32,7 @@ import {
 import { decideReply } from "@/lib/outreach/replies-server";
 import { runPresendChecks } from "@/lib/outreach/presend-report-server";
 import { notifyAdmin, notifyClient } from "@/lib/notify";
-import { sendDailySummary } from "@/lib/outreach/daily-summary-server";
+import { sendClientDaySummary } from "@/lib/outreach/daily-summary-server";
 import { confirmGoLiveStep, pushGoLive, renderGoLiveEmail, type GoLiveEmail } from "@/lib/outreach/go-live-step-server";
 import { labelReply } from "@/lib/outreach/reply-label-server";
 import type { ReplyVisibility } from "@/lib/outreach/live";
@@ -316,13 +316,13 @@ export async function resolveStuckLaunchAction(clientId: string, choice: "added"
   return withState(clientId, access.supabase, {});
 }
 
-/** Emails Rupert today's daily summary now (it also goes out weekdays at 5pm Eastern). */
+/** Emails Rupert this client's Day done summary now (it also goes out when the day finishes, or at 5pm Eastern). */
 export async function sendSummaryNowAction(clientId: string) {
   const access = await requireAdmin(clientId);
   if (!access.ok) return access;
-  const result = await sendDailySummary(access.supabase, { force: true });
-  if (!result.sent) return { ok: false as const, error: result.email && !result.email.ok ? result.email.reason : `Not sent: ${result.reason ?? "unknown"}.` };
-  return withState(clientId, access.supabase, { clients: result.clients });
+  const result = await sendClientDaySummary(access.supabase, clientId, { force: true, resend: true });
+  if (!result.sent) return { ok: false as const, error: `Not sent: ${result.reason ?? "unknown"}.` };
+  return withState(clientId, access.supabase, { clients: 1 });
 }
 
 /** Checks that Instantly can reach the portal's webhook (reply tracking). */
