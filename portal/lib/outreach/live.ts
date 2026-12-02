@@ -14,6 +14,18 @@ import { interleaveByTier } from "./mix.ts";
 /** Never more than this many emails a day from one inbox, follow-ups included. */
 export const MAX_DAILY_EMAILS = 30;
 
+/**
+ * Same-day Swap over the day's cap (CEO decision pending, off): a first email that bounces leaves
+ * its place free, so the Swapped-in contact can go out the same afternoon and the day still reaches
+ * its full number of delivered emails; Instantly's limit goes up by one per bounce for that day
+ * (reset by the evening push). Off: a Swap goes out the same day only when the day has a free place,
+ * else first in the next morning's batch.
+ */
+export const SAME_DAY_SWAP_OVER_CAP = false;
+
+/** A Swap is sent the same day only when checked at least this long before the sending window closes. */
+export const SAME_DAY_SWAP_CUTOFF_MIN = 60;
+
 export type LiveSettings = {
   /** Emails a day from the client's inbox at full pace, follow-ups included. At most MAX_DAILY_EMAILS. */
   daily_limit: number;
@@ -133,7 +145,14 @@ export function testAddressId(email: string) {
 
 export { interleaveByTier };
 
-export type QueueMessage = LeadMessage & { tier: number; firm_id: string; pushed_at?: string | null; bounce?: { action: string } | null };
+export type QueueMessage = LeadMessage & {
+  tier: number;
+  firm_id: string;
+  pushed_at?: string | null;
+  bounce?: { action: string } | null;
+  /** Swapped in for another contact: goes first. */
+  replaces_message_id?: string | null;
+};
 
 /**
  * The next contacts to add to the live campaign: approved, active, not yet
@@ -169,8 +188,8 @@ export function dripQueue<T extends QueueMessage>(
     }
     seen.add(email);
   }
-  // A contact back in line with a new address after a bounce goes first.
-  const back = (m: T) => m.bounce?.action === "new_address";
+  // Back in line with a new address after a bounce, or Swapped in for another contact: first.
+  const back = (m: T) => m.bounce?.action === "new_address" || Boolean(m.replaces_message_id);
   const queue = [...firsts.filter(back), ...interleaveByTier(seconds), ...interleaveByTier(firsts.filter((m) => !back(m)))];
   return options.limit > 0 ? queue.slice(0, options.limit) : queue;
 }
@@ -386,10 +405,12 @@ export type PacedContact = {
   unsubscribed_at?: string | null;
   /** Their campaign was stopped for good: no follow-ups are coming, so none takes a day's room. */
   sequence_stopped_at?: string | null;
+  /** After a bounce: a new address goes back in line (pushed_at cleared), but the email that bounced still used its day's place. */
+  bounce?: { action: string; at: string } | null;
 };
 
 /** HH:MM on the clock of `timeZone`. */
-function clockIn(at: string | number, timeZone: string) {
+export function clockIn(at: string | number, timeZone: string) {
   try {
     const parts = new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(at));
     const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "00";
@@ -423,13 +444,21 @@ export function newInvestorRoom(
   followups = 2,
   /** The campaign's start date in Instantly (Activate): nothing goes out before it. */
   startDay?: string | null,
+  /** A first email that bounced the same day leaves its place free (same-day Swap over the cap; see SAME_DAY_SWAP_OVER_CAP). */
+  freeBouncedFirsts = false,
 ) {
   let used = 0;
   for (const c of contacts) {
+    // A bounced email whose contact went back in line with a new address: it still went out that day.
+    if (!freeBouncedFirsts && !c.pushed_at && c.bounce?.action === "new_address" && c.bounce.at && localDate(c.bounce.at, settings.timezone) === day) {
+      used += 1;
+      continue;
+    }
     if (c.slot !== "active" || !c.pushed_at) continue;
     const added = firstEmailDay(c.pushed_at, settings);
     const first = startDay && startDay > added ? startDay : added;
     if (first === day) {
+      if (freeBouncedFirsts && c.bounced_at && localDate(c.bounced_at, settings.timezone) === day) continue;
       used += 1;
       continue;
     }
@@ -437,6 +466,21 @@ export function newInvestorRoom(
     if (followupDaysFor(first, settings.followup_days, followups).includes(day)) used += 1;
   }
   return Math.max(0, cap - used);
+}
+
+/**
+ * Whether a Swap checked at `now` can still go out today: a weekday, inside the sending window,
+ * at least SAME_DAY_SWAP_CUTOFF_MIN minutes before it closes. Federal holidays are paused anyway.
+ */
+export function sameDaySwapOpen(now: number, settings: { timezone: string; from: string; to: string }) {
+  const day = localDate(now, settings.timezone);
+  if (isWeekendDay(day)) return false;
+  const clock = clockIn(now, settings.timezone);
+  const [h, m] = settings.to.split(":").map(Number);
+  const cutoff = (h || 0) * 60 + (m || 0) - SAME_DAY_SWAP_CUTOFF_MIN;
+  if (cutoff <= 0) return false;
+  const cutoffText = `${String(Math.floor(cutoff / 60)).padStart(2, "0")}:${String(cutoff % 60).padStart(2, "0")}`;
+  return clock >= settings.from && clock < cutoffText;
 }
 
 export type PlanPhase = "Warm-up" | "Ramp-up" | "Full pace" | "Follow-ups only";

@@ -30,14 +30,15 @@ function when(at: string, timeZone: string) {
 
 const cell = "whitespace-nowrap px-sm py-sm";
 
-function Status({ row }: { row: ActivityRow }) {
-  const style = row.alert
+function Status({ row, people }: { row: ActivityRow; people: boolean }) {
+  // Rupert sees a bounce in red; the client sees it calmly, like any other status: it happens, and it's handled.
+  const style = row.alert && people
     ? {
         backgroundColor: "#fdecea",
         color: "#a1281b",
         border: "1px solid #f2c1bb",
       }
-    : row.status === "Sent"
+    : row.status === "Sent" || row.alert
       ? {
           backgroundColor: "#f3f3ee",
           color: "#4a5568",
@@ -86,10 +87,10 @@ function Rows({
           </td>
           <td className={`${cell} text-secondary`}>{when(row.at, timeZone)}</td>
           <td className={cell}>
-            <Status row={row} />
+            <Status row={row} people={people} />
           </td>
           <td
-            className={`${cell} pr-0 ${row.alert ? "text-error" : "text-secondary"}`}
+            className={`${cell} pr-0 ${row.alert && people ? "text-error" : "text-secondary"}`}
           >
             {row.comment || <span className="text-muted">—</span>}
           </td>
@@ -123,7 +124,7 @@ function ActivityTable({
       ? "None yet"
       : [
           `${rows.length} investor${rows.length === 1 ? "" : "s"} at ${funds} fund${funds === 1 ? "" : "s"}`,
-          flagged ? `${flagged} bounced` : "",
+          flagged ? (people ? `${flagged} bounced` : `${flagged} bounced and handled`) : "",
           `latest ${when(rows[0].at, timeZone)}`,
         ]
           .filter(Boolean)
@@ -137,7 +138,7 @@ function ActivityTable({
         <span className="flex min-w-0 flex-wrap items-baseline gap-x-sm">
           <span className="text-h4 text-heading">{title}</span>
           <span
-            className={`truncate text-body-sm ${flagged ? "text-error" : "text-muted"}`}
+            className={`truncate text-body-sm ${flagged && people ? "text-error" : "text-muted"}`}
           >
             {meta}
           </span>
@@ -197,7 +198,11 @@ export function FundActivity({
         people={people}
         timeZone={timeZone}
         empty="Nothing sent in this period yet."
-        note="A bounce gets one more try when it can: a new address from Hunter goes back in the next batch. Otherwise the next investor at the same fund takes its place."
+        note={
+          people
+            ? "A bounce: Hunter's lookup for a new address first (first in the next batch). Otherwise the next contact at the fund is Swapped in, checked at once, and sent today when the day has room, else first in the next morning's batch."
+            : "Every address passes our Web & Hunter Check before it's sent. A few still bounce, which is normal for investor email. When one does, we find a corrected address or Swap in another partner at the same fund, so your campaign stays on plan."
+        }
       />
       <ActivityTable
         id="who-got-it"

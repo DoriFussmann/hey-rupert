@@ -183,6 +183,13 @@ export type ActivityRow = {
 export type Activity = { sent: ActivityRow[]; delivered: ActivityRow[]; opened: ActivityRow[]; replied: ActivityRow[]; booked: ActivityRow[] };
 
 
+/** The Status cell for a bounced email: what happened next, in one or two words. */
+export function bouncedStatus(bounce: BounceRecord | null | undefined) {
+  if (bounce?.action === "new_address") return "Bounced · Corrected";
+  if (bounce?.replaced_by) return "Bounced · Swapped";
+  return "Bounced";
+}
+
 const newestFirst = (a: ActivityRow, b: ActivityRow) => b.at.localeCompare(a.at) || a.fund.localeCompare(b.fund);
 
 /**
@@ -197,6 +204,8 @@ export function contactActivity(input: {
   timeZone: string;
   period: Period;
   labelText?: (label: string | null | undefined) => string;
+  /** Rupert's view (names in the bounce comments). The client's: the fund only, in calm words. */
+  people?: boolean;
 }): Activity {
   const resolve = messageResolver(input.messages);
   const byId = new Map(input.messages.map((m) => [m.id, m]));
@@ -238,8 +247,10 @@ export function contactActivity(input: {
         ...base(m),
         steps: steps(a.sent),
         at: a.bounceAt > a.sentAt ? a.bounceAt : a.sentAt,
-        status: bounced ? "Bounced" : "Sent",
-        comment: bounced ? bounceComment(m.bounce as BounceRecord | null) || "Bounced. Rupert is on it." : "",
+        status: bounced ? bouncedStatus(m.bounce as BounceRecord | null) : "Sent",
+        comment: bounced
+          ? bounceComment(m.bounce as BounceRecord | null, { people: input.people ?? false, fund: m.fund_name }) || "Rupert is on it."
+          : "",
         alert: bounced,
       });
       const delivered = Array.from(a.sent).filter((s) => !a.bounced.has(s));

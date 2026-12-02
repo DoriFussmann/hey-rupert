@@ -60,6 +60,8 @@ import {
   newInvestorRoom,
   nextWeekday,
   firstEmailDay,
+  SAME_DAY_SWAP_OVER_CAP,
+  sameDaySwapOpen,
   sendingPlan,
   type LiveSettings,
   type PlanWeek,
@@ -825,7 +827,11 @@ async function ensureGroupCampaign(
  * group's campaign. A contact with no group, or whose emails aren't exactly the group's text with
  * their details (changed on their own), is held back and named in the note.
  */
-async function pushBatchDetailed(supabase: ServiceClient, clientId: string, options: { start: boolean }): Promise<PushOutcome & { held?: string[] }> {
+async function pushBatchDetailed(
+  supabase: ServiceClient,
+  clientId: string,
+  options: { start: boolean; freeBouncedFirsts?: boolean; only?: (m: OutreachMessageView) => boolean; skipIfInCampaign?: boolean },
+): Promise<PushOutcome & { held?: string[] }> {
   const fail = (error: string, pushed = 0, touched = false): PushOutcome => ({ ok: false, error, pushed, touched });
   const backfilled = await ensureContactGroups(supabase, clientId);
   if (!backfilled.ok) return fail(backfilled.error);
@@ -846,7 +852,7 @@ async function pushBatchDetailed(supabase: ServiceClient, clientId: string, opti
   const today = firstEmailDay(new Date().toISOString(), settings);
   const week = row.value.live_at ? campaignWeek(localDate(row.value.live_at, tz), today) : 1;
   const followups = emailsPerContact(messages.value) - 1;
-  const room = newInvestorRoom(messages.value, today, settings, capForWeek(settings, week), followups, row.value.send_start_day);
+  const room = newInvestorRoom(messages.value, today, settings, capForWeek(settings, week), followups, row.value.send_start_day, options.freeBouncedFirsts);
   // A test run's contact limit (test runs only): never more than that many contacts in Instantly.
   const redirect = testMode || settings.redirect_to_test_inbox;
   const pushedSoFar = messages.value.filter((m) => m.pushed_at).length;
@@ -863,7 +869,7 @@ async function pushBatchDetailed(supabase: ServiceClient, clientId: string, opti
   });
   const held: string[] = [];
   const routed: { message: OutreachMessageView; bucket: SourceBucket }[] = [];
-  for (const m of testMode ? queue : queue.filter((x) => x.send_check === "pass")) {
+  for (const m of (testMode ? queue : queue.filter((x) => x.send_check === "pass")).filter((x) => !options.only || options.only(x))) {
     if (routed.length >= limit) break;
     const bucket = asSourceBucket(m.bucket);
     const group = bucket ? groups.get(bucket) : undefined;
@@ -907,6 +913,7 @@ async function pushBatchDetailed(supabase: ServiceClient, clientId: string, opti
       const added = await addLeads(
         campaign.value,
         chunk.map((m) => groupLeadFor(m, bucket, redirect ? testAddress(recipient, m) : undefined)),
+        { skipIfInCampaign: options.skipIfInCampaign },
       );
       // A failed request may still have added some leads in Instantly: from here on, "touched".
       if (!added.ok) return fail(`${added.error} ${pushed} contacts were added before this.`, pushed, true);
@@ -1347,6 +1354,46 @@ export async function startWave2(supabase: ServiceClient, clientId: string): Pro
     if (!saved.ok) return saved;
   }
   return pushBatch(supabase, clientId, { start: !row.value.paused_at });
+}
+
+/**
+ * After a bounce, once the Swap is checked: adds it today when the sending window allows (see
+ * sameDaySwapOpen) and the day has room. With SAME_DAY_SWAP_OVER_CAP, the bounced first emails
+ * leave their places free and Instantly's limits go up by that many for today. Otherwise the Swap
+ * waits, first in line, for the evening push.
+ */
+export async function pushSwapToday(supabase: ServiceClient, clientId: string): Promise<Result<{ pushed: number; reason: string }>> {
+  const row = await loadLiveRow(supabase, clientId);
+  if (!row.ok) return row;
+  if (!row.value.live_at || activeCampaignIdsOf(row.value).length === 0) return { ok: true, value: { pushed: 0, reason: "not live" } };
+  if (row.value.paused_at || row.value.holiday_paused_at) return { ok: true, value: { pushed: 0, reason: "paused" } };
+  const settings = row.value.settings;
+  const today = localDate(Date.now(), settings.timezone);
+  if (federalHolidayOn(today) || !sameDaySwapOpen(Date.now(), settings)) {
+    return { ok: true, value: { pushed: 0, reason: "outside today's window: first in the next morning's batch" } };
+  }
+  if (SAME_DAY_SWAP_OVER_CAP) {
+    const messages = await loadOutreachMessages(supabase, clientId);
+    if (!messages.ok) return messages;
+    const freed = messages.value.filter(
+      (m) => m.slot === "active" && m.pushed_at && m.bounced_at && firstEmailDay(m.pushed_at, settings) === today && localDate(m.bounced_at, settings.timezone) === today,
+    ).length;
+    if (freed > 0) {
+      const week = campaignWeek(localDate(row.value.live_at, settings.timezone), today);
+      const limit = Math.min(MAX_DAILY_EMAILS + freed, capForWeek(settings, week) + freed);
+      await forEachCampaign(activeCampaignIdsOf(row.value), (id) => updateCampaign(id, { daily_limit: limit }));
+      if (row.value.inbox_email) await updateAccount(String(row.value.inbox_email), { daily_limit: limit });
+    }
+  }
+  // Only Swapped-in contacts go now; the rest of the queue waits for the evening push.
+  const outcome = await pushBatchDetailed(supabase, clientId, {
+    start: true,
+    freeBouncedFirsts: SAME_DAY_SWAP_OVER_CAP,
+    only: (m) => Boolean(m.replaces_message_id),
+    skipIfInCampaign: true,
+  });
+  if (!outcome.ok) return { ok: false, error: outcome.error };
+  return { ok: true, value: { pushed: outcome.pushed, reason: outcome.pushed ? "added today" : "no room today: first in the next morning's batch" } };
 }
 
 /** Adds the next batch now, without waiting for tomorrow's (and any newly approved contacts). */

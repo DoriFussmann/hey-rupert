@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { SendingPlanTable } from "@/components/sending-plan-table";
 import { FundActivity } from "@/components/fund-activity";
+import { RangePicker } from "@/components/range-picker";
 import { percent, type AnalyticsRow } from "@/lib/outreach/analytics";
 import type { CampaignData, ClientAnalytics, PeriodChoice } from "@/lib/outreach/analytics-server";
 
@@ -78,8 +79,9 @@ export function CampaignAnalyticsView({
   const { totals, tiers, types, daily } = view.analytics;
   const max = Math.max(1, ...daily.map((d) => d.sent));
   const weeks = Array.from({ length: data.currentWeek }, (_, i) => i + 1);
+  const ranged = view.range !== null;
   const isOn = (from: number | null, to: number | null) =>
-    from === null ? choice === null : choice !== null && choice.from === from && choice.to === to;
+    ranged ? false : from === null ? choice === null : choice !== null && choice.from === from && choice.to === to;
 
   const cards = [
     { label: "Sent", value: String(totals.sent), href: "#who-we-sent-to" },
@@ -145,6 +147,7 @@ export function CampaignAnalyticsView({
               </button>
             </form>
           ) : null}
+          <RangePicker basePath={basePath} range={view.range} min={data.launchDay} max={data.today} />
         </div>
       </div>
 

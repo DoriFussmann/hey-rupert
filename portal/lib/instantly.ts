@@ -156,9 +156,9 @@ export type AddLeadsResponse = {
   created_leads?: { index: number; id: string; email?: string }[];
 };
 
-/** Up to 1,000 leads per request. */
-export function addLeads(campaignId: string, leads: LeadInput[]) {
-  return call<AddLeadsResponse>("POST", "/leads/add", { campaign_id: campaignId, leads, skip_if_in_campaign: false });
+/** Up to 1,000 leads per request. `skipIfInCampaign`: Instantly skips an address already in the campaign (a backstop against a double push). */
+export function addLeads(campaignId: string, leads: LeadInput[], options: { skipIfInCampaign?: boolean } = {}) {
+  return call<AddLeadsResponse>("POST", "/leads/add", { campaign_id: campaignId, leads, skip_if_in_campaign: Boolean(options.skipIfInCampaign) });
 }
 
 export function createWebhook(body: { target_hook_url: string; event_type: string; campaign: string; name: string; headers: Record<string, string> }) {

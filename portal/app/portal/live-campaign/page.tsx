@@ -7,7 +7,10 @@ import { stopReasonLabel } from "@/lib/outreach/stop";
 import { formatDateTime } from "@/lib/format";
 import { getPortalSetup } from "@/lib/portal-setup";
 import { StopCampaignCard } from "@/app/portal/live-campaign/stop-campaign-card";
-import { localDate } from "@/lib/outreach/live";
+import { clockIn, isWeekendDay, localDate } from "@/lib/outreach/live";
+import { DaySummaryCard } from "@/components/day-summary-card";
+import { loadCampaignData } from "@/lib/outreach/analytics-server";
+import { daySummary, rangeFrom } from "@/lib/outreach/day-summary";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { isSupabaseConfigured } from "@/lib/env";
 import { LiveBanner } from "@/components/live-banner";
@@ -18,7 +21,7 @@ import {
   parseChecklistStatus,
 } from "@/lib/checklists";
 
-export default async function LiveCampaignPage() {
+export default async function LiveCampaignPage({ searchParams }: { searchParams?: { range?: string; start?: string; end?: string } }) {
   const client = await getPortalClient();
   const unlocked = isLiveUnlocked(client?.stage);
   const { complete, total } = checklistProgress(LIVE_ITEMS, client);
@@ -29,6 +32,22 @@ export default async function LiveCampaignPage() {
     client?.stage === "live" && isSupabaseConfigured() ? await loadStopState(createServiceClient(), client.id) : null;
   const stopState = stopRead?.ok ? stopRead.value : null;
   const { viewAs } = await getPortalSetup();
+  const campaign = client?.stage === "live" && isSupabaseConfigured() ? await loadCampaignData(createServiceClient(), client.id) : null;
+  const data = campaign?.ok ? campaign.value : null;
+  const range = data ? rangeFrom(searchParams ?? {}, data.today, data.launchDay, "day") : null;
+  const summary =
+    data && range
+      ? daySummary({
+          messages: data.messages,
+          events: data.events,
+          replies: data.replies.filter((r) => r.visibility === "released"),
+          timeZone: data.settings.timezone,
+          windowTo: data.settings.to,
+          period: { from: range.from, to: range.to },
+        })
+      : null;
+  const clock = data ? clockIn(Date.now(), data.settings.timezone) : "";
+  const sendingNow = data ? !isWeekendDay(data.today) && clock >= data.settings.from && clock < data.settings.to : false;
 
   return (
     <>
@@ -44,6 +63,16 @@ export default async function LiveCampaignPage() {
         <div className="mb-lg">
           <LiveBanner since={client.live_at ?? null} />
         </div>
+      ) : null}
+      {data && range && summary ? (
+        <DaySummaryCard
+          summary={summary}
+          range={range}
+          live={range.preset === "day" && range.to === data.today && sendingNow}
+          basePath="/portal/live-campaign"
+          launchDay={data.launchDay}
+          today={data.today}
+        />
       ) : null}
       {stopState?.stoppedAt ? (
         <p role="status" className="mb-lg max-w-prose rounded-card border border-error bg-surface px-lg py-md text-body-sm text-heading">

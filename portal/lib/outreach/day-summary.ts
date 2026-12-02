@@ -1,0 +1,187 @@
+// The client's Day Summary (Live Campaign page) and the period presets shared with Campaign
+// Analytics: Day, 7 Days, 30 Days, Week to Date, Month to Date, Custom. Pure module.
+//
+// What the client sees, in calm words: what went out, what arrived, what came back, and the Web &
+// Hunter Check at work: addresses checked, caught before sending (and Swapped), and the few that
+// bounced anyway, each one handled.
+
+import { addDays, firstEmailDay, isWeekendDay, localDate } from "./live.ts";
+import { inPeriod, type AnalyticsEvent, type AnalyticsReply, type Period } from "./analytics.ts";
+
+export type RangePreset = "day" | "7d" | "30d" | "wtd" | "mtd" | "custom";
+
+export const RANGE_PRESETS: { value: RangePreset; label: string }[] = [
+  { value: "day", label: "Day" },
+  { value: "7d", label: "7 Days" },
+  { value: "30d", label: "30 Days" },
+  { value: "wtd", label: "Week to Date" },
+  { value: "mtd", label: "Month to Date" },
+  { value: "custom", label: "Custom" },
+];
+
+export type ResolvedRange = { preset: RangePreset; from: string; to: string; label: string };
+
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? "";
+
+export const dayText = (day: string) =>
+  new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`));
+
+/** The latest weekday on or before `day`. */
+export function lastSendingDay(day: string) {
+  let d = day;
+  while (isWeekendDay(d)) d = addDays(d, -1);
+  return d;
+}
+
+/** Reads ?range= (and ?start=&end= for Custom) into dates, never before launch or after today. Null: no preset asked for. */
+export function rangeFrom(
+  params: { range?: string | string[]; start?: string | string[]; end?: string | string[] },
+  today: string,
+  launchDay: string,
+  fallback: RangePreset | null = null,
+): ResolvedRange | null {
+  const asked = one(params.range) as RangePreset;
+  const preset = RANGE_PRESETS.some((p) => p.value === asked) ? asked : fallback;
+  if (!preset) return null;
+  const clamp = (d: string) => (d < launchDay ? launchDay : d > today ? today : d);
+  if (preset === "day") {
+    const day = clamp(lastSendingDay(today));
+    return { preset, from: day, to: day, label: day === today ? "Today" : dayText(day) };
+  }
+  if (preset === "7d" || preset === "30d") {
+    const span = preset === "7d" ? 6 : 29;
+    return { preset, from: clamp(addDays(today, -span)), to: today, label: preset === "7d" ? "Last 7 days" : "Last 30 days" };
+  }
+  if (preset === "wtd") {
+    const weekday = new Date(`${today}T12:00:00Z`).getUTCDay();
+    return { preset, from: clamp(addDays(today, -((weekday + 6) % 7))), to: today, label: "Week to date" };
+  }
+  if (preset === "mtd") return { preset, from: clamp(`${today.slice(0, 8)}01`), to: today, label: "Month to date" };
+  const start = one(params.start);
+  const end = one(params.end);
+  const from = clamp(DATE.test(start) ? start : launchDay);
+  const to = clamp(DATE.test(end) && end >= from ? end : today);
+  return { preset, from, to, label: from === to ? dayText(from) : `${dayText(from)} – ${dayText(to)}` };
+}
+
+export type SummaryMessage = {
+  id: string;
+  email: string;
+  old_emails?: string[];
+  fund_name: string;
+  send_check?: "pass" | "fail" | null;
+  send_check_at?: string | null;
+  send_check_note?: string | null;
+  replaces_message_id?: string | null;
+  pushed_at?: string | null;
+  bounced_at?: string | null;
+  meeting_at?: string | null;
+  bounce?: { action: string; at: string; replaced_by?: string } | null;
+};
+
+export type DaySummary = {
+  firsts: number;
+  followups: number;
+  sent: number;
+  delivered: number;
+  bounced: number;
+  /** delivered / sent, or null with nothing sent. */
+  deliveryRate: number | null;
+  opened: number;
+  replies: number;
+  meetings: number;
+  checks: { passedWeb: number; passedHunter: number; passedEarlier: number; caught: number };
+  bounces: { total: number; swapped: number; corrected: number; inHand: number; funds: string[] };
+  /** Funds with a Swapped-in contact in this period (from a bounce or a contact caught before sending). */
+  swappedFunds: string[];
+};
+
+/** How a pass verdict was reached, from its note (presend.ts reasons). */
+export function passKind(note: string | null | undefined): "web" | "hunter" | "earlier" {
+  const n = note ?? "";
+  if (/^A page shows/.test(n)) return "web";
+  if (/^Hunter|^New address after a bounce|^The server accepts every address/.test(n)) return "hunter";
+  return "earlier";
+}
+
+/** Rupert's own decision is not the check catching an address. */
+const caughtByCheck = (note: string | null | undefined) => !/^Removed by Rupert/.test(note ?? "");
+
+export function daySummary(input: {
+  messages: SummaryMessage[];
+  events: AnalyticsEvent[];
+  replies: AnalyticsReply[];
+  timeZone: string;
+  /** The sending window's close ("17:00"): a check made after it (the evening run) counts for the next sending day. */
+  windowTo?: string;
+  period: Period;
+}): DaySummary {
+  const { timeZone, period } = input;
+  const inP = (at: string | null | undefined) => Boolean(at) && inPeriod(localDate(at as string, timeZone), period);
+  const checkedFor = (at: string | null | undefined) => Boolean(at) && inPeriod(firstEmailDay(at as string, { timezone: timeZone, to: input.windowTo ?? "17:00" }), period);
+  const byEmail = new Map<string, SummaryMessage>();
+  for (const m of input.messages) {
+    byEmail.set(m.email.trim().toLowerCase(), m);
+    for (const old of m.old_emails ?? []) byEmail.set(old.trim().toLowerCase(), m);
+  }
+  let firsts = 0;
+  let followups = 0;
+  let bounced = 0;
+  const opens = new Set<string>();
+  for (const e of input.events) {
+    if (!inP(e.at)) continue;
+    if (e.event_type === "email_sent") {
+      if ((e.step ?? 1) <= 1) firsts += 1;
+      else followups += 1;
+    } else if (e.event_type === "email_bounced") bounced += 1;
+    else if (e.event_type === "email_opened") opens.add(`${byEmail.get(String(e.lead_email ?? "").toLowerCase())?.id ?? e.lead_email}#${e.step ?? 0}`);
+  }
+  const sent = firsts + followups;
+  const delivered = Math.max(0, sent - bounced);
+  const checks = { passedWeb: 0, passedHunter: 0, passedEarlier: 0, caught: 0 };
+  const bounces = { total: 0, swapped: 0, corrected: 0, inHand: 0, funds: [] as string[] };
+  const swapped = new Set<string>();
+  for (const m of input.messages) {
+    if (checkedFor(m.send_check_at)) {
+      if (m.send_check === "pass") {
+        const kind = passKind(m.send_check_note);
+        if (kind === "web") checks.passedWeb += 1;
+        else if (kind === "hunter") checks.passedHunter += 1;
+        else checks.passedEarlier += 1;
+      } else if (m.send_check === "fail" && caughtByCheck(m.send_check_note)) checks.caught += 1;
+    }
+    const bounceAt = m.bounce?.at ?? m.bounced_at;
+    if (inP(bounceAt)) {
+      bounces.total += 1;
+      bounces.funds.push(m.fund_name);
+      if (m.bounce?.action === "new_address") bounces.corrected += 1;
+      else if (m.bounce?.replaced_by) bounces.swapped += 1;
+      else bounces.inHand += 1;
+    }
+    if (m.replaces_message_id && (checkedFor(m.pushed_at) || checkedFor(m.send_check_at))) swapped.add(m.fund_name);
+  }
+  return {
+    firsts,
+    followups,
+    sent,
+    delivered,
+    bounced,
+    deliveryRate: sent ? delivered / sent : null,
+    opened: opens.size,
+    replies: input.replies.filter((r) => !r.auto && inP(r.at)).length,
+    meetings: input.messages.filter((m) => inP(m.meeting_at)).length,
+    checks,
+    bounces: { ...bounces, funds: Array.from(new Set(bounces.funds)) },
+    swappedFunds: Array.from(swapped).sort(),
+  };
+}
+
+/** The one calm line under the bounce count, for the client. */
+export function bounceLine(b: DaySummary["bounces"]) {
+  if (b.total === 0) return "No bounces.";
+  const what = [b.swapped ? `${b.swapped} Swapped with another partner at the same fund` : "", b.corrected ? `${b.corrected} sent again to a corrected address` : "", b.inHand ? `${b.inHand} being handled` : ""]
+    .filter(Boolean)
+    .join(", ");
+  return `${b.total} bounced (${b.funds.join(", ")}): ${what}. It happens with investor email, even after the check; your volume stays on plan.`;
+}
