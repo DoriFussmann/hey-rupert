@@ -82,7 +82,7 @@ Placement agents are regulated intermediaries — typically registered [broker-d
 ### Investor Databases
 
 Investor databases sit at the infrastructure layer of fundraising. They give founders access to searchable records of investors — fund names, partner contacts, investment theses, check sizes, recent activity, and portfolio data — so that a founder can build a targeted outreach list. Tools in this category put the research and execution burden back on the founder. 
-Foundersuite, for example, provides a database of investors along with tools for raising capital and managing investor relations — helping founders build a target investor list and run a more structured fundraising process. Its core CRM sits on top of a database of more than 230,000 investors to help founders build their funnel.
+Foundersuite, for example, provides a database of investors along with tools for raising capital and managing investor relations — helping founders build a target investor list and run a more structured fundraising process. Its core CRM sits on top of a database of more than 150,000 investors to help founders build their funnel.
 
 ProRaise takes a similar self-serve approach, positioning itself as a fundraising operating system for founders raising under $5 million, surfacing investors that fit the business, generating personalized emails, and booking meetings.
 

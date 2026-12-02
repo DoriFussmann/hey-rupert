@@ -112,7 +112,7 @@ Not every investor CRM is built for the same founder, and the right choice at Se
 ### Seed Stage: Simplicity and Fast Setup
 
 At Seed, you're typically running the raise yourself or with a small team. The priority is getting into the market quickly, keeping the process visible, and not spending precious building time configuring software. 
-Folk is ideal for seed to Series A founders who want simplicity without sacrificing depth. Moreover, it scales well as your [investor list](/articles/investor-list/) grows. Foundersuite lets founders access a database of 230,000+ global investors, manage a pipeline using its CRM, send pitch decks, investor updates, follow-up emails, and more.
+Folk is ideal for seed to Series A founders who want simplicity without sacrificing depth. Moreover, it scales well as your [investor list](/articles/investor-list/) grows. Foundersuite lets founders access a database of 150,000+ global investors, manage a pipeline using its CRM, send pitch decks, investor updates, follow-up emails, and more.
 
 Foundersuite is a strong option for an organized raise, especially when investor updates, deck analytics, and team collaboration all matter. It is well suited to seed and Series A teams that want fundraising software with CRM and email integration without having to assemble their own workflow.
 
