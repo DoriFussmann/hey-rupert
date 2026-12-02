@@ -135,6 +135,9 @@ export async function saveAddressCorrection(
  * added, as always. Returns its name.
  */
 async function swapIn(supabase: ServiceClient, bounced: OutreachMessageView, messages: OutreachMessageView[]): Promise<string | null> {
+  // Already Swapped (a run that died before writing its record): reuse it.
+  const existing = messages.find((m) => m.replaces_message_id === bounced.id && m.slot === "active");
+  if (existing) return existing.person.name;
   const reserve = messages
     .filter((m) => m.firm_id === bounced.firm_id && m.slot === "reserve" && m.id !== bounced.id && m.send_check !== "fail" && !m.pushed_at && writtenFor(m))
     .sort((a, b) => a.position - b.position)[0];
@@ -182,13 +185,20 @@ export async function recoverBounce(
   if (!needsRecovery({ bounced_at: message.bounced_at ?? at, bounce: message.bounce, person: message.person }, options)) return null;
   const bounced = message.person.email.trim();
   const stale = message.bounce?.note === CLAIM_NOTE;
-  const second = message.bounce?.action === "new_address";
+  const second = message.bounce?.action === "new_address" || (stale && message.bounce?.prev_action === "new_address");
 
   // The claim: only one run handles this bounce.
-  const claim = { email: bounced, at, action: "removed", note: CLAIM_NOTE } satisfies BounceRecord;
+  const claim: BounceRecord = {
+    email: bounced,
+    at,
+    action: "removed",
+    note: CLAIM_NOTE,
+    claimed_at: new Date().toISOString(),
+    ...(second ? { prev_action: "new_address" as const } : {}),
+  };
   let claimQuery = supabase.from("outreach_messages").update({ bounce: claim }).eq("id", message.id);
   claimQuery = stale
-    ? claimQuery.eq("bounce->>note", CLAIM_NOTE)
+    ? claimQuery.eq("bounce->>note", CLAIM_NOTE).eq("bounce->>claimed_at", message.bounce?.claimed_at ?? "")
     : second
       ? claimQuery.eq("bounce->>action", "new_address")
       : claimQuery.is("bounce", null);

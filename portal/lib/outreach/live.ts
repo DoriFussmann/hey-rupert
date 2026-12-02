@@ -450,7 +450,7 @@ export function newInvestorRoom(
   let used = 0;
   for (const c of contacts) {
     // A bounced email whose contact went back in line with a new address: it still went out that day.
-    if (!freeBouncedFirsts && c.slot === "active" && !c.pushed_at && c.bounce?.action === "new_address" && c.bounce.at && localDate(c.bounce.at, settings.timezone) === day) {
+    if (!freeBouncedFirsts && !c.pushed_at && c.bounce?.action === "new_address" && c.bounce.at && localDate(c.bounce.at, settings.timezone) === day) {
       used += 1;
       continue;
     }

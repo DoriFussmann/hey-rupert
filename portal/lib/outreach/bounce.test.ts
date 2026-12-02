@@ -86,7 +86,8 @@ test("needsRecovery: unhandled, a corrected address that bounced too, and stale 
   assert.equal(needsRecovery({ bounced_at: null, bounce: null, person }), false);
   assert.equal(needsRecovery({ bounced_at: "t", bounce: { email: "ping@accel.com", at: "", action: "new_address", new_email: "pli@accel.com", note: "" }, person }), true);
   assert.equal(needsRecovery({ bounced_at: "t", bounce: { email: "a", at: "", action: "removed", replaced_by: "X", note: "" }, person }), false);
-  const claimed = { bounced_at: "t", bounce: { email: "a", at: "", action: "removed" as const, note: "Being handled." }, person };
+  const claimed = { bounced_at: "t", bounce: { email: "a", at: "", action: "removed" as const, note: "Being handled.", claimed_at: "2026-01-01T00:00:00Z" }, person };
+  assert.equal(needsRecovery({ ...claimed, bounce: { ...claimed.bounce, claimed_at: new Date().toISOString() } }, { retryStale: true }), false, "a fresh claim is still running");
   assert.equal(needsRecovery(claimed), false);
   assert.equal(needsRecovery(claimed, { retryStale: true }), true);
 });

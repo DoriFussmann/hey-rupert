@@ -24,8 +24,14 @@ export type BounceRecord = {
   replaced_by?: string;
   /** How the bounced address had passed the Web & Hunter Check, in words. */
   passed?: string;
+  /** While a run handles it (note CLAIM_NOTE): when it was claimed, and the record it replaced. */
+  claimed_at?: string;
+  prev_action?: "new_address" | "removed";
   note: string;
 };
+
+/** A claim this old belongs to a run that died: the nightly run may take it over. */
+export const STALE_CLAIM_MS = 15 * 60 * 1000;
 
 /**
  * Whether a bounced contact still needs Rupert's handling: no record yet, or it went back in line
@@ -38,7 +44,10 @@ export function needsRecovery(
   if (!m.bounced_at) return false;
   if (!m.bounce) return true;
   // A claim whose run died before finishing (the nightly run retries it).
-  if (options.retryStale && m.bounce.note === CLAIM_NOTE) return true;
+  if (options.retryStale && m.bounce.note === CLAIM_NOTE) {
+    const claimed = Date.parse(m.bounce.claimed_at ?? "");
+    return !Number.isFinite(claimed) || Date.now() - claimed > STALE_CLAIM_MS;
+  }
   return m.bounce.action === "new_address" && (m.bounce.new_email ?? "").trim().toLowerCase() === m.person.email.trim().toLowerCase();
 }
 
@@ -126,6 +135,7 @@ export function correctionsToApply(
  */
 export function bounceComment(bounce: BounceRecord | null | undefined, options: { people?: boolean; fund?: string } = {}) {
   if (!bounce) return "";
+  if (bounce.note === CLAIM_NOTE) return "Rupert is on it.";
   const people = options.people ?? false;
   const fund = options.fund?.trim() || "the fund";
   const checked = bounce.passed && !/^No check on record/.test(bounce.passed) ? `Passed the ${CHECK_NAME}. ` : "";
