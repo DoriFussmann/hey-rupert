@@ -58,8 +58,9 @@ You have ongoing access to the Rupert Client Portal, including live campaign ana
 The monthly fee covers a month of managed outreach at a steady, safe pace. It is not a price per email.
 
 * **One inbox.** Emails go out from a single inbox of yours that we both approve, in your name.
-* **Warm-up.** For the first 10 business days, up to 15 emails a day.
-* **Full pace.** After that, up to 30 emails a day, on business days.
+* **Warm-up.** For the first 10 business days, up to 15 delivered emails a day.
+* **Full pace.** After that, up to 30 delivered emails a day, on business days.
+* **Bounces.** A bounced email doesn't count. We try to swap in another contact at the same fund, the same day when we can.
 * **One follow-up.** Each investor contact gets a first email and one follow-up 5 business days later. Both count toward the daily number.
 * **Rupert sets the pace.** These numbers are limits, not targets. Sending faster, or sending the whole list at once, damages your domain and is not part of the service.
 
@@ -153,7 +154,7 @@ Rupert does not act as a broker, placement agent, legal advisor or financial adv
 
 **Term:** Month-to-month
 
-**Sending:** One approved inbox; up to 15 emails a day for 10 business days, then up to 30 a day
+**Sending:** One approved inbox; up to 15 delivered emails a day for 10 business days, then up to 30 a day; bounces don't count
 
 **Cancellation:** 7 days' notice before the next renewal
 
