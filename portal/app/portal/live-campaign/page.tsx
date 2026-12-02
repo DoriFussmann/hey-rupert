@@ -3,6 +3,7 @@ import { Checklist } from "@/components/checklist";
 import { getPortalClient } from "@/lib/data";
 import { UpcomingDaysTable } from "@/components/upcoming-days-table";
 import { loadStopState, loadUpcoming } from "@/lib/outreach/live-server";
+import Link from "next/link";
 import { stopReasonLabel } from "@/lib/outreach/stop";
 import { formatDateTime } from "@/lib/format";
 import { getPortalSetup } from "@/lib/portal-setup";
@@ -32,6 +33,7 @@ export default async function LiveCampaignPage({ searchParams }: { searchParams?
     client?.stage === "live" && isSupabaseConfigured() ? await loadStopState(createServiceClient(), client.id) : null;
   const stopState = stopRead?.ok ? stopRead.value : null;
   const { viewAs } = await getPortalSetup();
+  const inboxDownEmail = stopState?.inboxDown ?? null;
   const campaign = client?.stage === "live" && isSupabaseConfigured() ? await loadCampaignData(createServiceClient(), client.id) : null;
   const data = campaign?.ok ? campaign.value : null;
   const range = data ? rangeFrom(searchParams ?? {}, data.today, data.launchDay, "day") : null;
@@ -73,6 +75,15 @@ export default async function LiveCampaignPage({ searchParams }: { searchParams?
           launchDay={data.launchDay}
           today={data.today}
         />
+      ) : null}
+      {inboxDownEmail ? (
+        <p role="alert" className="mb-lg max-w-prose rounded-card border border-error bg-surface px-lg py-md text-body-sm text-heading">
+          Your sending inbox {inboxDownEmail} is no longer connected, so no emails are going out.{" "}
+          <Link href="/portal/setup/go-live" className="text-primary underline underline-offset-2 hover:text-primary-hover">
+            Reconnect it
+          </Link>{" "}
+          (about a minute).
+        </p>
       ) : null}
       {stopState?.stoppedAt ? (
         <p role="status" className="mb-lg max-w-prose rounded-card border border-error bg-surface px-lg py-md text-body-sm text-heading">

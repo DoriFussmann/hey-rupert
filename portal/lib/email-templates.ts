@@ -160,7 +160,8 @@ export type ClientTurn =
   | "investor_list_ready"
   | "email_copy_ready"
   | "go_live_ready"
-  | "campaign_live";
+  | "campaign_live"
+  | "inbox_disconnected";
 
 export type AdminEmailType =
   | "framing_question"
@@ -188,6 +189,7 @@ export type AdminEmailType =
   | "monthly_invoice_paid"
   | "launch_requested"
   | "went_live"
+  | "inbox_disconnected"
   | "campaign_stopped"
   | "client_stalled";
 
@@ -480,6 +482,15 @@ const CLIENT_TEMPLATES: EmailTemplateDefinition[] = [
     "Your investor campaign is live. The first emails go out from your inbox in the next weekday window, 9am to 5pm Eastern.",
     "Nothing to do now. Replies that need you appear in your Investor Inbox, and you can follow progress in Campaign Analytics.",
   ),
+  clientTemplate(
+    "inbox_disconnected",
+    "Inbox disconnected: reconnect",
+    "When a check finds the client's sending inbox disconnected (the daily check, Check Again, Add leads or Activate). Sent once per outage.",
+    "/portal/setup/go-live",
+    "Your sending inbox needs reconnecting",
+    "The inbox your investor emails are sent from is no longer connected, so no emails can go out from it until you reconnect it.",
+    "This usually happens after a password change, when your Google or Microsoft admin changes which apps are allowed, or when the sign-in simply expires. Nothing is wrong with your campaign. Reconnecting takes about a minute: open your Go Live page and sign in to the inbox again.",
+  ),
 ];
 
 function adminTemplate(
@@ -570,6 +581,10 @@ const ADMIN_TEMPLATES: EmailTemplateDefinition[] = [
   {
     ...adminTemplate("launch_requested", "Launch approved: Go Live within 24 hours", "approved the launch"),
     trigger: "When a client approves the launch on their Go Live page. They were told it goes live within 24 hours; you click Go Live.",
+  },
+  {
+    ...adminTemplate("inbox_disconnected", "Client's sending inbox disconnected", "has a disconnected sending inbox"),
+    trigger: "When a check finds a client's sending inbox disconnected in Instantly. Once per outage; the client is emailed at the same time.",
   },
   {
     ...adminTemplate("campaign_stopped", "Client stopped the campaign", "stopped their campaign"),

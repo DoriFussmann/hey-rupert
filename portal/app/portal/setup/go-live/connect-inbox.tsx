@@ -61,11 +61,14 @@ export function ConnectInbox({
   company,
   defaultEmail,
   defaultName,
+  lockEmail = false,
 }: {
   readOnly: boolean;
   company: string;
   defaultEmail: string;
   defaultName: string;
+  /** Reconnecting the inbox of a live campaign: it has to be the same address. */
+  lockEmail?: boolean;
 }) {
   const router = useRouter();
   const [connecting, setConnecting] = useState(false);
@@ -211,15 +214,16 @@ export function ConnectInbox({
       <label className="block max-w-prose">
         <span className="text-heading">Inbox to send from</span>
         <span className="block text-muted">
-          Your investor emails go out from this inbox. Use another one if you prefer. It only sets where the campaign sends from:
-          your portal sign-in stays the same.
+          {lockEmail
+            ? "Your campaign sends from this inbox. Sign in to it again to reconnect it."
+            : "Your investor emails go out from this inbox. Use another one if you prefer. It only sets where the campaign sends from: your portal sign-in stays the same."}
         </span>
         <input
           className={field}
           type="email"
           value={email}
           onChange={(e) => setEmail(e.target.value)}
-          disabled={readOnly || connecting || saving}
+          disabled={readOnly || connecting || saving || lockEmail}
           autoComplete="email"
           placeholder="you@company.com"
         />
