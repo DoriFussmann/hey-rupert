@@ -388,3 +388,46 @@ export async function setDeskItemStatus(input: {
   revalidateDesk(access.clientId);
   return { ok: true };
 }
+
+/**
+ * Archives items from the cross-client inbox: each is closed, with no note
+ * and no email, so it leaves the inbox and stays on the client's record
+ * (Desk items are never deleted). Only items still waiting on us are touched.
+ */
+export async function archiveInboxItems(
+  itemIds: unknown,
+): Promise<{ ok: true; archived: number } | { ok: false; error: string }> {
+  const { user, role } = await getAuthContext();
+  if (!user || role !== "admin") return { ok: false, error: "You do not have permission to do that." };
+  if (!isServiceRoleConfigured()) return { ok: false, error: "Service role key is not configured." };
+  const ids = Array.isArray(itemIds) ? Array.from(new Set(itemIds.filter(isDeskId))).slice(0, 500) : [];
+  if (ids.length === 0) return { ok: true, archived: 0 };
+
+  const supabase = createServiceClient();
+  const { data, error } = await supabase
+    .from("desk_items")
+    .select("id, client_id")
+    .in("id", ids)
+    .eq("status", "waiting_us");
+  if (error) return { ok: false, error: error.message };
+
+  const adminName = await deskAdminName(supabase);
+  const clients = new Set<string>();
+  let archived = 0;
+  for (const row of data ?? []) {
+    const posted = await postDeskMessage(supabase, {
+      itemId: String(row.id),
+      author: "admin",
+      authorName: adminName,
+      body: "",
+      status: "closed",
+      event: "closed",
+    });
+    if (!posted.ok) return { ok: false, error: `${archived} archived, then: ${posted.error}` };
+    archived += 1;
+    clients.add(String(row.client_id));
+  }
+  clients.forEach(revalidateDesk);
+  revalidatePath("/admin/desk");
+  return { ok: true, archived };
+}

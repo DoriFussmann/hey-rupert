@@ -4,10 +4,11 @@ import { adminDeskPath } from "@/lib/desk";
 import { listWaitingOnUs } from "@/lib/desk-server";
 import { isServiceRoleConfigured } from "@/lib/env";
 import { createServiceClient } from "@/lib/supabase/admin";
+import { ArchiveAllButton, ArchiveButton } from "./inbox-actions";
 
 export const metadata = { title: "Desk" };
 
-/** The cross-client inbox: every open Desk item waiting on us, oldest first. */
+/** The cross-client inbox: every open Desk item waiting on us, newest first. */
 export default async function AdminDeskInboxPage() {
   const inbox = isServiceRoleConfigured()
     ? await listWaitingOnUs(createServiceClient())
@@ -16,9 +17,11 @@ export default async function AdminDeskInboxPage() {
 
   return (
     <>
-      <PageHeader title="Desk" description="Every open item waiting on us, across clients, oldest first." />
+      <PageHeader title="Desk" description="Every open item waiting on us, across clients, newest first. Archiving closes an item without a note or an email; it stays on the client's record." />
       {inbox.ok ? (
-        <DeskCard title="Waiting on us" meta={`${inbox.value.length} ${inbox.value.length === 1 ? "item" : "items"}`}>
+        <DeskCard title="Waiting on us" meta={`${inbox.value.length} ${inbox.value.length === 1 ? "item" : "items"}`}
+          action={<ArchiveAllButton itemIds={inbox.value.map((item) => item.id)} />}
+        >
           <ItemList empty="Nothing is waiting on us.">
             {inbox.value.map((item) => (
               <ItemRow
@@ -28,6 +31,7 @@ export default async function AdminDeskInboxPage() {
                 side="admin"
                 now={now}
                 lead={item.company || item.person || "Client"}
+                action={<ArchiveButton itemId={item.id} />}
               />
             ))}
           </ItemList>

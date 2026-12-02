@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ChevronDown } from "@/components/chevron";
 import { SignOutButton } from "@/components/sign-out-button";
-import { DESK_NAV_HREF, activeNavGroup, adminNavGroups, isDeskPath, navItemActive, navSections, type AdminNavGroup } from "@/lib/nav";
+import { CLIENTS_NAV_HREF, DESK_NAV_HREF, activeNavGroup, isClientsPath, adminNavGroups, isDeskPath, navItemActive, navSections, type AdminNavGroup } from "@/lib/nav";
 
 function useHash() {
   const [hash, setHash] = useState("");
@@ -132,6 +132,16 @@ export function AdminTopBar({ unreadCount = 0, deskCount = 0 }: { unreadCount?: 
           <span className="text-label uppercase tracking-label text-muted">Admin</span>
         </Link>
         <nav aria-label="Admin" className="flex flex-wrap items-center gap-xs">
+          {/* Clients & Prospects is the home page: one button, no menu. */}
+          <Link
+            href={CLIENTS_NAV_HREF}
+            aria-current={isClientsPath(pathname) ? "page" : undefined}
+            className={`flex items-center gap-xs rounded-md px-sm py-xs text-body-sm no-underline transition-colors duration-hover ${
+              isClientsPath(pathname) ? "bg-primary-tint text-primary" : "text-secondary hover:bg-background hover:text-heading"
+            }`}
+          >
+            Clients
+          </Link>
           {adminNavGroups.map((group) => {
             const expanded = open === group.id;
             const here = current === group.id;

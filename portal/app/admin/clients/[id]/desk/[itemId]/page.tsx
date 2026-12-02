@@ -28,9 +28,11 @@ export default async function AdminDeskItemPage({ params }: { params: { id: stri
     listWaitingOnUs(supabase),
     signDeskFiles(supabase, client.id, messages.flatMap((message) => message.attachments)),
   ]);
-  // The inbox is oldest first: the next one to answer is the oldest other than this one.
-  const others = inbox.ok ? inbox.value.filter((entry) => entry.id !== item.id) : [];
-  const next = others[0] ?? null;
+  // The next one follows the inbox order (newest first): the one listed after this item, else the top one.
+  const list = inbox.ok ? inbox.value : [];
+  const others = list.filter((entry) => entry.id !== item.id);
+  const at = list.findIndex((entry) => entry.id === item.id);
+  const next = (at >= 0 ? list[at + 1] : undefined) ?? others[0] ?? null;
   const outputs = portalOutputs(client.setup_steps, Boolean(client.intake_completed_at));
 
   return (

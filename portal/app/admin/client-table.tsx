@@ -6,7 +6,7 @@ import Link from "next/link";
 import { ProgressBar } from "@/components/progress-bar";
 import { StagePill } from "@/components/stage-pill";
 import { NudgeButton } from "@/app/admin/clients/[id]/nudge-button";
-import { nextActionText, overallProgress } from "@/lib/progress";
+import { nextActionText, nextTurn, overallProgress } from "@/lib/progress";
 import type { Client } from "@/lib/types";
 import { isKickoffReady } from "@/lib/service-order";
 
@@ -114,6 +114,16 @@ export function ClientTable({ clients, nudgeable = [] }: { clients: Client[]; nu
   );
 }
 
+/** Whose move it is on a client, by the same rule as the Next Action column. */
+function splitByTurn(clients: Client[]) {
+  const owner = (client: Client) => nextTurn(client).owner;
+  return [
+    { id: "rupert", label: "Rupert's Turn", hint: "You owe the next step.", clients: clients.filter((c) => owner(c) === "admin") },
+    { id: "client", label: "Client's Turn", hint: "Waiting on the client.", clients: clients.filter((c) => owner(c) === "client") },
+    { id: "none", label: "Nothing Pending", hint: "No next step on either side.", clients: clients.filter((c) => owner(c) === "none") },
+  ];
+}
+
 function ClientSection({
   title,
   hint,
@@ -127,6 +137,7 @@ function ClientSection({
   empty: string;
   nudgeable?: string[];
 }) {
+  const parts = splitByTurn(clients);
   return (
     <section className="rounded-card border border-border bg-surface">
       <div className="flex flex-wrap items-baseline justify-between gap-sm border-b border-border px-lg py-md">
@@ -135,7 +146,28 @@ function ClientSection({
         </h2>
         <p className="text-body-sm text-muted">{hint}</p>
       </div>
-      <ClientRows clients={clients} empty={empty} nudgeable={nudgeable} />
+      {clients.length === 0 ? (
+        <ClientRows clients={clients} empty={empty} nudgeable={nudgeable} />
+      ) : (
+        parts
+          // Rupert's Turn and Client's Turn always show, so an empty one reads as "nothing to do"; Nothing Pending only when used.
+          .filter((part) => part.id !== "none" || part.clients.length > 0)
+          .map((part) => (
+            <div key={part.id} className="border-b border-border last:border-b-0">
+              <div className={`flex flex-wrap items-baseline justify-between gap-sm px-lg py-sm ${part.id === "rupert" ? "bg-primary-tint" : "bg-background"}`}>
+                <h3 className={`text-label uppercase tracking-label ${part.id === "rupert" ? "text-primary" : "text-secondary"}`}>
+                  {part.label} <span className="text-muted">({part.clients.length})</span>
+                </h3>
+                <p className="text-body-sm text-muted">{part.hint}</p>
+              </div>
+              <ClientRows
+                clients={part.clients}
+                empty={part.id === "rupert" ? "Nothing on you here." : "Nothing waiting on clients here."}
+                nudgeable={nudgeable}
+              />
+            </div>
+          ))
+      )}
     </section>
   );
 }

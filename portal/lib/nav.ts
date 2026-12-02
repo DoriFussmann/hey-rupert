@@ -8,10 +8,9 @@ export type AdminNavGroup = { id: string; label: string; items: readonly AdminNa
 /** The admin nav: a top bar of groups, each opening a menu of its pages. */
 export const adminNavGroups: readonly AdminNavGroup[] = [
   {
-    id: "clients",
-    label: "Clients",
+    id: "activity",
+    label: "Activity",
     items: [
-      { href: "/admin", label: "Clients & Prospects" },
       { href: "/admin/timeline", label: "Timeline" },
       { href: "/admin/notifications", label: "Notify & Nudge" },
       { href: "/admin/replies", label: "Replies" },
@@ -61,6 +60,13 @@ export const adminNavGroups: readonly AdminNavGroup[] = [
     ],
   },
 ];
+
+/** Clients & Prospects: its own button in the top bar, not a menu. */
+export const CLIENTS_NAV_HREF = "/admin";
+
+export function isClientsPath(pathname: string) {
+  return navPathMatches(pathname, CLIENTS_NAV_HREF);
+}
 
 /** The Desk: the cross-client inbox, a client's Desk, or one item on it. */
 export const DESK_NAV_HREF = "/admin/desk";
