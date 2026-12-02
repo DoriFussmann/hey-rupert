@@ -119,10 +119,10 @@ It's an excellent free starting point. Founders tend to look for an alternative 
 </thead>
 <tbody>
 <tr><td><strong>OpenVC</strong></td><td>Software: investor database and deck submission</td><td>You, through OpenVC (1 a day free, 5 on Premium)</td><td>Free; Premium $99/month or $299/year</td><td>No</td></tr>
+<tr><td><strong>Rupert</strong></td><td>Managed investor outreach</td><td>Rupert, from your own inbox</td><td>Setup fee, then flat monthly fee; set after a free consultation</td><td>No</td></tr>
 <tr><td><strong>Foundersuite</strong></td><td>Software: CRM and investor database</td><td>You</td><td>Free (75 investors per pipeline); Silver $69, Gold $99, Platinum $149/month</td><td>No</td></tr>
 <tr><td><strong>Metal</strong></td><td>Software, with a done-for-you Autopilot tier</td><td>You, with AI-drafted intros</td><td>Custom, not published</td><td>No, per Metal</td></tr>
 <tr><td><strong>Fundex</strong></td><td>Software plus a managed service (Fidelman &amp; Co)</td><td>You (platform) or Fidelman &amp; Co (FaaS)</td><td>Platform $100–$500/month; FaaS from $6,000/month</td><td>3% on FaaS</td></tr>
-<tr><td><strong>Rupert</strong></td><td>Managed investor outreach</td><td>Rupert, from your own inbox</td><td>Setup fee, then flat monthly fee; set after a free consultation</td><td>No</td></tr>
 <tr><td><strong>Waveup</strong></td><td>Fundraising advisory with managed outreach</td><td>You (Foundations) or Waveup (Managed)</td><td>Outreach page: $5,000 and $10,000 monthly retainers; pricing page: $7,500 and $12,500/month</td><td>None on advisory work; on a few fundraising engagements, stated upfront</td></tr>
 <tr><td><strong>Qubit Capital</strong></td><td>Managed fundraising with AI matching</td><td>Qubit's team</td><td>Not published; onboarding fee</td><td>"Hybrid" model, terms not published</td></tr>
 </tbody>
