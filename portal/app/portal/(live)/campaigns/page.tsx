@@ -5,10 +5,11 @@ import { getPortalView } from "@/lib/data";
 import { isServiceRoleConfigured } from "@/lib/env";
 import { clientAnalytics, loadCampaignData, periodChoice } from "@/lib/outreach/analytics-server";
 import { createServiceClient } from "@/lib/supabase/admin";
+import { rangeFrom } from "@/lib/outreach/day-summary";
 
 export const dynamic = "force-dynamic";
 
-export default async function CampaignsPage({ searchParams }: { searchParams: { from?: string; to?: string } }) {
+export default async function CampaignsPage({ searchParams }: { searchParams: { from?: string; to?: string; range?: string; start?: string; end?: string } }) {
   const { client } = await getPortalView();
   const loaded = client?.id && isServiceRoleConfigured() ? await loadCampaignData(createServiceClient(), client.id) : null;
   const data = loaded?.ok ? loaded.value : null;
@@ -35,11 +36,12 @@ export default async function CampaignsPage({ searchParams }: { searchParams: { 
   }
 
   const choice = periodChoice(searchParams ?? {}, data.currentWeek);
+  const range = rangeFrom(searchParams ?? {}, data.today, data.launchDay);
   return (
     <CampaignAnalyticsView
       data={data}
       choice={choice}
-      view={clientAnalytics(data, choice)}
+      view={clientAnalytics(data, choice, { range })}
       basePath="/portal/campaigns"
       people={false}
       header={header}

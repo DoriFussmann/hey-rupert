@@ -11,10 +11,15 @@
 //      it passes), still at the fund (left or a non-investing role fails),
 //      and the firm's address format.
 //   5. Hunter's mailbox check, only when the search found no page with the
-//      exact address. Valid passes; invalid fails; a server that accepts
-//      every address passes only when the firm's format matches.
+//      exact address. Valid passes when the address follows the firm's format
+//      (or the format isn't known); valid with a different format gets Hunter's
+//      lookup for the address in the firm's format (a valid one is used, else
+//      the contact is replaced); invalid fails; a server that accepts every
+//      address passes only when the firm's format matches.
+// Steps 4 and 5 together are the Web & Hunter Check.
 
 import { emailConfirmed, VERIFY_FRESH_DAYS, type CheckSteps } from "../match/verify.ts";
+import { validButFormatDiffers } from "./bounce.ts";
 import { federalHolidayOn } from "./holidays.ts";
 import {
   addDays,
@@ -59,7 +64,12 @@ export type Verdict =
   | { kind: "pass"; reason: string; source: "delivered" | "replied" | "kept" | "check" }
   | { kind: "fail"; reason: string }
   /** Run the web search (and Hunter if it doesn't settle it). `mailbox`: a fresh Hunter result to reuse. */
-  | { kind: "check"; reuseMailbox: boolean };
+  | { kind: "check"; reuseMailbox: boolean }
+  /** Hunter rated it valid but the firm's format differs: Hunter's lookup for the address in the firm's format. */
+  | { kind: "lookup" };
+
+/** The stepsVerdict reason for a valid mailbox whose address doesn't follow the firm's format. */
+export const FORMAT_DIFFERS_REASON = "Hunter: the mailbox accepts mail, but the firm's other addresses use a different format.";
 
 const ms = (at: string | null | undefined) => (at ? Date.parse(at) : NaN);
 const within = (at: string | null | undefined, now: number, span: number) => {
@@ -80,6 +90,7 @@ export function stepsVerdict(steps: CheckSteps): { pass: boolean; reason: string
   if (steps.public?.result === "found") return { pass: true, reason: "A page shows this exact address for this person." };
   const mailbox = steps.mailbox?.result;
   if (mailbox === "invalid") return { pass: false, reason: "Hunter: the mailbox does not exist." };
+  if (validButFormatDiffers(steps)) return { pass: false, reason: FORMAT_DIFFERS_REASON };
   if (mailbox === "disposable") return { pass: false, reason: "Hunter: a disposable address." };
   if (mailbox === "valid") return { pass: true, reason: "Hunter: the mailbox accepts mail." };
   if (emailConfirmed(steps)) {
@@ -129,6 +140,7 @@ export function presendVerdict(input: {
       steps.mailbox?.result === "invalid" ||
       steps.mailbox?.result === "disposable";
     if (settled && hard) return { kind: "fail", reason: settled.reason };
+    if (validButFormatDiffers(steps)) return { kind: "lookup" };
     // A fresh check that never searched for the exact address (Verify Emails) gets that search, reusing its Hunter result.
     if (!steps.public) return { kind: "check", reuseMailbox: Boolean(steps.mailbox && steps.mailbox.result !== "error") };
     return { kind: "fail", reason: settled?.reason ?? "Not confirmed by the last check." };

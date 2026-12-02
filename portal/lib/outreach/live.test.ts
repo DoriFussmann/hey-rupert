@@ -352,3 +352,39 @@ test("newInvestorRoom: contacts added before the campaign's start date count for
   assert.equal(newInvestorRoom(added, "2026-12-01", s, 15, 1, "2026-12-02"), 15);
   assert.equal(newInvestorRoom(added, "2026-12-02", s, 15, 1), 15, "without a start date: Tuesday's");
 });
+
+import { sameDaySwapOpen } from "./live.ts";
+
+test("drip: a Swapped-in contact goes first, as the fund's first contact", () => {
+  const now = Date.parse("2026-12-02T20:00:00Z");
+  const all = [
+    // The bounced contact: sent, moved to the Swap's old place (wave 2).
+    qm("x0", "X", 1, 3, { pushed_at: "2026-12-01T00:30:00Z" }),
+    qm("x1", "X", 1, 1),
+    // The Swap took place 0.
+    qm("x3", "X", 1, 0, { replaces_message_id: "x0" }),
+    qm("y0", "Y", 1, 0),
+    qm("z0", "Z", 2, 0),
+  ];
+  const queue = dripQueue(all, { delayDays: 3, releasedEarly: false, limit: 0, now });
+  assert.equal(queue[0].id, "x3");
+  assert.ok(!queue.some((m) => m.id === "x1"), "the fund's Backup still waits for its first contact plus the delay");
+});
+
+test("newInvestorRoom: a first email that bounced the same day frees its place only when asked", () => {
+  const s = { followup_days: [5, 5] as [number, number], timezone: "America/New_York", to: "17:00" };
+  const contacts = [
+    { slot: "active", pushed_at: "2026-12-02T14:00:00Z" },
+    { slot: "active", pushed_at: "2026-12-02T14:00:00Z", bounced_at: "2026-12-02T15:50:33Z" },
+  ];
+  assert.equal(newInvestorRoom(contacts, "2026-12-02", s, 2), 0);
+  assert.equal(newInvestorRoom(contacts, "2026-12-02", s, 2, 2, null, true), 1);
+});
+
+test("sameDaySwapOpen: a weekday, inside the window, an hour before it closes", () => {
+  const s = { timezone: "America/New_York", from: "09:00", to: "17:00" };
+  assert.equal(sameDaySwapOpen(Date.parse("2026-12-02T15:51:00Z"), s), true, "10:51am Eastern, Wednesday");
+  assert.equal(sameDaySwapOpen(Date.parse("2026-12-02T21:10:00Z"), s), false, "4:10pm: past the cutoff");
+  assert.equal(sameDaySwapOpen(Date.parse("2026-12-02T13:00:00Z"), s), false, "8am: before the window");
+  assert.equal(sameDaySwapOpen(Date.parse("2026-12-05T16:00:00Z"), s), false, "Saturday");
+});

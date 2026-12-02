@@ -133,3 +133,14 @@ test("Go Live progress for Rupert's emails: what is done, what is left, whose mo
   assert.match(all, /^Go Live steps done: 3 of 3: inbox connected \(a@b\.co\), first monthly invoice paid, launch approved\.\nAll three are in\. Activation is manual/);
   assert.match(all, /Nothing is sent until you activate\.$/);
 });
+
+test("Web & Hunter Check: Hunter valid but the firm's format differs is not a pass; a fresh one gets Hunter's lookup", () => {
+  const p = (result: string) => ({ result, pattern: "" }) as never;
+  const differs = { role: role("confirmed"), public: notFound, mailbox: mailbox("valid"), pattern: p("differs") };
+  assert.equal(stepsVerdict(differs)?.pass, false);
+  assert.match(stepsVerdict(differs)!.reason, /different format/);
+  assert.equal(stepsVerdict({ ...differs, pattern: p("matches") })?.pass, true);
+  assert.equal(stepsVerdict({ ...differs, pattern: p("unknown") })?.pass, true);
+  assert.equal(stepsVerdict({ ...differs, public: found })?.pass, true, "a page with the exact address still passes");
+  assert.deepEqual(v({ check: check(differs) }), { kind: "lookup" });
+});

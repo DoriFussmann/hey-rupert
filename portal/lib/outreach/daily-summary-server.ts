@@ -72,15 +72,22 @@ function summarize(data: CampaignData, company: string, test: boolean, inbox: st
     const names = pending.slice(0, 5).map((r) => `${r.fund_name || r.lead_email}${r.label ? ` (${replyLabelText(r.label).toLowerCase()})` : ""}`);
     needs.push(`- ${plural(pending.length, "reply")} to review: ${names.join(", ")}${pending.length > 5 ? "…" : ""}. ${PORTAL_URL}/admin/replies`);
   }
+  // Bounces are handled on their own (new address or a Swap); only one with no one left at the fund needs Rupert.
+  const bounceLines: string[] = [];
   for (const m of bouncedToday) {
-    const reserves = data.messages.filter((r) => r.firm_id === m.firm_id && r.slot === "reserve").length;
-    needs.push(`- Bounce at ${m.fund_name}. ${reserves > 0 ? `${plural(reserves, "reserve contact")} available.` : "No reserve contacts."} ${PORTAL_URL}/admin/clients/${data.clientId}/setup`);
+    const b = m.bounce;
+    const who = `${m.person_name || "Contact"} (${m.fund_name})`;
+    if (b?.action === "new_address") bounceLines.push(`- ${who}: new address ${b.new_email}, first in the next batch.`);
+    else if (b?.replaced_by) bounceLines.push(`- ${who}: Swapped: ${b.replaced_by}.`);
+    else if (b) needs.push(`- Bounce at ${m.fund_name}: no one else at the fund to Swap in. ${PORTAL_URL}/admin/clients/${data.clientId}/setup`);
+    else needs.push(`- Bounce at ${m.fund_name}: not handled yet (the nightly check retries). ${PORTAL_URL}/admin/clients/${data.clientId}/analytics#who-we-sent-to`);
   }
 
   const lines = [
     `${company}${test ? " (Test Pilot)" : ""} · Week ${data.currentWeek}${data.pausedAt ? " · PAUSED" : ""}`,
     `Today: ${todayStats.sent} sent · ${todayStats.opened} opened · ${plural(todayStats.replies, "reply")} · ${plural(todayStats.bounced, "bounce")}`,
     needs.length ? `Needs you:\n${needs.join("\n")}` : "Needs you: nothing.",
+    ...(bounceLines.length ? [`Bounces, handled:\n${bounceLines.join("\n")}`] : []),
     `Started today: ${startedToday.length} new investor${startedToday.length === 1 ? "" : "s"}${byTier ? ` (${byTier})` : ""}.`,
     `Inbox: ${inbox}.`,
     `So far: ${allTime.sent} sent · ${percent(allTime.sent ? allTime.delivered / allTime.sent : null)} delivered · ${percent(allTime.openRate)} opened · ${plural(allTime.replies, "reply")} · ${plural(allTime.meetings, "meeting")}. ${started} of ${data.activeTotal} investors started${lastFirst && remaining > 0 ? `; first emails done by ${weekLabel(lastFirst.end, lastFirst.end)}` : ""}.`,

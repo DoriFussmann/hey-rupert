@@ -41,7 +41,8 @@ import {
   type StoredCheck,
 } from "@/lib/outreach/presend";
 import { isTestPilot } from "@/lib/outreach/live-server";
-import { recoverBounce } from "@/lib/outreach/bounce-server";
+import { applyAddressCorrections, hunterAddress, recoverBounce, saveAddressCorrection } from "@/lib/outreach/bounce-server";
+import { validButFormatDiffers } from "@/lib/outreach/bounce";
 import { PORTAL_URL } from "@/lib/portal-url";
 import type { createServiceClient } from "@/lib/supabase/admin";
 
@@ -314,7 +315,7 @@ type Checked = { pass: boolean; reason: string; how: ContactOutcome["how"]; cost
 async function settle(
   supabase: ServiceClient,
   message: OutreachMessageView,
-  ctx: { checks: Map<string, CheckRow>; delivery: Map<string, DeliveryProof>; decisions: Map<string, { decision: "keep" | "remove" }>; prompt: ActivePrompt | null; now: number },
+  ctx: { checks: Map<string, CheckRow>; delivery: Map<string, DeliveryProof>; decisions: Map<string, { decision: "keep" | "remove" }>; prompt: ActivePrompt | null; now: number; clientId: string },
 ): Promise<Checked> {
   const email = message.person.email.trim();
   const key = `${message.firm_id}|${emailKey(email)}`;
@@ -327,6 +328,7 @@ async function settle(
   });
   if (verdict.kind === "pass") return { pass: true, reason: verdict.reason, how: "reused", cost: {} };
   if (verdict.kind === "fail") return { pass: false, reason: verdict.reason, how: "reused", cost: {} };
+  if (verdict.kind === "lookup") return lookupInFirmFormat(supabase, message, stored?.steps ?? {}, {}, ctx.clientId);
   if (!ctx.prompt) return { pass: false, reason: "Not checked: the web search isn't available.", how: "web", cost: {}, error: "Claude is not set up." };
 
   const web = await webStep(message, ctx.prompt);
@@ -367,7 +369,45 @@ async function settle(
   );
   if (saveError) console.error(`Pre-send check not saved for ${email}: ${saveError.message}`);
   if (!settled) return { pass: false, reason: error ? `Not confirmed: ${error}` : "Not confirmed.", how, cost, error };
+  if (!settled.pass && validButFormatDiffers(steps)) return lookupInFirmFormat(supabase, message, steps, cost, ctx.clientId);
   return { pass: settled.pass, reason: settled.reason, how, cost };
+}
+
+/**
+ * Hunter rated the mailbox valid, but the firm's other addresses use a different format: Hunter's
+ * lookup for this person at the fund's domain. A different address Hunter rates valid is used (the
+ * contact's address and the fund database are corrected, for every client); otherwise it fails,
+ * and the next contact at the fund takes its place.
+ */
+async function lookupInFirmFormat(
+  supabase: ServiceClient,
+  message: OutreachMessageView,
+  steps: CheckSteps,
+  cost: Partial<CheckCost>,
+  clientId: string,
+): Promise<Checked> {
+  const found = await hunterAddress(message.person);
+  const spent = addCost(addCost({ ...ZERO_COST }, cost), { hunter: 2 });
+  if (!found.email) {
+    return { pass: false, reason: `${stepsVerdict(steps)?.reason ?? "Not confirmed."} ${found.note}`, how: "hunter", cost: spent };
+  }
+  const old = message.person.email.trim();
+  const { error } = await supabase
+    .from("outreach_messages")
+    .update({ person: { ...message.person, email: found.email } })
+    .eq("id", message.id);
+  if (error) return { pass: false, reason: `Not confirmed: ${error.message}`, how: "hunter", cost: spent, error: error.message };
+  message.person = { ...message.person, email: found.email };
+  await saveAddressCorrection(supabase, {
+    firmId: message.firm_id,
+    oldEmail: old,
+    newEmail: found.email,
+    fund: message.fund_name,
+    person: message.person.name,
+    note: `Pre-send check: ${old} didn't follow the firm's format; ${found.note}`,
+    clientId,
+  }).catch(() => 0);
+  return { pass: true, reason: `Hunter: ${old} didn't follow the firm's format; ${found.note}`, how: "hunter", cost: spent };
 }
 
 async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
@@ -434,7 +474,7 @@ async function replace(
         slot: "active",
         position: failed.position,
         status: "approved",
-        approved_by: `replacement for ${failed.person.name} (pre-send check)`,
+        approved_by: `Swapped for ${failed.person.name} (pre-send check)`,
         approved_at: new Date().toISOString(),
         approved_hash: emailsHash(reserve.emails),
         replaces_message_id: failed.id,
@@ -479,6 +519,9 @@ async function checkCampaign(
   // Replacements at one fund run one after another, so two never take the same reserve.
   const fundLocks = new Map<string, Promise<unknown>>();
   const taken = new Set<string>();
+
+  // Corrected addresses in the fund database go into this client's unsent contacts first.
+  await applyAddressCorrections(supabase, { clientId }).catch((err) => outcome.errors.push(`Corrections: ${err instanceof Error ? err.message : String(err)}`));
 
   // Bounces not handled yet (before this existed, or the webhook's try failed): handle them first.
   const before = await loadOutreachMessages(supabase, clientId);
@@ -534,7 +577,7 @@ async function checkCampaign(
       outcome.errors.push(!checks.ok ? checks.error : (delivery as { error: string }).error);
       break;
     }
-    const ctx = { checks: checks.value, delivery: delivery.value, decisions: decisionMap, prompt, now };
+    const ctx = { checks: checks.value, delivery: delivery.value, decisions: decisionMap, prompt, now, clientId };
     const check = (m: OutreachMessageView) => settle(supabase, m, ctx);
 
     await mapLimit(toCheck, CONCURRENCY, async (m) => {
@@ -579,6 +622,52 @@ async function checkCampaign(
   }
   outcome.cost = costs.reduce<CheckCost>((sum, c) => addCost(sum, c), { ...ZERO_COST });
   return outcome;
+}
+
+// ---------------------------------------------------------------------------
+// A Swap, checked at once
+
+/**
+ * Right after a bounce (the webhook kicks this in its own request): the Web & Hunter Check on the
+ * client's Swapped-in contacts that aren't checked yet, so they can go out the same day. One that
+ * fails is replaced by the next contact at the fund, as in the nightly run.
+ */
+export async function checkSwaps(supabase: ServiceClient, clientId: string): Promise<{ checked: number; passed: number; errors: string[] }> {
+  const errors: string[] = [];
+  const loaded = await loadOutreachMessages(supabase, clientId);
+  if (!loaded.ok) return { checked: 0, passed: 0, errors: [loaded.error] };
+  const messages = loaded.value;
+  const swaps = messages.filter((m) => m.slot === "active" && !m.pushed_at && !m.send_check && m.replaces_message_id);
+  if (swaps.length === 0) return { checked: 0, passed: 0, errors };
+  let prompt: ActivePrompt | null = null;
+  if (isClaudeConfigured()) {
+    const p = await loadPrompt(supabase, "verify_presend_check", { purpose: "Pre-send email check" });
+    if (p.ok) prompt = p.value;
+  }
+  const firmIds = Array.from(new Set(swaps.map((m) => m.firm_id)));
+  const [checks, delivery, decisions] = await Promise.all([
+    loadChecks(supabase, firmIds),
+    loadDelivery(supabase, messages.map((m) => m.person.email)),
+    loadDecisions(supabase, clientId),
+  ]);
+  if (!checks.ok || !delivery.ok) return { checked: 0, passed: 0, errors: [!checks.ok ? checks.error : (delivery as { error: string }).error] };
+  const ctx = { checks: checks.value, delivery: delivery.value, decisions: decisions.ok ? decisions.value : new Map(), prompt, now: Date.now(), clientId };
+  const check = (m: OutreachMessageView) => settle(supabase, m, ctx);
+  const outcomes: ContactOutcome[] = [];
+  const costs: Partial<CheckCost>[] = [];
+  const taken = new Set<string>(swaps.map((m) => m.id));
+  let passed = 0;
+  for (const m of swaps) {
+    const result = await check(m);
+    if (result.error && !result.pass && result.reason.startsWith("Not checked")) {
+      errors.push(`${m.person.email}: ${result.error}`);
+      continue;
+    }
+    await saveVerdict(supabase, m.id, result.pass, result.reason);
+    if (result.pass) passed += 1;
+    else if (await replace(supabase, m, messages, check, outcomes, costs, taken)) passed += 1;
+  }
+  return { checked: swaps.length, passed, errors };
 }
 
 // ---------------------------------------------------------------------------
@@ -655,18 +744,18 @@ export function summaryText(campaigns: CampaignOutcome[], delivered: number) {
     const lines = [
       `${c.company}: ${dayText(c.day)}`,
       `${c.ready} of ${c.room} contacts ready to add.${c.ready < c.room ? " The day is short: the rest of the queue didn't pass or wasn't checked." : ""}`,
-      `Checked tonight: ${checkedNew.length} (${byWeb} passed by web search, ${byHunter} by Hunter). Reused earlier proof: ${reused.length}.`,
+      `Web & Hunter Check tonight: ${checkedNew.length} (${byWeb} passed on Web, ${byHunter} on Hunter). Reused earlier proof: ${reused.length}.`,
       `Cost: $${c.cost.usd.toFixed(2)}, ${plural(c.cost.searches, "search")}, ${plural(c.cost.hunter, "Hunter credit")}.`,
     ];
     if (failed.length) {
       lines.push("", "Did not pass (not sent):");
       for (const o of failed) {
-        lines.push(`- ${o.person} <${o.email}>, ${o.fund}${o.replacement ? " (replacement)" : ""}: ${o.reason}${o.replacedBy ? ` Replaced by ${o.replacedBy}.` : !o.replacement ? " No replacement at this fund." : ""}`);
+        lines.push(`- ${o.person} <${o.email}>, ${o.fund}${o.replacement ? " (Swap)" : ""}: ${o.reason}${o.replacedBy ? ` Swapped: ${o.replacedBy}.` : !o.replacement ? " No one else at this fund to Swap in." : ""}`);
       }
     }
     const replacements = c.outcomes.filter((o) => o.replacement && o.pass);
     if (replacements.length) {
-      lines.push("", "Replacements added (same fund, same copy):");
+      lines.push("", "Swapped in (same fund, same copy):");
       for (const o of replacements) lines.push(`- ${o.person} <${o.email}>, ${o.fund}: ${o.reason}`);
     }
     if (c.outOfTime) lines.push("", "Ran out of time; the 5am run checks the rest before the morning push.");

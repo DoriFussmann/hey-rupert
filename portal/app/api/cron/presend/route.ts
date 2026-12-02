@@ -1,7 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { isServiceRoleConfigured } from "@/lib/env";
 import { runPresendChecks } from "@/lib/outreach/presend-report-server";
-import { runDueWaves } from "@/lib/outreach/live-server";
+import { pushSwapToday, runDueWaves } from "@/lib/outreach/live-server";
+import { checkSwaps } from "@/lib/outreach/presend-server";
 import { cronLogged } from "@/lib/cron-log";
 
 // Vercel Cron, daily at 01:00 UTC (5pm Pacific in winter, 6pm in summer): the
@@ -10,6 +11,8 @@ import { cronLogged } from "@/lib/cron-log";
 // running campaign gets that batch in Instantly now, to go out from the
 // sending window's opening the next Business Day. 3) Rupert gets one summary
 // email of both. ?client=<id>: the check for one client only (no push).
+// ?client=<id>&swap=1: right after a bounce, the Web & Hunter Check on the
+// client's Swapped-in contacts, then added today when the day allows.
 // Same CRON_SECRET check as the other crons.
 export const dynamic = "force-dynamic";
 export const maxDuration = 800;
@@ -24,6 +27,14 @@ export async function GET(request: NextRequest) {
   // ?client=<id>: one client only, started when they approve the launch. Always emails the summary.
   const client = request.nextUrl.searchParams.get("client");
   const clientId = client && /^[0-9a-f-]{36}$/i.test(client) ? client : undefined;
+  if (clientId && request.nextUrl.searchParams.get("swap") === "1") {
+    const swap = await cronLogged("presend-swap", async (supabase) => {
+      const checked = await checkSwaps(supabase, clientId);
+      const pushed = checked.passed > 0 ? await pushSwapToday(supabase, clientId) : null;
+      return { ...checked, pushed: pushed?.ok ? pushed.value : pushed ? { pushed: 0, reason: pushed.error } : null };
+    });
+    return NextResponse.json(swap);
+  }
   const result = await cronLogged("presend", (supabase) =>
     runPresendChecks(
       supabase,

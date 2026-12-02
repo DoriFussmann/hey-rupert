@@ -1,6 +1,7 @@
 import "server-only";
 import { recordDeliveryEvent } from "@/lib/outreach/presend-server";
 import { recoverBounce } from "@/lib/outreach/bounce-server";
+import { kickPresend } from "@/lib/outreach/presend-kick";
 import { campaignIdsOf } from "@/lib/outreach/live-server";
 import type { createServiceClient } from "@/lib/supabase/admin";
 import { sendAdminEmail } from "@/lib/email";
@@ -88,11 +89,14 @@ export async function handleInstantlyEvent(supabase: ServiceClient, payload: Rec
     }
   }
 
-  // A bounce: Hunter gets one try at a new address, else the next contact at the fund takes its place.
+  // A bounce: Hunter's lookup for a new address, else the next contact at the fund is Swapped in,
+  // checked at once and added today when the day allows (its own request).
   if (eventType === "email_bounced" && message && !aliasId && !message.bounce) {
-    await recoverBounce(supabase, clientId, message, messages.value, at).catch((err) =>
-      console.error(`Bounce recovery failed for ${leadEmail}: ${err instanceof Error ? err.message : String(err)}`),
-    );
+    const record = await recoverBounce(supabase, clientId, message, messages.value, at).catch((err) => {
+      console.error(`Bounce recovery failed for ${leadEmail}: ${err instanceof Error ? err.message : String(err)}`);
+      return null;
+    });
+    if (record?.replaced_by) await kickPresend(clientId, { swap: true });
   }
 
   if (eventType === "reply_received" || eventType === "auto_reply_received") {

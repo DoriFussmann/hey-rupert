@@ -133,7 +133,13 @@ export type Delivery = {
 };
 
 /** The nightly pre-send check's verdict (presend-server.ts); the morning push adds only "pass". */
-export type SendCheck = { send_check: "pass" | "fail" | null; send_check_at: string | null; send_check_note: string | null };
+export type SendCheck = {
+  send_check: "pass" | "fail" | null;
+  send_check_at: string | null;
+  send_check_note: string | null;
+  /** Swapped in for this contact (a bounce or a failed pre-send check). */
+  replaces_message_id: string | null;
+};
 
 export type OutreachMessageView = CoreMessageView & Delivery & SendCheck & { tier: number };
 
@@ -177,6 +183,7 @@ export async function loadOutreachMessages(supabase: ServiceClient, clientId: st
       send_check: row.send_check === "pass" || row.send_check === "fail" ? row.send_check : null,
       send_check_at: row.send_check_at ? String(row.send_check_at) : null,
       send_check_note: row.send_check_note ? String(row.send_check_note) : null,
+      replaces_message_id: row.replaces_message_id ? String(row.replaces_message_id) : null,
       tier: Number(row.tier) || 1,
     })),
   };

@@ -1,9 +1,15 @@
 // After a bounce: what Rupert does with the contact. Pure module (bounce-server.ts acts on it).
 //
-// A contact passed by the web search alone (a page showed the address; Hunter never ran) gets one
-// more try: Hunter looks the person up at the fund's domain, and a different address Hunter rates
-// valid goes back in line for the next batch. Anything else is removed for good, and the next
-// contact at the same fund takes its place.
+// Every address passes the Web & Hunter Check before it is sent (presend.ts): Web first (a page
+// shows this exact address, and the person is still at the fund); if Web doesn't confirm it,
+// Hunter (the mailbox accepts mail and the address follows the firm's format). A few still
+// bounce. When one does:
+//   1. Hunter looks the person up at the fund's domain. A different address Hunter rates valid
+//      goes back in line, first in the next batch, and the fund database is corrected for every
+//      client.
+//   2. Otherwise the next contact at the same fund is Swapped in: it takes the bounced contact's
+//      place (first at that fund), is checked at once, and goes out the same day when the day
+//      has room, else first thing in the next morning's batch.
 
 import type { CheckSteps } from "../match/verify.ts";
 
@@ -11,15 +17,43 @@ export type BounceRecord = {
   /** The address that bounced. */
   email: string;
   at: string;
+  /** new_address: a corrected address goes back in line. removed: Swapped (or no one left at the fund). */
   action: "new_address" | "removed";
   new_email?: string;
+  /** The Swapped contact's name (Rupert's views only; the client sees "another partner at the fund"). */
   replaced_by?: string;
+  /** How the bounced address had passed the Web & Hunter Check, in words. */
+  passed?: string;
   note: string;
 };
 
-/** Whether the bounced address had passed on the web search alone, so Hunter gets a try. */
-export function passedOnWebOnly(steps: CheckSteps | null | undefined) {
-  return Boolean(steps?.public?.result === "found" && !steps.mailbox);
+/** The term, used the same way everywhere. */
+export const CHECK_NAME = "Web & Hunter Check";
+
+/**
+ * Hunter rated the mailbox valid, but no page showed the address and the firm's other published
+ * addresses use a different format. These bounce far more than any other pass, so they are not a
+ * pass on their own: Hunter looks up the address in the firm's format first.
+ */
+export function validButFormatDiffers(steps: CheckSteps | null | undefined) {
+  return Boolean(steps && steps.public?.result !== "found" && steps.mailbox?.result === "valid" && steps.pattern?.result === "differs");
+}
+
+/** How an address passed the Web & Hunter Check, from the check's steps (or the verdict note when it passed on earlier proof). */
+export function passedText(steps: CheckSteps | null | undefined, note?: string | null) {
+  if (steps?.public?.result === "found") return "Web: a page shows this exact address for this person.";
+  const mailbox = steps?.mailbox?.result;
+  if (mailbox) {
+    const web = steps?.public ? "Web: no page showed this address. " : "";
+    const format =
+      steps?.pattern?.result === "matches"
+        ? "the address follows the firm's format"
+        : steps?.pattern?.result === "differs"
+          ? "the firm's other addresses use a different format"
+          : "the firm's format wasn't known";
+    return `${web}Hunter: mailbox ${mailbox.replace("_", " ")}; ${format}.`;
+  }
+  return note?.trim() ? `Earlier proof: ${note.trim()}` : "No check on record.";
 }
 
 const HONORIFIC = /^(?:mr|mrs|ms|miss|mx|dr|prof|sir)\.?\s+/i;
@@ -44,9 +78,86 @@ export function usableNewAddress(bounced: string, found: string | null, status: 
   return status === "valid";
 }
 
-/** The Comments cell for a bounced contact (analytics). */
-export function bounceComment(bounce: BounceRecord | null | undefined) {
-  if (!bounce) return "";
-  if (bounce.action === "new_address") return `New address found (${bounce.new_email}); back in the next batch.`;
-  return bounce.replaced_by ? `Removed. Replaced by ${bounce.replaced_by}.` : "Removed. No other contact at this fund.";
+/** Fund database corrections: the address to use for a contact whose original address is `email`. */
+export type AddressCorrection = { firm_id: string; email_key: string; email: string };
+
+/**
+ * Which unsent campaign contacts should take a corrected address: same fund, still on the old
+ * address. Returns [message id, new address] pairs.
+ */
+export function correctionsToApply(
+  messages: { id: string; firm_id: string; pushed_at?: string | null; person: { email: string } }[],
+  corrections: AddressCorrection[],
+): [string, string][] {
+  const byKey = new Map(corrections.filter((c) => c.email).map((c) => [`${c.firm_id}|${c.email_key.trim().toLowerCase()}`, c.email.trim()]));
+  const out: [string, string][] = [];
+  for (const m of messages) {
+    if (m.pushed_at) continue;
+    const current = m.person.email.trim().toLowerCase();
+    const next = byKey.get(`${m.firm_id}|${current}`);
+    if (next && next.toLowerCase() !== current) out.push([m.id, next]);
+  }
+  return out;
 }
+
+/**
+ * The Comments cell for a bounced contact. Rupert (`people`) sees names; the client sees the fund
+ * only, in calm words: it happens, and it's handled.
+ */
+export function bounceComment(bounce: BounceRecord | null | undefined, options: { people?: boolean; fund?: string } = {}) {
+  if (!bounce) return "";
+  const people = options.people ?? true;
+  const fund = options.fund?.trim() || "the fund";
+  if (bounce.action === "new_address") {
+    return people ? `New address found (${bounce.new_email}); first in the next batch.` : `Passed the ${CHECK_NAME}; a corrected address goes out next.`;
+  }
+  if (bounce.replaced_by) {
+    return people ? `Swapped: ${bounce.replaced_by}.` : `Passed the ${CHECK_NAME}. Swapped with another partner at ${fund}.`;
+  }
+  return people ? "No other contact at this fund to Swap in." : `Passed the ${CHECK_NAME}. No one else at ${fund} to Swap in.`;
+}
+
+const etTime = (at: string | null | undefined) => {
+  if (!at) return "";
+  try {
+    return new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "America/New_York" }).format(new Date(at));
+  } catch {
+    return at;
+  }
+};
+
+/** The admin email for a bounce: who, which client, how it had passed, what Rupert did. Pure text. */
+export function bounceEmail(input: {
+  portalUrl: string;
+  company: string;
+  clientId: string;
+  message: { fund_name: string; person: { name: string }; sent_at?: string | null; last_step?: number | null };
+  bouncedEmail: string;
+  at: string;
+  record: BounceRecord;
+  lookupNote: string;
+}) {
+  const { message, record } = input;
+  const sent = message.sent_at ? Date.parse(message.sent_at) : NaN;
+  const lag = Number.isFinite(sent) ? Math.round((Date.parse(input.at) - sent) / 1000) : NaN;
+  const lagText = Number.isFinite(lag) && lag >= 0 ? (lag < 120 ? `${lag}s later` : `${Math.round(lag / 60)} min later`) : "";
+  const step = message.last_step && message.last_step > 1 ? `Follow-up ${message.last_step - 1}` : "First email";
+  const did =
+    record.action === "new_address"
+      ? `${input.lookupNote} It goes out first in the next batch, and the fund database is corrected for every client.`
+      : record.replaced_by
+        ? `${input.lookupNote} Removed ${input.bouncedEmail} from the fund database.\nSwapped: ${record.replaced_by}, ${message.fund_name}. Checked now; goes out today if the day has room, else first in the next morning's batch.`
+        : `${input.lookupNote} Removed ${input.bouncedEmail} from the fund database. No one else at ${message.fund_name} to Swap in.`;
+  const subject = `Bounce · ${input.company} · ${message.person.name.replace(/^(?:mr|mrs|ms|miss|mx|dr|prof|sir)\.?\s+/i, "")} (${message.fund_name})`;
+  const text = [
+    `Client: ${input.company}`,
+    `Investor: ${message.person.name}, ${message.fund_name} <${input.bouncedEmail}>`,
+    `${step} sent ${etTime(message.sent_at)} ET${lagText ? ` · bounced ${lagText}` : ""}.`,
+    `${CHECK_NAME}: ${record.passed ?? "no check on record."}`,
+    `What Rupert did: ${did}`,
+    `Client sees: "Bounced · ${bounceComment(record, { people: false, fund: message.fund_name })}"`,
+    `Analytics: ${input.portalUrl}/admin/clients/${input.clientId}/analytics#who-we-sent-to\nClient: ${input.portalUrl}/admin/clients/${input.clientId}`,
+  ].join("\n\n");
+  return { subject, text };
+}
+

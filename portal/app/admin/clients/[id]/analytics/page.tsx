@@ -6,6 +6,7 @@ import { getAdminClient } from "@/lib/data";
 import { isServiceRoleConfigured } from "@/lib/env";
 import { clientAnalytics, loadCampaignData, periodChoice } from "@/lib/outreach/analytics-server";
 import { createServiceClient } from "@/lib/supabase/admin";
+import { rangeFrom } from "@/lib/outreach/day-summary";
 
 export const dynamic = "force-dynamic";
 
@@ -17,7 +18,7 @@ export default async function AdminAnalyticsPage({
   searchParams,
 }: {
   params: { id: string };
-  searchParams: { from?: string; to?: string };
+  searchParams: { from?: string; to?: string; range?: string; start?: string; end?: string };
 }) {
   const client = await getAdminClient(params.id);
   if (!client) notFound();
@@ -47,11 +48,12 @@ export default async function AdminAnalyticsPage({
   }
 
   const choice = periodChoice(searchParams ?? {}, data.currentWeek);
+  const range = rangeFrom(searchParams ?? {}, data.today, data.launchDay);
   return (
     <CampaignAnalyticsView
       data={data}
       choice={choice}
-      view={clientAnalytics(data, choice, { allReplies: true })}
+      view={clientAnalytics(data, choice, { allReplies: true, people: true, range })}
       basePath={basePath}
       people
       header={header}
