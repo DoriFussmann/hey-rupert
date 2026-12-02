@@ -126,7 +126,7 @@ async function loadClients(supabase: ServiceClient, clientId?: string) {
   const ids = clients.map((row) => text(row.id));
   const errors: string[] = [];
   const [setup, sowSends, orderSends] = await Promise.all([
-    loadSetupSteps(supabase, ids),
+    loadSetupSteps(supabase, ids, { content: false }),
     activeSendDates(supabase, "statement_of_work_sends", ids, errors),
     activeSendDates(supabase, "service_order_sends", ids, errors),
   ]);
