@@ -185,3 +185,30 @@ export function bounceLine(b: DaySummary["bounces"]) {
     .join(", ");
   return `${b.total} bounced (${b.funds.join(", ")}): ${what}. It happens with investor email, even after the check; your volume stays on plan.`;
 }
+
+/** Rupert's "Day done" verdict for one client: all well, or what needs a look. */
+export function dayVerdict(input: {
+  /** Emails the day was set to send (first emails added for it plus follow-ups due). */
+  planned: number;
+  sent: number;
+  bounced: number;
+  /** Bounces today not yet handled (no Swap or new address yet). */
+  unhandledBounces: number;
+  pendingReplies: number;
+  inboxOk: boolean;
+  paused: boolean;
+}) {
+  const delivered = Math.max(0, input.sent - input.bounced);
+  const issues: string[] = [];
+  if (input.paused) issues.push("campaign paused");
+  if (!input.inboxOk) issues.push("inbox needs a look");
+  if (input.planned > 0 && delivered < input.planned) issues.push(`${delivered} of ${input.planned} delivered`);
+  if (input.unhandledBounces > 0) issues.push(`${input.unhandledBounces} bounce${input.unhandledBounces === 1 ? "" : "s"} not handled`);
+  if (input.pendingReplies > 0) issues.push(`${input.pendingReplies} repl${input.pendingReplies === 1 ? "y" : "ies"} to review`);
+  return { delivered, allWell: issues.length === 0, issues, label: issues.length === 0 ? "All well" : `Needs a look: ${issues.join(", ")}` };
+}
+
+/** The day's sending is finished: everything planned went out and arrived (a bounce Swapped later still counts once it's delivered). */
+export function dayFinished(input: { planned: number; sent: number; bounced: number; pendingSwaps?: number }) {
+  return input.planned > 0 && !input.pendingSwaps && input.sent - input.bounced >= input.planned;
+}

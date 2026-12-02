@@ -43,3 +43,16 @@ test("daySummary: sends, delivery, the check at work, bounces handled", () => {
   assert.match(bounceLine(s.bounces), /^1 bounced \(Accel\): 1 Swapped with another partner at the same fund\./);
   assert.equal(bounceLine({ total: 0, swapped: 0, corrected: 0, inHand: 0, funds: [] }), "No bounces.");
 });
+
+import { dayFinished, dayVerdict } from "./day-summary.ts";
+
+test("dayVerdict and dayFinished: delivered against plan, and what needs a look", () => {
+  const base = { planned: 15, sent: 16, bounced: 1, unhandledBounces: 0, pendingReplies: 0, inboxOk: true, paused: false };
+  assert.deepEqual(dayVerdict(base), { delivered: 15, allWell: true, issues: [], label: "All well" });
+  assert.equal(dayVerdict({ ...base, sent: 15 }).label, "Needs a look: 14 of 15 delivered");
+  assert.match(dayVerdict({ ...base, pendingReplies: 2, inboxOk: false }).label, /inbox needs a look.*2 replies to review/);
+  assert.equal(dayFinished(base), true);
+  assert.equal(dayFinished({ planned: 15, sent: 15, bounced: 1 }), false, "a Swap is still to go");
+  assert.equal(dayFinished({ planned: 14, sent: 15, bounced: 1, pendingSwaps: 1 }), false, "a Swap is being checked");
+  assert.equal(dayFinished({ planned: 0, sent: 0, bounced: 0 }), false);
+});

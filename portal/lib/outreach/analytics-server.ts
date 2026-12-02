@@ -33,6 +33,8 @@ export type CampaignData = {
   currentWeek: number;
   settings: LiveSettings;
   pausedAt: string | null;
+  /** The campaign's start date in Instantly (Activate): nothing went out before it. */
+  sendStartDay: string | null;
   messages: (AnalyticsMessage & {
     fund_name: string;
     firm_id: string;
@@ -64,7 +66,7 @@ export type CampaignData = {
 export async function loadCampaignData(supabase: ServiceClient, clientId: string): Promise<Result<CampaignData | null>> {
   const { data: live, error } = await supabase
     .from("outreach_campaigns")
-    .select("live_at, settings, paused_at, instantly_campaign_id, instantly_campaign_ids, group_campaigns")
+    .select("live_at, settings, paused_at, instantly_campaign_id, instantly_campaign_ids, group_campaigns, send_start_day")
     .eq("client_id", clientId)
     .maybeSingle();
   if (error) return { ok: false, error: error.message };
@@ -113,6 +115,7 @@ export async function loadCampaignData(supabase: ServiceClient, clientId: string
       currentWeek: campaignWeek(launchDay, today),
       settings,
       pausedAt: live.paused_at ? String(live.paused_at) : null,
+      sendStartDay: live.send_start_day ? String(live.send_start_day) : null,
       messages: messages.value.map((m) => ({
         id: m.id,
         email: m.person.email,
