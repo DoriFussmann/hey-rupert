@@ -24,3 +24,7 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
 - **Rejected:**
   - Pushing the whole queue mid-day: it could exceed the cap and double-push.
   - Changing `skip_if_in_campaign` globally: it was left as is for the existing pushes.
+
+## 2026-12-02 · Same-day Swap over the cap: on
+- **CEO decision:** reach the declared daily quota whenever we can, so a bounce doesn't count toward the day's cap. Built as `SAME_DAY_SWAP_OVER_CAP = true`. Portal wording changed to "delivered emails".
+- **Legal templates:** wording is drafted for the CEO to publish as new versions (contract text isn't published by Claude).

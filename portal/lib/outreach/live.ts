@@ -11,17 +11,18 @@ import { interleaveByTier } from "./mix.ts";
 // ---------------------------------------------------------------------------
 // Sending settings
 
-/** Never more than this many emails a day from one inbox, follow-ups included. */
+/** Never more than this many delivered emails a day from one inbox, follow-ups included (a bounce doesn't count; see SAME_DAY_SWAP_OVER_CAP). */
 export const MAX_DAILY_EMAILS = 30;
 
 /**
- * Same-day Swap over the day's cap (CEO decision pending, off): a first email that bounces leaves
+ * Same-day Swap over the day's cap (on, CEO decision 2026-12-02: reach the declared number of
+ * delivered emails every day when we can): a first email that bounces leaves
  * its place free, so the Swapped-in contact can go out the same afternoon and the day still reaches
  * its full number of delivered emails; Instantly's limit goes up by one per bounce for that day
- * (reset by the evening push). Off: a Swap goes out the same day only when the day has a free place,
- * else first in the next morning's batch.
+ * (reset by the evening push). A Swap checked too late in the day goes first in the next morning's
+ * batch. Off: a Swap goes out the same day only when the day has a free place.
  */
-export const SAME_DAY_SWAP_OVER_CAP = false;
+export const SAME_DAY_SWAP_OVER_CAP = true;
 
 /** A Swap is sent the same day only when checked at least this long before the sending window closes. */
 export const SAME_DAY_SWAP_CUTOFF_MIN = 60;

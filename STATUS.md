@@ -66,10 +66,10 @@ There are no site lint, typecheck or test scripts, and no CI build workflow.
   - otherwise it Swaps (a follow-up bounce, or a corrected address that bounces too, Swaps directly);
   - then it checks the Swap and pushes only Swaps, the same day if ≥60 min remain in the window and the day has room.
   The nightly run retries claims older than 15 minutes.
-- `SAME_DAY_SWAP_OVER_CAP` (`live.ts`), **off**: counting only delivered emails toward the cap would let a Swap go out the same day on a full day. Waiting on a CEO decision (it changes the Service Order wording).
+- `SAME_DAY_SWAP_OVER_CAP` (`live.ts`), **on** (CEO, 2026-12-02): a bounce doesn't count toward the day's cap. Each bounce that day raises Instantly's campaign and inbox limits by one (the evening push resets them), so the Swap goes out that afternoon and the day reaches its declared number of delivered emails.
 - Fund-database address corrections (`contact_corrections.email`, unflagged) apply to every client's unsent rows (`applyAddressCorrections`), including at the start of each nightly check.
 - Client view: bounces are not red, show the fund only, and use calm wording ("Bounced · Swapped"). The Day Summary card on `/portal/live-campaign` has Day / 7 Days / 30 Days / Week to Date / Month to Date / Custom. Campaign Analytics has the same presets.
 
 ## Open work
-- CEO decision: same-day Swap over the cap (`SAME_DAY_SWAP_OVER_CAP`).
+- Legal templates (Service Order 4.2 and package line, Statement of Work, Launch Confirmation) still say "up to 30 emails". Replacement wording has been drafted; the CEO publishes it as new versions in admin.
 - Analytics: when a corrected address bounces too, the record no longer lists the first address, so that first bounce event isn't tied to the fund.
