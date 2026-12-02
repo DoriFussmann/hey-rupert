@@ -27,6 +27,24 @@ export type BounceRecord = {
   note: string;
 };
 
+/**
+ * Whether a bounced contact still needs Rupert's handling: no record yet, or it went back in line
+ * with a new address and that address bounced too (then it is Swapped, without another lookup).
+ */
+export function needsRecovery(
+  m: { bounced_at?: string | null; bounce?: BounceRecord | null; person: { email: string } },
+  options: { retryStale?: boolean } = {},
+) {
+  if (!m.bounced_at) return false;
+  if (!m.bounce) return true;
+  // A claim whose run died before finishing (the nightly run retries it).
+  if (options.retryStale && m.bounce.note === CLAIM_NOTE) return true;
+  return m.bounce.action === "new_address" && (m.bounce.new_email ?? "").trim().toLowerCase() === m.person.email.trim().toLowerCase();
+}
+
+/** The note on a bounce record while one run is handling it. */
+export const CLAIM_NOTE = "Being handled.";
+
 /** The term, used the same way everywhere. */
 export const CHECK_NAME = "Web & Hunter Check";
 
@@ -36,6 +54,8 @@ export const CHECK_NAME = "Web & Hunter Check";
  * pass on their own: Hunter looks up the address in the firm's format first.
  */
 export function validButFormatDiffers(steps: CheckSteps | null | undefined) {
+  const role = steps?.role?.result;
+  if (role === "left_firm" || role === "role_changed") return false;
   return Boolean(steps && steps.public?.result !== "found" && steps.mailbox?.result === "valid" && steps.pattern?.result === "differs");
 }
 
@@ -106,15 +126,16 @@ export function correctionsToApply(
  */
 export function bounceComment(bounce: BounceRecord | null | undefined, options: { people?: boolean; fund?: string } = {}) {
   if (!bounce) return "";
-  const people = options.people ?? true;
+  const people = options.people ?? false;
   const fund = options.fund?.trim() || "the fund";
+  const checked = bounce.passed && !/^No check on record/.test(bounce.passed) ? `Passed the ${CHECK_NAME}. ` : "";
   if (bounce.action === "new_address") {
-    return people ? `New address found (${bounce.new_email}); first in the next batch.` : `Passed the ${CHECK_NAME}; a corrected address goes out next.`;
+    return people ? `New address found (${bounce.new_email}); first in the next batch.` : `${checked}A corrected address goes out next.`;
   }
   if (bounce.replaced_by) {
-    return people ? `Swapped: ${bounce.replaced_by}.` : `Passed the ${CHECK_NAME}. Swapped with another partner at ${fund}.`;
+    return people ? `Swapped: ${bounce.replaced_by}.` : `${checked}Swapped with another partner at ${fund}.`;
   }
-  return people ? "No other contact at this fund to Swap in." : `Passed the ${CHECK_NAME}. No one else at ${fund} to Swap in.`;
+  return people ? "No other contact at this fund to Swap in." : `${checked}No one else at ${fund} to Swap in.`;
 }
 
 const etTime = (at: string | null | undefined) => {
@@ -155,7 +176,7 @@ export function bounceEmail(input: {
     `${step} sent ${etTime(message.sent_at)} ET${lagText ? ` · bounced ${lagText}` : ""}.`,
     `${CHECK_NAME}: ${record.passed ?? "no check on record."}`,
     `What Rupert did: ${did}`,
-    `Client sees: "Bounced · ${bounceComment(record, { people: false, fund: message.fund_name })}"`,
+    `Client sees: "${bounceComment(record, { people: false, fund: message.fund_name })}"`,
     `Analytics: ${input.portalUrl}/admin/clients/${input.clientId}/analytics#who-we-sent-to\nClient: ${input.portalUrl}/admin/clients/${input.clientId}`,
   ].join("\n\n");
   return { subject, text };

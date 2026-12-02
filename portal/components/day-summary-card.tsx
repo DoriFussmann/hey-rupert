@@ -43,7 +43,7 @@ export function DaySummaryCard({
           <h2 className="text-h3">{title}</h2>
           <p className="mt-xs text-body-sm text-secondary">
             {range.preset === "day" && !live && range.to === today ? "Final for the day. " : ""}
-            Times Eastern. <Link href="/portal/campaigns" className="underline">Full analytics</Link>
+            <Link href="/portal/campaigns" className="underline">Full analytics</Link>
           </p>
         </div>
         <RangePicker basePath={basePath} range={range} anchor="#day-summary" min={launchDay} max={today} />
@@ -69,9 +69,11 @@ export function DaySummaryCard({
           <li>
             {checked === 0
               ? "No addresses checked for this period."
-              : `${checked} checked: ${s.checks.passedWeb} confirmed on the web, ${s.checks.passedHunter} with Hunter${s.checks.passedEarlier ? `, ${s.checks.passedEarlier} by earlier emails` : ""}.`}
+              : `${checked} checked: ${s.checks.passedWeb} confirmed on the web, ${s.checks.passedHunter} with Hunter${s.checks.passedEarlier ? `, ${s.checks.passedEarlier} by earlier emails or Rupert's own review` : ""}.`}
           </li>
-          {s.checks.caught > 0 ? <li>{`${s.checks.caught} caught before sending and Swapped${s.swappedFunds.length ? ` (${s.swappedFunds.join(", ")})` : ""}.`}</li> : null}
+          {s.checks.caught > 0 ? (
+            <li>{`${s.checks.caught} caught before sending${s.swappedFunds.length ? `; another partner was Swapped in at ${s.swappedFunds.join(", ")}` : ""}.`}</li>
+          ) : null}
           <li>{bounceLine(s.bounces)}</li>
         </ul>
       </div>

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { bounceComment, bounceEmail, correctionsToApply, domainOf, passedText, splitName, usableNewAddress, validButFormatDiffers } from "./bounce.ts";
+import { bounceComment, bounceEmail, correctionsToApply, domainOf, needsRecovery, passedText, splitName, usableNewAddress, validButFormatDiffers } from "./bounce.ts";
 
 const mailbox = (result: string) => ({ result, score: 90, summary: "", suggestedEmail: "" });
 const pub = (result: string) => ({ result, summary: "", evidence: [] });
@@ -50,12 +50,13 @@ test("correctionsToApply: unsent contacts at the same fund still on the old addr
 });
 
 test("bounceComment: names for Rupert, the fund only and calm words for the client", () => {
-  const swapped = { email: "a@x.vc", at: "", action: "removed" as const, replaced_by: "Ben Fox", note: "" };
-  assert.equal(bounceComment(swapped), "Swapped: Ben Fox.");
-  assert.equal(bounceComment(swapped, { people: false, fund: "Accel" }), "Passed the Web & Hunter Check. Swapped with another partner at Accel.");
-  assert.match(bounceComment({ email: "a@x.vc", at: "", action: "new_address", new_email: "b@x.vc", note: "" }), /New address found \(b@x\.vc\); first in the next batch/);
-  assert.doesNotMatch(bounceComment({ email: "a@x.vc", at: "", action: "new_address", new_email: "b@x.vc", note: "" }, { people: false }), /b@x/);
-  assert.equal(bounceComment({ email: "a@x.vc", at: "", action: "removed", note: "" }), "No other contact at this fund to Swap in.");
+  const swapped = { email: "a@x.vc", at: "", action: "removed" as const, replaced_by: "Ben Fox", passed: "Hunter: mailbox valid.", note: "" };
+  assert.equal(bounceComment(swapped, { people: true }), "Swapped: Ben Fox.");
+  assert.equal(bounceComment(swapped, { fund: "Accel" }), "Passed the Web & Hunter Check. Swapped with another partner at Accel.", "the client's view by default");
+  assert.equal(bounceComment({ ...swapped, passed: undefined }, { fund: "Accel" }), "Swapped with another partner at Accel.");
+  assert.match(bounceComment({ email: "a@x.vc", at: "", action: "new_address", new_email: "b@x.vc", note: "" }, { people: true }), /New address found \(b@x\.vc\); first in the next batch/);
+  assert.doesNotMatch(bounceComment({ email: "a@x.vc", at: "", action: "new_address", new_email: "b@x.vc", note: "" }), /b@x/);
+  assert.equal(bounceComment({ email: "a@x.vc", at: "", action: "removed", note: "" }, { people: true }), "No other contact at this fund to Swap in.");
   assert.equal(bounceComment(null), "");
 });
 
@@ -75,6 +76,21 @@ test("bounceEmail: client, investor, timing, how it passed, what Rupert did", ()
   assert.match(text, /First email sent Wed, Dec 2, 10:50 AM ET · bounced 9s later/);
   assert.match(text, /Web & Hunter Check: Hunter: mailbox valid\./);
   assert.match(text, /Swapped: Mr\. Miles Clements, Accel/);
-  assert.match(text, /Client sees: "Bounced · Passed the Web & Hunter Check\. Swapped with another partner at Accel\."/);
+  assert.match(text, /Client sees: "Passed the Web & Hunter Check\. Swapped with another partner at Accel\."/);
   assert.equal((text.match(/Hunter's lookup found no other address/g) ?? []).length, 1);
+});
+
+test("needsRecovery: unhandled, a corrected address that bounced too, and stale claims on the nightly run", () => {
+  const person = { email: "pli@accel.com" };
+  assert.equal(needsRecovery({ bounced_at: "t", bounce: null, person }), true);
+  assert.equal(needsRecovery({ bounced_at: null, bounce: null, person }), false);
+  assert.equal(needsRecovery({ bounced_at: "t", bounce: { email: "ping@accel.com", at: "", action: "new_address", new_email: "pli@accel.com", note: "" }, person }), true);
+  assert.equal(needsRecovery({ bounced_at: "t", bounce: { email: "a", at: "", action: "removed", replaced_by: "X", note: "" }, person }), false);
+  const claimed = { bounced_at: "t", bounce: { email: "a", at: "", action: "removed" as const, note: "Being handled." }, person };
+  assert.equal(needsRecovery(claimed), false);
+  assert.equal(needsRecovery(claimed, { retryStale: true }), true);
+});
+
+test("validButFormatDiffers: never for someone who left the fund", () => {
+  assert.equal(validButFormatDiffers({ role: { result: "left_firm" }, public: pub("not_found"), mailbox: mailbox("valid"), pattern: pattern("differs") } as never), false);
 });

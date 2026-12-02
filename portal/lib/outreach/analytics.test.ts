@@ -57,13 +57,13 @@ test("contactActivity: one row per investor, newest first; bounces carry what Ru
     ev("email_bounced", "cy@south.vc", 1, "2026-11-27T15:21:00Z"),
   ];
   const replies = [{ message_id: "a", lead_email: "ana@north.vc", at: "2026-11-30T15:00:00Z", auto: false, label: "interested" }];
-  const act = contactActivity({ messages, events, replies, timeZone: "America/Detroit", period: { from: null, to: null } });
+  const act = contactActivity({ messages, events, replies, timeZone: "America/Detroit", period: { from: null, to: null }, people: true });
   assert.deepEqual(act.sent.map((r) => [r.fund, r.status]), [["South", "Bounced · Swapped"], ["North", "Bounced · Corrected"], ["North", "Sent"]]);
   assert.equal(act.sent[0].comment, "Swapped: Dee Ray.");
   assert.match(act.sent[1].comment, /New address found \(ben2@north\.vc\)/);
   // The client: the fund only, no names, calm words.
   const client = contactActivity({ messages, events, replies, timeZone: "America/Detroit", period: { from: null, to: null }, people: false });
-  assert.equal(client.sent[0].comment, "Passed the Web & Hunter Check. Swapped with another partner at South.");
+  assert.equal(client.sent[0].comment, "Swapped with another partner at South.", "no check on record: no claim about it");
   assert.doesNotMatch(client.sent.map((r) => r.comment).join(" "), /Dee Ray|ben2@/);
   assert.deepEqual(act.delivered.map((r) => r.person), ["Ana Lopez"]);
   assert.deepEqual(act.opened.map((r) => [r.person, r.comment]), [["Ana Lopez", "Opened 2 times"]]);

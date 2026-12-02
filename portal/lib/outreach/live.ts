@@ -405,6 +405,8 @@ export type PacedContact = {
   unsubscribed_at?: string | null;
   /** Their campaign was stopped for good: no follow-ups are coming, so none takes a day's room. */
   sequence_stopped_at?: string | null;
+  /** After a bounce: a new address goes back in line (pushed_at cleared), but the email that bounced still used its day's place. */
+  bounce?: { action: string; at: string } | null;
 };
 
 /** HH:MM on the clock of `timeZone`. */
@@ -447,6 +449,11 @@ export function newInvestorRoom(
 ) {
   let used = 0;
   for (const c of contacts) {
+    // A bounced email whose contact went back in line with a new address: it still went out that day.
+    if (!freeBouncedFirsts && c.slot === "active" && !c.pushed_at && c.bounce?.action === "new_address" && c.bounce.at && localDate(c.bounce.at, settings.timezone) === day) {
+      used += 1;
+      continue;
+    }
     if (c.slot !== "active" || !c.pushed_at) continue;
     const added = firstEmailDay(c.pushed_at, settings);
     const first = startDay && startDay > added ? startDay : added;
@@ -471,6 +478,7 @@ export function sameDaySwapOpen(now: number, settings: { timezone: string; from:
   const clock = clockIn(now, settings.timezone);
   const [h, m] = settings.to.split(":").map(Number);
   const cutoff = (h || 0) * 60 + (m || 0) - SAME_DAY_SWAP_CUTOFF_MIN;
+  if (cutoff <= 0) return false;
   const cutoffText = `${String(Math.floor(cutoff / 60)).padStart(2, "0")}:${String(cutoff % 60).padStart(2, "0")}`;
   return clock >= settings.from && clock < cutoffText;
 }

@@ -2,11 +2,14 @@ import "server-only";
 import { sendAdminEmail } from "@/lib/email";
 import { findEmail, isHunterConfigured, verifyEmail } from "@/lib/hunter";
 import { emailKey, type CheckSteps } from "@/lib/match/verify";
+import { selectAll } from "@/lib/match/db-server";
 import { emailsHash } from "@/lib/outreach/core";
 import type { OutreachMessageView } from "@/lib/outreach/core-server";
 import {
   bounceEmail,
+  CLAIM_NOTE,
   correctionsToApply,
+  needsRecovery,
   domainOf,
   passedText,
   splitName,
@@ -58,22 +61,32 @@ export async function hunterAddress(person: { name: string; first_name?: string 
  * before it goes out. Returns how many contacts changed.
  */
 export async function applyAddressCorrections(supabase: ServiceClient, scope: { clientId?: string; firmIds?: string[] }): Promise<number> {
-  let query = supabase.from("outreach_messages").select("id, firm_id, pushed_at, person").is("pushed_at", null);
-  if (scope.clientId) query = query.eq("client_id", scope.clientId);
-  if (scope.firmIds?.length) query = query.in("firm_id", scope.firmIds);
-  const { data: rows, error } = await query.limit(20000);
-  if (error || !rows?.length) return 0;
-  const firmIds = Array.from(new Set(rows.map((r) => String(r.firm_id))));
+  const rows = await selectAll<Record<string, unknown>>((from, to) => {
+    let query = supabase.from("outreach_messages").select("id, firm_id, person").is("pushed_at", null);
+    if (scope.clientId) query = query.eq("client_id", scope.clientId);
+    if (scope.firmIds?.length) query = query.in("firm_id", scope.firmIds);
+    return query.order("id").range(from, to);
+  });
+  if (!rows.ok || rows.rows.length === 0) return 0;
+  const firmIds = Array.from(new Set(rows.rows.map((r) => String(r.firm_id))));
   const corrections: AddressCorrection[] = [];
   for (let i = 0; i < firmIds.length; i += 200) {
-    const { data } = await supabase
-      .from("contact_corrections")
-      .select("firm_id, email_key, email")
-      .in("firm_id", firmIds.slice(i, i + 200))
-      .not("email", "is", null);
-    for (const c of data ?? []) corrections.push({ firm_id: String(c.firm_id), email_key: String(c.email_key), email: String(c.email ?? "") });
+    const batch = firmIds.slice(i, i + 200);
+    const found = await selectAll<Record<string, unknown>>((from, to) =>
+      supabase
+        .from("contact_corrections")
+        .select("firm_id, email_key, email")
+        .in("firm_id", batch)
+        .not("email", "is", null)
+        // A contact flagged (left, removed) is not re-addressed.
+        .is("flag", null)
+        .order("email_key")
+        .range(from, to),
+    );
+    if (!found.ok) return 0;
+    for (const c of found.rows) corrections.push({ firm_id: String(c.firm_id), email_key: String(c.email_key), email: String(c.email ?? "") });
   }
-  const messages = rows.map((r) => ({ id: String(r.id), firm_id: String(r.firm_id), pushed_at: null, person: (r.person ?? {}) as { email: string } & Record<string, unknown> }));
+  const messages = rows.rows.map((r) => ({ id: String(r.id), firm_id: String(r.firm_id), pushed_at: null, person: (r.person ?? {}) as { email: string } & Record<string, unknown> }));
   const changes = correctionsToApply(messages, corrections);
   let changed = 0;
   for (const [id, email] of changes) {
@@ -86,7 +99,8 @@ export async function applyAddressCorrections(supabase: ServiceClient, scope: { 
         send_check_at: null,
         send_check_note: `Address corrected in the fund database (was ${m.person.email}); checked again before it goes out.`,
       })
-      .eq("id", id);
+      .eq("id", id)
+      .is("pushed_at", null);
     if (!saveError) changed += 1;
   }
   return changed;
@@ -125,7 +139,7 @@ async function swapIn(supabase: ServiceClient, bounced: OutreachMessageView, mes
     .filter((m) => m.firm_id === bounced.firm_id && m.slot === "reserve" && m.id !== bounced.id && m.send_check !== "fail" && !m.pushed_at && writtenFor(m))
     .sort((a, b) => a.position - b.position)[0];
   if (!reserve) return null;
-  const { error } = await supabase
+  const { data, error } = await supabase
     .from("outreach_messages")
     .update({
       slot: "active",
@@ -139,18 +153,23 @@ async function swapIn(supabase: ServiceClient, bounced: OutreachMessageView, mes
       send_check_at: null,
       send_check_note: null,
     })
-    .eq("id", reserve.id);
-  if (error) return null;
+    .eq("id", reserve.id)
+    // Only if it is still a reserve: two bounces at once never take the same contact.
+    .eq("slot", "reserve")
+    .select("id");
+  if (error || !data?.length) return null;
   await supabase.from("outreach_messages").update({ position: reserve.position }).eq("id", bounced.id);
   return reserve.person.name;
 }
 
 /**
- * After an email bounces (the Instantly webhook): Hunter looks the person up at the fund's domain;
- * a different valid address goes back in line, first in the next batch (and the fund database is
- * corrected for every client). Otherwise the address is removed for good (flagged in the fund
- * database) and the next contact at the same fund is Swapped in. Runs once per contact. Best
- * effort: a failure here leaves the bounce recorded, as before.
+ * After an email bounces: Hunter looks the person up at the fund's domain (first emails only; a
+ * follow-up that bounces means the mailbox closed after the first one arrived, so the person is
+ * Swapped). A different valid address goes back in line, checked again like any address, first in
+ * the next batch (the fund database is corrected for every client). Otherwise the address is
+ * removed for good (flagged in the fund database) and the next contact at the same fund is Swapped
+ * in. A corrected address that bounces too is Swapped without another lookup. Claimed first, so
+ * two runs never handle one bounce. Best effort: a failure here leaves the bounce recorded.
  */
 export async function recoverBounce(
   supabase: ServiceClient,
@@ -158,12 +177,32 @@ export async function recoverBounce(
   message: OutreachMessageView & { bounce?: BounceRecord | null },
   messages: OutreachMessageView[],
   at: string,
+  options: { retryStale?: boolean } = {},
 ): Promise<BounceRecord | null> {
-  if (message.bounce) return null;
+  if (!needsRecovery({ bounced_at: message.bounced_at ?? at, bounce: message.bounce, person: message.person }, options)) return null;
   const bounced = message.person.email.trim();
+  const stale = message.bounce?.note === CLAIM_NOTE;
+  const second = message.bounce?.action === "new_address";
+
+  // The claim: only one run handles this bounce.
+  const claim = { email: bounced, at, action: "removed", note: CLAIM_NOTE } satisfies BounceRecord;
+  let claimQuery = supabase.from("outreach_messages").update({ bounce: claim }).eq("id", message.id);
+  claimQuery = stale
+    ? claimQuery.eq("bounce->>note", CLAIM_NOTE)
+    : second
+      ? claimQuery.eq("bounce->>action", "new_address")
+      : claimQuery.is("bounce", null);
+  const { data: claimed, error: claimError } = await claimQuery.select("id");
+  if (claimError || !claimed?.length) return null;
+
   const steps = await storedSteps(supabase, message.firm_id, bounced);
-  const passed = passedText(steps, message.send_check_note);
-  const found = await hunterAddress(message.person);
+  const passed = second ? `New address from Hunter's lookup (${message.bounce?.note ?? ""}).` : passedText(steps, message.send_check_note);
+  const followUp = (message.last_step ?? 1) > 1;
+  const found = second
+    ? { email: null, note: "The corrected address bounced too." }
+    : followUp
+      ? { email: null, note: "A follow-up bounced: the first email had arrived, so the mailbox has closed since." }
+      : await hunterAddress(message.person);
 
   let record: BounceRecord;
   const now = new Date().toISOString();
@@ -180,8 +219,9 @@ export async function recoverBounce(
         last_step: null,
         opened_at: null,
         bounced_at: null,
-        send_check: "pass",
-        send_check_at: now,
+        // Checked again (the Web & Hunter Check) before it goes out.
+        send_check: null,
+        send_check_at: null,
         send_check_note: `New address after a bounce: ${found.note}`,
       })
       .eq("id", message.id);
@@ -202,7 +242,7 @@ export async function recoverBounce(
     await supabase.from("contact_corrections").upsert(
       {
         firm_id: message.firm_id,
-        email_key: emailKey(bounced),
+        email_key: emailKey(second ? message.bounce?.email ?? bounced : bounced),
         firm_name: message.fund_name,
         person_name: message.person.name,
         flag: "removed",

@@ -388,3 +388,13 @@ test("sameDaySwapOpen: a weekday, inside the window, an hour before it closes", 
   assert.equal(sameDaySwapOpen(Date.parse("2026-12-02T13:00:00Z"), s), false, "8am: before the window");
   assert.equal(sameDaySwapOpen(Date.parse("2026-12-05T16:00:00Z"), s), false, "Saturday");
 });
+
+test("newInvestorRoom: a bounce sent back in line with a new address still used its day's place", () => {
+  const s = { followup_days: [5, 5] as [number, number], timezone: "America/New_York", to: "17:00" };
+  const contacts = [
+    { slot: "active", pushed_at: "2026-12-02T14:00:00Z" },
+    { slot: "active", pushed_at: null, bounce: { action: "new_address", at: "2026-12-02T15:00:00Z" } },
+  ];
+  assert.equal(newInvestorRoom(contacts, "2026-12-02", s, 2), 0);
+  assert.equal(newInvestorRoom(contacts, "2026-12-03", s, 2), 2);
+});

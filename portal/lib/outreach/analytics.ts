@@ -6,13 +6,6 @@
 
 import { fundTypeKey, FUND_TYPES } from "./copy.ts";
 import { bounceComment, type BounceRecord } from "./bounce.ts";
-
-/** The Status cell for a bounced email: what happened next, in one or two words. */
-export function bouncedStatus(bounce: BounceRecord | null | undefined) {
-  if (bounce?.action === "new_address") return "Bounced · Corrected";
-  if (bounce?.replaced_by) return "Bounced · Swapped";
-  return "Bounced";
-}
 import { localDate, testAddressId } from "./live.ts";
 
 export const TIER_LABEL: Record<number, string> = { 1: "Core", 2: "Sphere", 3: "Tier 3", 4: "Tier 4" };
@@ -190,6 +183,13 @@ export type ActivityRow = {
 export type Activity = { sent: ActivityRow[]; delivered: ActivityRow[]; opened: ActivityRow[]; replied: ActivityRow[]; booked: ActivityRow[] };
 
 
+/** The Status cell for a bounced email: what happened next, in one or two words. */
+export function bouncedStatus(bounce: BounceRecord | null | undefined) {
+  if (bounce?.action === "new_address") return "Bounced · Corrected";
+  if (bounce?.replaced_by) return "Bounced · Swapped";
+  return "Bounced";
+}
+
 const newestFirst = (a: ActivityRow, b: ActivityRow) => b.at.localeCompare(a.at) || a.fund.localeCompare(b.fund);
 
 /**
@@ -249,7 +249,7 @@ export function contactActivity(input: {
         at: a.bounceAt > a.sentAt ? a.bounceAt : a.sentAt,
         status: bounced ? bouncedStatus(m.bounce as BounceRecord | null) : "Sent",
         comment: bounced
-          ? bounceComment(m.bounce as BounceRecord | null, { people: input.people ?? true, fund: m.fund_name }) || "Rupert is on it."
+          ? bounceComment(m.bounce as BounceRecord | null, { people: input.people ?? false, fund: m.fund_name }) || "Rupert is on it."
           : "",
         alert: bounced,
       });

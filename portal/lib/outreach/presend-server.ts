@@ -42,7 +42,7 @@ import {
 } from "@/lib/outreach/presend";
 import { isTestPilot } from "@/lib/outreach/live-server";
 import { applyAddressCorrections, hunterAddress, recoverBounce, saveAddressCorrection } from "@/lib/outreach/bounce-server";
-import { validButFormatDiffers } from "@/lib/outreach/bounce";
+import { needsRecovery, validButFormatDiffers } from "@/lib/outreach/bounce";
 import { PORTAL_URL } from "@/lib/portal-url";
 import type { createServiceClient } from "@/lib/supabase/admin";
 
@@ -387,9 +387,13 @@ async function lookupInFirmFormat(
   clientId: string,
 ): Promise<Checked> {
   const found = await hunterAddress(message.person);
-  const spent = addCost(addCost({ ...ZERO_COST }, cost), { hunter: 2 });
+  const spent = addCost(addCost({ ...ZERO_COST }, cost), { hunter: found.email ? 2 : 1 });
   if (!found.email) {
     return { pass: false, reason: `${stepsVerdict(steps)?.reason ?? "Not confirmed."} ${found.note}`, how: "hunter", cost: spent };
+  }
+  const { data: proof } = await supabase.from("contact_delivery").select("bounced_at").eq("email_key", emailKey(found.email)).maybeSingle();
+  if (proof?.bounced_at) {
+    return { pass: false, reason: `${stepsVerdict(steps)?.reason ?? "Not confirmed."} Hunter's lookup suggested ${found.email}, which bounced before.`, how: "hunter", cost: spent };
   }
   const old = message.person.email.trim();
   const { error } = await supabase
@@ -479,8 +483,11 @@ async function replace(
         approved_hash: emailsHash(reserve.emails),
         replaces_message_id: failed.id,
       })
-      .eq("id", reserve.id);
-    if (swapped.error) return null;
+      .eq("id", reserve.id)
+      // Only if it is still a reserve: two runs at once never take the same contact.
+      .eq("slot", "reserve")
+      .select("id");
+    if (swapped.error || !swapped.data?.length) return null;
     await supabase.from("outreach_messages").update({ position: reserve.position }).eq("id", failed.id);
     outcomes.push({ fund: reserve.fund_name, person: reserve.person.name, email: reserve.person.email, pass: true, reason: result.reason, how: result.how, replacement: true });
     return reserve.person.name;
@@ -523,15 +530,8 @@ async function checkCampaign(
   // Corrected addresses in the fund database go into this client's unsent contacts first.
   await applyAddressCorrections(supabase, { clientId }).catch((err) => outcome.errors.push(`Corrections: ${err instanceof Error ? err.message : String(err)}`));
 
-  // Bounces not handled yet (before this existed, or the webhook's try failed): handle them first.
-  const before = await loadOutreachMessages(supabase, clientId);
-  if (before.ok && !settings.redirect_to_test_inbox) {
-    for (const m of before.value.filter((x) => x.bounced_at && !x.bounce)) {
-      await recoverBounce(supabase, clientId, m, before.value, m.bounced_at!).catch((err) =>
-        outcome.errors.push(`Bounce ${m.person.email}: ${err instanceof Error ? err.message : String(err)}`),
-      );
-    }
-  }
+  // Bounces not handled yet (the right-away run didn't start or died): handle them first.
+  if (!settings.redirect_to_test_inbox) outcome.errors.push(...(await recoverPendingBounces(supabase, clientId, { retryStale: true })));
 
   for (let round = 0; round < 4; round += 1) {
     const loaded = await loadOutreachMessages(supabase, clientId);
@@ -627,6 +627,19 @@ async function checkCampaign(
 // ---------------------------------------------------------------------------
 // A Swap, checked at once
 
+/** Every bounce of the client's not handled yet (bounce-server.ts recoverBounce). Returns errors. */
+export async function recoverPendingBounces(supabase: ServiceClient, clientId: string, options: { retryStale?: boolean } = {}): Promise<string[]> {
+  const errors: string[] = [];
+  const loaded = await loadOutreachMessages(supabase, clientId);
+  if (!loaded.ok) return [loaded.error];
+  for (const m of loaded.value.filter((x) => needsRecovery(x, options))) {
+    await recoverBounce(supabase, clientId, m, loaded.value, m.bounced_at!, options).catch((err) =>
+      errors.push(`Bounce ${m.person.email}: ${err instanceof Error ? err.message : String(err)}`),
+    );
+  }
+  return errors;
+}
+
 /**
  * Right after a bounce (the webhook kicks this in its own request): the Web & Hunter Check on the
  * client's Swapped-in contacts that aren't checked yet, so they can go out the same day. One that
@@ -637,7 +650,7 @@ export async function checkSwaps(supabase: ServiceClient, clientId: string): Pro
   const loaded = await loadOutreachMessages(supabase, clientId);
   if (!loaded.ok) return { checked: 0, passed: 0, errors: [loaded.error] };
   const messages = loaded.value;
-  const swaps = messages.filter((m) => m.slot === "active" && !m.pushed_at && !m.send_check && m.replaces_message_id);
+  const swaps = messages.filter((m) => m.slot === "active" && !m.pushed_at && !m.send_check && (m.replaces_message_id || m.bounce?.action === "new_address"));
   if (swaps.length === 0) return { checked: 0, passed: 0, errors };
   let prompt: ActivePrompt | null = null;
   if (isClaudeConfigured()) {
@@ -659,7 +672,9 @@ export async function checkSwaps(supabase: ServiceClient, clientId: string): Pro
   let passed = 0;
   for (const m of swaps) {
     const result = await check(m);
-    if (result.error && !result.pass && result.reason.startsWith("Not checked")) {
+    costs.push(result.cost);
+    // A check that couldn't run or finish (an outage) stays unchecked: the nightly run tries again.
+    if (result.error && !result.pass) {
       errors.push(`${m.person.email}: ${result.error}`);
       continue;
     }
@@ -667,6 +682,8 @@ export async function checkSwaps(supabase: ServiceClient, clientId: string): Pro
     if (result.pass) passed += 1;
     else if (await replace(supabase, m, messages, check, outcomes, costs, taken)) passed += 1;
   }
+  const cost = costs.reduce<CheckCost>((sum, c) => addCost(sum, c), { ...ZERO_COST });
+  if (cost.usd || cost.hunter) console.log(`Swap check ${clientId}: $${cost.usd.toFixed(2)}, ${cost.hunter} Hunter credits, ${outcomes.length} replacement tries`);
   return { checked: swaps.length, passed, errors };
 }
 

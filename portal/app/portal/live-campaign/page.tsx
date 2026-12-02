@@ -7,7 +7,7 @@ import { stopReasonLabel } from "@/lib/outreach/stop";
 import { formatDateTime } from "@/lib/format";
 import { getPortalSetup } from "@/lib/portal-setup";
 import { StopCampaignCard } from "@/app/portal/live-campaign/stop-campaign-card";
-import { clockIn, localDate } from "@/lib/outreach/live";
+import { clockIn, isWeekendDay, localDate } from "@/lib/outreach/live";
 import { DaySummaryCard } from "@/components/day-summary-card";
 import { loadCampaignData } from "@/lib/outreach/analytics-server";
 import { daySummary, rangeFrom } from "@/lib/outreach/day-summary";
@@ -46,7 +46,8 @@ export default async function LiveCampaignPage({ searchParams }: { searchParams?
           period: { from: range.from, to: range.to },
         })
       : null;
-  const sendingNow = data ? clockIn(Date.now(), data.settings.timezone) < data.settings.to : false;
+  const clock = data ? clockIn(Date.now(), data.settings.timezone) : "";
+  const sendingNow = data ? !isWeekendDay(data.today) && clock >= data.settings.from && clock < data.settings.to : false;
 
   return (
     <>

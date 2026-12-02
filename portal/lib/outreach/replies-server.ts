@@ -1,6 +1,7 @@
 import "server-only";
 import { recordDeliveryEvent } from "@/lib/outreach/presend-server";
 import { recoverBounce } from "@/lib/outreach/bounce-server";
+import { needsRecovery } from "@/lib/outreach/bounce";
 import { kickPresend } from "@/lib/outreach/presend-kick";
 import { campaignIdsOf } from "@/lib/outreach/live-server";
 import type { createServiceClient } from "@/lib/supabase/admin";
@@ -89,14 +90,16 @@ export async function handleInstantlyEvent(supabase: ServiceClient, payload: Rec
     }
   }
 
-  // A bounce: Hunter's lookup for a new address, else the next contact at the fund is Swapped in,
-  // checked at once and added today when the day allows (its own request).
-  if (eventType === "email_bounced" && message && !aliasId && !message.bounce) {
-    const record = await recoverBounce(supabase, clientId, message, messages.value, at).catch((err) => {
-      console.error(`Bounce recovery failed for ${leadEmail}: ${err instanceof Error ? err.message : String(err)}`);
-      return null;
-    });
-    if (record?.replaced_by) await kickPresend(clientId, { swap: true });
+  // A bounce: handled right away in its own request (Hunter's lookup can outlast this webhook):
+  // a new address, else the next contact at the fund is Swapped in, checked at once and added today
+  // when the day allows. Without that request, handled here; the nightly run covers any it missed.
+  if (eventType === "email_bounced" && message && !aliasId && needsRecovery({ ...message, bounced_at: message.bounced_at ?? at })) {
+    if (process.env.CRON_SECRET) await kickPresend(clientId, { swap: true });
+    else {
+      await recoverBounce(supabase, clientId, message, messages.value, at).catch((err) =>
+        console.error(`Bounce recovery failed for ${leadEmail}: ${err instanceof Error ? err.message : String(err)}`),
+      );
+    }
   }
 
   if (eventType === "reply_received" || eventType === "auto_reply_received") {

@@ -830,7 +830,7 @@ async function ensureGroupCampaign(
 async function pushBatchDetailed(
   supabase: ServiceClient,
   clientId: string,
-  options: { start: boolean; freeBouncedFirsts?: boolean },
+  options: { start: boolean; freeBouncedFirsts?: boolean; only?: (m: OutreachMessageView) => boolean; skipIfInCampaign?: boolean },
 ): Promise<PushOutcome & { held?: string[] }> {
   const fail = (error: string, pushed = 0, touched = false): PushOutcome => ({ ok: false, error, pushed, touched });
   const backfilled = await ensureContactGroups(supabase, clientId);
@@ -869,7 +869,7 @@ async function pushBatchDetailed(
   });
   const held: string[] = [];
   const routed: { message: OutreachMessageView; bucket: SourceBucket }[] = [];
-  for (const m of testMode ? queue : queue.filter((x) => x.send_check === "pass")) {
+  for (const m of (testMode ? queue : queue.filter((x) => x.send_check === "pass")).filter((x) => !options.only || options.only(x))) {
     if (routed.length >= limit) break;
     const bucket = asSourceBucket(m.bucket);
     const group = bucket ? groups.get(bucket) : undefined;
@@ -913,6 +913,7 @@ async function pushBatchDetailed(
       const added = await addLeads(
         campaign.value,
         chunk.map((m) => groupLeadFor(m, bucket, redirect ? testAddress(recipient, m) : undefined)),
+        { skipIfInCampaign: options.skipIfInCampaign },
       );
       // A failed request may still have added some leads in Instantly: from here on, "touched".
       if (!added.ok) return fail(`${added.error} ${pushed} contacts were added before this.`, pushed, true);
@@ -1364,25 +1365,33 @@ export async function startWave2(supabase: ServiceClient, clientId: string): Pro
 export async function pushSwapToday(supabase: ServiceClient, clientId: string): Promise<Result<{ pushed: number; reason: string }>> {
   const row = await loadLiveRow(supabase, clientId);
   if (!row.ok) return row;
-  if (!row.value.live_at || campaignIdsOf(row.value).length === 0) return { ok: true, value: { pushed: 0, reason: "not live" } };
-  if (row.value.paused_at) return { ok: true, value: { pushed: 0, reason: "paused" } };
+  if (!row.value.live_at || activeCampaignIdsOf(row.value).length === 0) return { ok: true, value: { pushed: 0, reason: "not live" } };
+  if (row.value.paused_at || row.value.holiday_paused_at) return { ok: true, value: { pushed: 0, reason: "paused" } };
   const settings = row.value.settings;
-  if (!sameDaySwapOpen(Date.now(), settings)) return { ok: true, value: { pushed: 0, reason: "outside today's window: first in the next morning's batch" } };
+  const today = localDate(Date.now(), settings.timezone);
+  if (federalHolidayOn(today) || !sameDaySwapOpen(Date.now(), settings)) {
+    return { ok: true, value: { pushed: 0, reason: "outside today's window: first in the next morning's batch" } };
+  }
   if (SAME_DAY_SWAP_OVER_CAP) {
     const messages = await loadOutreachMessages(supabase, clientId);
     if (!messages.ok) return messages;
-    const today = localDate(Date.now(), settings.timezone);
     const freed = messages.value.filter(
       (m) => m.slot === "active" && m.pushed_at && m.bounced_at && firstEmailDay(m.pushed_at, settings) === today && localDate(m.bounced_at, settings.timezone) === today,
     ).length;
     if (freed > 0) {
       const week = campaignWeek(localDate(row.value.live_at, settings.timezone), today);
-      const limit = capForWeek(settings, week) + freed;
+      const limit = Math.min(MAX_DAILY_EMAILS + freed, capForWeek(settings, week) + freed);
       await forEachCampaign(activeCampaignIdsOf(row.value), (id) => updateCampaign(id, { daily_limit: limit }));
       if (row.value.inbox_email) await updateAccount(String(row.value.inbox_email), { daily_limit: limit });
     }
   }
-  const outcome = await pushBatchDetailed(supabase, clientId, { start: true, freeBouncedFirsts: SAME_DAY_SWAP_OVER_CAP });
+  // Only Swapped-in contacts go now; the rest of the queue waits for the evening push.
+  const outcome = await pushBatchDetailed(supabase, clientId, {
+    start: true,
+    freeBouncedFirsts: SAME_DAY_SWAP_OVER_CAP,
+    only: (m) => Boolean(m.replaces_message_id),
+    skipIfInCampaign: true,
+  });
   if (!outcome.ok) return { ok: false, error: outcome.error };
   return { ok: true, value: { pushed: outcome.pushed, reason: outcome.pushed ? "added today" : "no room today: first in the next morning's batch" } };
 }
