@@ -28,3 +28,16 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
 ## 2026-12-02 · Same-day Swap over the cap: on
 - **CEO decision:** reach the declared daily quota whenever we can, so a bounce doesn't count toward the day's cap. Built as `SAME_DAY_SWAP_OVER_CAP = true`. Portal wording changed to "delivered emails".
 - **Legal templates:** wording is drafted for the CEO to publish as new versions (contract text isn't published by Claude).
+
+## 2026-12-03 · War Room (#237)
+- **Decided (CEO):**
+  - A status grid on top (a row per client, icons per check, Today and Next 7 Days), details on click, then Needs Attention and Week Ahead. Client cards were dropped.
+  - Bounce: 3% is a watch, 5% a problem, counted from 30 sent.
+  - Warm-up off on a client's inbox is fine: not an alert.
+  - "Launching Next" is clients who reached the Go Live step, not everyone in Setup.
+  - Read whatever Instantly's API offers for health.
+- **Decided (Claude):**
+  - Read-only, computed on each page load, no schema change. A snapshot table waits until the client count needs it.
+  - Delivered and Bounce are the same number turned round, so Delivered is since launch and Bounce the last 7 days.
+  - An Instantly status that can't be read is a watch, never "all good".
+  - The week estimate is the War Room's own (`weekAhead`), not `upcomingDays`.
