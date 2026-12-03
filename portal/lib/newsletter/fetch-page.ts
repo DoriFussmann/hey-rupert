@@ -263,7 +263,7 @@ export function decodeEntities(text: string): string {
 const SKIP = ["script", "style", "noscript", "svg", "nav", "footer", "form", "iframe", "template", "head", "select", "button"];
 
 /** Comments out, in one pass. An unclosed comment hides the rest. */
-function dropComments(html: string): string {
+export function dropComments(html: string): string {
   let out = "";
   let i = 0;
   while (i < html.length) {
@@ -281,7 +281,7 @@ function dropComments(html: string): string {
 }
 
 /** Removes whole elements (script, style, nav ...) in one pass, so a broken page cannot slow it down. */
-function dropElements(html: string): string {
+export function dropElements(html: string): string {
   const lower = html.toLowerCase();
   let out = "";
   let i = 0;
@@ -310,7 +310,7 @@ function dropElements(html: string): string {
 const BREAK_AFTER = new Set(["br", "/p", "/div", "/tr", "/h1", "/h2", "/h3", "/h4", "/h5", "/h6", "/section", "/article", "/blockquote", "/ul", "/ol", "/table", "/header"]);
 
 /** Tags out, in one pass: each "<" is matched with the next ">" once, so no input can make it slow. */
-function stripTags(html: string): string {
+export function stripTags(html: string): string {
   let out = "";
   let i = 0;
   while (i < html.length) {
@@ -335,7 +335,7 @@ function stripTags(html: string): string {
 }
 
 /** Collapses spaces and blank lines. Linear: runs are squeezed before the line pass. */
-function tidy(text: string): string {
+export function tidy(text: string): string {
   return text
     .replace(/[ \t\r\f\v ]+/g, " ")
     .replace(/ ?\n ?/g, "\n")
@@ -381,7 +381,7 @@ export function pageTitle(html: string): string {
 
 export type FeedItem = { title: string; link: string };
 
-function between(block: string, lowerBlock: string, tag: string): string | null {
+export function between(block: string, lowerBlock: string, tag: string): string | null {
   let at = lowerBlock.indexOf(`<${tag}`);
   while (at !== -1 && !/[\s>/]/.test(lowerBlock[at + 1 + tag.length] ?? "")) at = lowerBlock.indexOf(`<${tag}`, at + 1);
   if (at === -1) return null;
@@ -393,12 +393,12 @@ function between(block: string, lowerBlock: string, tag: string): string | null 
   return block.slice(open + 1, close);
 }
 
-function attribute(tag: string, name: string): string {
+export function attribute(tag: string, name: string): string {
   const match = new RegExp(`\\s${name}\\s*=\\s*("([^"]*)"|'([^']*)')`, "i").exec(tag);
   return match ? (match[2] ?? match[3] ?? "") : "";
 }
 
-function cdata(text: string): string {
+export function cdata(text: string): string {
   const trimmed = text.trim();
   if (trimmed.startsWith("<![CDATA[")) {
     const end = trimmed.indexOf("]]>");

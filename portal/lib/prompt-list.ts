@@ -53,6 +53,7 @@ export const PROMPT_LIST = [
   { key: "newsletter_draft", title: "Newsletter: Write the Draft", group: "Newsletter" },
   { key: "newsletter_pdf_text", title: "Newsletter: Read a PDF", group: "Newsletter" },
   { key: "newsletter_page_text", title: "Newsletter: Read a Page a Site Refused", group: "Newsletter" },
+  { key: "newsletter_scan", title: "Newsletter: Scan for Topics", group: "Newsletter" },
 ] as const satisfies readonly { key: string; title: string; group: PromptGroup }[];
 
 export type PromptKey = (typeof PROMPT_LIST)[number]["key"];

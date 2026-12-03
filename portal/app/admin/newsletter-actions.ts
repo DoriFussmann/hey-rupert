@@ -15,6 +15,8 @@ import {
   type SettingKey,
 } from "@/lib/newsletter/core";
 import { DEFAULT_SOURCES } from "@/lib/newsletter/defaults";
+import type { ScanResult } from "@/lib/newsletter/scan";
+import { scanSources } from "@/lib/newsletter/scan-server";
 import { newsletterErrorMessage } from "@/lib/newsletter/server";
 import { createServiceClient } from "@/lib/supabase/admin";
 
@@ -197,4 +199,16 @@ export async function deleteNewsletterIdea(id: string): Promise<Result> {
   if (error) return fail(error);
   revalidatePath(PATH);
   return { ok: true };
+}
+
+/** Reads the saved source sites and puts scored topic ideas into the Idea Bank. Never throws. */
+export async function scanForTopics(): Promise<ScanResult> {
+  const g = await guard();
+  if (!g.ok) return g;
+  try {
+    return await scanSources(g.supabase);
+  } finally {
+    // The sources' last scan times change even when the scan fails.
+    revalidatePath(PATH);
+  }
 }

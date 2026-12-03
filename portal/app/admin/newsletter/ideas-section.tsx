@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { addNewsletterIdea, deleteNewsletterIdea, updateNewsletterIdea } from "@/app/admin/newsletter-actions";
 import { createNewsletterIssue } from "@/app/admin/newsletter-write-actions";
+import { ScanButton, ScanResultView, type ScanState } from "@/app/admin/newsletter/scan-control";
 import { cardClass, fieldClass, labelClass, primaryButton, smallButton } from "@/app/admin/newsletter/styles";
 import { askConfirm } from "@/components/confirm-dialog";
 import { EmptyState } from "@/components/empty-state";
@@ -240,9 +241,11 @@ function IdeaCard({ idea }: { idea: NewsletterIdea }) {
           <h3 className={`text-h4 ${idea.status === "open" ? "text-heading" : "text-muted"}`}>{idea.title}</h3>
           <p className="mt-xs text-body-sm text-muted">
             {STATUS_LABEL[idea.status]}
+            {idea.origin === "scan" ? " · From a scan" : ""}
             {idea.audience ? ` · For ${idea.audience}` : ""}
             {idea.score !== null ? ` · Score ${idea.score}` : ""}
           </p>
+          {idea.score_reason ? <p className="mt-xs text-body-sm text-muted">{idea.score_reason}</p> : null}
         </div>
         <div className="flex flex-wrap gap-xs">
           <button type="button" className={smallButton} onClick={() => setEditing(true)} disabled={pending}>
@@ -300,7 +303,7 @@ function IdeaCard({ idea }: { idea: NewsletterIdea }) {
 
 type Filter = IdeaStatus | "all";
 
-export function IdeasSection({ ideas, defaultAudience }: { ideas: NewsletterIdea[]; defaultAudience: string }) {
+export function IdeasSection({ ideas, defaultAudience, scan }: { ideas: NewsletterIdea[]; defaultAudience: string; scan: ScanState }) {
   const [filter, setFilter] = useState<Filter>("all");
   const count = (status: IdeaStatus) => ideas.filter((idea) => idea.status === status).length;
   const shown = filter === "all" ? ideas : ideas.filter((idea) => idea.status === filter);
@@ -331,9 +334,14 @@ export function IdeasSection({ ideas, defaultAudience }: { ideas: NewsletterIdea
       </div>
 
       <div className={cardClass}>
-        <div className="flex flex-wrap items-center justify-between gap-sm border-b border-border px-lg py-lg">
-          <h2 className="text-h4">Idea Bank</h2>
-          <div role="group" aria-label="Filter by status" className="flex flex-wrap gap-xs">
+        <div className="border-b border-border px-lg py-lg">
+          <div className="flex flex-wrap items-center justify-between gap-sm">
+            <h2 className="text-h4">Idea Bank</h2>
+            <ScanButton scan={scan} where="ideas" />
+          </div>
+          <p className="mt-xs text-body-sm text-muted">Reads the latest posts on your saved sources and adds scored ideas here.</p>
+          <ScanResultView scan={scan} where="ideas" />
+          <div role="group" aria-label="Filter by status" className="mt-md flex flex-wrap gap-xs">
             {filters.map((item) => (
               <button
                 key={item.id}

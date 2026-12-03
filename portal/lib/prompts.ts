@@ -14,6 +14,7 @@
 // eligibility rules, and whether anything is saved or sent. Those are code.
 
 import { AGENTS, agentPromptSlug, type AgentId } from "./agents.ts";
+import { NEWSLETTER_SCAN_PROMPT } from "./newsletter/scan-prompt.ts";
 import { NEWSLETTER_ANGLES_PROMPT, NEWSLETTER_DRAFT_PROMPT, NEWSLETTER_PAGE_TEXT_PROMPT, NEWSLETTER_PDF_TEXT_PROMPT } from "./newsletter/write.ts";
 import { DEFAULT_INTAKE_PROMPT, INTAKE_PROMPT_SLUG } from "./intake.ts";
 import { PROMPT_LIST, type PromptGroup, type PromptKey } from "./prompt-list.ts";
@@ -280,6 +281,13 @@ const DETAILS: Record<PromptKey, PromptDetails> = {
     fixed: "The one web address to fetch, web fetch (one use), and the answer format (title, text, whether it was shortened). An empty text means the page could not be read; you are then asked to paste the text.",
     testable: false,
     defaultText: NEWSLETTER_PAGE_TEXT_PROMPT,
+  },
+  newsletter_scan: {
+    slug: agentPromptSlug("newsletter_scan"),
+    usedBy: "Admin → Newsletter → Scan for Potential Topics: reads the latest posts from the saved source sites and proposes scored topic ideas for the Idea Bank.",
+    fixed: "The voice from Newsletter → Settings, the house rules, today's date, the default audience, what is already in the Idea Bank and the issues (not to be repeated), the scanned posts (title, date, summary, link), and the answer format (title, angle, why now, score, reason, which posts). The code drops ideas that point to no scanned post and keeps at most 8. Nothing is published or sent by this step.",
+    testable: false,
+    defaultText: NEWSLETTER_SCAN_PROMPT,
   },
   newsletter_angles: {
     slug: agentPromptSlug("newsletter_angles"),

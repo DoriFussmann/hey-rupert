@@ -9,6 +9,9 @@ import type { IssueSummary } from "@/lib/newsletter/write";
 import { loadIssueList } from "@/lib/newsletter/write-server";
 import { createServiceClient } from "@/lib/supabase/admin";
 
+/** A scan reads up to a dozen sites and then waits for the AI. */
+export const maxDuration = 300;
+
 export default async function NewsletterPage() {
   let data: NewsletterData = {
     settings: DEFAULT_SETTINGS,
