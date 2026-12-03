@@ -1,8 +1,9 @@
 // Newsletter Write step: types, the two AI prompts (angles, draft), the
 // checks and repairs of their replies, and the checks for manual edits. Pure
 // module (relative imports only, no server code) so tests load it directly.
-// The prompts live here, not in Agents → All Prompts: the part the admin
-// edits is the voice, in Newsletter → Settings, and it is sent with each call.
+// The prompt texts here are the starting versions of three managed prompts
+// (Agents → All Prompts → Newsletter); the voice comes from Newsletter →
+// Settings and is sent with each call.
 import { isHttpUrl, normalizeUrl, MAX_TITLE, MAX_URL, SETTING_LIMITS } from "./core.ts";
 import type { FeedItem } from "./fetch-page.ts";
 
@@ -305,7 +306,18 @@ export function markdownLinks(md: string): string[] {
  */
 export function keepAllowedLinks(md: string, allowed: (url: string) => boolean): { text: string; removed: number } {
   let removed = 0;
-  const text = md.replace(MD_LINK, (whole, bang: string, label: string, url: string) => {
+  // Raw HTML has no place in a draft: a tag could carry a link of its own.
+  let text = md.replace(HTML_TAG, () => {
+    removed += 1;
+    return "";
+  });
+  // Reference links: the definitions go, and each use becomes its plain text.
+  text = text.replace(MD_REF_DEFINITION, () => {
+    removed += 1;
+    return "";
+  });
+  text = text.replace(MD_REF_USE, (_whole, bang: string, label: string) => (bang ? "" : label));
+  text = text.replace(MD_LINK, (whole, bang: string, label: string, url: string) => {
     if (bang) {
       removed += 1;
       return "";
@@ -314,7 +326,68 @@ export function keepAllowedLinks(md: string, allowed: (url: string) => boolean):
     removed += 1;
     return label;
   });
+  // Link forms the pattern above does not read (brackets in the label,
+  // parentheses or a title in the target): found by walking the text.
+  text = unlinkOddForms(text, allowed, () => {
+    removed += 1;
+  });
+  // Any other web address, however it is written (bare, in angle brackets, in
+  // a link form the pattern above does not read): renderers turn these into
+  // links too, so one that is not allowed is taken out.
+  text = text.replace(ANY_URL, (whole) => {
+    const url = whole.replace(/[.,;:!?'"*_]+$/, "");
+    if (allowed(url)) return whole;
+    removed += 1;
+    return "";
+  });
+  // What an emptied link leaves behind: "[label]()" or "<>".
+  text = text.replace(/\[([^[\]\n]{0,300})\]\(\s*(?:<\s*>)?\s*(?:"[^"\n]{0,200}"|'[^'\n]{0,200}'|\([^()\n]{0,200}\))?\s*\)/g, "$1").replace(/<\s*>/g, "");
   return { text, removed };
+}
+
+/** Every "](target)" left in the text: kept when its target is allowed, otherwise reduced to its label. Linear: one pass, no backtracking. */
+function unlinkOddForms(md: string, allowed: (url: string) => boolean, onRemove: () => void): string {
+  let out = "";
+  let from = 0;
+  for (let at = md.indexOf("](", from); at !== -1; at = md.indexOf("](", from)) {
+    // The end of the target: the matching ")" on the same line.
+    let depth = 1;
+    let end = at + 2;
+    for (; end < md.length && depth > 0 && md[end] !== "\n"; end += 1) {
+      if (md[end] === "(") depth += 1;
+      else if (md[end] === ")") depth -= 1;
+    }
+    if (depth !== 0) {
+      out += md.slice(from, at + 2);
+      from = at + 2;
+      continue;
+    }
+    const target = md.slice(at + 2, end - 1).trim().replace(/^<|>$/g, "").split(/\s/)[0] ?? "";
+    if (allowed(target)) {
+      out += md.slice(from, end);
+      from = end;
+      continue;
+    }
+    // The label: back to its "[" on the same line (the nearest one that is not already written out).
+    const line = md.lastIndexOf("\n", at) + 1;
+    const open = md.lastIndexOf("[", at);
+    const start = open >= Math.max(line, from) ? open : -1;
+    onRemove();
+    if (start === -1) out += md.slice(from, at);
+    else out += md.slice(from, start) + md.slice(start + 1, at);
+    from = end;
+  }
+  return out + md.slice(from);
+}
+
+const HTML_TAG = /<\/?[A-Za-z][^<>\n]{0,2000}>/g;
+const MD_REF_DEFINITION = /^[ \t]{0,3}\[[^\]\n]{1,300}\]:[^\n]*$/gm;
+const MD_REF_USE = /(!?)\[([^[\]\n]{0,300})\]\[[^[\]\n]{0,300}\]/g;
+const ANY_URL = /(?:[A-Za-z][A-Za-z0-9+.-]{1,20}:\/\/|www\.)[^\s<>()[\]"']{1,2000}/g;
+
+/** Plain text fields (The Short Answer, FAQ answers, LinkedIn posts): no markdown links, and only allowed addresses. */
+export function plainAllowedLinks(text: string, allowed: (url: string) => boolean): { text: string; removed: number } {
+  return keepAllowedLinks(text, allowed);
 }
 
 /** Keeps the first `max` hashtags; later ones lose their #. */
@@ -815,7 +888,13 @@ export function parseDraft(raw: unknown, allowed: { siteArticles: SiteArticle[];
   const words = wordCount(body);
   if (words < 600 || words > 1300) notes.push(`The body is ${words.toLocaleString("en-US")} words; the aim is 700 to 1,100.`);
 
-  let shortAnswer = houseStyle(cut("short answer", str(a.short_answer), LIMITS.short_answer));
+  let otherRemoved = 0;
+  const clean = (text: string) => {
+    const out = plainAllowedLinks(text, allowedInBody);
+    otherRemoved += out.removed;
+    return out.text;
+  };
+  let shortAnswer = clean(houseStyle(cut("short answer", str(a.short_answer), LIMITS.short_answer)));
   if (!shortAnswer) notes.push("The Short Answer came back empty. Write one before publishing.");
   let description = houseStyle(str(a.description));
   if (!description && shortAnswer) description = shortAnswer;
@@ -858,7 +937,7 @@ export function parseDraft(raw: unknown, allowed: { siteArticles: SiteArticle[];
 
   const keywords = stringList(a.keywords, LIMITS.keywords, LIMITS.keyword);
   const targetKeyword = trimTo(str(a.target_keyword), LIMITS.target_keyword) || keywords[0] || "";
-  const faqs = faqList(a.faqs, houseStyle);
+  const faqs = faqList(a.faqs, (text) => clean(houseStyle(text)));
   if (faqs.length < 3) notes.push(`Only ${faqs.length} FAQ${faqs.length === 1 ? "" : "s"} came back; the aim is 3 to 5.`);
 
   const article: IssueArticle = {
@@ -879,6 +958,7 @@ export function parseDraft(raw: unknown, allowed: { siteArticles: SiteArticle[];
   let emailBody = houseStyle(demoteH1(rawEmail));
   const emailLinks = keepAllowedLinks(emailBody, allowedInBody);
   emailBody = emailLinks.text;
+  if (emailLinks.removed > 0) notes.push(`${emailLinks.removed} link${emailLinks.removed === 1 ? " in the email was" : "s in the email were"} not to a source or a site article and ${emailLinks.removed === 1 ? "was" : "were"} taken out.`);
   if (!emailBody.includes(ARTICLE_URL)) {
     emailBody = ensureArticleUrl(emailBody, `The full article: ${ARTICLE_URL}`);
     notes.push("The email did not link to the article; a closing line with the link was added.");
@@ -901,12 +981,13 @@ export function parseDraft(raw: unknown, allowed: { siteArticles: SiteArticle[];
       notes.push(`The LinkedIn ${label} post came back empty.`);
       return "";
     }
-    let out = limitHashtags(houseStyle(text), 3);
+    let out = limitHashtags(clean(houseStyle(text)), 3);
     if (!out.includes(ARTICLE_URL)) out = ensureArticleUrl(out, ARTICLE_URL);
     if (out.length > max) out = ensureArticleUrl(trimTo(out.replace(ARTICLE_URL, ""), max - 40), ARTICLE_URL);
     return out.trim();
   };
   const linkedin: IssueLinkedin = { profile: post(str(l.profile), "profile", LIMITS.linkedin_profile), page: post(str(l.page), "page", LIMITS.linkedin_page) };
+  if (otherRemoved > 0) notes.push(`${otherRemoved} link${otherRemoved === 1 ? "" : "s"} or web address${otherRemoved === 1 ? "" : "es"} in The Short Answer, the FAQs or the LinkedIn posts ${otherRemoved === 1 ? "was" : "were"} not to a source or a site article and ${otherRemoved === 1 ? "was" : "were"} taken out.`);
 
   return { ok: true, article, email, linkedin, notes };
 }

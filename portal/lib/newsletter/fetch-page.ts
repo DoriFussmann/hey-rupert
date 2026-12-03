@@ -106,6 +106,7 @@ export function blockedAddress(ip: string): boolean {
     if (g[5] === 0xffff) return blockedV4(embedded(g[6], g[7])); // IPv4-mapped
     if (g[5] === 0) return true; // ::, ::1 and the old IPv4-compatible form
   }
+  if (g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0xffff && g[5] === 0) return true; // IPv4-translated (::ffff:0:a.b.c.d)
   if (g[0] === 0x64 && g[1] === 0xff9b) return true; // NAT64: reaches IPv4 through a gateway
   if (g[0] === 0x2002) return blockedV4(embedded(g[1], g[2])); // 6to4
   if (g[0] === 0x2001 && g[1] === 0) return true; // Teredo
@@ -519,10 +520,24 @@ function request(url: URL, lookup: ReturnType<typeof guardedLookup>, signal: Abo
 /** The body, decompressed. The size cap applies to what comes out, so a small compressed bomb cannot grow past it. */
 function decompressed(res: Response): Readable {
   const encoding = String(res.headers["content-encoding"] ?? "").trim().toLowerCase();
-  if (encoding === "gzip" || encoding === "x-gzip") return res.stream.pipe(zlib.createGunzip());
-  if (encoding === "deflate") return res.stream.pipe(zlib.createInflate());
-  if (encoding === "br") return res.stream.pipe(zlib.createBrotliDecompress());
-  return res.stream;
+  const decoder =
+    encoding === "gzip" || encoding === "x-gzip"
+      ? zlib.createGunzip()
+      : encoding === "deflate"
+        ? zlib.createInflate()
+        : encoding === "br"
+          ? zlib.createBrotliDecompress()
+          : null;
+  if (!decoder) return res.stream;
+  // pipe() does not pass on a failure of its source: without these, a
+  // response that is aborted or cut off part-way leaves the decoder waiting
+  // for ever, and the reader with it.
+  const source = res.stream as Readable & { complete?: boolean };
+  source.on("error", (err) => decoder.destroy(err));
+  source.on("close", () => {
+    if (!source.complete && !decoder.destroyed) decoder.destroy(new Error("The response ended early."));
+  });
+  return source.pipe(decoder);
 }
 
 function decodeBody(data: Buffer, contentType: string | undefined): string {
@@ -583,7 +598,15 @@ export async function fetchPublic(raw: string, options: FetchOptions = {}): Prom
         res.stream.destroy();
         return { ok: false, reason: "That address is not a web page, plain text or a feed (PDFs can be attached as files instead)." };
       }
-      const { data, truncated } = await readCapped(decompressed(res), maxBytes).finally(() => res.stream.destroy());
+      const body = decompressed(res);
+      // The timer ends the read too, whatever state the streams are in.
+      const onAbort = () => body.destroy(new Error("The request was stopped."));
+      if (controller.signal.aborted) onAbort();
+      else controller.signal.addEventListener("abort", onAbort, { once: true });
+      const { data, truncated } = await readCapped(body, maxBytes).finally(() => {
+        controller.signal.removeEventListener("abort", onAbort);
+        res.stream.destroy();
+      });
       return { ok: true, body: decodeBody(data, res.headers["content-type"]), kind, finalUrl: at.toString(), truncated };
     }
   } catch (err) {

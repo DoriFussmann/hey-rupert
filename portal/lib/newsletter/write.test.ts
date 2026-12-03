@@ -370,3 +370,29 @@ test("looksLikePdf", () => {
   assert.ok(looksLikePdf(new TextEncoder().encode("%PDF-1.7 ...")));
   assert.ok(!looksLikePdf(new TextEncoder().encode("<html>")));
 });
+
+test("keepAllowedLinks: no form of link to another address survives", () => {
+  const allowed = (url: string) => url === "{{article_url}}" || url.startsWith("https://source.com/");
+  const cases = [
+    "A [ref][1] link.\n\n[1]: https://evil.com/ref",
+    "A [collapsed][] link.\n\n[collapsed]: https://evil.com/c",
+    "An autolink <https://evil.com/autolink> here.",
+    "A [parens](https://evil.com/a_(b)) link.",
+    "A [nested [x] label](https://evil.com/nested) link.",
+    "A [t](https://evil.com/t 'title') and [t](https://evil.com/t2 (t)) link.",
+    "An [angle](<https://evil.com/sp ace>) link.",
+    'Raw <a href="https://evil.com/html">html</a> here.',
+    "A [js](javascript:alert(1)) link.",
+    "A bare https://evil.com/bare and www.evil.com/w address.",
+    "Odd scheme ftp://evil.com/file here.",
+  ];
+  for (const md of cases) {
+    const out = keepAllowedLinks(md, allowed);
+    assert.doesNotMatch(out.text, /evil\.com|javascript:|<a\b/i, md);
+    assert.ok(out.removed > 0, md);
+  }
+  // Allowed links, in any form, and the placeholder stay.
+  const kept = keepAllowedLinks("See [the source](https://source.com/page), https://source.com/page. and [the article]({{article_url}}). {{article_url}}", allowed);
+  assert.equal(kept.text, "See [the source](https://source.com/page), https://source.com/page. and [the article]({{article_url}}). {{article_url}}");
+  assert.equal(kept.removed, 0);
+});

@@ -259,6 +259,18 @@ function startServer() {
     } else if (req.url === "/pdf") {
       res.writeHead(200, { "content-type": "application/pdf" });
       res.end("%PDF-1.4");
+    } else if (req.url === "/gzip-slow") {
+      // A compressed body that starts and never finishes.
+      res.writeHead(200, { "content-type": "text/html", "content-encoding": "gzip" });
+      res.write(zlib.gzipSync(PAGE).subarray(0, 10));
+    } else if (req.url === "/gzip-cut") {
+      // A compressed body cut off by the server part-way.
+      res.writeHead(200, { "content-type": "text/html", "content-encoding": "gzip" });
+      res.write(zlib.gzipSync(PAGE).subarray(0, 10));
+      setTimeout(() => res.socket?.destroy(), 100);
+    } else if (req.url === "/br-slow") {
+      res.writeHead(200, { "content-type": "text/html", "content-encoding": "br" });
+      res.write(zlib.brotliCompressSync(PAGE).subarray(0, 5));
     } else if (req.url === "/slow") {
       res.writeHead(200, { "content-type": "text/html" });
       res.write("<p>");
@@ -334,6 +346,14 @@ test("readPage end to end: reads, follows a redirect, refuses private hops, caps
     const slow = await readPage(`${s.base}/slow`, { testHooks: hooks, timeoutMs: 300 });
     assert.equal(slow.ok, false);
     if (!slow.ok) assert.match(slow.reason, /too long/);
+
+    // A stalled or cut-off compressed body ends too: it must not wait for ever.
+    for (const path of ["/gzip-slow", "/br-slow", "/gzip-cut"]) {
+      const started = Date.now();
+      const stalled = await readPage(`${s.base}${path}`, { testHooks: hooks, timeoutMs: 400 });
+      assert.equal(stalled.ok, false, path);
+      assert.ok(Date.now() - started < 3000, `${path} took ${Date.now() - started} ms`);
+    }
 
     const unknown = await readPage("http://nowhere.test/", { testHooks: hooks });
     assert.equal(unknown.ok, false);

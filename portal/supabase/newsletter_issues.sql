@@ -14,6 +14,8 @@
 -- No policies on purpose: only the service role (server code) reads or writes.
 --
 -- Rollback: drop table if exists public.newsletter_issues;
+-- (The three prompts seeded at the end stay: prompt versions are never deleted.
+-- Unused, they do nothing.)
 
 create table if not exists public.newsletter_issues (
   id uuid primary key default gen_random_uuid(),
