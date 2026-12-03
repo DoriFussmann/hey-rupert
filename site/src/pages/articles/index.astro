@@ -2,10 +2,10 @@
 import ArticleList from "../../components/ArticleList.astro";
 import BaseLayout from "../../layouts/BaseLayout.astro";
 import { SITE_NAME } from "../../config/site";
-import { getPublishedArticles } from "../../lib/articles";
+import { getPublishedNonLetterArticles } from "../../lib/articles";
 import { TOPICS } from "../../lib/topics";
 
-const articles = await getPublishedArticles();
+const articles = await getPublishedNonLetterArticles();
 const topics = [
   ...new Set(
     articles

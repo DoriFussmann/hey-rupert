@@ -1,0 +1,42 @@
+---
+import ArticleList from "../../components/ArticleList.astro";
+import Breadcrumbs from "../../components/Breadcrumbs.astro";
+import SubscribeForm from "../../components/SubscribeForm.astro";
+import BaseLayout from "../../layouts/BaseLayout.astro";
+import { SITE_NAME } from "../../config/site";
+import { getPublishedLetters } from "../../lib/articles";
+
+const letters = await getPublishedLetters();
+const title = `Weekly Letter for Founders Raising Capital | ${SITE_NAME}`;
+const description =
+  "A weekly letter from Dori Fussmann for founders raising capital: what investors are doing and what to do about it. Sent every Friday and published here.";
+---
+
+<BaseLayout title={title} description={description} canonicalPath="/letters/">
+  <main id="main-content" class="site-wrap flex-1 py-xl lg:py-2xl">
+    <Breadcrumbs items={[{ label: "Home", href: "/" }, { label: "Letters" }]} />
+    <h1 class="type-h1 mt-lg">Letters</h1>
+    <p class="type-body mt-md max-w-prose">
+      Every Friday I send a short letter to founders who are raising capital. It covers what investors are doing right
+      now and what I would do about it if I were in your seat.
+    </p>
+    <p class="type-body mt-md max-w-prose">
+      I write each one myself, and each one is published here after it goes out.
+    </p>
+    <div class="mt-xl">
+      <SubscribeForm heading="Get the Letter" level={2} intro="One email every Friday, written by me." />
+    </div>
+    <section class="mt-2xl" aria-labelledby="past-letters-heading">
+      <h2 id="past-letters-heading" class="type-h2">Past Letters</h2>
+      {
+        letters.length > 0 ? (
+          <ArticleList articles={letters} />
+        ) : (
+          <p class="type-body mt-md max-w-prose">
+            The first letter goes out this Friday. Subscribe and it will land in your inbox.
+          </p>
+        )
+      }
+    </section>
+  </main>
+</BaseLayout>

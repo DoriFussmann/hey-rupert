@@ -5,6 +5,7 @@ import { getEntry } from "astro:content";
 import BaseLayout from "../layouts/BaseLayout.astro";
 import CtaBanner from "../components/CtaBanner.astro";
 import CaseStack from "../components/CaseStack.astro";
+import SubscribeForm from "../components/SubscribeForm.astro";
 import FaqBlock from "../components/FaqBlock.astro";
 import LogoMarquee from "../components/LogoMarquee.astro";
 import { orgId } from "seo-core";
@@ -455,6 +456,21 @@ const jsonLd: Record<string, unknown>[] = [
       </ul>
       <p class="mt-xl">
         <a class="btn-quiet" href={sitePath("/articles/")}>All articles</a>
+      </p>
+    </section>
+
+    <section class="site-wrap section-block rule reveal" aria-labelledby="subscribe-heading">
+      <p class="type-label">The Letter</p>
+      <h2 id="subscribe-heading" class="type-h2 mt-md">A Letter for Founders, Every Friday</h2>
+      <p class="type-body mt-md max-w-prose">
+        I write a short weekly letter on what investors are doing and what to do about it. Each one is also published on
+        the site.
+      </p>
+      <div class="mt-lg">
+        <SubscribeForm />
+      </div>
+      <p class="mt-xl">
+        <a class="btn-quiet" href={sitePath("/letters/")}>Read past letters</a>
       </p>
     </section>
 

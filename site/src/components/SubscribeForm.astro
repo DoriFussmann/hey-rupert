@@ -1,0 +1,111 @@
+---
+interface Props {
+  /** Heading text. Leave empty to render no heading (the page supplies its own). */
+  heading?: string;
+  /** Heading level for the heading text. */
+  level?: 2 | 3;
+  /** Short line under the heading. */
+  intro?: string;
+}
+
+const { heading, level = 2, intro } = Astro.props;
+const Heading = `h${level}` as "h2" | "h3";
+const uid = Math.random().toString(36).slice(2, 8);
+---
+
+<div class="subscribe" data-subscribe>
+  {heading && <Heading class={level === 2 ? "type-h2 mt-md" : "type-h3"}>{heading}</Heading>}
+  {intro && <p class="type-body mt-md max-w-prose">{intro}</p>}
+  <form class="lead-form mt-lg max-w-prose" method="post" action="/api/newsletter/subscribe" novalidate data-subscribe-form>
+    <label class="type-label" for={`subscribe-email-${uid}`}>Email</label>
+    <input
+      class="field-input"
+      id={`subscribe-email-${uid}`}
+      type="email"
+      name="email"
+      autocomplete="email"
+      inputmode="email"
+      placeholder="you@company.com"
+      required
+    />
+    <div class="subscribe__trap" aria-hidden="true">
+      <label for={`subscribe-website-${uid}`}>Website</label>
+      <input id={`subscribe-website-${uid}`} type="text" name="website" tabindex="-1" autocomplete="off" value="" />
+    </div>
+    <button class="btn-primary mt-md" type="submit">Subscribe</button>
+    <p class="form-note type-body-sm">One email every Friday. Unsubscribe any time.</p>
+    <noscript><p class="form-note type-body-sm">This form needs JavaScript to send.</p></noscript>
+  </form>
+  <p class="form-status max-w-prose" role="status" aria-live="polite" data-subscribe-status></p>
+</div>
+
+<style>
+  .subscribe__trap {
+    position: absolute;
+    left: -10000px;
+    top: auto;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+</style>
+
+<script>
+  const OK_MESSAGE = "Check your inbox. Click the link in the email to confirm.";
+  const FAIL_MESSAGE = "That didn't go through. Try again in a minute.";
+
+  document.querySelectorAll<HTMLElement>("[data-subscribe]").forEach((root) => {
+    const form = root.querySelector<HTMLFormElement>("[data-subscribe-form]");
+    const status = root.querySelector<HTMLElement>("[data-subscribe-status]");
+    if (!form || !status) return;
+    const email = form.querySelector<HTMLInputElement>('input[name="email"]');
+    const website = form.querySelector<HTMLInputElement>('input[name="website"]');
+    const button = form.querySelector<HTMLButtonElement>('button[type="submit"]');
+    if (!email || !website || !button) return;
+
+    const show = (message: string, isError: boolean) => {
+      status.textContent = message;
+      status.classList.toggle("form-status--error", isError);
+    };
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const address = email.value.trim();
+      if (!address) {
+        show("Enter your email address.", true);
+        email.focus();
+        return;
+      }
+      button.disabled = true;
+      show("", false);
+      try {
+        const response = await fetch("/api/newsletter/subscribe", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: address, website: website.value }),
+        });
+        if (response.status === 200) {
+          // The live region sits outside the form, so removing the form keeps it announced.
+          form.remove();
+          show(OK_MESSAGE, false);
+          return;
+        }
+        if (response.status === 400) {
+          let message = "Enter a valid email address.";
+          try {
+            const body = await response.json();
+            if (body && typeof body.error === "string" && body.error) message = body.error;
+          } catch {
+            // keep the default
+          }
+          show(message, true);
+        } else {
+          show(FAIL_MESSAGE, true);
+        }
+      } catch {
+        show(FAIL_MESSAGE, true);
+      }
+      button.disabled = false;
+    });
+  });
+</script>

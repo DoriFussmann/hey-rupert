@@ -479,6 +479,16 @@
       "source": "/articles/startup-investor-update-presentation/",
       "destination": "/articles/investor-update-template/",
       "permanent": true
+    },
+    {
+      "source": "/newsletter",
+      "destination": "/letters/",
+      "permanent": true
+    },
+    {
+      "source": "/newsletter/",
+      "destination": "/letters/",
+      "permanent": true
     }
   ],
   "rewrites": [
