@@ -41,3 +41,24 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
   - Delivered and Bounce are the same number turned round, so Delivered is since launch and Bounce the last 7 days.
   - An Instantly status that can't be read is a watch, never "all good".
   - The week estimate is the War Room's own (`weekAhead`), not `upcomingDays`.
+
+## 2026-12-03 · Newsletter tool (#239 and following)
+- **Decided (CEO):**
+  - A weekly email every Friday morning with an article, which also lives on the site.
+  - One tool in Rupert Admin: paste a link, text or PDF plus an Audience (default "Founders Looking to Raise Capital") → suggested angles → finish and send from there.
+  - "Scan for Potential Topics" over an editable list of sites and RSS feeds. LinkedIn profiles are out (no API, scraping breaks their terms); a post's link or text can be pasted instead.
+  - An Idea Bank to log ideas with sources for later.
+  - A voice input with a default, taken from the AEO Playbook.
+  - A standard ending on every issue, with share, "forwarded this? subscribe" and feedback.
+  - Repurposing into LinkedIn drafts (personal profile and the Business Page).
+  - "The Short Answer" in the AEO block of each article.
+  - Contacts tagged (client, onboarding, prospect, subscriber); a subscribe option on the site.
+  - A reminder email to the CEO on Wednesday is enough.
+  - The first issue explains itself to existing contacts; unsubscribe on every email.
+- **Declined (CEO):** subject-line A/B testing; a different intro per segment; an auto-prepared draft on Thursday; a separate sending subdomain for now (revisit when strangers subscribe and the list reaches the hundreds).
+- **Decided (Claude):**
+  - The tool lives in the portal, not TNV: the contacts, Resend, click tracking and heyrupert.com endpoints are there.
+  - Issues are Articles in a Newsletter series, not a separate site section, plus a `/newsletter` page.
+  - Feedback in v1 is reply-by-email and a one-click useful / not useful; public comments on the site wait.
+  - LinkedIn output is drafts to paste; posting to the Page through LinkedIn's API waits.
+  - The suggested source list is applied in code and saved on request, not seeded in SQL, so deleting a source sticks.
