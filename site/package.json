@@ -16,7 +16,7 @@
     "@fontsource/inter": "^5.3.0",
     "@tailwindcss/vite": "^4.3.3",
     "astro": "^5.12.9",
-    "seo-core": "github:DoriFussmann/seo-core#v1.10.0",
+    "seo-core": "github:DoriFussmann/seo-core#45a2bdbc397d4b9df3a611a2afa94262b95eab7c",
     "tailwindcss": "^4.3.3"
   },
   "devDependencies": {
