@@ -7,7 +7,7 @@ import { CLAIM_NOTE } from "@/lib/outreach/bounce";
 import { loadOutreachMessages, type OutreachMessageView } from "@/lib/outreach/core-server";
 import { isApproved } from "@/lib/outreach/core";
 import { federalHolidayOn } from "@/lib/outreach/holidays";
-import { EASTERN, addDays, clockIn, firstEmailDay, isWeekendDay, localDate, weekdaysBetween } from "@/lib/outreach/live";
+import { EASTERN, addDays, campaignWeek, capForWeek, clockIn, firstEmailDay, isWeekendDay, localDate, newInvestorRoom, weekdaysBetween } from "@/lib/outreach/live";
 import { activeCampaignIdsOf } from "@/lib/outreach/live-server";
 import { targetSendDay } from "@/lib/outreach/presend";
 import {
@@ -118,7 +118,9 @@ async function loadInstantly(inboxes: string[], campaignIds: string[]): Promise<
   if (warmup?.ok) for (const [email, data] of Object.entries(warmup.value?.aggregate_data ?? {})) out.warmup.set(email.toLowerCase(), data ?? {});
   else if (warmup) failures.push(warmup.error);
   for (const result of campaigns) {
-    if (result.ok) for (const c of Array.isArray(result.value) ? result.value : []) out.campaigns.set(String(c.campaign_id), Number(c.campaign_status));
+    if (result.ok) {
+      for (const c of Array.isArray(result.value) ? result.value : []) if (typeof c.campaign_status === "number") out.campaigns.set(String(c.campaign_id), c.campaign_status);
+    }
     else {
       out.campaignsError = result.error;
       failures.push(result.error);
@@ -154,7 +156,8 @@ function liveClient(input: {
   const waiting = active.filter((m) => !m.pushed_at && isApproved(m) && m.send_check !== "fail");
   const remaining = waiting.length;
 
-  const week = weekAhead({ today, launchDay: data.launchDay, sendStartDay: data.sendStartDay, settings, followups: data.followups, contacts: messages, queued: paused ? 0 : remaining });
+  const nextPushDay = targetSendDay(now, tz);
+  const week = weekAhead({ today, launchDay: data.launchDay, sendStartDay: data.sendStartDay, settings, followups: data.followups, contacts: messages, queued: paused ? 0 : remaining, nextPushDay });
   const todayDay = week[0];
   const next = week.slice(1).find((d) => d.sending) ?? null;
 
@@ -168,7 +171,9 @@ function liveClient(input: {
   const bouncedToday = messages.filter((m) => sameDay(m.bounced_at));
   const bouncedIds = new Set(bouncedToday.map((m) => m.id));
   const swapsToday = messages.filter((m) => m.replaces_message_id && bouncedIds.has(m.replaces_message_id) && m.pushed_at && firstEmailDay(m.pushed_at, settings) === today).length;
-  const planned = Math.max(0, todayDay.loaded + todayDay.followups - swapsToday);
+  // The same sum as the Day done email (daily-summary-server.ts), so the two never disagree.
+  const todayCap = capForWeek(settings, campaignWeek(data.launchDay, today));
+  const planned = todayDay.sending ? Math.max(0, todayCap - newInvestorRoom(messages, today, settings, todayCap, data.followups, data.sendStartDay) - swapsToday) : 0;
   const unhandled = bouncedToday.filter((m) => !m.bounce || m.bounce.note === CLAIM_NOTE).length;
 
   const pending = data.replies.filter((r) => r.visibility === "pending" && !r.auto);
@@ -176,7 +181,9 @@ function liveClient(input: {
 
   const fresh = inbox ? instantly.accounts.get(inbox.toLowerCase()) : undefined;
   const ids = activeCampaignIdsOf(campaign);
-  const statuses = instantly.campaignsError && instantly.campaigns.size === 0 ? null : ids.map((id) => instantly.campaigns.get(id)).filter((v): v is number => typeof v === "number");
+  // Every running campaign must be accounted for: a missing or odd status means "unknown", never "running".
+  const known = ids.map((id) => instantly.campaigns.get(id)).filter((v): v is number => typeof v === "number" && Number.isFinite(v));
+  const statuses = known.length === ids.length ? known : null;
   const unwritten = Array.isArray((campaign.summary as { unwritten?: unknown } | null)?.unwritten) ? ((campaign.summary as { unwritten: unknown[] }).unwritten.length) : 0;
 
   const cells: Cells = {
@@ -184,7 +191,7 @@ function liveClient(input: {
       pausedAt: s(campaign.paused_at),
       holidayPausedAt: s(campaign.holiday_paused_at),
       stopReason: s(campaign.stop_reason),
-      statuses: statuses && statuses.length === 0 && ids.length > 0 ? null : statuses,
+      statuses,
       instantlyError: instantly.campaignsError,
     }),
     inbox: inboxCell({
@@ -205,6 +212,7 @@ function liveClient(input: {
       from: settings.from,
       to: settings.to,
       remaining,
+      startsOn: data.sendStartDay && data.sendStartDay > today ? longDay(data.sendStartDay) : null,
     }),
     delivery: deliveryCell({ sent: allTime.sent, bounced: allTime.bounced }),
     bounce: bounceCell({ sent: recent.sent, bounced: recent.bounced }),
@@ -218,7 +226,7 @@ function liveClient(input: {
           followups: next.followups,
           ready: waiting.filter((m) => m.send_check === "pass").length,
           queued: remaining,
-          pushAhead: targetSendDay(now, tz) <= next.day,
+          pushAhead: nextPushDay <= next.day,
         })
       : { state: "na", value: "None", detail: "No sending day in the next 7 days." },
     leads: leadsCell({ remaining, dailyCap: next?.cap || todayDay.cap || settings.daily_limit, started, total: started + remaining }),
@@ -274,12 +282,14 @@ function launchingClient(id: string, company: string, campaign: Row | null, inst
   const inboxGate: Cell = inbox
     ? inboxCell({ email: inbox, status: fresh ? fresh.status : campaign?.inbox_status == null ? null : Number(campaign.inbox_status), checkedAt: fresh ? new Date(now).toISOString() : s(campaign?.inbox_checked_at), now })
     : { state: "pending", value: "Not yet", detail: "The client hasn't connected a sending inbox." };
+  // An add that was claimed a while ago and never finished (launch.ts "stuck"); one in progress takes seconds.
+  const stuck = Boolean(campaign?.leads_adding_at) && now - Date.parse(String(campaign?.leads_adding_at)) > 5 * 60 * 1000;
   const gates = [
     { label: "Campaign built", cell: done(Boolean(campaign?.built_at), "The campaign is built.", "The campaign isn't built yet.") },
     { label: "Inbox", cell: inboxGate },
     { label: "First invoice", cell: done(Boolean(campaign?.invoice_paid_at), "The first monthly invoice is paid.", campaign?.invoice_url ? "The first monthly invoice is sent, not paid." : "The first monthly invoice isn't sent yet.") },
     { label: "Launch confirmed", cell: done(Boolean(campaign?.launch_requested_at), "The client confirmed the launch.", "The client hasn't confirmed the launch.") },
-    { label: "Leads added", cell: done(Boolean(campaign?.leads_added_at), `The first batch is in Instantly (${campaign?.leads_added_count ?? 0}); Activate is next.`, campaign?.leads_adding_at ? "Adding leads started and never finished: check Instantly." : "The first batch isn't in Instantly yet.", campaign?.leads_adding_at ? "problem" : "pending") },
+    { label: "Leads added", cell: done(Boolean(campaign?.leads_added_at), `The first batch is in Instantly (${campaign?.leads_added_count ?? 0}); Activate is next.`, stuck ? "Adding leads started and never finished: check Instantly." : "The first batch isn't in Instantly yet.", stuck ? "problem" : "pending") },
   ];
   const first = gates.find((g) => g.cell.state !== "ok");
   return { id, company, href: `/admin/clients/${id}/setup`, gates, holding: first ? first.cell.detail : "Everything is in place: Activate in the Go Live panel." };
@@ -310,7 +320,7 @@ export async function loadWarRoom(supabase: ServiceClient, now: number = Date.no
 
   const live = clients.filter((c) => campaigns.get(String(c.id))?.live_at);
   // Launching next: not live, and the client confirmed the email copy, which opens the Go Live step.
-  const launching = clients.filter((c) => !campaigns.get(String(c.id))?.live_at && copyStatus.get(String(c.id)) === "confirmed");
+  const launching = clients.filter((c) => c.stage === "setup" && !campaigns.get(String(c.id))?.live_at && copyStatus.get(String(c.id)) === "confirmed");
 
   const inboxes = Array.from(new Set([...live, ...launching].map((c) => s(campaigns.get(String(c.id))?.inbox_email)).filter((e): e is string => Boolean(e))));
   const campaignIds = Array.from(new Set(live.flatMap((c) => activeCampaignIdsOf(campaigns.get(String(c.id)) ?? {}))));

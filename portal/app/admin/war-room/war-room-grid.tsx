@@ -29,7 +29,7 @@ export function WeekStrip({ week }: { week: WeekDay[] }) {
         const total = d.firsts + d.followups;
         const mostlyFollowups = d.sending && total > 0 && d.followups > d.firsts;
         return (
-          <div key={d.day} className="text-center" title={d.sending ? `${d.firsts} new, ${d.followups} follow-ups, cap ${d.cap}` : d.holiday ?? "Weekend"}>
+          <div key={d.day} className="text-center" title={d.sending ? `${d.firsts} new, ${d.followups} follow-ups, cap ${d.cap}` : d.holiday ?? (d.before ? "Not started" : "Weekend")}>
             <div className="mb-[4px] text-[11px] text-secondary">{weekdayOf(d.day)}</div>
             <div
               className={`grid h-[34px] w-[38px] place-items-center rounded-md font-mono text-[12px] ${
@@ -37,6 +37,7 @@ export function WeekStrip({ week }: { week: WeekDay[] }) {
               }`}
             >
               {d.sending ? total : "–"}
+              <span className="sr-only">{d.sending ? ` emails: ${d.firsts} new, ${d.followups} follow-ups` : ` ${d.holiday ?? (d.before ? "not started" : "weekend")}`}</span>
             </div>
           </div>
         );
@@ -84,14 +85,14 @@ export function WarRoomGrid({ clients }: { clients: WarRoomClient[] }) {
         <table className="w-full min-w-[1080px] border-collapse text-left text-body-sm">
           <thead>
             <tr>
-              <th />
+              <td />
               <th scope="colgroup" colSpan={TODAY_CHECKS.length} className="px-sm pt-sm text-center text-label uppercase tracking-label text-heading">
                 Today
               </th>
               <th scope="colgroup" colSpan={WEEK_CHECKS.length} className="border-l border-border px-sm pt-sm text-center text-label uppercase tracking-label text-heading">
                 Next 7 Days
               </th>
-              <th />
+              <td />
             </tr>
             <tr className="whitespace-nowrap text-label uppercase tracking-label text-secondary">
               <th scope="col" className="px-md py-sm font-medium">Client</th>

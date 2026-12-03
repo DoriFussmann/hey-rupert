@@ -5,7 +5,7 @@ export const STATE_LABEL: Record<CellState, string> = {
   watch: "Watch",
   problem: "Problem",
   pending: "Not due yet",
-  na: "Too early to say",
+  na: "Nothing to judge yet",
 };
 
 /** One check's state as an icon. The five states differ in shape as well as colour. */

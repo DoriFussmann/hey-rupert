@@ -47,6 +47,8 @@ export const INBOX_STALE_MS = 26 * 60 * 60 * 1000;
 export const REPLY_PROBLEM_MS = 24 * 60 * 60 * 1000;
 /** Nothing sent this long into the sending window is a problem. */
 export const SENDING_GRACE_MIN = 120;
+/** A job run with no result after this long didn't finish. */
+export const JOB_UNFINISHED_MS = 15 * 60 * 1000;
 /** A nightly job that hasn't run for this long is a problem. */
 export const JOB_STALE_MS = 26 * 60 * 60 * 1000;
 
@@ -95,7 +97,8 @@ export function runningCell(input: {
 }): Cell {
   if (input.holidayPausedAt) return cell("pending", "Holiday", "Paused for a US federal holiday; it resumes on its own the next Business Day.");
   if (input.pausedAt) return cell("problem", "Paused", `The campaign is paused${input.stopReason ? ` (${input.stopReason})` : ""}. Nothing goes out until it is resumed.`);
-  if (!input.statuses) return cell("na", "Unknown", `Instantly couldn't be asked${input.instantlyError ? `: ${input.instantlyError}` : "."}`);
+  // Not knowing is not "fine": the row must not read as all good while Instantly can't confirm it.
+  if (!input.statuses) return cell("watch", "Unknown", `Couldn't confirm with Instantly that the campaign is running${input.instantlyError ? `: ${input.instantlyError}` : "."}`);
   if (input.statuses.length === 0) return cell("problem", "None", "No Instantly campaign is linked to this client.");
   const stopped = input.statuses.filter((s) => s < 0);
   if (stopped.length) return cell("problem", campaignStatusText(stopped[0]), `Instantly stopped a campaign: ${campaignStatusText(stopped[0])}.`);
@@ -144,8 +147,11 @@ export function sendingCell(input: {
   to: string;
   /** Approved investors not started yet. */
   remaining: number;
+  /** The campaign's first sending day, when it is still ahead ("Fri, Dec 4"). */
+  startsOn?: string | null;
 }): Cell {
   if (!input.weekday) return cell("na", "Weekend", "No sending at the weekend.");
+  if (input.startsOn) return cell("na", "Not started", `The first emails go out ${input.startsOn}.`);
   if (input.holiday) return cell("na", "Holiday", `No sending today: ${input.holiday}.`);
   if (input.paused) return cell("na", "Paused", "Paused: nothing is set to go out.");
   const delivered = Math.max(0, input.sent - input.bounced);
@@ -238,6 +244,8 @@ export type WeekDay = {
   /** A day emails go out: a weekday that isn't a federal holiday. */
   sending: boolean;
   holiday: string | null;
+  /** Before the campaign's first sending day: nothing goes out yet. */
+  before?: boolean;
   cap: number;
   /** New investors that day: those already loaded in Instantly plus, after today, the ones the evening pushes will add. */
   firsts: number;
@@ -263,6 +271,8 @@ export function weekAhead(input: {
   contacts: PacedContact[];
   /** Approved investors not in Instantly yet. */
   queued: number;
+  /** The send day the next evening push fills (presend.ts targetSendDay): days before it get no more new investors. */
+  nextPushDay: string;
 }): WeekDay[] {
   const { settings } = input;
   const loaded = new Map<string, number>();
@@ -281,11 +291,12 @@ export function weekAhead(input: {
     const holiday = federalHolidayOn(day);
     const sending = !isWeekendDay(day) && !holiday;
     if (!sending) return { day, sending, holiday, cap: 0, firsts: 0, loaded: 0, followups: 0 };
+    if (input.sendStartDay && day < input.sendStartDay) return { day, sending: false, holiday: null, before: true, cap: 0, firsts: 0, loaded: 0, followups: 0 };
     const cap = capForWeek(settings, campaignWeek(input.launchDay, day));
     const followups = due.get(day) ?? 0;
     const here = loaded.get(day) ?? 0;
-    // Today's new investors were added by last evening's push; later days still get theirs.
-    const extra = i === 0 ? 0 : Math.min(Math.max(0, cap - followups - here), left);
+    // A day whose evening push already ran keeps what it has; later days are filled from the line.
+    const extra = i === 0 || day < input.nextPushDay ? 0 : Math.min(Math.max(0, cap - followups - here), left);
     left -= extra;
     return { day, sending, holiday, cap, firsts: here + extra, loaded: here, followups };
   });
@@ -305,6 +316,7 @@ export function scheduleCell(input: { week: WeekDay[]; paused: boolean; remainin
 
 export function copyCell(input: { status: string | null; version: number | null; unwritten: number }): Cell {
   const v = input.version ? `v${input.version}` : "No copy";
+  if (!input.status) return cell("na", v, "No email copy step is on record for this client.");
   if (input.status !== "confirmed") return cell("watch", "Open", `The email copy isn't confirmed (${input.status ? input.status.replace(/_/g, " ") : "not started"}).`);
   if (input.unwritten > 0) return cell("watch", `${input.unwritten} unwritten`, `${plural(input.unwritten, "fund")} in the campaign ${input.unwritten === 1 ? "has" : "have"} no copy and won't be sent.`);
   return cell("ok", v, `Copy ${v}, confirmed by the client.`);
@@ -377,6 +389,7 @@ export function jobCell(run: JobRun, now: number): Cell {
   if (!run.startedAt) return cell("watch", "Never ran", `${run.label} has no recorded run.`);
   const age = now - Date.parse(run.startedAt);
   if (run.ok === false) return cell("problem", "Failed", `${run.label} failed on its last run.`);
+  if (run.ok == null && age > JOB_UNFINISHED_MS) return cell("problem", "Unfinished", `${run.label} started and never finished.`);
   if (age > (run.staleMs ?? JOB_STALE_MS)) return cell("problem", "Not running", `${run.label} hasn't run for over a day.`);
   return cell("ok", "OK", `${run.label} ran.`);
 }

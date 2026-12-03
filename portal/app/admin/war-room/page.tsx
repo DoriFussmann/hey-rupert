@@ -22,9 +22,9 @@ function verdict(room: WarRoom) {
   const problems = room.clients.filter((c) => c.state === "problem").length + room.jobs.filter((j) => j.cell.state === "problem").length + room.errors.length;
   const watch = room.clients.filter((c) => c.state === "watch").length;
   if (n === 0 && problems === 0) return "No campaign is live.";
-  if (problems > 0) return `${problems} ${problems === 1 ? "thing needs" : "things need"} you now.`;
-  const running = n === 1 ? "The 1 live campaign is running." : `All ${n} campaigns are running.`;
-  return watch > 0 ? `${running} ${watch} to watch.` : `${running} Nothing to look at.`;
+  if (problems > 0) return `${problems} ${problems === 1 ? "problem needs" : "problems need"} you now.`;
+  if (watch > 0) return `Nothing is broken. ${watch} to watch.`;
+  return n === 1 ? "The 1 live campaign is running. Nothing to look at." : `All ${n} campaigns are running. Nothing to look at.`;
 }
 
 const LEVEL: Record<string, { label: string; className: string }> = {
@@ -172,7 +172,7 @@ export default async function WarRoomPage() {
                                   </div>
                                 </>
                               ) : (
-                                <div className="text-[11px] leading-tight">{d.holiday ?? "Weekend"}</div>
+                                <div className="text-[11px] leading-tight">{d.holiday ?? (d.before ? "Not started" : "Weekend")}</div>
                               )}
                             </div>
                           </td>

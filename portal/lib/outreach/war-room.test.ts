@@ -52,7 +52,7 @@ test("running: our pause, Instantly's own stops, and no answer from Instantly", 
   assert.equal(runningCell({ ...base, statuses: [1, -2] }).value, "Bounce protect");
   assert.equal(runningCell({ ...base, statuses: [0] }).state, "problem");
   assert.equal(runningCell({ ...base, statuses: [] }).state, "problem");
-  assert.equal(runningCell({ ...base, statuses: null }).state, "na");
+  assert.equal(runningCell({ ...base, statuses: null }).state, "watch");
   assert.equal(runningCell({ ...base, pausedAt: "2026-12-01T00:00:00Z", statuses: [2] }).state, "problem");
   assert.equal(runningCell({ ...base, holidayPausedAt: "2026-12-25T10:00:00Z", pausedAt: "2026-12-25T10:00:00Z", statuses: [2] }).state, "pending");
 });
@@ -82,6 +82,8 @@ test("sending: through the day", () => {
   assert.equal(sendingCell({ ...base, clock: "12:00", weekday: false }).state, "na");
   assert.equal(sendingCell({ ...base, clock: "12:00", holiday: "Christmas Day" }).state, "na");
   assert.equal(sendingCell({ ...base, clock: "12:00", paused: true }).state, "na");
+  // Activated with a start day still ahead: nothing is due, and that is not a fault.
+  assert.equal(sendingCell({ ...base, clock: "12:00", planned: 0, startsOn: "Fri, Dec 4" }).state, "na");
 });
 
 test("replies: green means none waiting, whatever the total", () => {
@@ -123,7 +125,7 @@ test("week ahead: first emails on the day they go out, follow-ups 7 days on, fre
     ...pushed("2026-12-03T01:00:00Z", 15),
     { slot: "reserve", pushed_at: null },
   ];
-  const week = weekAhead({ today: "2026-12-03", launchDay: "2026-11-27", sendStartDay: null, settings, followups: 1, contacts, queued: 20 });
+  const week = weekAhead({ today: "2026-12-03", launchDay: "2026-11-27", sendStartDay: null, settings, followups: 1, contacts, queued: 20, nextPushDay: "2026-12-04" });
   assert.equal(week.length, 7);
   assert.deepEqual(week.map((d) => d.sending), [true, true, false, false, true, true, true]);
   // Today: what is loaded, nothing added.
@@ -136,13 +138,16 @@ test("week ahead: first emails on the day they go out, follow-ups 7 days on, fre
   assert.equal(week[5].firsts, 3);
   assert.equal(week[6].firsts, 0);
   // Nothing goes out before the campaign's start day.
-  const held = weekAhead({ today: "2026-12-03", launchDay: "2026-12-01", sendStartDay: "2026-12-04", settings, followups: 1, contacts: pushed("2026-12-01T15:00:00Z", 15), queued: 0 });
-  assert.deepEqual([held[0].firsts, held[1].firsts], [0, 15]);
-  const xmas = weekAhead({ today: "2026-12-24", launchDay: "2026-11-27", sendStartDay: null, settings, followups: 1, contacts: [], queued: 0 });
+  const held = weekAhead({ today: "2026-12-03", launchDay: "2026-12-01", sendStartDay: "2026-12-04", settings, followups: 1, contacts: pushed("2026-12-01T15:00:00Z", 15), queued: 100, nextPushDay: "2026-12-04" });
+  assert.deepEqual([held[0].firsts, held[0].sending, held[0].before, held[1].firsts], [0, false, true, 15]);
+  // After this evening's push ran (the next one fills Monday), Friday keeps what it has: no more are added to it.
+  const pushedFri = weekAhead({ today: "2026-12-03", launchDay: "2026-11-27", sendStartDay: null, settings, followups: 1, contacts: pushed("2026-12-04T01:00:00Z", 5), queued: 50, nextPushDay: "2026-12-07" });
+  assert.deepEqual([pushedFri[1].firsts, pushedFri[1].loaded, pushedFri[4].firsts], [5, 5, 15]);
+  const xmas = weekAhead({ today: "2026-12-24", launchDay: "2026-11-27", sendStartDay: null, settings, followups: 1, contacts: [], queued: 0, nextPushDay: "2026-12-28" });
   assert.equal(xmas[1].sending, false);
   assert.ok(xmas[1].holiday);
   // The warm-up is 10 Business Days of 15, then 30.
-  const ramp = weekAhead({ today: "2026-12-09", launchDay: "2026-11-27", sendStartDay: null, settings, followups: 1, contacts: [], queued: 0 });
+  const ramp = weekAhead({ today: "2026-12-09", launchDay: "2026-11-27", sendStartDay: null, settings, followups: 1, contacts: [], queued: 0, nextPushDay: "2026-12-10" });
   assert.deepEqual(ramp.filter((d) => d.sending).map((d) => d.cap), [15, 15, 30, 30, 30]);
 });
 
@@ -159,6 +164,7 @@ test("copy: confirmed is green; open or unwritten funds are a watch", () => {
   assert.equal(copyCell({ status: "confirmed", version: 2, unwritten: 0 }).state, "ok");
   assert.equal(copyCell({ status: "with_client", version: 2, unwritten: 0 }).state, "watch");
   assert.equal(copyCell({ status: "confirmed", version: 2, unwritten: 3 }).state, "watch");
+  assert.equal(copyCell({ status: null, version: null, unwritten: 0 }).state, "na");
 });
 
 test("the row is its worst check; not-due and too-early never count", () => {
@@ -206,4 +212,7 @@ test("jobs: failed or not run for a day is a problem", () => {
   assert.equal(jobCell(run(30), NOW).state, "problem");
   assert.equal(jobCell({ ...run(60), staleMs: 74 * 3_600_000 }, NOW).state, "ok");
   assert.equal(jobCell({ job: "x", label: "X", startedAt: null, ok: null }, NOW).state, "watch");
+  // Started, no result: still running for a few minutes, then it never finished.
+  assert.equal(jobCell(run(0.1, null), NOW).state, "ok");
+  assert.equal(jobCell(run(2, null), NOW).state, "problem");
 });
