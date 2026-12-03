@@ -14,7 +14,7 @@
 // eligibility rules, and whether anything is saved or sent. Those are code.
 
 import { AGENTS, agentPromptSlug, type AgentId } from "./agents.ts";
-import { NEWSLETTER_ANGLES_PROMPT, NEWSLETTER_DRAFT_PROMPT, NEWSLETTER_PDF_TEXT_PROMPT } from "./newsletter/write.ts";
+import { NEWSLETTER_ANGLES_PROMPT, NEWSLETTER_DRAFT_PROMPT, NEWSLETTER_PAGE_TEXT_PROMPT, NEWSLETTER_PDF_TEXT_PROMPT } from "./newsletter/write.ts";
 import { DEFAULT_INTAKE_PROMPT, INTAKE_PROMPT_SLUG } from "./intake.ts";
 import { PROMPT_LIST, type PromptGroup, type PromptKey } from "./prompt-list.ts";
 
@@ -274,6 +274,13 @@ const agentDetails = (id: AgentId, fixed: string, testable: boolean): PromptDeta
 const EMAIL_FIXED = "Only a subject and body come back; the greeting, portal link and signature are added by the code, and sending is always a separate step by an admin.";
 
 const DETAILS: Record<PromptKey, PromptDetails> = {
+  newsletter_page_text: {
+    slug: agentPromptSlug("newsletter_page_text"),
+    usedBy: "Admin → Newsletter → an issue → Suggest Angles or Write the Draft: when a site turns the portal's own reader away (some sites block automated readers), Claude fetches the page and turns it into text.",
+    fixed: "The one web address to fetch, web fetch (one use), and the answer format (title, text, whether it was shortened). An empty text means the page could not be read; you are then asked to paste the text.",
+    testable: false,
+    defaultText: NEWSLETTER_PAGE_TEXT_PROMPT,
+  },
   newsletter_angles: {
     slug: agentPromptSlug("newsletter_angles"),
     usedBy: "Admin → Newsletter → an issue → Suggest Angles: proposes 3 to 5 angles for the issue from the sources and the audience.",

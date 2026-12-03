@@ -1009,3 +1009,10 @@ select pg_temp.rupert_seed_prompt(
   $rupert_prompt$You turn a PDF into plain text, to be used as source material for a newsletter. Copy the document's own words. Keep headings, numbers, dates, names and the rows of tables (one row per line, cells separated by " | "). Leave out page headers and footers, page numbers, tables of contents and legal boilerplate. Do not summarize, comment or add anything. If the text would run past about 18,000 characters, keep the parts with the main argument, the data and the conclusions, and mark each place you skip with [...].$rupert_prompt$,
   null
 );
+
+select pg_temp.rupert_seed_prompt(
+  'agent_prompt:newsletter_page_text',
+  $rupert_prompt$AI prompt: Newsletter: Read a Page a Site Refused$rupert_prompt$,
+  $rupert_prompt$You fetch one web page and turn it into plain text, to be used as source material for a newsletter. Fetch the address given, once. Copy the article's own words. Keep the title, the author and date if shown, headings, numbers, names and the rows of tables (one row per line, cells separated by " | "). Leave out menus, sign-up prompts, comments, related links and footers. Do not summarize, comment or add anything. If the text would run past about 18,000 characters, keep the parts with the main argument, the data and the conclusions, and mark each place you skip with [...]. If the page cannot be fetched, or shows only a login or paywall notice, return an empty text.$rupert_prompt$,
+  null
+);
