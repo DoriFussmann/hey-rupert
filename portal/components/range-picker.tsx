@@ -11,11 +11,14 @@ export function RangePicker({
   range,
   anchor = "",
 }: {
+  /** May already carry a query string. */
   basePath: string;
   range: ResolvedRange | null;
   /** A #fragment to land on after a click. */
   anchor?: string;
 }) {
+  // basePath may already carry a query string (the Live Campaign page's ?view=).
+  const join = basePath.includes("?") ? "&" : "?";
   return (
     <nav aria-label="Period" className="flex flex-wrap gap-xs rounded-card border border-border bg-surface p-xs">
       {RANGE_PRESETS.map((p) => {
@@ -23,7 +26,7 @@ export function RangePicker({
         return (
           <Link
             key={p.value}
-            href={`${basePath}?range=${p.value}${anchor}`}
+            href={`${basePath}${join}range=${p.value}${anchor}`}
             aria-current={on ? "page" : undefined}
             className={`${chip} ${on ? "bg-heading text-white" : "text-secondary hover:text-heading"}`}
           >

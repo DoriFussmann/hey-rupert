@@ -179,6 +179,15 @@ export function bounceLine(b: DaySummary["bounces"]) {
   return `${b.total} bounced (${b.funds.join(", ")}): ${what}. It happens with investor email, even after the check; your volume stays on plan.`;
 }
 
+/** The same, in a few words, for the Day Summary card. */
+export function bounceShort(b: DaySummary["bounces"]) {
+  if (b.total === 0) return "No bounces";
+  const what = [b.swapped ? `${b.swapped} Swapped` : "", b.corrected ? `${b.corrected} resent to a corrected address` : "", b.inHand ? `${b.inHand} being handled` : ""]
+    .filter(Boolean)
+    .join(", ");
+  return `${b.total} bounced (${b.funds.join(", ")})${what ? `: ${what}` : ""}`;
+}
+
 /** Rupert's "Day done" verdict for one client: all well, or what needs a look. */
 export function dayVerdict(input: {
   /** Emails the day was set to send (first emails added for it plus follow-ups due). */

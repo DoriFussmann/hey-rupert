@@ -1,5 +1,4 @@
 import { PageHeader } from "@/components/page-header";
-import { Checklist } from "@/components/checklist";
 import { getPortalClient } from "@/lib/data";
 import { UpcomingDaysTable } from "@/components/upcoming-days-table";
 import { loadStopState, loadUpcoming } from "@/lib/outreach/live-server";
@@ -10,70 +9,74 @@ import { getPortalSetup } from "@/lib/portal-setup";
 import { StopCampaignCard } from "@/app/portal/live-campaign/stop-campaign-card";
 import { clockIn, isWeekendDay, localDate } from "@/lib/outreach/live";
 import { DaySummaryCard } from "@/components/day-summary-card";
-import { loadCampaignData } from "@/lib/outreach/analytics-server";
+import { clientAnalytics, loadCampaignData } from "@/lib/outreach/analytics-server";
 import { daySummary, rangeFrom } from "@/lib/outreach/day-summary";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { isSupabaseConfigured } from "@/lib/env";
 import { LiveBanner } from "@/components/live-banner";
-import {
-  LIVE_ITEMS,
-  checklistProgress,
-  isLiveUnlocked,
-  parseChecklistStatus,
-} from "@/lib/checklists";
+import { LiveViewToggle, liveViewFrom, liveViewPath } from "@/components/live-view-toggle";
+import { CampaignAnalyticsView } from "@/components/campaign-analytics-view";
+import { PipelineBoard } from "@/components/pipeline-board";
+import { InboxView } from "@/app/portal/(live)/inbox/inbox-view";
+import { clientLiveData, releasedRepliesFor } from "@/lib/outreach/replies-server";
+import { isLiveUnlocked } from "@/lib/checklists";
 
-export default async function LiveCampaignPage({ searchParams }: { searchParams?: { range?: string } }) {
+export const dynamic = "force-dynamic";
+
+const note = "rounded-card border border-border bg-surface px-lg py-md text-body-sm text-muted";
+
+export default async function LiveCampaignPage({
+  searchParams,
+}: {
+  searchParams?: { view?: string; range?: string; tier?: string };
+}) {
   const client = await getPortalClient();
   const unlocked = isLiveUnlocked(client?.stage);
-  const { complete, total } = checklistProgress(LIVE_ITEMS, client);
-  const upcoming =
-    client?.stage === "live" && isSupabaseConfigured() ? await loadUpcoming(createServiceClient(), client.id) : null;
+  const live = client?.stage === "live" && isSupabaseConfigured();
+  const view = liveViewFrom(searchParams?.view);
+  const upcoming = client && live ? await loadUpcoming(createServiceClient(), client.id) : null;
   const next = upcoming?.ok ? upcoming.value : null;
-  const stopRead =
-    client?.stage === "live" && isSupabaseConfigured() ? await loadStopState(createServiceClient(), client.id) : null;
+  const stopRead = client && live ? await loadStopState(createServiceClient(), client.id) : null;
   const stopState = stopRead?.ok ? stopRead.value : null;
   const { viewAs } = await getPortalSetup();
   const inboxDownEmail = stopState?.inboxDown ?? null;
-  const campaign = client?.stage === "live" && isSupabaseConfigured() ? await loadCampaignData(createServiceClient(), client.id) : null;
+  const campaign = client && live ? await loadCampaignData(createServiceClient(), client.id) : null;
   const data = campaign?.ok ? campaign.value : null;
-  const range = data ? rangeFrom(searchParams ?? {}, data.today, data.launchDay, "day") : null;
+
+  // The Day Summary is always the current sending day; other periods are in Campaign Analytics.
+  const day = data ? rangeFrom({}, data.today, data.launchDay, "day") : null;
   const summary =
-    data && range
+    data && day
       ? daySummary({
           messages: data.messages,
           events: data.events,
           replies: data.replies.filter((r) => r.visibility === "released"),
           timeZone: data.settings.timezone,
           windowTo: data.settings.to,
-          period: { from: range.from, to: range.to },
+          period: { from: day.from, to: day.to },
         })
       : null;
   const clock = data ? clockIn(Date.now(), data.settings.timezone) : "";
   const sendingNow = data ? !isWeekendDay(data.today) && clock >= data.settings.from && clock < data.settings.to : false;
 
+  // Only the chosen view's data is loaded.
+  const replies = client && live && view === "inbox" ? await releasedRepliesFor(createServiceClient(), client.id) : [];
+  const tracker = client && live && view === "tracker" ? await clientLiveData(createServiceClient(), client.id) : null;
+  // Analytics presets (Day, 7 Days, 30 Days, Week to Date, Month to Date); defaults to 30 Days.
+  const analyticsRange = data && view === "analytics" ? rangeFrom(searchParams ?? {}, data.today, data.launchDay, "30d") : null;
+
   return (
-    <>
+    // Numbers on this page are set in Inter like the rest (CEO, 2026-12-03), not the mono face.
+    <div className="[&_.font-mono]:font-sans [&_.font-mono]:tabular-nums">
       <PageHeader
         title="Live Campaign"
-        description={
-          unlocked
-            ? `${complete} of ${total} complete.`
-            : `Opens once your campaign is live. ${complete} of ${total} complete.`
-        }
+        description={unlocked ? undefined : "Opens once your campaign is live."}
+        actions={client?.stage === "live" ? <LiveViewToggle view={view} /> : undefined}
       />
       {client?.stage === "live" ? (
         <div className="mb-lg">
           <LiveBanner since={client.live_at ?? null} />
         </div>
-      ) : null}
-      {data && range && summary ? (
-        <DaySummaryCard
-          summary={summary}
-          range={range}
-          live={range.preset === "day" && range.to === data.today && sendingNow}
-          basePath="/portal/live-campaign"
-          today={data.today}
-        />
       ) : null}
       {inboxDownEmail ? (
         <p role="alert" className="mb-lg max-w-prose rounded-card border border-error bg-surface px-lg py-md text-body-sm text-heading">
@@ -90,24 +93,40 @@ export default async function LiveCampaignPage({ searchParams }: { searchParams?
           emails are going out.{stopState.stop ? ` Reason: ${stopReasonLabel(stopState.stop.reason)}.` : ""} Only Rupert can start it again.
         </p>
       ) : null}
-      <Checklist
-        items={LIVE_ITEMS.map((item) => ({
-          id: item.column,
-          title: item.title,
-          href: item.href,
-          status: parseChecklistStatus(client?.[item.column]),
-          clickable: unlocked,
-          dimmed: !unlocked,
-        }))}
-      />
+
+      {client?.stage === "live" ? (
+        <section aria-label="Chosen view" className="mb-lg">
+          {view === "analytics" ? (
+            data && analyticsRange ? (
+              <CampaignAnalyticsView
+                data={data}
+                view={clientAnalytics(data, null, { range: analyticsRange })}
+                basePath={liveViewPath("analytics")}
+                people={false}
+                header={null}
+              />
+            ) : (
+              <p className={note}>{campaign && !campaign.ok ? "Analytics couldn't load. Rupert has been told." : "Analytics start once your campaign is live."}</p>
+            )
+          ) : null}
+          {view === "inbox" ? <InboxView replies={replies} readOnly={viewAs} /> : null}
+          {view === "tracker" ? (
+            <PipelineBoard funds={tracker?.funds ?? []} tier={Number(searchParams?.tier) || null} basePath={liveViewPath("tracker")} />
+          ) : null}
+        </section>
+      ) : null}
+
+      {data && day && summary ? (
+        <DaySummaryCard summary={summary} dayLabel={day.label} live={day.to === data.today && sendingNow} isToday={day.to === data.today} />
+      ) : null}
+      {next ? (
+        <UpcomingDaysTable days={next.days} today={localDate(Date.now(), next.timezone)} paused={next.paused} left={next.left} />
+      ) : null}
       {stopState?.running ? (
         <div className="mt-lg">
           <StopCampaignCard readOnly={viewAs} />
         </div>
       ) : null}
-      {next ? (
-        <UpcomingDaysTable days={next.days} today={localDate(Date.now(), next.timezone)} paused={next.paused} left={next.left} />
-      ) : null}
-    </>
+    </div>
   );
 }
