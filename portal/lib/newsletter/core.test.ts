@@ -1,16 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DEFAULT_AUDIENCE, DEFAULT_ENDING, DEFAULT_VOICE } from "./defaults.ts";
+import { DEFAULT_AUDIENCE, DEFAULT_ENDING, DEFAULT_FROM_NAME, DEFAULT_VOICE } from "./defaults.ts";
 import { asIdeaSources, asSettings, ideaProblems, normalizeUrl, sortIdeas, sourceProblems } from "./core.ts";
 
 test("asSettings falls back to the defaults for anything empty", () => {
-  assert.deepEqual(asSettings(null), { audience: DEFAULT_AUDIENCE, voice: DEFAULT_VOICE, ending: DEFAULT_ENDING });
+  assert.deepEqual(asSettings(null), { audience: DEFAULT_AUDIENCE, voice: DEFAULT_VOICE, ending: DEFAULT_ENDING, from_name: DEFAULT_FROM_NAME, postal_address: "" });
   assert.deepEqual(asSettings({ audience: { text: "  " }, voice: { text: 5 }, ending: {} }), asSettings({}));
 });
 
 test("asSettings keeps saved text, trimmed, and accepts a bare string", () => {
   const s = asSettings({ audience: { text: " Seed founders " }, voice: "Plain.", ending: { text: "Bye" } });
-  assert.deepEqual(s, { audience: "Seed founders", voice: "Plain.", ending: "Bye" });
+  assert.deepEqual(s, { audience: "Seed founders", voice: "Plain.", ending: "Bye", from_name: DEFAULT_FROM_NAME, postal_address: "" });
+  assert.equal(asSettings({ postal_address: { text: " 1 Main St\nSF " } }).postal_address, "1 Main St\nSF");
 });
 
 test("asSettings caps each field", () => {

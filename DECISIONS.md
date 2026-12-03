@@ -84,3 +84,17 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
 - **Decided (Claude):**
   - A site that refuses the portal's reader gets one try through Claude's web fetch; if that fails, the text is pasted. It did not get through Medium.
   - Rules from the first live draft go in the code's fixed part of the request, not the editable prompts: today's date and no "this week" about an older source; a target keyword no existing site article already has; LinkedIn posts in short paragraphs.
+
+## 2026-12-03 · Newsletter: Letters, sending, and TNV as the publisher
+- **Decided (CEO):**
+  - Letters are public: a Letters section on the website next to Articles, and Subscribe on the home page. Only the tool lives in the portal.
+  - The subscribe, confirm, unsubscribe and feedback links work without a login.
+  - TNV stays the publication source: an issue is pushed to TNV, which publishes it like an article. The email is sent from the admin's newsletter controls.
+  - Recipients are picked from a checklist before each send. Existing clients and prospects are on the list as subscribed without a confirmation step.
+- **Decided (Claude):**
+  - Letters are articles with `category: Letters`, at `/articles/<slug>/`, listed on `/letters/` and left out of the Articles and topic lists. A separate `/letters/<slug>/` address would mean changing about ten hard-coded paths in TNV's publishing code.
+  - The portal gets no GitHub token and no image key: TNV has both.
+  - Every public link shows a button and acts on the POST, never on the GET, confirm included.
+  - Subscribe is capped and origin-checked; addresses are matched exactly.
+  - The From Name setting is the sender's display name; a postal address is required before the first send.
+- **Rejected:** publishing from the portal straight to the site's repo; a shared password between the portal and TNV (a one-time link is proposed instead, pending the CEO's yes).

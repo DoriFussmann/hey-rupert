@@ -1,4 +1,5 @@
 import "server-only";
+import { withSenderName } from "./email-from.ts";
 
 // Sends plain-text email through Resend's HTTP API. Email is best effort:
 // a missing configuration or a delivery failure never blocks the caller,
@@ -50,6 +51,8 @@ export async function sendEmail({
   html,
   scheduledAt,
   tracked = false,
+  headers,
+  fromName,
 }: {
   to: string[];
   /** Blind copies, e.g. a copy to Rupert of an email to a client. */
@@ -62,6 +65,10 @@ export async function sendEmail({
   scheduledAt?: string;
   /** Send from the tracked sender, when one is configured. Client updates only. */
   tracked?: boolean;
+  /** Extra email headers, e.g. List-Unsubscribe on the newsletter. */
+  headers?: Record<string, string>;
+  /** The name shown as the sender, in place of the configured one. The address stays the configured one. */
+  fromName?: string;
 }): Promise<EmailResult> {
   const notConfigured = missingConfiguration();
   if (notConfigured) return { ok: false, reason: notConfigured };
@@ -75,7 +82,8 @@ export async function sendEmail({
     .filter((address) => address && !recipients.includes(address));
 
   const isTracked = tracked && Boolean(trackedSender());
-  const from = isTracked ? trackedSender() : process.env.EMAIL_FROM;
+  const configuredFrom = isTracked ? trackedSender() : process.env.EMAIL_FROM;
+  const from = withSenderName(configuredFrom ?? "", fromName);
 
   try {
     const response = await fetch(RESEND_ENDPOINT, {
@@ -93,6 +101,7 @@ export async function sendEmail({
         text,
         ...(html?.trim() ? { html } : {}),
         ...(scheduledAt ? { scheduled_at: scheduledAt } : {}),
+        ...(headers && Object.keys(headers).length > 0 ? { headers } : {}),
       }),
       signal: AbortSignal.timeout(TIMEOUT_MS),
       cache: "no-store",

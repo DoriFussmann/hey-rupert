@@ -44,6 +44,9 @@ NEVER
 TEST
 Would Dori say this to a founder's face, back it up if an investor asked, and turn it into a next step? If not, rewrite it.`;
 
+/** The sender's name on the newsletter. */
+export const DEFAULT_FROM_NAME = "Dori Fussmann";
+
 /** The standard ending of every issue. {{article_url}}, {{subscribe_url}} and {{feedback_url}} are filled in when the issue is sent. */
 export const DEFAULT_ENDING = `That's it for this week.
 

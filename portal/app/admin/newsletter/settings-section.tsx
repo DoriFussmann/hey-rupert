@@ -4,7 +4,7 @@ import { useState } from "react";
 import { resetNewsletterSetting, saveNewsletterSettings } from "@/app/admin/newsletter-actions";
 import { cardClass, fieldClass, labelClass, primaryButton, smallButton, type Message } from "@/app/admin/newsletter/styles";
 import { askConfirm } from "@/components/confirm-dialog";
-import { SETTING_LIMITS, type NewsletterSettings, type SettingKey } from "@/lib/newsletter/core";
+import { SETTING_LIMITS, SETTINGS_WITHOUT_DEFAULT, type NewsletterSettings, type SettingKey } from "@/lib/newsletter/core";
 
 type FieldProps = {
   name: SettingKey;
@@ -34,14 +34,17 @@ function SettingField({ name, label, hint, value, saved, rows }: FieldProps) {
     }
   }
 
+  const noDefault = SETTINGS_WITHOUT_DEFAULT.includes(name);
+
   async function onReset() {
-    if (!(await askConfirm(`Remove your saved ${label.toLowerCase()} and go back to the default?`, { confirmLabel: "Reset" }))) return;
+    const question = noDefault ? `Clear the ${label.toLowerCase()}? Sending is blocked until it is set again.` : `Remove your saved ${label.toLowerCase()} and go back to the default?`;
+    if (!(await askConfirm(question, { confirmLabel: noDefault ? "Clear" : "Reset" }))) return;
     setPending(true);
     setMessage(null);
     try {
       const result = await resetNewsletterSetting(name);
       if (!result.ok) setMessage({ kind: "error", text: result.error });
-      else setMessage({ kind: "ok", text: "Back to the default." });
+      else setMessage({ kind: "ok", text: noDefault ? "Cleared." : "Back to the default." });
     } catch (err) {
       setMessage({ kind: "error", text: err instanceof Error ? err.message : "Unable to reset." });
     } finally {
@@ -79,10 +82,10 @@ function SettingField({ name, label, hint, value, saved, rows }: FieldProps) {
         </button>
         {saved ? (
           <button type="button" className={smallButton} onClick={onReset} disabled={pending}>
-            Reset to Default
+            {noDefault ? "Clear" : "Reset to Default"}
           </button>
         ) : (
-          <span className="text-body-sm text-muted">Using the default.</span>
+          <span className={`text-body-sm ${noDefault ? "text-warning" : "text-muted"}`}>{noDefault ? "Not set yet." : "Using the default."}</span>
         )}
         {message ? (
           <p role={message.kind === "error" ? "alert" : "status"} className={`text-body-sm ${message.kind === "error" ? "text-error" : "text-success"}`}>
@@ -129,6 +132,21 @@ export function SettingsSection({ settings, saved }: { settings: NewsletterSetti
         value={settings.ending}
         saved={saved.ending}
         rows={8}
+      />
+      <SettingField
+        name="from_name"
+        label="From Name"
+        hint="The name each issue is sent from, shown in the inbox, in the footer and in the confirmation email for new subscribers."
+        value={settings.from_name}
+        saved={saved.from_name}
+      />
+      <SettingField
+        name="postal_address"
+        label="Postal Address"
+        hint="Shown in the footer of every issue. A postal address in the footer is required for bulk email, so sending is blocked until it is set. One or two lines."
+        value={settings.postal_address}
+        saved={saved.postal_address}
+        rows={2}
       />
     </div>
   );

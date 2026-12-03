@@ -18,6 +18,18 @@ export function isPublicPath(pathname: string) {
     pathname === "/api/instantly/webhook" ||
     // Resend calls this without a session; it checks RESEND_WEBHOOK_SECRET.
     pathname === "/api/resend/webhook" ||
+    // The newsletter's links, used by people who have no login. Exact paths
+    // only (approved by the CEO, 2026-12-03). Subscribe checks the address,
+    // an empty honeypot field and the request's origin, caps the body and
+    // answers the same whatever the address's state; it only creates an
+    // unconfirmed contact and sends a confirmation, within hourly, daily and
+    // per-address limits. Confirm, unsubscribe and feedback each act only on
+    // a contact found by its 64-character random token; a GET to any of them
+    // only shows a button, the change is a POST.
+    pathname === "/api/newsletter/subscribe" ||
+    pathname === "/api/newsletter/confirm" ||
+    pathname === "/api/newsletter/unsubscribe" ||
+    pathname === "/api/newsletter/feedback" ||
     pathname.startsWith("/_next") ||
     pathname.startsWith("/favicon")
   );

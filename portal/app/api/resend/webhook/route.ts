@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { isServiceRoleConfigured } from "@/lib/env";
 import { parseResendEvent } from "@/lib/email-tracking";
 import { recordTrackingEvent } from "@/lib/email-tracking-server";
+import { applyNewsletterEvent } from "@/lib/newsletter/send-server";
 import { resendSignatureValid } from "@/lib/email-tracking-signature";
 import { createServiceClient } from "@/lib/supabase/admin";
 
@@ -36,11 +37,14 @@ export async function POST(request: NextRequest) {
   // Events this endpoint doesn't use (sent, scheduled, contacts…): acknowledged, not stored.
   if (!event) return NextResponse.json({ received: true, ignored: true });
 
-  const result = await recordTrackingEvent(createServiceClient(), webhookId, event, body);
+  const supabase = createServiceClient();
+  const result = await recordTrackingEvent(supabase, webhookId, event, body);
   if (!result.ok) {
     console.error(`Resend event not recorded (${event.type}): ${result.error}`);
     // A 5xx makes Resend retry; a missing table won't fix itself, so don't ask for one.
     return NextResponse.json({ error: result.error }, { status: result.retry ? 500 : 200 });
   }
+  // A newsletter email that bounced or was marked as spam: that contact gets no more issues. Never fails the webhook.
+  await applyNewsletterEvent(supabase, event.emailId, event.type);
   return NextResponse.json({ received: true, outcome: result.outcome });
 }
