@@ -271,6 +271,9 @@ function startServer() {
     } else if (req.url === "/br-slow") {
       res.writeHead(200, { "content-type": "text/html", "content-encoding": "br" });
       res.write(zlib.brotliCompressSync(PAGE).subarray(0, 5));
+    } else if (req.url === "/forbidden") {
+      res.writeHead(403, { "content-type": "text/html" });
+      res.end("<p>Just a moment...</p>");
     } else if (req.url === "/slow") {
       res.writeHead(200, { "content-type": "text/html" });
       res.write("<p>");
@@ -354,6 +357,12 @@ test("readPage end to end: reads, follows a redirect, refuses private hops, caps
       assert.equal(stalled.ok, false, path);
       assert.ok(Date.now() - started < 3000, `${path} took ${Date.now() - started} ms`);
     }
+
+    // A site that turns the reader away is marked, so the caller can try another way; a missing page is not.
+    const forbidden = await readPage(`${s.base}/forbidden`, { testHooks: hooks });
+    assert.ok(!forbidden.ok && forbidden.refused === true);
+    const notFound = await readPage(`${s.base}/nothing-here`, { testHooks: hooks });
+    assert.ok(!notFound.ok && !notFound.refused);
 
     const unknown = await readPage("http://nowhere.test/", { testHooks: hooks });
     assert.equal(unknown.ok, false);

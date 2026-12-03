@@ -1,5 +1,5 @@
 import "server-only";
-import { callClaudeAgent, isClaudeConfigured, type ClaudeTool } from "@/lib/anthropic";
+import { callClaudeAgent, isClaudeConfigured, webFetchTool, type ClaudeTool } from "@/lib/anthropic";
 import { promptSystem } from "@/lib/prompts";
 import { loadPrompt } from "@/lib/prompts-server";
 import type { createServiceClient } from "@/lib/supabase/admin";
@@ -8,6 +8,8 @@ import { newsletterErrorMessage, loadNewsletter } from "./server.ts";
 import {
   ANGLES_TOOL,
   DRAFT_TOOL,
+  PAGE_TEXT_FIXED,
+  PAGE_TEXT_TOOL,
   PDF_TEXT_FIXED,
   PDF_TEXT_TOOL,
   SOURCE_CHARS,
@@ -59,6 +61,8 @@ const SITE_FEED_MAX_BYTES = 4_000_000;
 const ANGLES_TIMEOUT_MS = 150_000;
 const DRAFT_TIMEOUT_MS = 240_000;
 const PDF_TIMEOUT_MS = 150_000;
+// Short, so a refused page plus the AI call after it still fit the page's 300 seconds.
+const REFUSED_PAGE_TIMEOUT_MS = 75_000;
 
 const now = () => new Date().toISOString();
 
@@ -126,11 +130,17 @@ export async function updateIssue(supabase: ServiceClient, id: string, patch: Re
 // Reading sources
 
 /** Reads every link not read yet (and any that failed before), in parallel. Pasted text and PDFs are kept as they are. */
-export async function readLinks(inputs: IssueInput[]): Promise<IssueInput[]> {
+export async function readLinks(supabase: ServiceClient, inputs: IssueInput[]): Promise<IssueInput[]> {
   return Promise.all(
     inputs.map(async (input): Promise<IssueInput> => {
       if (input.kind !== "link" || !input.url || ((input.status === "read" || input.status === "shortened") && input.text)) return input;
-      const page = await readPage(input.url);
+      let page = await readPage(input.url);
+      // Some sites turn automated readers away. The address has passed the
+      // public-address checks, so Claude's own web fetch gets one try.
+      if (!page.ok && page.refused) {
+        const fetched = await readRefusedPage(supabase, input.url);
+        if (fetched) page = fetched;
+      }
       if (!page.ok) return { kind: "link", url: input.url, ...(input.title ? { title: input.title } : {}), status: "failed", problem: page.reason };
       const title = input.title || page.title;
       return {
@@ -143,6 +153,32 @@ export async function readLinks(inputs: IssueInput[]): Promise<IssueInput[]> {
       };
     }),
   );
+}
+
+/** A page a site refused to show the portal's reader, fetched by Claude's web fetch. Null when that fails too. */
+async function readRefusedPage(supabase: ServiceClient, url: string): Promise<{ ok: true; title: string; text: string; finalUrl: string; shortened: boolean } | null> {
+  if (!isClaudeConfigured()) return null;
+  try {
+    const prompt = await loadPrompt(supabase, "newsletter_page_text", { purpose: "Newsletter: read a page a site refused" });
+    if (!prompt.ok) return null;
+    const result = await callClaudeAgent<{ title?: unknown; text?: unknown; shortened?: unknown }>({
+      system: promptSystem(prompt.value, PAGE_TEXT_FIXED),
+      content: [{ type: "text", text: `Fetch this address and turn the page into text, then call ${PAGE_TEXT_TOOL.name}.\n\n${url}` }],
+      tool: PAGE_TEXT_TOOL as ClaudeTool,
+      serverTools: [webFetchTool(1)],
+      requireServerTools: true,
+      maxTokens: 8000,
+      timeoutMs: REFUSED_PAGE_TIMEOUT_MS,
+    });
+    if (!result.ok) return null;
+    const text = typeof result.input.text === "string" ? result.input.text.trim() : "";
+    // A few words are a login or block notice, not an article.
+    if (text.length < 400) return null;
+    const title = typeof result.input.title === "string" ? result.input.title.trim().slice(0, 200) : "";
+    return { ok: true, title, text, finalUrl: url, shortened: result.input.shortened === true || text.length > SOURCE_CHARS };
+  } catch {
+    return null;
+  }
 }
 
 /** One PDF, read by Claude (the portal's way of reading PDFs: the file goes to the model as a document). */
@@ -207,7 +243,7 @@ export async function suggestAngles(supabase: ServiceClient, issueId: string, no
     if (issue.inputs.length === 0 && !note.trim()) return { ok: false, error: "Add a link, some text or a PDF first, or write a note about what you want to say." };
     const settings = (await loadNewsletter(supabase)).settings;
 
-    const inputs = await readLinks(issue.inputs);
+    const inputs = await readLinks(supabase, issue.inputs);
     const saved = await updateIssue(supabase, issueId, { inputs });
     if (!saved.ok) return saved;
     const { sources, notes: budgetNotes } = budgetSources(inputs);
@@ -245,7 +281,7 @@ export async function writeDraft(supabase: ServiceClient, issueId: string): Prom
   if (!isClaudeConfigured()) return { ok: false, error: "ANTHROPIC_API_KEY is not configured." };
   try {
     const [settings, site] = await Promise.all([loadNewsletter(supabase).then((d) => d.settings), loadSiteArticles()]);
-    const inputs = await readLinks(issue.inputs);
+    const inputs = await readLinks(supabase, issue.inputs);
     if (inputs.some((input, i) => input !== issue.inputs[i])) {
       const saved = await updateIssue(supabase, issueId, { inputs });
       if (!saved.ok) return saved;

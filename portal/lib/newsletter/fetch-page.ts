@@ -489,7 +489,7 @@ export type FetchOptions = {
 
 export type FetchResult =
   | { ok: true; body: string; kind: ContentKind; finalUrl: string; truncated: boolean }
-  | { ok: false; reason: string };
+  | { ok: false; reason: string; /** The site answered, and turned this reader away (a login wall or a block on automated readers). */ refused?: boolean };
 
 type Response = { status: number; headers: http.IncomingHttpHeaders; stream: http.IncomingMessage };
 
@@ -590,7 +590,8 @@ export async function fetchPublic(raw: string, options: FetchOptions = {}): Prom
       if (res.status < 200 || res.status >= 300) {
         res.stream.resume();
         res.stream.destroy();
-        return { ok: false, reason: res.status === 401 || res.status === 403 ? "The site refused to show the page (it may need a login)." : res.status === 404 ? "The page was not found." : `The site answered with an error (${res.status}).` };
+        const refused = [401, 403, 429, 503].includes(res.status);
+        return { ok: false, ...(refused ? { refused } : {}), reason: res.status === 401 || res.status === 403 ? "The site refused to show the page (it needs a login or blocks automated readers)." : res.status === 404 ? "The page was not found." : `The site answered with an error (${res.status}).` };
       }
       const kind = contentKind(res.headers["content-type"]);
       if (!kind) {
@@ -618,7 +619,7 @@ export async function fetchPublic(raw: string, options: FetchOptions = {}): Prom
 
 export type PageResult =
   | { ok: true; title: string; text: string; finalUrl: string; shortened: boolean }
-  | { ok: false; reason: string };
+  | { ok: false; reason: string; refused?: boolean };
 
 /** Turns a fetched body into a title and text. Pure. */
 export function pageFromBody(body: string, kind: ContentKind, max = PAGE_MAX_CHARS): { ok: true; title: string; text: string; shortened: boolean } | { ok: false; reason: string } {
