@@ -390,3 +390,16 @@ test("parseScanIdeas: a reply with no ideas list is a note, not a throw", () => 
   }
   assert.deepEqual(parseScanIdeas({ ideas: [] }, items), { ideas: [], notes: [] });
 });
+
+test("a feed title with a bare < is text, and links are plain addresses", async () => {
+  const { parseFeedEntries } = await import("./scan.ts");
+  const xml = `<rss><channel>
+    <item><title>Rounds under &lt;$2M and growth &gt; 50% &amp; more</title><link>https://example.com/a</link></item>
+    <item><title>With credentials</title><link>http://u:p@evil.example/x</link></item>
+    <item><title>Spaces in it</title><link>https://example.com/c d</link></item>
+  </channel></rss>`;
+  const entries = parseFeedEntries(xml, 10);
+  assert.equal(entries[0].title, "Rounds under <$2M and growth > 50% & more");
+  assert.ok(!entries.some((entry) => entry.link.includes("evil.example")));
+  assert.ok(entries.every((entry) => !/\s/.test(entry.link)));
+});

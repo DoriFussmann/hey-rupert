@@ -34,6 +34,11 @@ const CONCURRENCY = 6;
 const NO_RECENT = "No recent posts were found.";
 /** The titles of the ideas and issues the AI is told not to repeat. */
 const MAX_EXISTING_TITLES = 80;
+/** At most this many sites are read in one scan, and this many posts go to the AI: the scan has to finish inside the page's 300 seconds. */
+const MAX_SOURCES = 30;
+const MAX_ITEMS = 120;
+/** No new site is started after this long; the ones left are reported as not reached. */
+const READ_BUDGET_MS = 80_000;
 
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -110,15 +115,25 @@ export async function scanSources(supabase: ServiceClient): Promise<ScanResult> 
     if (sources.length === 0) return { ok: false, error: "Every source is turned off. Turn at least one on in the Sources section, then scan." };
     if (!isClaudeConfigured()) return { ok: false, error: "ANTHROPIC_API_KEY is not configured." };
 
+    // The prompt first: without it nothing else is worth doing.
+    const prompt = await loadPrompt(supabase, "newsletter_scan", { purpose: "Newsletter: scan for topics" });
+    if (!prompt.ok) return { ok: false, error: prompt.error };
+
     const day = today();
-    const read = await mapLimit(sources, CONCURRENCY, async (source) => ({ source, ...(await readSource(source.url, day)) }));
+    const started = Date.now();
+    const notReached = { entries: [] as FeedEntry[], error: "Not reached this time: the scan ran out of time. It will be read on the next scan." };
+    const read = await mapLimit(sources.slice(0, MAX_SOURCES), CONCURRENCY, async (source) => ({
+      source,
+      ...(Date.now() - started > READ_BUDGET_MS ? notReached : await readSource(source.url, day)),
+    }));
 
     // What each site gave is written back to its row. A row that cannot be updated does not stop the scan.
     const scannedAt = new Date().toISOString();
     await Promise.all(
       read.map(async ({ source, error }) => {
         try {
-          await supabase.from("newsletter_sources").update({ last_scanned_at: scannedAt, last_error: error }).eq("id", source.id);
+          const saved = await supabase.from("newsletter_sources").update({ last_scanned_at: scannedAt, last_error: error }).eq("id", source.id);
+          if (saved.error) console.error(`Newsletter scan: source ${source.id} not updated: ${saved.error.message}`);
         } catch {
           // The result below still tells the admin what happened.
         }
@@ -126,7 +141,10 @@ export async function scanSources(supabase: ServiceClient): Promise<ScanResult> 
     );
     const perSource: SourceScan[] = read.map(({ source, entries, error }) => ({ name: source.name, ok: error === null, count: entries.length, error }));
 
-    const labelled = labelItems(read.filter((r) => r.entries.length > 0).map((r) => ({ name: r.source.name, entries: r.entries })));
+    // With many sources, each gives fewer posts, so the request stays a size the AI reads well.
+    const withPosts = read.filter((r) => r.entries.length > 0);
+    const each = Math.max(2, Math.floor(MAX_ITEMS / Math.max(1, withPosts.length)));
+    const labelled = labelItems(withPosts.map((r) => ({ name: r.source.name, entries: r.entries.slice(0, each) })));
     const items = labelled.flatMap((source) => source.items);
     if (items.length === 0) {
       return { ok: false, error: "No recent posts could be read from any source. The reason for each is below.", perSource };
@@ -146,8 +164,6 @@ export async function scanSources(supabase: ServiceClient): Promise<ScanResult> 
       ...issueTitles,
     ].slice(0, MAX_EXISTING_TITLES);
 
-    const prompt = await loadPrompt(supabase, "newsletter_scan", { purpose: "Newsletter: scan for topics" });
-    if (!prompt.ok) return { ok: false, error: prompt.error, perSource };
     const result = await callClaudeAgent<unknown>({
       system: promptSystem(prompt.value, scanFixed(settings.voice)),
       content: [{ type: "text", text: scanUser({ today: day, audience: settings.audience, sourcesWithItems: labelled, existingTitles }) }],
@@ -159,6 +175,7 @@ export async function scanSources(supabase: ServiceClient): Promise<ScanResult> 
 
     const parsed = parseScanIdeas(result.input, items);
     const notes = [...parsed.notes];
+    if (sources.length > MAX_SOURCES) notes.push(`Only the first ${MAX_SOURCES} sources were read. Turn some off to reach the others.`);
     const fresh = parsed.ideas.filter((idea) => idea.sources.some((source) => !knownLinks.has(normalizeUrl(source.url))));
     const skipped = parsed.ideas.length - fresh.length;
     if (fresh.length > 0) {

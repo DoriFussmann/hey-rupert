@@ -14,7 +14,7 @@
 // eligibility rules, and whether anything is saved or sent. Those are code.
 
 import { AGENTS, agentPromptSlug, type AgentId } from "./agents.ts";
-import { NEWSLETTER_SCAN_PROMPT } from "./newsletter/scan.ts";
+import { NEWSLETTER_SCAN_PROMPT } from "./newsletter/scan-prompt.ts";
 import { NEWSLETTER_ANGLES_PROMPT, NEWSLETTER_DRAFT_PROMPT, NEWSLETTER_PAGE_TEXT_PROMPT, NEWSLETTER_PDF_TEXT_PROMPT } from "./newsletter/write.ts";
 import { DEFAULT_INTAKE_PROMPT, INTAKE_PROMPT_SLUG } from "./intake.ts";
 import { PROMPT_LIST, type PromptGroup, type PromptKey } from "./prompt-list.ts";
