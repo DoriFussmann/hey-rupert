@@ -54,7 +54,7 @@ export function DaySummaryCard({
           fund is Swapped in.
         </p>
         <p className="mt-sm text-body-sm text-secondary">
-          {checked === 0 ? "No addresses checked today." : [`${checked} checked`, caught, bounceShort(s.bounces)].filter(Boolean).join(" · ")}
+          {checked === 0 ? "No addresses checked for this day." : [`${checked} checked`, caught, bounceShort(s.bounces)].filter(Boolean).join(" · ")}
         </p>
       </div>
     </section>

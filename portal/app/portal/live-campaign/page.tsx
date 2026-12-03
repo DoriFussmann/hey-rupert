@@ -109,6 +109,11 @@ export default async function LiveCampaignPage({
               <p className={note}>{campaign && !campaign.ok ? "Analytics couldn't load. Rupert has been told." : "Analytics start once your campaign is live."}</p>
             )
           ) : null}
+          {view === "analytics" && data && analyticsRange ? (
+            <p className="mt-sm max-w-prose text-body-sm text-muted">
+              Replies count once Rupert passes them on. Opens are an estimate, since some email apps block them.
+            </p>
+          ) : null}
           {view === "inbox" ? <InboxView replies={replies} readOnly={viewAs} /> : null}
           {view === "tracker" ? (
             <PipelineBoard funds={tracker?.funds ?? []} tier={Number(searchParams?.tier) || null} basePath={liveViewPath("tracker")} />
