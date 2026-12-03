@@ -1,7 +1,7 @@
 # STATUS — hey-rupert
 
 Maintained by Claude at the end of every working session. Framework: "Operating Framework" doc in the Night Ventures Claude project.
-Last updated: 2026-12-03 (Newsletter foundation).
+Last updated: 2026-12-03 (Newsletter Write step).
 
 ## What this is
 - **`site/`**: public marketing site for Rupert (heyrupert.com), an expert-managed investor-outreach service for founders. It is not SaaS and not a CRM. Positioning is in `New Build Site.md`, brand in `Design Guide.md`, all copy in `site_copy.md`.
@@ -87,14 +87,22 @@ There are no site lint, typecheck or test scripts, and no CI build workflow.
 
 ## Newsletter (since #239, 2026-12-03)
 - **What it is:** a weekly newsletter tool in the admin. Each issue will be an Article on the site (a "Newsletter" series) plus a Friday email with a link to it. The full plan and the CEO's choices are in `DECISIONS.md` (2026-12-03).
-- **Live now:** `/admin/newsletter` (nav group Newsletter): Idea Bank, Sources, Settings (default audience, voice, standard ending). No email, AI or URL fetching yet.
-- **Code:** `lib/newsletter/` (`defaults.ts`, `core.ts` pure and tested, `server.ts`), `app/admin/newsletter/`, `app/admin/newsletter-actions.ts`.
-- **Tables** (`supabase/newsletter.sql`, applied 2026-12-03): `newsletter_settings` (key → `{"text"}`; no row means the default), `newsletter_sources`, `newsletter_ideas` (`sources` is a JSON list of links and pasted text).
+- **Live now:** `/admin/newsletter` (nav group Newsletter): Issues, Idea Bank, Sources, Settings (default audience, voice, standard ending). An issue page (`/admin/newsletter/issues/[id]`, since #242): sources (links, pasted text, PDFs) and audience → Suggest Angles → an angle → Write the Draft → the editable article (The Short Answer, FAQs, keywords, links), email version and two LinkedIn drafts. Nothing is published or emailed yet.
+- **Code:** `lib/newsletter/`: `defaults.ts`, `core.ts` and `write.ts` (pure, tested: validators, the AI reply parsers and repairs, the link filter), `fetch-page.ts` (the safe reader for web addresses, tested against a local server), `server.ts`, `write-server.ts` (AI calls, link and PDF reading). Pages in `app/admin/newsletter/`; actions in `app/admin/newsletter-actions.ts` and `newsletter-write-actions.ts`.
+- **Reading web addresses** (`fetch-page.ts`): http(s) only; private, loopback, link-local, CGNAT, metadata and their IPv6 forms are refused, checked on the address the connection goes to; at most 3 redirects, each re-checked; 500 KB cap while streaming (4 MB for the site's own feed); 10 s limit, which also ends a stalled compressed body. Any port on a public host is allowed (not restricted to 80/443).
+- **Drafts** (`parseDraft`): links not to a source or to a site article are taken out of the body, email, The Short Answer, FAQs and LinkedIn posts, in every markdown form, raw HTML and bare addresses. The house rules (no invented facts, no guarantees, no em dashes or exclamation marks) are added by the code after the managed prompt.
+- **Internal links** come from `https://www.heyrupert.com/rss.xml`, read on each draft.
+- **Prompts:** `newsletter_angles`, `newsletter_draft`, `newsletter_pdf_text` are managed prompts (Agents → All Prompts → Newsletter; 46 prompts in the registry).
+- **PDFs** go to Claude as a document and only the text is kept: up to 3 at a time, 3 MB each.
+- **Tables** (`supabase/newsletter.sql`, `supabase/newsletter_issues.sql`, both applied 2026-12-03): `newsletter_settings` (key → `{"text"}`; no row means the default), `newsletter_sources`, `newsletter_ideas` (`sources` is a JSON list of links and pasted text), `newsletter_issues` (`inputs`, `angles`, `chosen_angle`, `article`, `email`, `linkedin`, `status`).
+- **Not yet run live:** the three AI calls, reading a real web page, reading a PDF, and every save on these pages. The build sandbox has no API key or public web, and Claude's browser had no portal session.
 - **Voice default** is a copy of Rupert's Voice text in TNV's AEO Playbook, taken 2026-12-03. TNV and the portal have separate Supabase projects, so it does not follow later edits there.
 - Not yet checked signed in on production by Claude: the built-in browser had no portal session on 2026-12-03. Signed out, `/admin/newsletter` redirects to the login page.
 
 ## Open work
-- Newsletter, next packages: (2) Write: link, text or PDF plus audience → angles → draft with The Short Answer, FAQ, keywords and LinkedIn drafts; (3) Scan for Potential Topics over `newsletter_sources` (sites and RSS) into the Idea Bank with a score; (4) Send: preview, test send, recipient list with tags (client, onboarding, prospect, subscriber), unsubscribe, schedule, stats, feedback, Wednesday reminder email to the admin; (5) Publish the article to `site/src/content/articles/`, a `/newsletter` page and a subscribe form with a confirmation email.
+- Newsletter, first: run one issue end to end on production (a real link, a PDF, angles, a draft) and fix what it shows.
+- Newsletter, known gap: Suggest Angles and Write the Draft write back the sources they loaded, so sources saved in another tab during a run are overwritten.
+- Newsletter, next packages: (3) Scan for Potential Topics over `newsletter_sources` (sites and RSS) into the Idea Bank with a score; (4) Send: preview, test send, recipient list with tags (client, onboarding, prospect, subscriber), unsubscribe, schedule, stats, feedback, Wednesday reminder email to the admin; (5) Publish the article to `site/src/content/articles/`, a `/newsletter` page and a subscribe form with a confirmation email.
 - Newsletter, waiting on the CEO (asked 2026-12-03): three public endpoints (subscribe, unsubscribe, feedback) in `lib/public-paths.ts`; a GitHub token and an OpenAI key in the portal's Vercel env; whether the first issue goes to all 14 addresses (12 active clients, 2 prospects).
 - Newsletter ideas accepted for later: none yet. Offered 2026-12-03: a subscribe box at the end of every article; a newsletter opt-in on the call booking form.
 - War Room: confirm it signed in on production. Then, as clients grow, a snapshot table filled by a cron so the page doesn't recompute every client on each load.
