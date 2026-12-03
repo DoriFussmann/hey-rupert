@@ -1,7 +1,7 @@
 # STATUS — hey-rupert
 
 Maintained by Claude at the end of every working session. Framework: "Operating Framework" doc in the Night Ventures Claude project.
-Last updated: 2026-12-03 (Newsletter Write step).
+Last updated: 2026-12-03 (Live Campaign page: one page with a toggle).
 
 ## What this is
 - **`site/`**: public marketing site for Rupert (heyrupert.com), an expert-managed investor-outreach service for founders. It is not SaaS and not a CRM. Positioning is in `New Build Site.md`, brand in `Design Guide.md`, all copy in `site_copy.md`.
@@ -68,7 +68,13 @@ There are no site lint, typecheck or test scripts, and no CI build workflow.
   The nightly run retries claims older than 15 minutes.
 - `SAME_DAY_SWAP_OVER_CAP` (`live.ts`), **on** (CEO, 2026-12-02): a bounce doesn't count toward the day's cap. Each bounce that day raises Instantly's campaign and inbox limits by one (the evening push resets them), so the Swap goes out that afternoon and the day reaches its declared number of delivered emails.
 - Fund-database address corrections (`contact_corrections.email`, unflagged) apply to every client's unsent rows (`applyAddressCorrections`), including at the start of each nightly check.
-- Client view: bounces are not red, show the fund only, and use calm wording ("Bounced · Swapped"). The Day Summary card on `/portal/live-campaign` has Day / 7 Days / 30 Days / Week to Date / Month to Date / Custom. Campaign Analytics has the same presets.
+- Client view: bounces are not red, show the fund only, and use calm wording ("Bounced · Swapped"). The Day Summary card on `/portal/live-campaign` is the current sending day only (no period toggle); Campaign Analytics keeps the presets.
+
+## Client Live Campaign page (2026-12-03)
+- `/portal/live-campaign` is the whole live view. Order: title with a toggle on the right (Campaign Analytics, Investor Inbox, Engagement Tracker; `?view=analytics|inbox|tracker`, default analytics), the green Live banner, the chosen view, Day Summary, Next 5 Sending Days, Stop card.
+- `/portal/campaigns`, `/portal/inbox`, `/portal/pipeline` redirect to it (range and tier carried over). The checklist ("0 of 3 complete") is gone from the page; `LIVE_ITEMS` still feeds the nav and admin progress.
+- Numbers on this page are Inter (a wrapper overrides `.font-mono`); admin pages keep IBM Plex Mono.
+- Code: `components/live-view-toggle.tsx`, `components/pipeline-board.tsx`, `components/day-summary-card.tsx`.
 
 ## Day done email (since 2026-12-02)
 - One email per live client per day: "Day done · <client> · X of Y delivered · All well / Needs a look".

@@ -243,6 +243,7 @@ export async function decideReplyAction(replyId: string, decision: { visibility?
   const saved = await decideReply(access.supabase, replyId, { visibility, reason: decision.reason, label: decision.label }, access.actor);
   if (!saved.ok) return saved;
   revalidatePath("/admin/replies");
+  revalidatePath("/portal/live-campaign");
   revalidatePath("/portal/inbox");
   revalidatePath("/portal/pipeline");
   revalidatePath("/portal/campaigns");

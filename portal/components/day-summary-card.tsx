@@ -1,11 +1,9 @@
-import Link from "next/link";
-import { RangePicker } from "@/components/range-picker";
 import { percent } from "@/lib/outreach/analytics";
-import { bounceLine, type DaySummary, type ResolvedRange } from "@/lib/outreach/day-summary";
+import { bounceShort, type DaySummary } from "@/lib/outreach/day-summary";
 
-// The client's Day Summary on the Live Campaign page: one small card for the chosen period. On a
-// sending day it fills in as the day goes ("so far"); once the window closes it is that day's
-// final count. Bounces read calmly: they happen, and each one is handled.
+// The client's Day Summary on the Live Campaign page: one small card for the current sending day.
+// It fills in as the day goes ("so far"); once the window closes it is that day's final count.
+// Bounces read calmly: they happen, and each one is handled. Other periods are in Campaign Analytics.
 
 function Stat({ label, value, note }: { label: string; value: string; note?: string }) {
   return (
@@ -19,33 +17,26 @@ function Stat({ label, value, note }: { label: string; value: string; note?: str
 
 export function DaySummaryCard({
   summary,
-  range,
+  dayLabel,
   live,
-  basePath,
-  today,
+  isToday,
 }: {
   summary: DaySummary;
-  range: ResolvedRange;
+  /** "Today", or the last sending day on a weekend. */
+  dayLabel: string;
   /** Today's sending window is still open: the numbers are "so far". */
   live: boolean;
-  basePath: string;
-  today: string;
+  isToday: boolean;
 }) {
   const s = summary;
   const checked = s.checks.passedWeb + s.checks.passedHunter + s.checks.passedEarlier + s.checks.caught;
-  const title = range.preset === "day" ? `Day Summary · ${range.label}${live ? " so far" : ""}` : `Summary · ${range.label}`;
+  const caught = s.checks.caught
+    ? `${s.checks.caught} caught and Swapped${s.swappedFunds.length ? ` (${s.swappedFunds.join(", ")})` : ""}`
+    : "";
   return (
     <section id="day-summary" className="mb-lg scroll-mt-lg rounded-card border border-border bg-surface px-lg py-lg">
-      <div className="flex flex-wrap items-start justify-between gap-md">
-        <div>
-          <h2 className="text-h3">{title}</h2>
-          <p className="mt-xs text-body-sm text-secondary">
-            {range.preset === "day" && !live && range.to === today ? "Final for the day. " : ""}
-            <Link href="/portal/campaigns" className="underline">Full analytics</Link>
-          </p>
-        </div>
-        <RangePicker basePath={basePath} range={range} anchor="#day-summary" />
-      </div>
+      <h2 className="text-h3">{`Day Summary · ${dayLabel}${live ? " so far" : ""}`}</h2>
+      {!live && isToday ? <p className="mt-xs text-body-sm text-secondary">Final for the day.</p> : null}
 
       <div className="mt-md grid grid-cols-2 gap-md sm:grid-cols-3 lg:grid-cols-6">
         <Stat label="First emails" value={String(s.firsts)} />
@@ -59,21 +50,12 @@ export function DaySummaryCard({
       <div className="mt-lg border-t border-border pt-md">
         <h3 className="text-h4">Web &amp; Hunter Check</h3>
         <p className="mt-xs max-w-prose text-body-sm text-secondary">
-          Every address is checked the evening before it&apos;s sent: first on the web (a page shows this exact address and the person is
-          still at the fund), then with Hunter if the web can&apos;t confirm it. An address that doesn&apos;t pass is never sent; another
-          partner at the same fund is Swapped in.
+          Every address is checked the evening before sending. One that doesn&apos;t pass is never sent; another partner at the same
+          fund is Swapped in.
         </p>
-        <ul className="mt-sm grid gap-xs text-body-sm text-secondary">
-          <li>
-            {checked === 0
-              ? "No addresses checked for this period."
-              : `${checked} checked: ${s.checks.passedWeb} confirmed on the web, ${s.checks.passedHunter} with Hunter${s.checks.passedEarlier ? `, ${s.checks.passedEarlier} by earlier emails or Rupert's own review` : ""}.`}
-          </li>
-          {s.checks.caught > 0 ? (
-            <li>{`${s.checks.caught} caught before sending${s.swappedFunds.length ? `; another partner was Swapped in at ${s.swappedFunds.join(", ")}` : ""}.`}</li>
-          ) : null}
-          <li>{bounceLine(s.bounces)}</li>
-        </ul>
+        <p className="mt-sm text-body-sm text-secondary">
+          {checked === 0 ? "No addresses checked for this day." : [`${checked} checked`, caught, bounceShort(s.bounces)].filter(Boolean).join(" · ")}
+        </p>
       </div>
     </section>
   );

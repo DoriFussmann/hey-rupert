@@ -29,17 +29,17 @@ export const LIVE_ITEMS: PhaseItem<LiveStatusColumn>[] = [
   {
     column: "campaign_analytics_status",
     title: "Campaign Analytics",
-    href: "/portal/campaigns",
+    href: "/portal/live-campaign?view=analytics",
   },
   {
     column: "investor_inbox_status",
     title: "Investor Inbox",
-    href: "/portal/inbox",
+    href: "/portal/live-campaign?view=inbox",
   },
   {
     column: "engagement_tracker_status",
     title: "Engagement Tracker",
-    href: "/portal/pipeline",
+    href: "/portal/live-campaign?view=tracker",
   },
 ];
 

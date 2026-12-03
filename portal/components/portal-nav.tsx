@@ -108,7 +108,8 @@ export function PortalNav({
         const isCurrent = activeStage === phase.id;
         const isActive = pathInPhase(pathname, phase.prefixes);
         const done = total > 0 && complete === total;
-        const progress = isLocked ? "Not open yet" : `${complete} of ${total} complete`;
+        // The live phase has no checklist on its page any more, so no count under it.
+        const progress = isLocked ? "Not open yet" : phase.id === "live" ? "" : `${complete} of ${total} complete`;
 
         return (
           <Link
@@ -147,7 +148,7 @@ export function PortalNav({
                 </span>
               ) : null}
             </span>
-            {done ? null : (
+            {done || !progress ? null : (
               <span
                 className={`mt-xs block text-body-sm ${
                   isActive ? "text-primary" : "text-muted"

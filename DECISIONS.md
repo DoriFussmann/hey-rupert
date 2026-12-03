@@ -70,3 +70,11 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
   - PDFs are read by Claude as documents, with no storage bucket: only the text is kept.
   - Merged without a signed-in browser check or a live AI run: both need a portal login Claude does not have, and the pages are admin-only and additive.
 - **Rejected:** restricting the reader to ports 80 and 443 (low risk for an admin-only tool; noted in STATUS).
+
+## 2026-12-03 · Client Live Campaign page: one page with a toggle
+- **Decided (CEO):** remove "0 of 3 complete"; a toggle beside the title (Campaign Analytics, Investor Inbox, Engagement Tracker) with the chosen view under the Live banner, then Day Summary and Next 5 Sending Days; Day Summary is today only (no period toggle); a much shorter Web & Hunter Check text; numbers in Inter on this page.
+- **Decided (Claude):**
+  - The three old pages redirect to the new one rather than staying as duplicates, so old links and emails still work.
+  - Campaign Analytics is the default view.
+  - Inter for numbers is scoped to the client Live Campaign page with a wrapper; admin pages keep the Design Guide's mono face. The Design Guide still says mono for pipeline data.
+  - The Web & Hunter Check line no longer splits "confirmed on the web / with Hunter"; that detail stays in admin.
