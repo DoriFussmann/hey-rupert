@@ -68,7 +68,7 @@ test("Agents: one link per managed prompt; All Prompts is current only on the li
   const all = item("agents", "All Prompts");
   const narrative = item("agents", "Narrative Email");
   assert.equal(narrative.href, "/admin/forms/agents/narrative_email");
-  assert.equal(agents.items.length, 5 + 43);
+  assert.equal(agents.items.length, 5 + 46);
   assert.ok(navItemActive("/admin/forms/agents", "", all, agents));
   assert.ok(!navItemActive("/admin/forms/agents/narrative_email", "", all, agents));
   assert.ok(navItemActive("/admin/forms/agents/narrative_email", "", narrative, agents));
@@ -100,10 +100,17 @@ test("the Desk has its own link: the inbox, a client's Desk and its items", () =
 
 test("Newsletter: section links, the first is current without a hash", () => {
   const newsletter = group("newsletter");
+  const issues = item("newsletter", "Issues");
   const ideas = item("newsletter", "Idea Bank");
   const sources = item("newsletter", "Sources");
-  assert.deepEqual(newsletter.items.map((entry) => entry.hash), ["ideas", "sources", "settings"]);
-  assert.ok(navItemActive("/admin/newsletter", "", ideas, newsletter));
+  assert.deepEqual(newsletter.items.map((entry) => entry.hash), ["issues", "ideas", "sources", "settings"]);
+  assert.ok(navItemActive("/admin/newsletter", "", issues, newsletter));
+  assert.ok(!navItemActive("/admin/newsletter", "", ideas, newsletter));
+  assert.ok(navItemActive("/admin/newsletter", "ideas", ideas, newsletter));
   assert.ok(!navItemActive("/admin/newsletter", "", sources, newsletter));
   assert.ok(navItemActive("/admin/newsletter", "sources", sources, newsletter));
+});
+
+test("Newsletter: an issue page opens the Newsletter group", () => {
+  assert.equal(activeNavGroup("/admin/newsletter/issues/abc"), "newsletter");
 });

@@ -1,9 +1,9 @@
 // The AI prompts Rupert uses, by name and area only: small enough for the
 // admin nav. Their texts and details are in lib/prompts.ts. Pure module.
 
-export type PromptGroup = "Prospects" | "Intake" | "Company and Narrative" | "Emails to Founders" | "Matching" | "Taxonomy" | "Test Pilot";
+export type PromptGroup = "Prospects" | "Intake" | "Company and Narrative" | "Emails to Founders" | "Matching" | "Taxonomy" | "Test Pilot" | "Newsletter";
 
-export const PROMPT_GROUPS: PromptGroup[] = ["Prospects", "Intake", "Company and Narrative", "Emails to Founders", "Matching", "Taxonomy", "Test Pilot"];
+export const PROMPT_GROUPS: PromptGroup[] = ["Prospects", "Intake", "Company and Narrative", "Emails to Founders", "Matching", "Taxonomy", "Test Pilot", "Newsletter"];
 
 export const PROMPT_LIST = [
   { key: "prospect_brief", title: "Prospect Brief (Before a Call)", group: "Prospects" },
@@ -49,6 +49,9 @@ export const PROMPT_LIST = [
   { key: "taxonomy_relationships", title: "Taxonomy: Suggest Relationships", group: "Taxonomy" },
   { key: "test_pilot_intake", title: "Test Pilot: Intake Answers", group: "Test Pilot" },
   { key: "test_pilot_materials", title: "Test Pilot: Materials Form", group: "Test Pilot" },
+  { key: "newsletter_angles", title: "Newsletter: Suggest Angles", group: "Newsletter" },
+  { key: "newsletter_draft", title: "Newsletter: Write the Draft", group: "Newsletter" },
+  { key: "newsletter_pdf_text", title: "Newsletter: Read a PDF", group: "Newsletter" },
 ] as const satisfies readonly { key: string; title: string; group: PromptGroup }[];
 
 export type PromptKey = (typeof PROMPT_LIST)[number]["key"];

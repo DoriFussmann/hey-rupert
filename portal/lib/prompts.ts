@@ -14,6 +14,7 @@
 // eligibility rules, and whether anything is saved or sent. Those are code.
 
 import { AGENTS, agentPromptSlug, type AgentId } from "./agents.ts";
+import { NEWSLETTER_ANGLES_PROMPT, NEWSLETTER_DRAFT_PROMPT, NEWSLETTER_PDF_TEXT_PROMPT } from "./newsletter/write.ts";
 import { DEFAULT_INTAKE_PROMPT, INTAKE_PROMPT_SLUG } from "./intake.ts";
 import { PROMPT_LIST, type PromptGroup, type PromptKey } from "./prompt-list.ts";
 
@@ -273,6 +274,27 @@ const agentDetails = (id: AgentId, fixed: string, testable: boolean): PromptDeta
 const EMAIL_FIXED = "Only a subject and body come back; the greeting, portal link and signature are added by the code, and sending is always a separate step by an admin.";
 
 const DETAILS: Record<PromptKey, PromptDetails> = {
+  newsletter_angles: {
+    slug: agentPromptSlug("newsletter_angles"),
+    usedBy: "Admin → Newsletter → an issue → Suggest Angles: proposes 3 to 5 angles for the issue from the sources and the audience.",
+    fixed: "The voice from Newsletter → Settings, the house rules (no invented facts, no guarantees, no exclamation marks), the audience, your note, the sources as read, and the answer format (title, angle, why now, points, which sources).",
+    testable: false,
+    defaultText: NEWSLETTER_ANGLES_PROMPT,
+  },
+  newsletter_draft: {
+    slug: agentPromptSlug("newsletter_draft"),
+    usedBy: "Admin → Newsletter → an issue → Write the Draft: writes the article, the email version and the two LinkedIn drafts from the chosen angle.",
+    fixed: "The voice from Newsletter → Settings, the house rules, the audience, the chosen angle, the sources as read, the site's articles (for internal links), the standard ending, and the answer format. The code drops links that are not in the sources or the site's articles and trims over-long fields. Nothing is published or sent by this step.",
+    testable: false,
+    defaultText: NEWSLETTER_DRAFT_PROMPT,
+  },
+  newsletter_pdf_text: {
+    slug: agentPromptSlug("newsletter_pdf_text"),
+    usedBy: "Admin → Newsletter → an issue → attaching a PDF: turns the PDF into text to use as a source.",
+    fixed: "The PDF itself and the answer format (title, text, whether it was shortened).",
+    testable: false,
+    defaultText: NEWSLETTER_PDF_TEXT_PROMPT,
+  },
   intake_interviewer: {
     slug: INTAKE_PROMPT_SLUG,
     usedBy: "Founder portal → Client Intake: writes each of Rupert's replies in the interview.",

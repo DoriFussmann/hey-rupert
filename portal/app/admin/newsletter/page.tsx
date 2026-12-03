@@ -5,6 +5,8 @@ import { isServiceRoleConfigured } from "@/lib/env";
 import { DEFAULT_SETTINGS } from "@/lib/newsletter/core";
 import { DEFAULT_SOURCES } from "@/lib/newsletter/defaults";
 import { loadNewsletter, type NewsletterData } from "@/lib/newsletter/server";
+import type { IssueSummary } from "@/lib/newsletter/write";
+import { loadIssueList } from "@/lib/newsletter/write-server";
 import { createServiceClient } from "@/lib/supabase/admin";
 
 export default async function NewsletterPage() {
@@ -24,23 +26,29 @@ export default async function NewsletterPage() {
     ideas: [],
     error: null,
   };
+  let issues: IssueSummary[] = [];
+  let issuesError: string | null = "Service role key is not configured.";
   if (isServiceRoleConfigured()) {
     await requireAdmin();
-    data = await loadNewsletter(createServiceClient());
+    const supabase = createServiceClient();
+    const [loaded, list] = await Promise.all([loadNewsletter(supabase), loadIssueList(supabase)]);
+    data = loaded;
+    issues = list.issues;
+    issuesError = list.error;
   }
 
   return (
     <>
       <PageHeader
         title="Newsletter"
-        description="Keep the ideas for the weekly newsletter, the sites to watch for topics, and how each issue should sound."
+        description="Write the weekly newsletter. Keep the ideas for it, the sites to watch for topics, and how each issue should sound."
       />
       {data.error ? (
         <p role="alert" className="mb-lg rounded-card border border-error/30 bg-surface px-lg py-md text-body-sm text-error">
           {data.error} Until then, the defaults apply.
         </p>
       ) : null}
-      <NewsletterView data={data} />
+      <NewsletterView data={data} issues={issues} issuesError={issuesError} />
     </>
   );
 }
