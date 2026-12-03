@@ -147,6 +147,9 @@ export function LivePanel({ clientId }: { clientId: string }) {
     })();
   }, [clientId]);
 
+  // The result of Check Again, shown right under the inbox line (the panel's own message is at the bottom).
+  const [inboxNote, setInboxNote] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
+
   async function run(work: () => Promise<StateResult>, success?: (result: Extract<StateResult, { ok: true }>) => string) {
     setBusy(true);
     setMessage(null);
@@ -364,11 +367,35 @@ export function LivePanel({ clientId }: { clientId: string }) {
             detail={
               state.inbox ? (
                 <>
-                  {state.inbox.statusText}
-                  {state.inbox.checkedAt ? ` · checked ${formatDateTime(state.inbox.checkedAt)}` : ""} ·{" "}
-                  <button type="button" className="text-primary hover:text-primary-hover" disabled={busy} onClick={() => run(() => checkInboxAction(clientId), () => "Checked.")}>
-                    Check Again
-                  </button>
+                  <span className="flex flex-wrap items-center gap-sm">
+                    <span className={state.inbox.down ? "text-error" : undefined}>
+                      {state.inbox.statusText}
+                      {state.inbox.checkedAt ? ` · checked ${formatDateTime(state.inbox.checkedAt)}` : ""}
+                    </span>
+                    <button
+                      type="button"
+                      className={secondaryButton}
+                      disabled={busy}
+                      onClick={() => {
+                        setInboxNote(null);
+                        void run(
+                          () => checkInboxAction(clientId),
+                          (result) => {
+                            const text = String((result as { inboxNote?: unknown }).inboxNote ?? "Checked.");
+                            setInboxNote({ kind: (result as { failed?: unknown }).failed ? "error" : "ok", text });
+                            return text;
+                          },
+                        );
+                      }}
+                    >
+                      Check Again
+                    </button>
+                  </span>
+                  {inboxNote ? (
+                    <span role={inboxNote.kind === "error" ? "alert" : "status"} className={`mt-xs block ${inboxNote.kind === "error" ? "text-error" : "text-success"}`}>
+                      {inboxNote.text}
+                    </span>
+                  ) : null}
                   <span className="mt-xs flex flex-wrap items-center gap-sm">
                     <span>
                       Instantly warm-up: <span className="text-heading">{state.warmup ? "On" : "Off"}</span> (the client&apos;s choice, off by default)

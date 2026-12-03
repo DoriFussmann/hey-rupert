@@ -79,8 +79,22 @@ export async function checkInboxAction(clientId: string) {
   const checked = await checkInbox(access.supabase, clientId);
   if (!checked.ok) return checked;
   // Found disconnected: the client is emailed how to reconnect (once per outage).
-  if (inboxDown(checked.value.status)) await alertInboxDown(access.supabase, clientId);
-  return withState(clientId, access.supabase);
+  const down = inboxDown(checked.value.status);
+  const alerted = down ? await alertInboxDown(access.supabase, clientId) : null;
+  // The notification bell and the client list show it at once.
+  revalidatePath("/admin", "layout");
+  const inboxNote = !down
+    ? checked.value.status === 1
+      ? "Active in Instantly: it can send."
+      : checked.value.status === 2
+        ? "Paused in Instantly. Resume it there."
+        : "Instantly gave no clear status for this inbox. Look at it in Instantly."
+    : alerted?.emailed
+      ? "Disconnected in Instantly. The client was just emailed how to reconnect it, and you have a notification and an email."
+      : alerted?.reason === "already told"
+        ? "Still disconnected in Instantly. The client was already emailed how to reconnect it; they are not emailed twice for one outage."
+        : `Disconnected in Instantly. The client was NOT emailed (${alerted?.reason ?? "unknown reason"}): tell them to reconnect it on their Go Live page.`;
+  return withState(clientId, access.supabase, { inboxNote, failed: down });
 }
 
 /** Rupert switches the client's inbox warm-up in Instantly on or off. */
