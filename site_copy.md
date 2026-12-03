@@ -18,6 +18,7 @@
 - Brand: **Rupert** (logo, links home)
 - Mobile toggle: Menu
 - Link: Articles
+- Link: Letters
 - CTA button: **Request a Discovery Call**
 - Outline button: **Login**
 
@@ -27,7 +28,7 @@
 
 - Brand: **Rupert** (logo, links home)
 - Tagline: The right investors. Reached right.
-- Links: How It Works · Our Database · Articles · About · Request a Discovery Call · Privacy · Terms
+- Links: How It Works · Our Database · Articles · Letters · About · Request a Discovery Call · Privacy · Terms
 - Copyright: © Rupert 2026
 - RSS
 
@@ -119,6 +120,14 @@ Used on Home and About. Roles expand individually, or all at once.
   - Over 50 — Clients Engaged
   - Over 10,000 — Funds To Match With
 - Link: See the investor database
+
+### A Letter for Founders, Every Friday (between Founder Guides and Frequently Asked Questions)
+
+- Eyebrow: The Letter
+- Heading: A Letter for Founders, Every Friday
+- Body: I write a short weekly letter on what investors are doing and what to do about it. Each one is also published on the site.
+- Subscribe form (see Shared — Subscribe form)
+- Link: Read past letters
 
 ### Frequently Asked Questions
 
@@ -267,6 +276,36 @@ Used on Home and About. Roles expand individually, or all at once.
 - Empty filter state: No articles match these filters.
 - Card: [title] — [published date, or “Updated {date}” when the article was revised] · [author name]
 - _(Article bodies excluded from this document)_
+
+---
+
+## Page — Letters (`/letters/`)
+
+- Page title: Weekly Letter for Founders Raising Capital | Rupert
+- Meta description: A weekly letter from Dori Fussmann for founders raising capital: what investors are doing and what to do about it. Sent every Friday and published here.
+- Heading: Letters
+- Intro: Every Friday I send a short letter to founders who are raising capital. It covers what investors are doing right now and what I would do about it if I were in your seat.
+- Intro, second paragraph: I write each one myself, and each one is published here after it goes out.
+- Form heading: Get the Letter
+- Form line: One email every Friday, written by me.
+- List heading: Past Letters
+- Empty state (no letters yet): The first letter goes out this Friday. Subscribe and it will land in your inbox.
+- Cards: same as Articles. Letters are articles with category "Letters"; they are left out of the Articles list and topic pages.
+- `/newsletter` redirects (permanent) to `/letters/`.
+
+---
+
+## Shared — Subscribe form
+
+- Label: Email
+- Placeholder: you@company.com
+- Button: Subscribe
+- Note: One email every Friday. Unsubscribe any time.
+- Empty field: Enter your email address.
+- Success (replaces the form): Check your inbox. Click the link in the email to confirm.
+- Server rejects the address (shows the server's message): Enter a valid email address.
+- Any other failure: That didn't go through. Try again in a minute.
+- No JavaScript: This form needs JavaScript to send.
 
 ---
 

@@ -4,7 +4,7 @@ import ArticleList from "../../components/ArticleList.astro";
 import Breadcrumbs from "../../components/Breadcrumbs.astro";
 import BaseLayout from "../../layouts/BaseLayout.astro";
 import { ARTICLES_BASE } from "../../config/site";
-import { getPublishedArticles } from "../../lib/articles";
+import { getPublishedNonLetterArticles } from "../../lib/articles";
 import { TOPICS, type Topic } from "../../lib/topics";
 import { sitePath } from "../../lib/url";
 
@@ -13,7 +13,7 @@ export async function getStaticPaths() {
 }
 
 const { topic } = Astro.props as { topic: Topic };
-const all = await getPublishedArticles();
+const all = await getPublishedNonLetterArticles();
 const articles = all.filter((article) => article.data.pillarKeyword?.trim() === topic.name);
 const pillar = await getEntry("articles", topic.pillar);
 const pillarTitle = pillar?.data.h1 ?? pillar?.data.title ?? "";
