@@ -195,7 +195,7 @@ export function SourcesSection({ sources, areDefaults }: { sources: NewsletterSo
       </div>
       {areDefaults ? (
         <div className="border-b border-border bg-background px-lg py-md">
-          <p className="text-body-sm text-body">Nothing is saved yet. This is a suggested list. Save it to start from here, or add your own below.</p>
+          <p className="text-body-sm text-body">Nothing is saved yet. This is a suggested list. Save it to start from here. If you add a source of your own first, your list starts with that one alone.</p>
           <div className="mt-sm flex flex-wrap items-center gap-sm">
             <button type="button" className={primaryButton} onClick={saveList} disabled={saving}>
               {saving ? "Saving…" : "Save This List"}

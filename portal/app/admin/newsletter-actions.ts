@@ -22,7 +22,7 @@ type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string };
 
 const PATH = "/admin/newsletter";
 const NO_PERMISSION = "You do not have permission to do that.";
-const ID = /^[0-9a-f-]{36}$/i;
+const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 type Guard = { ok: true; email: string | null; supabase: ReturnType<typeof createServiceClient> } | { ok: false; error: string };
 
@@ -179,7 +179,7 @@ export async function updateNewsletterIdea(
     const problems = ideaProblems({ title: raw.title ?? "kept", notes: raw.notes, audience: raw.audience, sources: raw.sources });
     if (problems.length > 0) return { ok: false, error: problems.join(" ") };
     if (raw.title !== undefined) patch.title = text(raw.title);
-    if (raw.notes !== undefined) patch.notes = raw.notes.trim();
+    if (raw.notes !== undefined) patch.notes = String(raw.notes ?? "").trim();
     if (raw.audience !== undefined) patch.audience = text(raw.audience) || null;
     if (raw.sources !== undefined) patch.sources = asIdeaSources(raw.sources);
   }

@@ -64,6 +64,11 @@ export function asSettings(raw: unknown): NewsletterSettings {
 }
 
 /** Parses an http(s) URL, or null. */
+/** Whether a web address is one a link may point to: http or https only. */
+export function isHttpUrl(raw: unknown): boolean {
+  return typeof raw === "string" && parseHttpUrl(raw) !== null;
+}
+
 function parseHttpUrl(raw: string): URL | null {
   try {
     const url = new URL(raw);

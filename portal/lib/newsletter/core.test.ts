@@ -97,3 +97,13 @@ test("sortIdeas: open first, then score high to low with nulls last, then newest
   assert.deepEqual(sortIdeas(list).map((i) => i.id), ["high", "low", "zero", "new-null", "old-null", "used", "dismissed"]);
   assert.deepEqual(list, copy);
 });
+
+test("isHttpUrl lets only http and https through", async () => {
+  const { isHttpUrl } = await import("./core.ts");
+  assert.equal(isHttpUrl("https://www.ycombinator.com/blog"), true);
+  assert.equal(isHttpUrl("http://example.com"), true);
+  assert.equal(isHttpUrl("javascript:alert(1)"), false);
+  assert.equal(isHttpUrl("ftp://example.com"), false);
+  assert.equal(isHttpUrl(""), false);
+  assert.equal(isHttpUrl(null), false);
+});

@@ -1,6 +1,7 @@
 import "server-only";
 import type { createServiceClient } from "@/lib/supabase/admin";
 import {
+  isHttpUrl,
   DEFAULT_SETTINGS,
   asIdeaSources,
   asSettings,
@@ -97,7 +98,8 @@ export async function loadNewsletter(supabase: ServiceClient): Promise<Newslette
       return Boolean(value && typeof value === "object" && typeof (value as { text?: unknown }).text === "string" && (value as { text: string }).text.trim());
     };
 
-    const sourceRows = (sourcesRes.data ?? []) as NewsletterSource[];
+    // Saved addresses are checked again on the way out: only http(s) reaches a link.
+    const sourceRows = ((sourcesRes.data ?? []) as NewsletterSource[]).filter((row) => isHttpUrl(row.url));
     const sources = sourceRows.length > 0 ? sourceRows.map((row) => ({ ...row, last_scanned_at: row.last_scanned_at ?? null, last_error: row.last_error ?? null })) : defaultSources();
     return {
       settings: asSettings(raw),
