@@ -21,6 +21,7 @@ import {
   issueProblems,
   issueSourceProblems,
   keepAllowedLinks,
+  keywordOverlap,
   limitHashtags,
   looksLikePdf,
   mergeSources,
@@ -395,4 +396,17 @@ test("keepAllowedLinks: no form of link to another address survives", () => {
   const kept = keepAllowedLinks("See [the source](https://source.com/page), https://source.com/page. and [the article]({{article_url}}). {{article_url}}", allowed);
   assert.equal(kept.text, "See [the source](https://source.com/page), https://source.com/page. and [the article]({{article_url}}). {{article_url}}");
   assert.equal(kept.removed, 0);
+});
+
+test("keywordOverlap finds the site article already about a keyword", () => {
+  const site = [
+    { title: "Investor List: A Founder's Guide to Building One That Works", url: "https://www.heyrupert.com/articles/investor-list/" },
+    { title: "How to Cold Email Investors", url: "https://www.heyrupert.com/articles/how-to-cold-email-investors/" },
+  ];
+  assert.equal(keywordOverlap("how to build an investor list", site)?.url, "https://www.heyrupert.com/articles/investor-list/");
+  assert.equal(keywordOverlap("investor lists", site)?.url, "https://www.heyrupert.com/articles/investor-list/");
+  assert.equal(keywordOverlap("cold emailing investors", site)?.url, "https://www.heyrupert.com/articles/how-to-cold-email-investors/");
+  assert.equal(keywordOverlap("investors outside your sector", site), null);
+  assert.equal(keywordOverlap("investor thesis fit", site), null);
+  assert.equal(keywordOverlap("", site), null);
 });
