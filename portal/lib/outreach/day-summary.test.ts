@@ -12,8 +12,6 @@ test("rangeFrom: the six presets, clamped to launch and today", () => {
   assert.equal(rangeFrom({ range: "30d" }, TODAY, LAUNCH)?.from, LAUNCH, "never before launch");
   assert.equal(rangeFrom({ range: "wtd" }, TODAY, LAUNCH)?.from, "2026-11-30", "from Monday");
   assert.equal(rangeFrom({ range: "mtd" }, TODAY, LAUNCH)?.from, "2026-12-01");
-  assert.deepEqual(rangeFrom({ range: "custom", start: "2026-11-25", end: "2026-11-27" }, TODAY, LAUNCH)?.from, "2026-11-25");
-  assert.equal(rangeFrom({ range: "custom", start: "bad", end: "2027-01-01" }, TODAY, LAUNCH)?.to, TODAY);
   assert.equal(rangeFrom({}, TODAY, LAUNCH), null);
   assert.equal(rangeFrom({ range: "nope" }, TODAY, LAUNCH, "day")?.preset, "day");
 });

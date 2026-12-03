@@ -96,7 +96,7 @@ export function CampaignAnalyticsView({
           </p>
         </div>
         <div>
-          <RangePicker basePath={basePath} range={view.range} min={data.launchDay} max={data.today} custom={false} />
+          <RangePicker basePath={basePath} range={view.range} />
         </div>
       </div>
 

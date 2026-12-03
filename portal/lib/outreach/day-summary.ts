@@ -1,5 +1,5 @@
 // The client's Day Summary (Live Campaign page) and the period presets shared with Campaign
-// Analytics: Day, 7 Days, 30 Days, Week to Date, Month to Date, Custom. Pure module.
+// Analytics: Day, 7 Days, 30 Days, Week to Date, Month to Date. Pure module.
 //
 // What the client sees, in calm words: what went out, what arrived, what came back, and the Web &
 // Hunter Check at work: addresses checked, caught before sending (and Swapped), and the few that
@@ -8,7 +8,7 @@
 import { addDays, firstEmailDay, isWeekendDay, localDate } from "./live.ts";
 import { inPeriod, type AnalyticsEvent, type AnalyticsReply, type Period } from "./analytics.ts";
 
-export type RangePreset = "day" | "7d" | "30d" | "wtd" | "mtd" | "custom";
+export type RangePreset = "day" | "7d" | "30d" | "wtd" | "mtd";
 
 export const RANGE_PRESETS: { value: RangePreset; label: string }[] = [
   { value: "day", label: "Day" },
@@ -16,12 +16,10 @@ export const RANGE_PRESETS: { value: RangePreset; label: string }[] = [
   { value: "30d", label: "30 Days" },
   { value: "wtd", label: "Week to Date" },
   { value: "mtd", label: "Month to Date" },
-  { value: "custom", label: "Custom" },
 ];
 
 export type ResolvedRange = { preset: RangePreset; from: string; to: string; label: string };
 
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? "";
 
 export const dayText = (day: string) =>
@@ -34,9 +32,9 @@ export function lastSendingDay(day: string) {
   return d;
 }
 
-/** Reads ?range= (and ?start=&end= for Custom) into dates, never before launch or after today. Null: no preset asked for. */
+/** Reads ?range= into dates, never before launch or after today. Null: no preset asked for. */
 export function rangeFrom(
-  params: { range?: string | string[]; start?: string | string[]; end?: string | string[] },
+  params: { range?: string | string[] },
   today: string,
   launchDay: string,
   fallback: RangePreset | null = null,
@@ -57,12 +55,7 @@ export function rangeFrom(
     const weekday = new Date(`${today}T12:00:00Z`).getUTCDay();
     return { preset, from: clamp(addDays(today, -((weekday + 6) % 7))), to: today, label: "Week to date" };
   }
-  if (preset === "mtd") return { preset, from: clamp(`${today.slice(0, 8)}01`), to: today, label: "Month to date" };
-  const start = one(params.start);
-  const end = one(params.end);
-  const from = clamp(DATE.test(start) ? start : launchDay);
-  const to = clamp(DATE.test(end) && end >= from ? end : today);
-  return { preset, from, to, label: from === to ? dayText(from) : `${dayText(from)} – ${dayText(to)}` };
+  return { preset, from: clamp(`${today.slice(0, 8)}01`), to: today, label: "Month to date" };
 }
 
 export type SummaryMessage = {

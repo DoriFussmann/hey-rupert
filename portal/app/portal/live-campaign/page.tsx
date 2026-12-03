@@ -22,7 +22,7 @@ import {
   parseChecklistStatus,
 } from "@/lib/checklists";
 
-export default async function LiveCampaignPage({ searchParams }: { searchParams?: { range?: string; start?: string; end?: string } }) {
+export default async function LiveCampaignPage({ searchParams }: { searchParams?: { range?: string } }) {
   const client = await getPortalClient();
   const unlocked = isLiveUnlocked(client?.stage);
   const { complete, total } = checklistProgress(LIVE_ITEMS, client);
@@ -72,7 +72,6 @@ export default async function LiveCampaignPage({ searchParams }: { searchParams?
           range={range}
           live={range.preset === "day" && range.to === data.today && sendingNow}
           basePath="/portal/live-campaign"
-          launchDay={data.launchDay}
           today={data.today}
         />
       ) : null}
