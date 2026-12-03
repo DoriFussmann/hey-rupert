@@ -26,6 +26,8 @@ export type BounceRecord = {
   passed?: string;
   /** While a run handles it (note CLAIM_NOTE): when it was claimed, and the record it replaced. */
   claimed_at?: string;
+  /** The fund's mail server rejects this inbox (domainRejectsInbox): no Swap, the fund is set aside. */
+  blocked?: boolean;
   prev_action?: "new_address" | "removed";
   note: string;
 };
@@ -49,6 +51,35 @@ export function needsRecovery(
     return !Number.isFinite(claimed) || Date.now() - claimed > STALE_CLAIM_MS;
   }
   return m.bounce.action === "new_address" && (m.bounce.new_email ?? "").trim().toLowerCase() === m.person.email.trim().toLowerCase();
+}
+
+/** Bounces at one domain, with nothing ever delivered there, before Rupert treats it as rejecting this inbox. */
+export const DOMAIN_BLOCK_BOUNCES = 2;
+
+/** More bounces than this in one day for one client: no more same-day Swaps (they wait for the next morning). */
+export const SAME_DAY_SWAP_BOUNCE_LIMIT = 3;
+
+/**
+ * The fund's mail server rejects mail from this client's inbox: at least DOMAIN_BLOCK_BOUNCES bounces
+ * at the domain and not one email there opened or replied to. Then no Swap goes there: it would
+ * bounce too (two funds did this on Dec 3, 2026: 22 bounces in a row). Checked per client, since a
+ * block is against the sender.
+ */
+export function domainRejectsInbox(
+  messages: { person: { email: string }; bounced_at?: string | null; bounce?: BounceRecord | null; opened_at?: string | null; replied_at?: string | null }[],
+  domain: string,
+) {
+  const d = domain.trim().toLowerCase();
+  if (!d) return false;
+  const at = (email: string | undefined) => domainOf(email ?? "") === d;
+  let bounces = 0;
+  for (const m of messages) {
+    const here = at(m.person.email) || at(m.bounce?.email);
+    if (!here) continue;
+    if (m.opened_at || m.replied_at) return false;
+    if (m.bounced_at || m.bounce) bounces += 1;
+  }
+  return bounces >= DOMAIN_BLOCK_BOUNCES;
 }
 
 /** The note on a bounce record while one run is handling it. */
@@ -145,6 +176,9 @@ export function bounceComment(bounce: BounceRecord | null | undefined, options: 
   if (bounce.replaced_by) {
     return people ? `Swapped: ${bounce.replaced_by}.` : `${checked}Swapped with another partner at ${fund}.`;
   }
+  if (bounce.blocked) {
+    return people ? `${fund}'s mail server rejects this inbox: no more emails there.` : `${fund}'s mail server isn't accepting these emails, so we've stopped sending there.`;
+  }
   return people ? "No other contact at this fund to Swap in." : `${checked}No one else at ${fund} to Swap in.`;
 }
 
@@ -173,13 +207,14 @@ export function bounceEmail(input: {
   const lag = Number.isFinite(sent) ? Math.round((Date.parse(input.at) - sent) / 1000) : NaN;
   const lagText = Number.isFinite(lag) && lag >= 0 ? (lag < 120 ? `${lag}s later` : `${Math.round(lag / 60)} min later`) : "";
   const step = message.last_step && message.last_step > 1 ? `Follow-up ${message.last_step - 1}` : "First email";
-  const did =
-    record.action === "new_address"
+  const did = record.blocked
+    ? `${input.message.fund_name}'s mail server rejects mail from this inbox: every email there bounced and none was opened. No Swap; every unsent contact at ${input.message.fund_name} is set aside. Worth checking the inbox's reputation if more funds do this.`
+    : record.action === "new_address"
       ? `${input.lookupNote} It goes out first in the next batch, and the fund database is corrected for every client.`
       : record.replaced_by
         ? `${input.lookupNote} Removed ${input.bouncedEmail} from the fund database.\nSwapped: ${record.replaced_by}, ${message.fund_name}. Checked now; goes out today if the day has room, else first in the next morning's batch.`
         : `${input.lookupNote} Removed ${input.bouncedEmail} from the fund database. No one else at ${message.fund_name} to Swap in.`;
-  const subject = `Bounce · ${input.company} · ${message.person.name.replace(/^(?:mr|mrs|ms|miss|mx|dr|prof|sir)\.?\s+/i, "")} (${message.fund_name})`;
+  const subject = `${record.blocked ? "Blocked fund" : "Bounce"} · ${input.company} · ${message.person.name.replace(/^(?:mr|mrs|ms|miss|mx|dr|prof|sir)\.?\s+/i, "")} (${message.fund_name})`;
   const text = [
     `Client: ${input.company}`,
     `Investor: ${message.person.name}, ${message.fund_name} <${input.bouncedEmail}>`,

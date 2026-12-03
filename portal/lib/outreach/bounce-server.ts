@@ -9,8 +9,9 @@ import {
   bounceEmail,
   CLAIM_NOTE,
   correctionsToApply,
-  needsRecovery,
   domainOf,
+  domainRejectsInbox,
+  needsRecovery,
   passedText,
   splitName,
   usableNewAddress,
@@ -129,6 +130,22 @@ export async function saveAddressCorrection(
   return applyAddressCorrections(supabase, { firmIds: [input.firmId] });
 }
 
+/** Every unsent contact of the client at a fund whose mail server rejects this inbox: set aside, never sent. */
+async function setFundAside(supabase: ServiceClient, clientId: string, firmId: string, domain: string) {
+  await supabase
+    .from("outreach_messages")
+    .update({
+      slot: "reserve",
+      send_check: "fail",
+      send_check_at: new Date().toISOString(),
+      send_check_note: `Blocked: ${domain} rejects mail from this inbox (every email there bounced). Not sent.`,
+    })
+    .eq("client_id", clientId)
+    .eq("firm_id", firmId)
+    .is("pushed_at", null)
+    .is("bounce", null);
+}
+
 /**
  * Swaps in the next contact at the same fund: it takes the bounced contact's place in the fund's
  * order (so it goes out as the fund's first contact, first in line), and is checked before it is
@@ -208,7 +225,11 @@ export async function recoverBounce(
   const steps = await storedSteps(supabase, message.firm_id, bounced);
   const passed = second ? `New address from Hunter's lookup (${message.bounce?.note ?? ""}).` : passedText(steps, message.send_check_note);
   const followUp = (message.last_step ?? 1) > 1;
-  const found = second
+  // The fund's mail server rejecting this inbox: no lookup, no Swap (they'd bounce too).
+  const blocked = domainRejectsInbox(messages.map((m) => (m.id === message.id ? { ...m, bounced_at: m.bounced_at ?? at } : m)), domainOf(bounced));
+  const found = blocked
+    ? { email: null, note: `${domainOf(bounced)} rejects mail from this inbox.` }
+    : second
     ? { email: null, note: "The corrected address bounced too." }
     : followUp
       ? { email: null, note: "A follow-up bounced: the first email had arrived, so the mailbox has closed since." }
@@ -246,8 +267,17 @@ export async function recoverBounce(
       clientId,
     });
   } else {
-    const swapped = await swapIn(supabase, message, messages);
-    record = { email: bounced, at, action: "removed", ...(swapped ? { replaced_by: swapped } : {}), passed, note: found.note };
+    const swapped = blocked ? null : await swapIn(supabase, message, messages);
+    if (blocked) await setFundAside(supabase, clientId, message.firm_id, domainOf(bounced));
+    record = {
+      email: bounced,
+      at,
+      action: "removed",
+      ...(swapped ? { replaced_by: swapped } : {}),
+      ...(blocked ? { blocked: true } : {}),
+      passed,
+      note: blocked ? `${domainOf(bounced)} rejects mail from this inbox (every email there bounced, none opened): no Swap, the fund is set aside.` : found.note,
+    };
     await supabase.from("outreach_messages").update({ bounce: record }).eq("id", message.id);
     await supabase.from("contact_corrections").upsert(
       {

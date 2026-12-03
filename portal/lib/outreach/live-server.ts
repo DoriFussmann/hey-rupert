@@ -1,4 +1,5 @@
 import "server-only";
+import { SAME_DAY_SWAP_BOUNCE_LIMIT } from "@/lib/outreach/bounce";
 import { timingSafeEqual } from "crypto";
 import type { createServiceClient } from "@/lib/supabase/admin";
 import {
@@ -1439,9 +1440,17 @@ export async function pushSwapToday(supabase: ServiceClient, clientId: string): 
   if (federalHolidayOn(today) || !sameDaySwapOpen(Date.now(), settings)) {
     return { ok: true, value: { pushed: 0, reason: "outside today's window: first in the next morning's batch" } };
   }
+  const all = await loadOutreachMessages(supabase, clientId);
+  if (!all.ok) return all;
+  // Many bounces today: no more same-day Swaps (protects the inbox); they go first in the next morning's batch.
+  const bouncesToday = all.value.filter(
+    (m) => (m.bounced_at && localDate(m.bounced_at, settings.timezone) === today) || (m.bounce?.at && localDate(m.bounce.at, settings.timezone) === today && !m.bounced_at),
+  ).length;
+  if (bouncesToday > SAME_DAY_SWAP_BOUNCE_LIMIT) {
+    return { ok: true, value: { pushed: 0, reason: `${bouncesToday} bounces today: first in the next morning's batch` } };
+  }
   if (SAME_DAY_SWAP_OVER_CAP) {
-    const messages = await loadOutreachMessages(supabase, clientId);
-    if (!messages.ok) return messages;
+    const messages = all;
     // Every email that bounced today leaves its place free (the room below frees the same ones): a
     // first email or a follow-up, and one whose contact went back in line with a new address.
     const tz = settings.timezone;

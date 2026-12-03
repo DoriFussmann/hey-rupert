@@ -95,3 +95,20 @@ test("needsRecovery: unhandled, a corrected address that bounced too, and stale 
 test("validButFormatDiffers: never for someone who left the fund", () => {
   assert.equal(validButFormatDiffers({ role: { result: "left_firm" }, public: pub("not_found"), mailbox: mailbox("valid"), pattern: pattern("differs") } as never), false);
 });
+
+import { domainRejectsInbox } from "./bounce.ts";
+
+test("domainRejectsInbox: two bounces at a domain and nothing ever opened there", () => {
+  const b = (email: string, extra = {}) => ({ person: { email }, bounced_at: "t", ...extra });
+  assert.equal(domainRejectsInbox([b("a@bvp.com")], "bvp.com"), false, "one bounce is an address problem");
+  assert.equal(domainRejectsInbox([b("a@bvp.com"), b("b@bvp.com")], "bvp.com"), true);
+  assert.equal(domainRejectsInbox([b("a@bvp.com"), b("b@bvp.com"), { person: { email: "c@bvp.com" }, opened_at: "t" }], "bvp.com"), false, "mail got through once");
+  assert.equal(domainRejectsInbox([b("a@bvp.com"), b("b@x.vc")], "bvp.com"), false);
+  // A contact moved to a new address keeps its first bounce under the old one.
+  assert.equal(domainRejectsInbox([{ person: { email: "new@bvp.com" }, bounce: { email: "old@bvp.com", at: "", action: "new_address" as const, note: "" } }, b("c@bvp.com")], "bvp.com"), true);
+});
+
+test("bounceComment: a blocked fund, calm for the client", () => {
+  const r = { email: "a@bvp.com", at: "", action: "removed" as const, blocked: true, note: "" };
+  assert.equal(bounceComment(r, { fund: "Bessemer" }), "Bessemer's mail server isn't accepting these emails, so we've stopped sending there.");
+});
