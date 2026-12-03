@@ -1,16 +1,13 @@
-import Link from "next/link";
 import type { ReactNode } from "react";
 import { SendingPlanTable } from "@/components/sending-plan-table";
 import { FundActivity } from "@/components/fund-activity";
 import { RangePicker } from "@/components/range-picker";
 import { percent, type AnalyticsRow } from "@/lib/outreach/analytics";
-import type { CampaignData, ClientAnalytics, PeriodChoice } from "@/lib/outreach/analytics-server";
+import type { CampaignData, ClientAnalytics } from "@/lib/outreach/analytics-server";
 
 // Campaign Analytics, shared by the client's portal page and Rupert's admin
 // page. `people`: show the investors' names under each fund (Rupert only; the
 // client sees funds, as on the Engagement Tracker).
-
-const chip = "inline-flex min-h-[40px] items-center rounded-md px-md text-body-sm transition-colors duration-hover";
 
 function dayLabel(day: string) {
   return new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`));
@@ -63,14 +60,12 @@ function BreakdownTable({ title, first, rows }: { title: string; first: string; 
 
 export function CampaignAnalyticsView({
   data,
-  choice,
   view,
   basePath,
   people,
   header,
 }: {
   data: CampaignData;
-  choice: PeriodChoice;
   view: ClientAnalytics;
   basePath: string;
   people: boolean;
@@ -78,10 +73,6 @@ export function CampaignAnalyticsView({
 }) {
   const { totals, tiers, types, daily } = view.analytics;
   const max = Math.max(1, ...daily.map((d) => d.sent));
-  const weeks = Array.from({ length: data.currentWeek }, (_, i) => i + 1);
-  const ranged = view.range !== null;
-  const isOn = (from: number | null, to: number | null) =>
-    ranged ? false : from === null ? choice === null : choice !== null && choice.from === from && choice.to === to;
 
   const cards = [
     { label: "Sent", value: String(totals.sent), href: "#who-we-sent-to" },
@@ -104,50 +95,8 @@ export function CampaignAnalyticsView({
             Showing {view.label} · {view.dates}
           </p>
         </div>
-        <div className="grid gap-sm">
-          <nav aria-label="Period" className="flex flex-wrap gap-xs rounded-card border border-border bg-surface p-xs">
-            {weeks.map((w) => (
-              <Link
-                key={w}
-                href={`${basePath}?from=${w}&to=${w}`}
-                aria-current={isOn(w, w) ? "page" : undefined}
-                className={`${chip} ${isOn(w, w) ? "bg-heading text-white" : "text-secondary hover:text-heading"}`}
-              >
-                Week {w}
-              </Link>
-            ))}
-            <Link
-              href={basePath}
-              aria-current={isOn(null, null) ? "page" : undefined}
-              className={`${chip} ${isOn(null, null) ? "bg-heading text-white" : "text-secondary hover:text-heading"}`}
-            >
-              All time
-            </Link>
-          </nav>
-          {data.currentWeek > 1 ? (
-            <form action={basePath} className="flex flex-wrap items-center gap-xs text-body-sm text-secondary">
-              <label htmlFor="period-from">Weeks</label>
-              <select id="period-from" name="from" defaultValue={choice?.from ?? 1} className="rounded-md border border-border bg-surface px-sm py-xs">
-                {weeks.map((w) => (
-                  <option key={w} value={w}>
-                    {w}
-                  </option>
-                ))}
-              </select>
-              <label htmlFor="period-to">to</label>
-              <select id="period-to" name="to" defaultValue={choice?.to ?? data.currentWeek} className="rounded-md border border-border bg-surface px-sm py-xs">
-                {weeks.map((w) => (
-                  <option key={w} value={w}>
-                    {w}
-                  </option>
-                ))}
-              </select>
-              <button type="submit" className="rounded-md border border-border bg-surface px-md py-xs text-secondary hover:text-heading">
-                Show
-              </button>
-            </form>
-          ) : null}
-          <RangePicker basePath={basePath} range={view.range} min={data.launchDay} max={data.today} />
+        <div>
+          <RangePicker basePath={basePath} range={view.range} min={data.launchDay} max={data.today} custom={false} />
         </div>
       </div>
 

@@ -2,7 +2,7 @@ import Link from "next/link";
 import { RANGE_PRESETS, type ResolvedRange } from "@/lib/outreach/day-summary";
 
 // The period toggle shared by the Day Summary and Campaign Analytics: Day, 7 Days, 30 Days,
-// Week to Date, Month to Date, Custom (two dates). Plain links and a GET form; no client script.
+// Week to Date, Month to Date, and optionally Custom (two dates). Plain links and a GET form; no client script.
 
 const chip = "inline-flex min-h-[40px] items-center rounded-md px-md text-body-sm transition-colors duration-hover";
 
@@ -12,6 +12,7 @@ export function RangePicker({
   anchor = "",
   min,
   max,
+  custom = true,
 }: {
   basePath: string;
   range: ResolvedRange | null;
@@ -19,6 +20,8 @@ export function RangePicker({
   anchor?: string;
   min: string;
   max: string;
+  /** Show the Custom two-date form. */
+  custom?: boolean;
 }) {
   return (
     <div className="grid gap-sm">
@@ -37,6 +40,7 @@ export function RangePicker({
           );
         })}
       </nav>
+      {custom ? (
       <form action={`${basePath}${anchor}`} className="flex flex-wrap items-center gap-xs text-body-sm text-secondary">
         <input type="hidden" name="range" value="custom" />
         <label htmlFor={`${anchor || "r"}-start`}>Custom</label>
@@ -67,6 +71,7 @@ export function RangePicker({
           Show
         </button>
       </form>
+      ) : null}
     </div>
   );
 }

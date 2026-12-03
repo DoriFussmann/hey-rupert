@@ -4,7 +4,7 @@ import { PageHeader } from "@/components/page-header";
 import { CampaignAnalyticsView } from "@/components/campaign-analytics-view";
 import { getAdminClient } from "@/lib/data";
 import { isServiceRoleConfigured } from "@/lib/env";
-import { clientAnalytics, loadCampaignData, periodChoice } from "@/lib/outreach/analytics-server";
+import { clientAnalytics, loadCampaignData } from "@/lib/outreach/analytics-server";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { rangeFrom } from "@/lib/outreach/day-summary";
 
@@ -47,13 +47,13 @@ export default async function AdminAnalyticsPage({
     );
   }
 
-  const choice = periodChoice(searchParams ?? {}, data.currentWeek);
-  const range = rangeFrom(searchParams ?? {}, data.today, data.launchDay);
+  // Presets only (Day, 7 Days, 30 Days, Week to Date, Month to Date); defaults to 30 Days.
+  const asked = searchParams?.range === "custom" ? undefined : searchParams?.range;
+  const range = rangeFrom({ range: asked }, data.today, data.launchDay, "30d");
   return (
     <CampaignAnalyticsView
       data={data}
-      choice={choice}
-      view={clientAnalytics(data, choice, { allReplies: true, people: true, range })}
+      view={clientAnalytics(data, null, { allReplies: true, people: true, range })}
       basePath={basePath}
       people
       header={header}
