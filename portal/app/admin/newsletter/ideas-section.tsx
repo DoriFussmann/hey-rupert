@@ -1,7 +1,9 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { addNewsletterIdea, deleteNewsletterIdea, updateNewsletterIdea } from "@/app/admin/newsletter-actions";
+import { createNewsletterIssue } from "@/app/admin/newsletter-write-actions";
 import { cardClass, fieldClass, labelClass, primaryButton, smallButton } from "@/app/admin/newsletter/styles";
 import { askConfirm } from "@/components/confirm-dialog";
 import { EmptyState } from "@/components/empty-state";
@@ -170,6 +172,7 @@ function IdeaForm({
 const STATUS_LABEL: Record<IdeaStatus, string> = { open: "Open", used: "Used", dismissed: "Dismissed" };
 
 function IdeaCard({ idea }: { idea: NewsletterIdea }) {
+  const router = useRouter();
   const [editing, setEditing] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -212,6 +215,24 @@ function IdeaCard({ idea }: { idea: NewsletterIdea }) {
 
   const setStatus = (status: IdeaStatus) => run(() => updateNewsletterIdea(idea.id, { status }));
 
+  /** Starts an issue from this idea (its sources and audience) and opens it. The idea is marked Used. */
+  async function write() {
+    setPending(true);
+    setError(null);
+    try {
+      const result = await createNewsletterIssue({ ideaId: idea.id });
+      if (!result.ok) {
+        setError(result.error);
+        setPending(false);
+        return;
+      }
+      router.push(`/admin/newsletter/issues/${result.id}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "That didn't go through. Try again.");
+      setPending(false);
+    }
+  }
+
   return (
     <li className="border-b border-border px-lg py-md last:border-b-0">
       <div className="flex flex-wrap items-start justify-between gap-sm">
@@ -229,6 +250,9 @@ function IdeaCard({ idea }: { idea: NewsletterIdea }) {
           </button>
           {idea.status === "open" ? (
             <>
+              <button type="button" className={smallButton} onClick={write} disabled={pending}>
+                Write This
+              </button>
               <button type="button" className={smallButton} onClick={() => setStatus("used")} disabled={pending}>
                 Mark Used
               </button>

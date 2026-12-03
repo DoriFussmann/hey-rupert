@@ -1,0 +1,266 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { getAuthContext } from "@/lib/auth";
+import { isServiceRoleConfigured } from "@/lib/env";
+import { asIdeaSources, ideaProblems } from "@/lib/newsletter/core";
+import { loadNewsletter } from "@/lib/newsletter/server";
+import {
+  MAX_ISSUE_NOTE,
+  MAX_ISSUE_SOURCES,
+  PDF_MAX_BYTES,
+  PDF_MAX_FILES,
+  asAngle,
+  customAngleProblems,
+  issueAudience,
+  issueProblems,
+  issueSourceProblems,
+  looksLikePdf,
+  mergeSources,
+  asArticle,
+  asEmail,
+  asLinkedin,
+  type IssueInput,
+  type NewsletterIssue,
+  type SubmittedSource,
+} from "@/lib/newsletter/write";
+import { issueErrorMessage, loadIssue, readPdf, readingNotes, suggestAngles, updateIssue, writeDraft } from "@/lib/newsletter/write-server";
+import { createServiceClient } from "@/lib/supabase/admin";
+
+// Server actions for the newsletter's Write step. Admin only, like every
+// action in newsletter-actions.ts. The AI work runs on the issue page, which
+// allows 300 seconds.
+
+type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string };
+
+const LIST_PATH = "/admin/newsletter";
+const NO_PERMISSION = "You do not have permission to do that.";
+const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+type Guard = { ok: true; email: string | null; supabase: ReturnType<typeof createServiceClient> } | { ok: false; error: string };
+
+async function guard(): Promise<Guard> {
+  const { user, role } = await getAuthContext();
+  if (!user || role !== "admin") return { ok: false, error: NO_PERMISSION };
+  if (!isServiceRoleConfigured()) return { ok: false, error: "Service role key is not configured." };
+  return { ok: true, email: user.email ?? null, supabase: createServiceClient() };
+}
+
+function refresh(issueId?: string) {
+  revalidatePath(LIST_PATH);
+  if (issueId) revalidatePath(`${LIST_PATH}/issues/${issueId}`);
+}
+
+function text(raw: unknown) {
+  return typeof raw === "string" ? raw.trim() : "";
+}
+
+type SourcesInput = { audience?: string; sources?: unknown; ideaId?: string };
+
+/** Reads the form: plain fields, the sources as JSON, and any attached PDFs. */
+function readForm(input: FormData | SourcesInput): { fields: SourcesInput; pdfs: File[] } | { error: string } {
+  if (!(input instanceof FormData)) return { fields: input ?? {}, pdfs: [] };
+  let sources: unknown = [];
+  const raw = input.get("sources");
+  if (typeof raw === "string" && raw.trim()) {
+    try {
+      sources = JSON.parse(raw);
+    } catch {
+      return { error: "The sources could not be read. Reload the page and try again." };
+    }
+  }
+  const pdfs = input.getAll("pdf").filter((value): value is File => typeof value === "object" && value !== null && "arrayBuffer" in value && (value as File).size > 0);
+  return {
+    fields: { audience: typeof input.get("audience") === "string" ? String(input.get("audience")) : undefined, sources, ideaId: text(input.get("ideaId")) || undefined },
+    pdfs,
+  };
+}
+
+function pdfProblems(pdfs: File[]): string[] {
+  const problems: string[] = [];
+  if (pdfs.length > PDF_MAX_FILES) problems.push(`Attach at most ${PDF_MAX_FILES} PDFs at a time.`);
+  for (const file of pdfs) {
+    if (!/\.pdf$/i.test(file.name) && file.type !== "application/pdf") problems.push(`${file.name} is not a PDF.`);
+    else if (file.size > PDF_MAX_BYTES) problems.push(`${file.name} is over ${(PDF_MAX_BYTES / 1_000_000).toFixed(0)} MB. Paste its text instead.`);
+  }
+  return problems;
+}
+
+/** Reads attached PDFs into inputs. A file that is not really a PDF, or cannot be read, comes back as a failed input saying why. */
+async function readPdfs(supabase: ReturnType<typeof createServiceClient>, pdfs: File[]): Promise<IssueInput[]> {
+  return Promise.all(
+    pdfs.map(async (file) => {
+      const name = file.name.slice(0, 200) || "Attached PDF";
+      const bytes = Buffer.from(await file.arrayBuffer());
+      if (!looksLikePdf(bytes)) return { kind: "pdf" as const, name, status: "failed" as const, problem: "The file is not a PDF." };
+      return readPdf(supabase, bytes, name);
+    }),
+  );
+}
+
+/**
+ * Starts an issue. From an idea (`ideaId`), the idea's sources and audience
+ * are used unless others are given, and the idea is marked Used. Send
+ * FormData when PDFs are attached (field `pdf`, sources as JSON in
+ * `sources`). Links are read later, when angles are suggested.
+ */
+export async function createNewsletterIssue(input: FormData | SourcesInput): Promise<Result<{ id: string }>> {
+  const g = await guard();
+  if (!g.ok) return g;
+  const form = readForm(input);
+  if ("error" in form) return { ok: false, error: form.error };
+  const { fields, pdfs } = form;
+
+  let ideaId: string | null = null;
+  let ideaSources: SubmittedSource[] = [];
+  let ideaAudience = "";
+  if (fields.ideaId) {
+    if (!ID.test(fields.ideaId)) return { ok: false, error: "Unknown idea." };
+    const idea = await g.supabase.from("newsletter_ideas").select("id, audience, sources").eq("id", fields.ideaId).maybeSingle();
+    if (idea.error) return { ok: false, error: issueErrorMessage(idea.error) };
+    if (!idea.data) return { ok: false, error: "That idea no longer exists." };
+    ideaId = String(idea.data.id);
+    ideaAudience = text(idea.data.audience);
+    ideaSources = asIdeaSources(idea.data.sources).map((s): SubmittedSource => (s.kind === "link" ? { kind: "link", url: s.url ?? "", title: s.title } : { kind: "text", text: s.text ?? "", title: s.title }));
+  }
+
+  const given = Array.isArray(fields.sources) && fields.sources.length > 0 ? fields.sources : undefined;
+  const problems = [...issueSourceProblems(given, pdfs.length), ...pdfProblems(pdfs)];
+  if (text(fields.audience).length > 200) problems.push("Keep the audience to 200 characters.");
+  if (problems.length > 0) return { ok: false, error: problems.join(" ") };
+
+  const settings = (await loadNewsletter(g.supabase)).settings;
+  const inputs = [...mergeSources((given as SubmittedSource[] | undefined) ?? ideaSources, []), ...(await readPdfs(g.supabase, pdfs))].slice(0, MAX_ISSUE_SOURCES);
+  const audience = issueAudience(text(fields.audience) || ideaAudience, settings.audience);
+
+  const { data, error } = await g.supabase.from("newsletter_issues").insert({ idea_id: ideaId, audience, inputs }).select("id").single();
+  if (error) return { ok: false, error: issueErrorMessage(error) };
+  if (ideaId) {
+    await g.supabase.from("newsletter_ideas").update({ status: "used", updated_at: new Date().toISOString() }).eq("id", ideaId);
+  }
+  refresh();
+  return { ok: true, id: String(data.id) };
+}
+
+/**
+ * Saves step 1: the audience and the sources. Links already read keep their
+ * text; PDFs attached here are read now. Send FormData when PDFs are attached.
+ */
+export async function updateIssueSources(issueId: string, input: FormData | SourcesInput): Promise<Result<{ issue: NewsletterIssue; notes: string[] }>> {
+  const g = await guard();
+  if (!g.ok) return g;
+  if (!ID.test(String(issueId))) return { ok: false, error: "Unknown issue." };
+  const form = readForm(input);
+  if ("error" in form) return { ok: false, error: form.error };
+  const { fields, pdfs } = form;
+  const problems = [...issueSourceProblems(fields.sources ?? [], pdfs.length), ...pdfProblems(pdfs)];
+  if (text(fields.audience).length > 200) problems.push("Keep the audience to 200 characters.");
+  if (problems.length > 0) return { ok: false, error: problems.join(" ") };
+
+  const loaded = await loadIssue(g.supabase, issueId);
+  if (!loaded.ok) return loaded;
+  const settings = (await loadNewsletter(g.supabase)).settings;
+  const added = await readPdfs(g.supabase, pdfs);
+  const inputs = [...mergeSources((fields.sources as SubmittedSource[] | undefined) ?? [], loaded.issue.inputs), ...added].slice(0, MAX_ISSUE_SOURCES);
+  const saved = await updateIssue(g.supabase, issueId, { inputs, audience: fields.audience === undefined ? loaded.issue.audience : issueAudience(fields.audience, settings.audience) });
+  if (!saved.ok) return saved;
+  refresh(issueId);
+  return { ok: true, issue: saved.issue, notes: readingNotes(added) };
+}
+
+/** Reads any unread links, then asks the AI for 3 to 5 angles. Replaces earlier suggestions (a chosen angle is kept). */
+export async function suggestIssueAngles(issueId: string, note?: string): Promise<Result<{ issue: NewsletterIssue; notes: string[] }>> {
+  const g = await guard();
+  if (!g.ok) return g;
+  if (!ID.test(String(issueId))) return { ok: false, error: "Unknown issue." };
+  const cleanNote = text(note);
+  if (cleanNote.length > MAX_ISSUE_NOTE) return { ok: false, error: `Keep the note to ${MAX_ISSUE_NOTE.toLocaleString("en-US")} characters.` };
+  const result = await suggestAngles(g.supabase, issueId, cleanNote);
+  if (result.ok) refresh(issueId);
+  return result;
+}
+
+/** Keeps a suggested angle in the Idea Bank, with the issue's links as its sources. */
+export async function saveAngleToIdeaBank(issueId: string, angleIndex: number): Promise<Result> {
+  const g = await guard();
+  if (!g.ok) return g;
+  if (!ID.test(String(issueId))) return { ok: false, error: "Unknown issue." };
+  const loaded = await loadIssue(g.supabase, issueId);
+  if (!loaded.ok) return loaded;
+  const angle = loaded.issue.angles[angleIndex];
+  if (!Number.isInteger(angleIndex) || !angle) return { ok: false, error: "That angle is no longer there. Reload the page." };
+  const notes = [angle.angle, angle.why_now ? `Why now: ${angle.why_now}` : "", angle.points.length ? angle.points.map((p) => `- ${p}`).join("\n") : ""].filter(Boolean).join("\n\n");
+  const sources = asIdeaSources(loaded.issue.inputs.filter((input) => input.kind === "link").map((input) => ({ kind: "link", url: input.url, title: input.title })));
+  const row = { title: angle.title, notes, audience: loaded.issue.audience || null, sources, origin: "suggested", status: "open" };
+  const problems = ideaProblems(row);
+  if (problems.length > 0) return { ok: false, error: problems.join(" ") };
+  const { error } = await g.supabase.from("newsletter_ideas").insert(row);
+  if (error) return { ok: false, error: issueErrorMessage(error) };
+  refresh(issueId);
+  return { ok: true };
+}
+
+/** Chooses the angle the draft is written from: a suggested one by its place, or your own. */
+export async function chooseIssueAngle(
+  issueId: string,
+  choice: number | { title: string; angle: string; why_now?: string; points?: string[] },
+): Promise<Result<{ issue: NewsletterIssue }>> {
+  const g = await guard();
+  if (!g.ok) return g;
+  if (!ID.test(String(issueId))) return { ok: false, error: "Unknown issue." };
+  let angle;
+  if (typeof choice === "number") {
+    const loaded = await loadIssue(g.supabase, issueId);
+    if (!loaded.ok) return loaded;
+    angle = Number.isInteger(choice) ? loaded.issue.angles[choice] : undefined;
+    if (!angle) return { ok: false, error: "That angle is no longer there. Reload the page." };
+  } else {
+    const problems = customAngleProblems(choice);
+    if (problems.length > 0) return { ok: false, error: problems.join(" ") };
+    angle = asAngle({ ...choice, source_refs: [] });
+    if (!angle) return { ok: false, error: "Give your angle a title and say what it is." };
+  }
+  const saved = await updateIssue(g.supabase, issueId, { chosen_angle: angle });
+  if (!saved.ok) return saved;
+  refresh(issueId);
+  return saved;
+}
+
+/** Writes the draft from the chosen angle. Replaces the article, email and LinkedIn drafts. */
+export async function writeIssueDraft(issueId: string): Promise<Result<{ issue: NewsletterIssue; notes: string[] }>> {
+  const g = await guard();
+  if (!g.ok) return g;
+  if (!ID.test(String(issueId))) return { ok: false, error: "Unknown issue." };
+  const result = await writeDraft(g.supabase, issueId);
+  if (result.ok) refresh(issueId);
+  return result;
+}
+
+/** Saves manual edits to the draft. Send the parts that changed; each is checked whole. */
+export async function saveIssueDraft(issueId: string, parts: { article?: unknown; email?: unknown; linkedin?: unknown }): Promise<Result<{ issue: NewsletterIssue }>> {
+  const g = await guard();
+  if (!g.ok) return g;
+  if (!ID.test(String(issueId))) return { ok: false, error: "Unknown issue." };
+  const given = parts ?? {};
+  const problems = issueProblems(given);
+  if (problems.length > 0) return { ok: false, error: problems.join(" ") };
+  const patch: Record<string, unknown> = {};
+  if (given.article !== undefined) patch.article = asArticle(given.article);
+  if (given.email !== undefined) patch.email = asEmail(given.email);
+  if (given.linkedin !== undefined) patch.linkedin = asLinkedin(given.linkedin) ?? { profile: "", page: "" };
+  if (Object.keys(patch).length === 0) return { ok: false, error: "Nothing to save." };
+  const saved = await updateIssue(g.supabase, issueId, patch);
+  if (!saved.ok) return saved;
+  refresh(issueId);
+  return saved;
+}
+
+export async function deleteNewsletterIssue(issueId: string): Promise<Result> {
+  const g = await guard();
+  if (!g.ok) return g;
+  if (!ID.test(String(issueId))) return { ok: false, error: "Unknown issue." };
+  const { error } = await g.supabase.from("newsletter_issues").delete().eq("id", issueId);
+  if (error) return { ok: false, error: issueErrorMessage(error) };
+  refresh();
+  return { ok: true };
+}
