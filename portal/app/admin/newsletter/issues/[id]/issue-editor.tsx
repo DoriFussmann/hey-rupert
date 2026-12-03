@@ -25,6 +25,7 @@ import {
   type NewsletterIssue,
   type SubmittedSource,
 } from "@/lib/newsletter/write";
+import { issueFileName, issueMarkdown } from "@/lib/newsletter/export";
 import { DraftEditor } from "./draft-editor";
 
 // Server actions accept 4 MB in all; leave room for the rest of the form.
@@ -577,6 +578,18 @@ export function IssueEditor({ initial, defaultAudience, ideaNote }: { initial: N
     }
   }
 
+  /** The issue as saved, as a Markdown file. Built in the browser; nothing is sent anywhere. */
+  function download() {
+    const url = URL.createObjectURL(new Blob([issueMarkdown(issue)], { type: "text/markdown;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = issueFileName(issue);
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  }
+
   return (
     <div className="space-y-xl">
       <SourceStep issue={issue} defaultAudience={defaultAudience} ideaNote={ideaNote} busy={busy} setBusy={setBusy} onIssue={setIssue} />
@@ -585,6 +598,9 @@ export function IssueEditor({ initial, defaultAudience, ideaNote }: { initial: N
       <div className="flex flex-wrap items-center gap-sm">
         <button type="button" className={smallButton} disabled={busy} onClick={remove}>
           Delete Issue
+        </button>
+        <button type="button" className={smallButton} onClick={download} title="Everything saved on this issue, as one Markdown file. Save your edits first: unsaved changes are not in the file.">
+          Download .md
         </button>
         {error ? (
           <p role="alert" className="text-body-sm text-error">
