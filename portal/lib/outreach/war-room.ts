@@ -1,0 +1,395 @@
+// The War Room: every live campaign on one page. Each client gets one row of
+// checks (today, and the next 7 days); each check is one of five states. Green
+// says nothing; anything else says what to look at. Pure module: the rules
+// only, no loading. Data comes from war-room-server.ts.
+
+import { addDays, capForWeek, campaignWeek, firstEmailDay, followupDaysFor, isWeekendDay, type LiveSettings, type PacedContact } from "./live.ts";
+import { federalHolidayOn } from "./holidays.ts";
+
+export type CellState = "ok" | "watch" | "problem" | "pending" | "na";
+
+/** One check for one client: its state, a short value (shown when it isn't green) and one plain sentence. */
+export type Cell = { state: CellState; value: string; detail: string };
+
+export const TODAY_CHECKS = [
+  { id: "running", label: "Running" },
+  { id: "inbox", label: "Inbox" },
+  { id: "sending", label: "Sending" },
+  { id: "delivery", label: "Delivered" },
+  { id: "bounce", label: "Bounce" },
+  { id: "replies", label: "Replies" },
+] as const;
+
+export const WEEK_CHECKS = [
+  { id: "nextBatch", label: "Next Batch" },
+  { id: "leads", label: "Leads" },
+  { id: "schedule", label: "Schedule" },
+  { id: "copy", label: "Copy" },
+] as const;
+
+export type CheckId = (typeof TODAY_CHECKS)[number]["id"] | (typeof WEEK_CHECKS)[number]["id"];
+export type Cells = Record<CheckId, Cell>;
+
+// ---------------------------------------------------------------------------
+// The lines (CEO, 2026-12-03): bounce 3% is a watch, 5% a problem, counted
+// only once 30 emails went out.
+
+export const BOUNCE_WATCH = 0.03;
+export const BOUNCE_PROBLEM = 0.05;
+export const MIN_SENDS_FOR_RATES = 30;
+/** The bounce check looks at this many days back, today included. */
+export const BOUNCE_WINDOW_DAYS = 7;
+/** Fewer sending days of leads left than this is a watch. */
+export const RUNWAY_WATCH_DAYS = 5;
+/** A stored inbox status older than this is no longer trusted. */
+export const INBOX_STALE_MS = 26 * 60 * 60 * 1000;
+/** A reply waiting on Rupert longer than this is a problem. */
+export const REPLY_PROBLEM_MS = 24 * 60 * 60 * 1000;
+/** Nothing sent this long into the sending window is a problem. */
+export const SENDING_GRACE_MIN = 120;
+/** A job run with no result after this long didn't finish. */
+export const JOB_UNFINISHED_MS = 15 * 60 * 1000;
+/** A nightly job that hasn't run for this long is a problem. */
+export const JOB_STALE_MS = 26 * 60 * 60 * 1000;
+
+const cell = (state: CellState, value: string, detail: string): Cell => ({ state, value, detail });
+const pct = (n: number) => `${(Math.round(n * 1000) / 10).toFixed(1)}%`;
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+// ---------------------------------------------------------------------------
+// Today
+
+/**
+ * Instantly's campaign statuses: 0 draft, 1 active, 2 paused, 3 completed, 4 running subsequences,
+ * -99 account suspended, -1 accounts unhealthy, -2 bounce protect. A completed campaign has sent
+ * everything it holds and picks up again when the evening push adds contacts: not a fault.
+ */
+export function campaignStatusText(status: number) {
+  switch (status) {
+    case 0:
+      return "Draft";
+    case 1:
+      return "Active";
+    case 2:
+      return "Paused";
+    case 3:
+      return "Completed";
+    case 4:
+      return "Running subsequences";
+    case -99:
+      return "Account suspended";
+    case -1:
+      return "Accounts unhealthy";
+    case -2:
+      return "Bounce protect";
+    default:
+      return `Status ${status}`;
+  }
+}
+
+export function runningCell(input: {
+  pausedAt: string | null;
+  holidayPausedAt: string | null;
+  stopReason: string | null;
+  /** Each of the client's running Instantly campaigns, as Instantly reports it now. Null: Instantly couldn't be asked. */
+  statuses: number[] | null;
+  instantlyError?: string | null;
+}): Cell {
+  if (input.holidayPausedAt) return cell("pending", "Holiday", "Paused for a US federal holiday; it resumes on its own the next Business Day.");
+  if (input.pausedAt) return cell("problem", "Paused", `The campaign is paused${input.stopReason ? ` (${input.stopReason})` : ""}. Nothing goes out until it is resumed.`);
+  // Not knowing is not "fine": the row must not read as all good while Instantly can't confirm it.
+  if (!input.statuses) return cell("watch", "Unknown", `Couldn't confirm with Instantly that the campaign is running${input.instantlyError ? `: ${input.instantlyError}` : "."}`);
+  if (input.statuses.length === 0) return cell("problem", "None", "No Instantly campaign is linked to this client.");
+  const stopped = input.statuses.filter((s) => s < 0);
+  if (stopped.length) return cell("problem", campaignStatusText(stopped[0]), `Instantly stopped a campaign: ${campaignStatusText(stopped[0])}.`);
+  if (input.statuses.includes(2)) return cell("problem", "Paused", "A campaign is paused in Instantly, though the portal has it running.");
+  if (input.statuses.includes(0)) return cell("problem", "Draft", "A campaign is still a draft in Instantly: it was never activated.");
+  return cell("ok", "Running", `Running in Instantly (${plural(input.statuses.length, "campaign")}).`);
+}
+
+export function inboxCell(input: {
+  email: string | null;
+  /** Instantly's account status: 1 active, 2 paused, negative an error. */
+  status: number | null;
+  /** When that status was read. */
+  checkedAt: string | null;
+  now: number;
+}): Cell {
+  if (!input.email) return cell("problem", "None", "No sending inbox is connected.");
+  if (typeof input.status === "number" && input.status < 0) return cell("problem", "Disconnected", `${input.email} is disconnected in Instantly (error ${input.status}). Nothing can be sent until the client reconnects it.`);
+  if (input.status === 2) return cell("problem", "Paused", `${input.email} is paused in Instantly.`);
+  const age = input.checkedAt ? input.now - Date.parse(input.checkedAt) : Number.POSITIVE_INFINITY;
+  if (input.status !== 1) return cell("watch", "Not checked", `${input.email}: Instantly's status for it isn't known${input.status == null ? "" : ` (status ${input.status})`}.`);
+  if (age > INBOX_STALE_MS) return cell("watch", "Stale", `${input.email} was connected at the last check, but that was over a day ago.`);
+  return cell("ok", "Connected", `${input.email} is connected.`);
+}
+
+const minutes = (hhmm: string) => {
+  const [h, m] = hhmm.split(":").map(Number);
+  return h * 60 + m;
+};
+
+export function sendingCell(input: {
+  /** Monday to Friday. */
+  weekday: boolean;
+  /** The federal holiday today, if any. */
+  holiday: string | null;
+  paused: boolean;
+  /** Emails the day was set to send: first emails loaded for it plus follow-ups due. */
+  planned: number;
+  sent: number;
+  bounced: number;
+  /** Today's bounces with no Swap or new address yet. */
+  unhandledBounces: number;
+  /** The clock now and the sending window, as HH:MM in the campaign's timezone. */
+  clock: string;
+  from: string;
+  to: string;
+  /** Approved investors not started yet. */
+  remaining: number;
+  /** The campaign's first sending day, when it is still ahead ("Fri, Dec 4"). */
+  startsOn?: string | null;
+}): Cell {
+  if (!input.weekday) return cell("na", "Weekend", "No sending at the weekend.");
+  if (input.startsOn) return cell("na", "Not started", `The first emails go out ${input.startsOn}.`);
+  if (input.holiday) return cell("na", "Holiday", `No sending today: ${input.holiday}.`);
+  if (input.paused) return cell("na", "Paused", "Paused: nothing is set to go out.");
+  const delivered = Math.max(0, input.sent - input.bounced);
+  const progress = `${delivered} of ${input.planned}`;
+  if (input.planned === 0) {
+    if (input.remaining > 0) return cell("problem", "0 loaded", "Nothing is loaded for today, though investors are still waiting to start.");
+    return cell("ok", "0", "Nothing is due today: every investor has had every email.");
+  }
+  if (input.unhandledBounces > 0) return cell("watch", progress, `${plural(input.unhandledBounces, "bounce")} today not handled yet; the nightly check retries.`);
+  const now = minutes(input.clock);
+  if (now < minutes(input.from)) return cell("ok", progress, `${plural(input.planned, "email")} loaded; the window opens at ${input.from} Eastern.`);
+  if (now >= minutes(input.to)) {
+    if (delivered < input.planned) return cell("watch", progress, `The day closed short: ${progress} delivered.`);
+    return cell("ok", progress, `Day done: ${progress} delivered.`);
+  }
+  if (input.sent === 0 && now - minutes(input.from) >= SENDING_GRACE_MIN) return cell("problem", progress, `Nothing has gone out yet, ${Math.floor((now - minutes(input.from)) / 60)} hours into the window.`);
+  return cell("ok", progress, `${progress} delivered so far today.`);
+}
+
+/** Delivered % since launch, against the bounce lines turned round (97% and 95%). */
+export function deliveryCell(input: { sent: number; bounced: number }): Cell {
+  const delivered = Math.max(0, input.sent - input.bounced);
+  if (input.sent === 0) return cell("na", "No sends", "Nothing sent yet.");
+  const rate = delivered / input.sent;
+  const count = `${delivered} of ${input.sent} delivered since launch`;
+  if (input.sent < MIN_SENDS_FOR_RATES) return cell("na", pct(rate), `Too early to judge: ${count} (the line applies from ${MIN_SENDS_FOR_RATES} sent).`);
+  if (rate < 1 - BOUNCE_PROBLEM) return cell("problem", pct(rate), `${pct(rate)} delivered, under ${pct(1 - BOUNCE_PROBLEM)}: ${count}.`);
+  if (rate < 1 - BOUNCE_WATCH) return cell("watch", pct(rate), `${pct(rate)} delivered, under ${pct(1 - BOUNCE_WATCH)}: ${count}.`);
+  return cell("ok", pct(rate), `${pct(rate)} delivered: ${count}.`);
+}
+
+/** Bounce rate over the last BOUNCE_WINDOW_DAYS days: whether it is happening now. */
+export function bounceCell(input: { sent: number; bounced: number }): Cell {
+  if (input.sent === 0) return cell("na", "No sends", `Nothing sent in the last ${BOUNCE_WINDOW_DAYS} days.`);
+  const rate = input.bounced / input.sent;
+  const count = `${input.bounced} of ${input.sent} in the last ${BOUNCE_WINDOW_DAYS} days`;
+  if (input.sent < MIN_SENDS_FOR_RATES) return cell("na", pct(rate), `Too early to judge: ${count} bounced (the line applies from ${MIN_SENDS_FOR_RATES} sent).`);
+  if (rate >= BOUNCE_PROBLEM) return cell("problem", pct(rate), `Bounce rate ${pct(rate)}, over the ${pct(BOUNCE_PROBLEM)} line: ${count}.`);
+  if (rate >= BOUNCE_WATCH) return cell("watch", pct(rate), `Bounce rate ${pct(rate)}, over the ${pct(BOUNCE_WATCH)} line: ${count}.`);
+  return cell("ok", pct(rate), `Bounce rate ${pct(rate)}: ${count}.`);
+}
+
+/** Green means no reply is waiting on Rupert, not that replies exist. */
+export function repliesCell(input: { pending: number; oldestPendingAt: string | null; total: number; now: number }): Cell {
+  if (input.pending === 0) return cell("ok", String(input.total), input.total ? `${plural(input.total, "reply", "replies")} so far, none waiting for you.` : "No replies yet.");
+  const old = input.oldestPendingAt ? input.now - Date.parse(input.oldestPendingAt) > REPLY_PROBLEM_MS : false;
+  return cell(old ? "problem" : "watch", `${input.pending} waiting`, `${plural(input.pending, "reply", "replies")} to review${old ? ", the oldest for over a day" : ""}.`);
+}
+
+// ---------------------------------------------------------------------------
+// The next 7 days
+
+export function nextBatchCell(input: {
+  /** "Fri, Dec 4". */
+  dayLabel: string;
+  paused: boolean;
+  /** Places still free for new investors that day, after its follow-ups and the first emails already loaded. */
+  room: number;
+  /** First emails already loaded for that day. */
+  loaded: number;
+  followups: number;
+  /** Contacts in line that passed the Web & Hunter Check, up to the room. */
+  ready: number;
+  /** Approved investors in line for that day, checked or not. */
+  queued: number;
+  /** Another evening check and push still runs before that day. */
+  pushAhead: boolean;
+}): Cell {
+  const have = `${input.loaded} new and ${plural(input.followups, "follow-up")}`;
+  if (input.paused) return cell("na", "Paused", "Paused: no batch is being prepared.");
+  if (input.room <= 0) return cell("ok", "Full", `${input.dayLabel} is full: ${have} loaded.`);
+  if (input.queued === 0) return cell(input.loaded + input.followups > 0 ? "ok" : "na", "No one left", `${input.dayLabel}: ${have}. No more investors are waiting to start.`);
+  if (input.ready >= Math.min(input.room, input.queued)) return cell("ok", "Verified", `${input.dayLabel}: ${plural(input.ready, "contact")} verified for the ${input.room} free ${input.room === 1 ? "place" : "places"}.`);
+  if (input.pushAhead) return cell("pending", "Tonight", `${input.dayLabel}: ${input.ready} of ${input.room} verified so far; the check and push run at 8pm Eastern.`);
+  return cell(input.loaded + input.followups === 0 ? "problem" : "watch", `${input.room} short`, `${input.dayLabel} is short: ${have} loaded, ${plural(input.room, "place")} free and no push left before it.`);
+}
+
+export function leadsCell(input: { remaining: number; dailyCap: number; started: number; total: number }): Cell {
+  if (input.total === 0) return cell("problem", "0", "The campaign has no approved investors.");
+  if (input.remaining === 0) return cell("na", "All started", `Every investor has started (${input.started} of ${input.total}); only follow-ups remain.`);
+  const days = Math.floor(input.remaining / Math.max(1, input.dailyCap));
+  const text = `${plural(input.remaining, "investor")} approved and waiting, about ${days >= 20 ? "20+" : days} sending ${days === 1 ? "day" : "days"} at ${input.dailyCap} a day`;
+  if (days < RUNWAY_WATCH_DAYS) return cell("watch", `${days} ${days === 1 ? "day" : "days"}`, `${text}. The list runs out soon.`);
+  return cell("ok", String(input.remaining), `${text}.`);
+}
+
+/** One calendar day of a client's week ahead. */
+export type WeekDay = {
+  day: string;
+  /** A day emails go out: a weekday that isn't a federal holiday. */
+  sending: boolean;
+  holiday: string | null;
+  /** Before the campaign's first sending day: nothing goes out yet. */
+  before?: boolean;
+  cap: number;
+  /** New investors that day: those already loaded in Instantly plus, after today, the ones the evening pushes will add. */
+  firsts: number;
+  /** Of `firsts`, the ones already loaded in Instantly. */
+  loaded: number;
+  followups: number;
+};
+
+/**
+ * Seven calendar days from `today` as they will run. First emails count on the day they go out
+ * (a contact added by the evening push goes out the next sending day; never before the campaign's
+ * start day); follow-ups on the days Instantly sends them, unless the contact replied, bounced,
+ * unsubscribed or was stopped. After today, each sending day's free places are filled from the
+ * investors still waiting, as the evening push does. An estimate: replies stop follow-ups.
+ */
+export function weekAhead(input: {
+  today: string;
+  launchDay: string;
+  sendStartDay: string | null;
+  settings: Pick<LiveSettings, "ramp" | "daily_limit" | "followup_days" | "timezone" | "to">;
+  /** Follow-ups per contact: 2 for copy by fund type, 1 for copy by source. */
+  followups: number;
+  contacts: PacedContact[];
+  /** Approved investors not in Instantly yet. */
+  queued: number;
+  /** The send day the next evening push fills (presend.ts targetSendDay): days before it get no more new investors. */
+  nextPushDay: string;
+}): WeekDay[] {
+  const { settings } = input;
+  const loaded = new Map<string, number>();
+  const due = new Map<string, number>();
+  for (const c of input.contacts) {
+    if (c.slot !== "active" || !c.pushed_at) continue;
+    const added = firstEmailDay(c.pushed_at, settings);
+    const first = input.sendStartDay && input.sendStartDay > added ? input.sendStartDay : added;
+    loaded.set(first, (loaded.get(first) ?? 0) + 1);
+    if (c.replied_at || c.bounced_at || c.unsubscribed_at || c.sequence_stopped_at) continue;
+    for (const d of followupDaysFor(first, settings.followup_days, input.followups)) due.set(d, (due.get(d) ?? 0) + 1);
+  }
+  let left = Math.max(0, input.queued);
+  return Array.from({ length: 7 }, (_, i) => {
+    const day = addDays(input.today, i);
+    const holiday = federalHolidayOn(day);
+    const sending = !isWeekendDay(day) && !holiday;
+    if (!sending) return { day, sending, holiday, cap: 0, firsts: 0, loaded: 0, followups: 0 };
+    if (input.sendStartDay && day < input.sendStartDay) return { day, sending: false, holiday: null, before: true, cap: 0, firsts: 0, loaded: 0, followups: 0 };
+    const cap = capForWeek(settings, campaignWeek(input.launchDay, day));
+    const followups = due.get(day) ?? 0;
+    const here = loaded.get(day) ?? 0;
+    // A day whose evening push already ran keeps what it has; later days are filled from the line.
+    const extra = i === 0 || day < input.nextPushDay ? 0 : Math.min(Math.max(0, cap - followups - here), left);
+    left -= extra;
+    return { day, sending, holiday, cap, firsts: here + extra, loaded: here, followups };
+  });
+}
+
+export function scheduleCell(input: { week: WeekDay[]; paused: boolean; remaining: number }): Cell {
+  if (input.paused) return cell("problem", "Paused", "Paused: nothing is scheduled for the next 7 days.");
+  const sending = input.week.filter((d) => d.sending);
+  const total = sending.reduce((n, d) => n + d.firsts + d.followups, 0);
+  const firsts = sending.reduce((n, d) => n + d.firsts, 0);
+  const empty = sending.filter((d) => d.firsts + d.followups === 0);
+  const summary = `${plural(total, "email")} over ${plural(sending.length, "sending day")}: ${plural(firsts, "new investor")}, ${plural(total - firsts, "follow-up")}`;
+  if (total === 0 && input.remaining === 0) return cell("na", "Done", "Nothing left to send in the next 7 days.");
+  if (empty.length && input.remaining > 0) return cell("watch", `${empty.length} empty`, `${plural(empty.length, "sending day")} with nothing scheduled, though investors are waiting. ${summary}.`);
+  return cell("ok", String(total), `${summary}.`);
+}
+
+export function copyCell(input: { status: string | null; version: number | null; unwritten: number }): Cell {
+  const v = input.version ? `v${input.version}` : "No copy";
+  if (!input.status) return cell("na", v, "No email copy step is on record for this client.");
+  if (input.status !== "confirmed") return cell("watch", "Open", `The email copy isn't confirmed (${input.status ? input.status.replace(/_/g, " ") : "not started"}).`);
+  if (input.unwritten > 0) return cell("watch", `${input.unwritten} unwritten`, `${plural(input.unwritten, "fund")} in the campaign ${input.unwritten === 1 ? "has" : "have"} no copy and won't be sent.`);
+  return cell("ok", v, `Copy ${v}, confirmed by the client.`);
+}
+
+// ---------------------------------------------------------------------------
+// The row, and what needs attention
+
+const RANK: Record<CellState, number> = { problem: 3, watch: 2, ok: 0, pending: 0, na: 0 };
+
+/** The row's state is its worst check; "not due yet" and "too early" never count against it. */
+export function overall(cells: Cells): { state: "ok" | "watch" | "problem"; note: string } {
+  const order = [...TODAY_CHECKS, ...WEEK_CHECKS].map((c) => c.id);
+  const bad = order.map((id) => cells[id]).filter((c) => RANK[c.state] > 0).sort((a, b) => RANK[b.state] - RANK[a.state]);
+  if (bad.length === 0) return { state: "ok", note: "All good." };
+  return { state: bad[0].state === "problem" ? "problem" : "watch", note: bad.slice(0, 2).map((c) => c.detail).join(" ") };
+}
+
+/** Rows sorted worst first, then by name. */
+export function bySeverity<T extends { state: "ok" | "watch" | "problem"; company: string }>(rows: T[]): T[] {
+  return [...rows].sort((a, b) => RANK[b.state] - RANK[a.state] || a.company.localeCompare(b.company));
+}
+
+export type AttentionItem = { level: "now" | "watch" | "soon"; who: string; what: string; href?: string };
+
+const dayLabel = (day: string) => new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`));
+
+/** What is coming in a client's next 7 days that Rupert would want to know before it happens. */
+export function comingUp(input: { company: string; week: WeekDay[]; remaining: number; href?: string }): AttentionItem[] {
+  const items: AttentionItem[] = [];
+  const sending = input.week.filter((d) => d.sending);
+  for (const d of input.week) if (d.holiday) items.push({ level: "soon", who: input.company, what: `${dayLabel(d.day)}: no sending, ${d.holiday}.`, href: input.href });
+  // The first day the cap changes: the end of the warm-up.
+  for (let i = 1; i < sending.length; i += 1) {
+    if (sending[i].cap !== sending[i - 1].cap) {
+      items.push({ level: "soon", who: input.company, what: `${dayLabel(sending[i].day)}: steps ${sending[i].cap > sending[i - 1].cap ? "up" : "down"} from ${sending[i - 1].cap} to ${sending[i].cap} emails a day.`, href: input.href });
+      break;
+    }
+  }
+  // Days after today where follow-ups leave almost no room for new investors.
+  if (input.remaining > 0) {
+    const crowded = sending.slice(1).filter((d) => d.cap > 0 && d.followups >= d.cap * 0.8);
+    if (crowded.length) {
+      items.push({
+        level: "soon",
+        who: input.company,
+        what: `Follow-ups take most of ${crowded.map((d) => dayLabel(d.day)).join(", ")}: ${crowded.map((d) => `${d.followups} of ${d.cap}`).join(", ")}, leaving little room for new investors.`,
+        href: input.href,
+      });
+    }
+  }
+  return items;
+}
+
+/** Every check that isn't green, as a line for the "Needs attention" list: problems first. */
+export function attentionFor(input: { company: string; cells: Cells; href?: string }): AttentionItem[] {
+  const order = [...TODAY_CHECKS, ...WEEK_CHECKS].map((c) => c.id);
+  return order
+    .map((id) => input.cells[id])
+    .filter((c) => c.state === "problem" || c.state === "watch")
+    .map((c) => ({ level: c.state === "problem" ? ("now" as const) : ("watch" as const), who: input.company, what: c.detail, href: input.href }));
+}
+
+// ---------------------------------------------------------------------------
+// The machinery: the scheduled jobs every campaign depends on
+
+export type JobRun = { job: string; label: string; startedAt: string | null; ok: boolean | null; /** How long without a run is too long; a weekday-only job gets the weekend. */ staleMs?: number };
+
+export function jobCell(run: JobRun, now: number): Cell {
+  if (!run.startedAt) return cell("watch", "Never ran", `${run.label} has no recorded run.`);
+  const age = now - Date.parse(run.startedAt);
+  if (run.ok === false) return cell("problem", "Failed", `${run.label} failed on its last run.`);
+  if (run.ok == null && age > JOB_UNFINISHED_MS) return cell("problem", "Unfinished", `${run.label} started and never finished.`);
+  if (age > (run.staleMs ?? JOB_STALE_MS)) return cell("problem", "Not running", `${run.label} hasn't run for over a day.`);
+  return cell("ok", "OK", `${run.label} ran.`);
+}
