@@ -12,6 +12,7 @@ import {
   fetchPublic,
   guardedLookup,
   htmlToText,
+  mainRegion,
   pageFromBody,
   pageTitle,
   parseFeedItems,
@@ -384,4 +385,22 @@ test("fetchPublic never connects to a loopback address with the real checks", as
   } finally {
     s.close();
   }
+});
+
+test("a page's article is read without the menus and promotions around it", () => {
+  const story = "Investors at Demo Day looked at hardware, defense and health care. ".repeat(40);
+  const html = `<html><head><title>Five Companies</title></head><body><div class="promo">Best Workplaces. Early-Rate Deadline.</div><ul><li>Is Your Phone Snitching on You?</li></ul><article><h1>Five Companies</h1><p>${story}</p></article><aside>Newsletters SUBSCRIBE</aside></body></html>`;
+  assert.ok(mainRegion(html)?.startsWith("<article>"));
+  const page = pageFromBody(html, "html");
+  assert.ok(page.ok);
+  if (page.ok) {
+    assert.match(page.text, /Investors at Demo Day/);
+    assert.doesNotMatch(page.text, /Best Workplaces|Snitching|SUBSCRIBE/);
+  }
+  // A short <article> (a teaser card) is not taken for the whole page.
+  const teaser = `<html><body><article><p>Short teaser.</p></article><div><p>${story}</p></div></body></html>`;
+  const whole = pageFromBody(teaser, "html");
+  assert.ok(whole.ok && whole.text.includes("Investors at Demo Day"));
+  assert.equal(mainRegion("<p>No marked region</p>"), null);
+  assert.equal(mainRegion("<articles>not the tag</articles>"), null);
 });

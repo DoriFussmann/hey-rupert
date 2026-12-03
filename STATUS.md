@@ -1,7 +1,7 @@
 # STATUS — hey-rupert
 
 Maintained by Claude at the end of every working session. Framework: "Operating Framework" doc in the Night Ventures Claude project.
-Last updated: 2026-12-03 (Newsletter Write step).
+Last updated: 2026-12-03 (Newsletter: first live draft and its fixes).
 
 ## What this is
 - **`site/`**: public marketing site for Rupert (heyrupert.com), an expert-managed investor-outreach service for founders. It is not SaaS and not a CRM. Positioning is in `New Build Site.md`, brand in `Design Guide.md`, all copy in `site_copy.md`.
@@ -95,12 +95,14 @@ There are no site lint, typecheck or test scripts, and no CI build workflow.
 - **Prompts:** `newsletter_angles`, `newsletter_draft`, `newsletter_pdf_text` are managed prompts (Agents → All Prompts → Newsletter; 46 prompts in the registry).
 - **PDFs** go to Claude as a document and only the text is kept: up to 3 at a time, 3 MB each.
 - **Tables** (`supabase/newsletter.sql`, `supabase/newsletter_issues.sql`, both applied 2026-12-03): `newsletter_settings` (key → `{"text"}`; no row means the default), `newsletter_sources`, `newsletter_ideas` (`sources` is a JSON list of links and pasted text), `newsletter_issues` (`inputs`, `angles`, `chosen_angle`, `article`, `email`, `linkedin`, `status`).
-- **Not yet run live:** the three AI calls, reading a real web page, reading a PDF, and every save on these pages. The build sandbox has no API key or public web, and Claude's browser had no portal session.
-- **Voice default** is a copy of Rupert's Voice text in TNV's AEO Playbook, taken 2026-12-03. TNV and the portal have separate Supabase projects, so it does not follow later edits there.
-- Not yet checked signed in on production by Claude: the built-in browser had no portal session on 2026-12-03. Signed out, `/admin/newsletter` redirects to the login page.
+- **Run live 2026-12-03 (CEO, then checked by Claude signed in):** reading a link, Suggest Angles, Write the Draft, saving. Two issues exist. Not yet run live: a PDF, pasted text, the Idea Bank and Settings saves.
+- **A site that refuses the reader** (403 and the like, e.g. Medium): Claude's web fetch gets one try (`newsletter_page_text`, a fourth managed prompt; 47 in the registry). It did not get through Medium on 2026-12-03, so Medium articles go in as pasted text.
+- **Download .md** on an issue (`lib/newsletter/export.ts`): everything saved on it, built in the browser.
+- **Lessons from the first live draft, now in the code:** today's date goes with each AI request and "this week" about an older source is ruled out; the target keyword must not be the topic of an existing site article (`keywordOverlap` adds a note when it is); LinkedIn posts are short paragraphs; a page's `<article>` or `<main>` is read without the menus around it; a link that gave fewer than 1,200 words gets a note with the count.
 
 ## Open work
-- Newsletter, first: run one issue end to end on production (a real link, a PDF, angles, a draft) and fix what it shows.
+- Newsletter, CEO's call pending: newsletter articles are written in the first person (Dori), while the site's other articles speak of Rupert in the third person.
+- Newsletter: the draft has no check against the existing articles' real target keywords (only their titles and addresses, from the RSS feed). TNV's publish step has a proper overlap check.
 - Newsletter, known gap: Suggest Angles and Write the Draft write back the sources they loaded, so sources saved in another tab during a run are overwritten.
 - Newsletter, next packages: (3) Scan for Potential Topics over `newsletter_sources` (sites and RSS) into the Idea Bank with a score; (4) Send: preview, test send, recipient list with tags (client, onboarding, prospect, subscriber), unsubscribe, schedule, stats, feedback, Wednesday reminder email to the admin; (5) Publish the article to `site/src/content/articles/`, a `/newsletter` page and a subscribe form with a confirmation email.
 - Newsletter, waiting on the CEO (asked 2026-12-03): three public endpoints (subscribe, unsubscribe, feedback) in `lib/public-paths.ts`; a GitHub token and an OpenAI key in the portal's Vercel env; whether the first issue goes to all 14 addresses (12 active clients, 2 prospects).

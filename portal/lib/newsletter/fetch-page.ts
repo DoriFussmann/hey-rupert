@@ -349,6 +349,23 @@ export function htmlToText(html: string, max = PAGE_MAX_CHARS): string {
   return tidy(decodeEntities(body)).slice(0, max);
 }
 
+/**
+ * The part of a page marked as its main content: from the first <article> to
+ * the last </article>, else the same for <main>. Null when neither is there.
+ * Plain index searches, so hostile input cannot slow it down.
+ */
+export function mainRegion(html: string): string | null {
+  const lower = html.toLowerCase();
+  for (const tag of ["article", "main"]) {
+    let at = lower.indexOf(`<${tag}`);
+    while (at !== -1 && !/[\s>]/.test(lower[at + 1 + tag.length] ?? "")) at = lower.indexOf(`<${tag}`, at + 1);
+    if (at === -1) continue;
+    const end = lower.lastIndexOf(`</${tag}`);
+    if (end > at) return html.slice(at, end);
+  }
+  return null;
+}
+
 /** The page's <title>, decoded and squeezed, or "". */
 export function pageTitle(html: string): string {
   const lower = html.slice(0, 200_000).toLowerCase();
@@ -637,7 +654,10 @@ export function pageFromBody(body: string, kind: ContentKind, max = PAGE_MAX_CHA
     return { ok: true, title: "", text: text.slice(0, max), shortened: text.length > max };
   }
   const title = pageTitle(body);
-  const full = htmlToText(body, max + 1);
+  // The article itself when the page marks it, so menus and promotions around it are left out.
+  const region = mainRegion(body);
+  const regionText = region ? htmlToText(region, max + 1) : "";
+  const full = regionText.length >= 1500 ? regionText : htmlToText(body, max + 1);
   if (full.length < 200) return { ok: false, reason: "The page has no readable text. It may need a browser to load; paste the text instead." };
   return { ok: true, title, text: full.slice(0, max), shortened: full.length > max };
 }
