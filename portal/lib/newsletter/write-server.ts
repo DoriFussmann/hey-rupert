@@ -42,6 +42,9 @@ import {
 // and the two AI calls. Writes drafts only; nothing here sends or publishes.
 
 type ServiceClient = ReturnType<typeof createServiceClient>;
+
+/** Today's date for the AI requests, so a source's age can be judged. */
+const today = () => new Date().toISOString().slice(0, 10);
 type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string };
 
 export const ISSUES_TABLE_MISSING =
@@ -217,6 +220,9 @@ export function readingNotes(inputs: IssueInput[]): string[] {
   return inputs.flatMap((input, index) => {
     if (input.status === "failed") return [`${sourceLabel(input, index)} could not be read: ${input.problem ?? "unknown reason"}`];
     if (input.status === "shortened") return [`${sourceLabel(input, index)} was shortened: ${input.problem ?? "it was long."}`];
+    // Some sites show only the start of an article to a reader that is not a browser. The count lets the admin notice.
+    const words = input.kind === "link" && input.text ? input.text.trim().split(/\s+/).length : 0;
+    if (words > 0 && words < 1200) return [`${sourceLabel(input, index)}: about ${Math.round(words / 10) * 10} words were read. If the article is longer than that, the site showed only part of it: paste the rest as text.`];
     return [];
   });
 }
@@ -255,7 +261,7 @@ export async function suggestAngles(supabase: ServiceClient, issueId: string, no
     if (!prompt.ok) return { ok: false, error: prompt.error };
     const result = await callClaudeAgent<unknown>({
       system: promptSystem(prompt.value, anglesFixed(settings.voice)),
-      content: [{ type: "text", text: anglesUser({ audience: issue.audience || settings.audience, note, sources }) }],
+      content: [{ type: "text", text: anglesUser({ audience: issue.audience || settings.audience, note, sources, today: today() }) }],
       tool: ANGLES_TOOL as ClaudeTool,
       maxTokens: 4000,
       timeoutMs: ANGLES_TIMEOUT_MS,
@@ -287,7 +293,7 @@ export async function writeDraft(supabase: ServiceClient, issueId: string): Prom
       if (!saved.ok) return saved;
     }
     const { sources, notes: budgetNotes } = budgetSources(inputs);
-    const user = draftUser({ audience: issue.audience || settings.audience, ending: settings.ending, angle, sources, siteArticles: site.articles });
+    const user = draftUser({ audience: issue.audience || settings.audience, ending: settings.ending, angle, sources, siteArticles: site.articles, today: today() });
     const prompt = await loadPrompt(supabase, "newsletter_draft", { purpose: "Newsletter: write the draft" });
     if (!prompt.ok) return { ok: false, error: prompt.error };
     const result = await callClaudeAgent<unknown>({

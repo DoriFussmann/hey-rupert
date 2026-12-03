@@ -78,3 +78,9 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
   - Campaign Analytics is the default view.
   - Inter for numbers is scoped to the client Live Campaign page with a wrapper; admin pages keep the Design Guide's mono face. The Design Guide still says mono for pipeline data.
   - The Web & Hunter Check line no longer splits "confirmed on the web / with Hunter"; that detail stays in admin.
+
+## 2026-12-03 · Newsletter: first person, and fixes from the first live draft (#244, #246, #248)
+- **Decided (CEO):** newsletter articles are written in the first person (Dori), although the site's other articles speak of Rupert in the third person. A "Download .md" on each issue.
+- **Decided (Claude):**
+  - A site that refuses the portal's reader gets one try through Claude's web fetch; if that fails, the text is pasted. It did not get through Medium.
+  - Rules from the first live draft go in the code's fixed part of the request, not the editable prompts: today's date and no "this week" about an older source; a target keyword no existing site article already has; LinkedIn posts in short paragraphs.
