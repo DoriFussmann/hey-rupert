@@ -90,6 +90,7 @@ function summarize(data: CampaignData, company: string, test: boolean, inbox: st
     const who = `${m.person_name || "Contact"} (${m.fund_name})`;
     if (b?.action === "new_address") bounceLines.push(`- ${who}: new address ${b.new_email}, first in the next batch.`);
     else if (b?.replaced_by) bounceLines.push(`- ${who}: Swapped: ${b.replaced_by}.`);
+    else if (b?.blocked) needs.push(`- ${m.fund_name}'s mail server rejects this inbox: fund set aside. Check the inbox's reputation if it spreads.`);
     else if (b?.note === CLAIM_NOTE) needs.push(`- Bounce at ${m.fund_name}: handling didn't finish; the nightly check retries it. ${PORTAL_URL}/admin/clients/${data.clientId}/analytics#who-we-sent-to`);
     else if (b) needs.push(`- Bounce at ${m.fund_name}: no one else at the fund to Swap in. ${PORTAL_URL}/admin/clients/${data.clientId}/setup`);
     else needs.push(`- Bounce at ${m.fund_name}: not handled yet (the nightly check retries). ${PORTAL_URL}/admin/clients/${data.clientId}/analytics#who-we-sent-to`);

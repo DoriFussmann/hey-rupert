@@ -42,7 +42,7 @@ import {
 } from "@/lib/outreach/presend";
 import { isTestPilot } from "@/lib/outreach/live-server";
 import { applyAddressCorrections, hunterAddress, recoverBounce, saveAddressCorrection } from "@/lib/outreach/bounce-server";
-import { needsRecovery, validButFormatDiffers } from "@/lib/outreach/bounce";
+import { domainOf, domainRejectsInbox, needsRecovery, validButFormatDiffers } from "@/lib/outreach/bounce";
 import { PORTAL_URL } from "@/lib/portal-url";
 import type { createServiceClient } from "@/lib/supabase/admin";
 
@@ -578,7 +578,7 @@ async function checkCampaign(
       break;
     }
     const ctx = { checks: checks.value, delivery: delivery.value, decisions: decisionMap, prompt, now, clientId };
-    const check = (m: OutreachMessageView) => settle(supabase, m, ctx);
+    const check = async (m: OutreachMessageView) => blockedCheck(m, messages) ?? settle(supabase, m, ctx);
 
     await mapLimit(toCheck, CONCURRENCY, async (m) => {
       if (Date.now() - started > TIME_BUDGET_MS) {
@@ -624,6 +624,14 @@ async function checkCampaign(
   return outcome;
 }
 
+
+/** A contact at a fund whose mail server rejects this client's inbox (bounce.ts domainRejectsInbox): never sent. */
+function blockedCheck(m: OutreachMessageView, messages: OutreachMessageView[]): Checked | null {
+  const domain = domainOf(m.person.email);
+  if (!domainRejectsInbox(messages, domain)) return null;
+  return { pass: false, reason: `Blocked: ${domain} rejects mail from this inbox (every email there bounced). Not sent.`, how: "reused", cost: {} };
+}
+
 // ---------------------------------------------------------------------------
 // A Swap, checked at once
 
@@ -665,7 +673,7 @@ export async function checkSwaps(supabase: ServiceClient, clientId: string): Pro
   ]);
   if (!checks.ok || !delivery.ok) return { checked: 0, passed: 0, errors: [!checks.ok ? checks.error : (delivery as { error: string }).error] };
   const ctx = { checks: checks.value, delivery: delivery.value, decisions: decisions.ok ? decisions.value : new Map(), prompt, now: Date.now(), clientId };
-  const check = (m: OutreachMessageView) => settle(supabase, m, ctx);
+  const check = async (m: OutreachMessageView) => blockedCheck(m, messages) ?? settle(supabase, m, ctx);
   const outcomes: ContactOutcome[] = [];
   const costs: Partial<CheckCost>[] = [];
   const taken = new Set<string>(swaps.map((m) => m.id));
