@@ -76,7 +76,7 @@ function asIdea(row: Record<string, unknown>): NewsletterIdea {
 export async function loadNewsletter(supabase: ServiceClient): Promise<NewsletterData> {
   const empty: NewsletterData = {
     settings: DEFAULT_SETTINGS,
-    settingsSaved: { audience: false, voice: false, ending: false },
+    settingsSaved: { audience: false, voice: false, ending: false, from_name: false, postal_address: false },
     sources: defaultSources(),
     sourcesAreDefaults: true,
     ideas: [],
@@ -103,7 +103,13 @@ export async function loadNewsletter(supabase: ServiceClient): Promise<Newslette
     const sources = sourceRows.length > 0 ? sourceRows.map((row) => ({ ...row, last_scanned_at: row.last_scanned_at ?? null, last_error: row.last_error ?? null })) : defaultSources();
     return {
       settings: asSettings(raw),
-      settingsSaved: { audience: saved("audience"), voice: saved("voice"), ending: saved("ending") },
+      settingsSaved: {
+        audience: saved("audience"),
+        voice: saved("voice"),
+        ending: saved("ending"),
+        from_name: saved("from_name"),
+        postal_address: saved("postal_address"),
+      },
       sources,
       sourcesAreDefaults: sourceRows.length === 0,
       ideas: sortIdeas((ideasRes.data ?? []).map((row) => asIdea(row as Record<string, unknown>))),

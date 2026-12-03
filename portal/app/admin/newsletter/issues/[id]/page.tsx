@@ -3,13 +3,15 @@ import { BackLink } from "@/components/back-link";
 import { PageHeader } from "@/components/page-header";
 import { requireAdmin } from "@/lib/auth";
 import { isServiceRoleConfigured } from "@/lib/env";
+import { loadSendState } from "@/lib/newsletter/send-server";
 import { loadNewsletter } from "@/lib/newsletter/server";
 import { loadIssue } from "@/lib/newsletter/write-server";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { IssueEditor } from "./issue-editor";
 
 // Suggest Angles and Write the Draft read web pages and call the AI in server
-// actions on this page.
+// actions on this page; Send Now sends about two emails a second. Each stops
+// in time for the 300 seconds.
 export const maxDuration = 300;
 export const dynamic = "force-dynamic";
 
@@ -19,7 +21,7 @@ export default async function IssuePage({ params }: { params: { id: string } }) 
   if (!isServiceRoleConfigured() || !/^[0-9a-f-]{36}$/i.test(params.id)) notFound();
   await requireAdmin();
   const supabase = createServiceClient();
-  const [loaded, newsletter] = await Promise.all([loadIssue(supabase, params.id), loadNewsletter(supabase)]);
+  const [loaded, newsletter, sendState] = await Promise.all([loadIssue(supabase, params.id), loadNewsletter(supabase), loadSendState(supabase, params.id)]);
   if (!loaded.ok) {
     if (loaded.error === "Issue not found.") notFound();
     return (
@@ -44,8 +46,14 @@ export default async function IssuePage({ params }: { params: { id: string } }) 
   return (
     <>
       <BackLink href="/admin/newsletter#issues" label="← Newsletter" />
-      <PageHeader title={title} description={`For ${issue.audience} · ${STATUS_LABEL[issue.status]}. Publishing and sending arrive in the next step; for now this makes and edits the draft.`} />
-      <IssueEditor initial={issue} defaultAudience={newsletter.settings.audience} ideaNote={ideaNote.slice(0, 4000)} />
+      <PageHeader title={title} description={`For ${issue.audience} · ${STATUS_LABEL[issue.status]}. Write the draft, then send the email in step 4. Publishing the article to the site comes in a later step.`} />
+      <IssueEditor
+        initial={issue}
+        defaultAudience={newsletter.settings.audience}
+        ideaNote={ideaNote.slice(0, 4000)}
+        sendState={sendState}
+        sendSettings={{ ending: newsletter.settings.ending, from_name: newsletter.settings.from_name, postal_address: newsletter.settings.postal_address }}
+      />
     </>
   );
 }

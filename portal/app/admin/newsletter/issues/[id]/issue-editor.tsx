@@ -26,7 +26,9 @@ import {
   type SubmittedSource,
 } from "@/lib/newsletter/write";
 import { issueFileName, issueMarkdown } from "@/lib/newsletter/export";
+import type { SendSettings, SendState } from "@/lib/newsletter/send";
 import { DraftEditor } from "./draft-editor";
+import { SendStep } from "./send-step";
 
 // Server actions accept 4 MB in all; leave room for the rest of the form.
 const UPLOAD_BUDGET = 3_800_000;
@@ -533,7 +535,7 @@ function DraftStep({ issue, busy, setBusy, onIssue }: { issue: NewsletterIssue; 
 
   return (
     <section id="draft" className={`${cardClass} scroll-mt-lg`}>
-      <StepHeader n={3} title="Draft" description="The article for the site, the email that links to it, and two LinkedIn posts. Publishing the article and sending the email arrive in the next step." />
+      <StepHeader n={3} title="Draft" description="The article for the site, the email that links to it, and two LinkedIn posts. Save your edits to the email before you send it in step 4." />
       <div className="grid gap-md px-lg py-lg">
         {!issue.chosen_angle ? (
           <p className="text-body-sm text-muted">Choose an angle first.</p>
@@ -554,7 +556,19 @@ function DraftStep({ issue, busy, setBusy, onIssue }: { issue: NewsletterIssue; 
 
 // ---------------------------------------------------------------------------
 
-export function IssueEditor({ initial, defaultAudience, ideaNote }: { initial: NewsletterIssue; defaultAudience: string; ideaNote: string }) {
+export function IssueEditor({
+  initial,
+  defaultAudience,
+  ideaNote,
+  sendState,
+  sendSettings,
+}: {
+  initial: NewsletterIssue;
+  defaultAudience: string;
+  ideaNote: string;
+  sendState: SendState;
+  sendSettings: SendSettings;
+}) {
   const router = useRouter();
   const [issue, setIssue] = useState(initial);
   const [busy, setBusy] = useState(false);
@@ -595,6 +609,7 @@ export function IssueEditor({ initial, defaultAudience, ideaNote }: { initial: N
       <SourceStep issue={issue} defaultAudience={defaultAudience} ideaNote={ideaNote} busy={busy} setBusy={setBusy} onIssue={setIssue} />
       <AngleStep issue={issue} busy={busy} setBusy={setBusy} onIssue={setIssue} />
       <DraftStep issue={issue} busy={busy} setBusy={setBusy} onIssue={setIssue} />
+      <SendStep issue={issue} state={sendState} settings={sendSettings} busy={busy} setBusy={setBusy} />
       <div className="flex flex-wrap items-center gap-sm">
         <button type="button" className={smallButton} disabled={busy} onClick={remove}>
           Delete Issue

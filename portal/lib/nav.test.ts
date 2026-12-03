@@ -103,7 +103,10 @@ test("Newsletter: section links, the first is current without a hash", () => {
   const issues = item("newsletter", "Issues");
   const ideas = item("newsletter", "Idea Bank");
   const sources = item("newsletter", "Sources");
-  assert.deepEqual(newsletter.items.map((entry) => entry.hash), ["issues", "ideas", "sources", "settings"]);
+  const contacts = item("newsletter", "Contacts");
+  assert.deepEqual(newsletter.items.map((entry) => entry.hash), ["issues", "contacts", "ideas", "sources", "settings"]);
+  assert.ok(!navItemActive("/admin/newsletter", "", contacts, newsletter));
+  assert.ok(navItemActive("/admin/newsletter", "contacts", contacts, newsletter));
   assert.ok(navItemActive("/admin/newsletter", "", issues, newsletter));
   assert.ok(!navItemActive("/admin/newsletter", "", ideas, newsletter));
   assert.ok(navItemActive("/admin/newsletter", "ideas", ideas, newsletter));

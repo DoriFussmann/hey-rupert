@@ -1,13 +1,26 @@
 // Newsletter core: types, validators and normalizers. Pure module (no server
 // imports, relative imports only) so tests can load it directly.
-import { DEFAULT_AUDIENCE, DEFAULT_ENDING, DEFAULT_VOICE } from "./defaults.ts";
+import { DEFAULT_AUDIENCE, DEFAULT_ENDING, DEFAULT_FROM_NAME, DEFAULT_VOICE } from "./defaults.ts";
 
-export type NewsletterSettings = { audience: string; voice: string; ending: string };
+/**
+ * `from_name` is the sender's name on the newsletter. `postal_address` has no
+ * default: sending is blocked until it is set (bulk email needs a postal
+ * address in the footer).
+ */
+export type NewsletterSettings = { audience: string; voice: string; ending: string; from_name: string; postal_address: string };
 export type SettingKey = keyof NewsletterSettings;
-export const SETTING_KEYS: readonly SettingKey[] = ["audience", "voice", "ending"];
+export const SETTING_KEYS: readonly SettingKey[] = ["audience", "voice", "ending", "from_name", "postal_address"];
 
-export const SETTING_LIMITS: Record<SettingKey, number> = { audience: 200, voice: 12000, ending: 4000 };
-export const DEFAULT_SETTINGS: NewsletterSettings = { audience: DEFAULT_AUDIENCE, voice: DEFAULT_VOICE, ending: DEFAULT_ENDING };
+export const SETTING_LIMITS: Record<SettingKey, number> = { audience: 200, voice: 12000, ending: 4000, from_name: 100, postal_address: 300 };
+export const DEFAULT_SETTINGS: NewsletterSettings = {
+  audience: DEFAULT_AUDIENCE,
+  voice: DEFAULT_VOICE,
+  ending: DEFAULT_ENDING,
+  from_name: DEFAULT_FROM_NAME,
+  postal_address: "",
+};
+/** Settings that have no default: empty until saved. */
+export const SETTINGS_WITHOUT_DEFAULT: readonly SettingKey[] = ["postal_address"];
 
 export const MAX_IDEA_SOURCES = 12;
 export const MAX_URL = 2000;
@@ -60,7 +73,7 @@ function settingText(raw: unknown): string {
 export function asSettings(raw: unknown): NewsletterSettings {
   const value = record(raw);
   const pick = (key: SettingKey) => (settingText(value[key]) || DEFAULT_SETTINGS[key]).slice(0, SETTING_LIMITS[key]);
-  return { audience: pick("audience"), voice: pick("voice"), ending: pick("ending") };
+  return { audience: pick("audience"), voice: pick("voice"), ending: pick("ending"), from_name: pick("from_name"), postal_address: pick("postal_address") };
 }
 
 /** Parses an http(s) URL, or null. */

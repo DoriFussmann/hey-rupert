@@ -6,6 +6,7 @@ import { isServiceRoleConfigured } from "@/lib/env";
 import {
   SETTING_KEYS,
   SETTING_LIMITS,
+  SETTINGS_WITHOUT_DEFAULT,
   asIdeaSources,
   ideaProblems,
   normalizeUrl,
@@ -44,9 +45,15 @@ function text(raw: unknown) {
   return typeof raw === "string" ? raw.trim() : "";
 }
 
-const SETTING_LABEL: Record<SettingKey, string> = { audience: "The default audience", voice: "The voice", ending: "The standard ending" };
+const SETTING_LABEL: Record<SettingKey, string> = {
+  audience: "The default audience",
+  voice: "The voice",
+  ending: "The standard ending",
+  from_name: "The from name",
+  postal_address: "The postal address",
+};
 
-/** Saves the settings given (any of audience, voice, ending). A field left out is not touched. */
+/** Saves the settings given (any of the setting keys). A field left out is not touched. */
 export async function saveNewsletterSettings(raw: Partial<Record<SettingKey, string>>): Promise<Result> {
   const g = await guard();
   if (!g.ok) return g;
@@ -55,7 +62,7 @@ export async function saveNewsletterSettings(raw: Partial<Record<SettingKey, str
   for (const key of SETTING_KEYS) {
     if (!raw || raw[key] === undefined) continue;
     const value = text(raw[key]);
-    if (!value) problems.push(`${SETTING_LABEL[key]} cannot be empty. Use Reset to Default instead.`);
+    if (!value) problems.push(`${SETTING_LABEL[key]} cannot be empty. Use ${SETTINGS_WITHOUT_DEFAULT.includes(key) ? "Clear" : "Reset to Default"} instead.`);
     else if (value.length > SETTING_LIMITS[key]) problems.push(`${SETTING_LABEL[key]} is too long. Keep it to ${SETTING_LIMITS[key].toLocaleString("en-US")} characters.`);
     else rows.push({ key, value: { text: value } });
   }

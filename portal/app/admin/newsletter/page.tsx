@@ -4,6 +4,8 @@ import { requireAdmin } from "@/lib/auth";
 import { isServiceRoleConfigured } from "@/lib/env";
 import { DEFAULT_SETTINGS } from "@/lib/newsletter/core";
 import { DEFAULT_SOURCES } from "@/lib/newsletter/defaults";
+import type { NewsletterContact } from "@/lib/newsletter/send";
+import { loadContacts } from "@/lib/newsletter/send-server";
 import { loadNewsletter, type NewsletterData } from "@/lib/newsletter/server";
 import type { IssueSummary } from "@/lib/newsletter/write";
 import { loadIssueList } from "@/lib/newsletter/write-server";
@@ -15,7 +17,7 @@ export const maxDuration = 300;
 export default async function NewsletterPage() {
   let data: NewsletterData = {
     settings: DEFAULT_SETTINGS,
-    settingsSaved: { audience: false, voice: false, ending: false },
+    settingsSaved: { audience: false, voice: false, ending: false, from_name: false, postal_address: false },
     sources: DEFAULT_SOURCES.map((source, index) => ({
       id: `default-${index}`,
       name: source.name,
@@ -31,27 +33,31 @@ export default async function NewsletterPage() {
   };
   let issues: IssueSummary[] = [];
   let issuesError: string | null = "Service role key is not configured.";
+  let contacts: NewsletterContact[] = [];
+  let contactsError: string | null = "Service role key is not configured.";
   if (isServiceRoleConfigured()) {
     await requireAdmin();
     const supabase = createServiceClient();
-    const [loaded, list] = await Promise.all([loadNewsletter(supabase), loadIssueList(supabase)]);
+    const [loaded, list, contactList] = await Promise.all([loadNewsletter(supabase), loadIssueList(supabase), loadContacts(supabase)]);
     data = loaded;
     issues = list.issues;
     issuesError = list.error;
+    contacts = contactList.contacts;
+    contactsError = contactList.error;
   }
 
   return (
     <>
       <PageHeader
         title="Newsletter"
-        description="Write the weekly newsletter. Keep the ideas for it, the sites to watch for topics, and how each issue should sound."
+        description="Write and send the weekly newsletter. Keep the contacts, the ideas for it, the sites to watch for topics, and how each issue should sound."
       />
       {data.error ? (
         <p role="alert" className="mb-lg rounded-card border border-error/30 bg-surface px-lg py-md text-body-sm text-error">
           {data.error} Until then, the defaults apply.
         </p>
       ) : null}
-      <NewsletterView data={data} issues={issues} issuesError={issuesError} />
+      <NewsletterView data={data} issues={issues} issuesError={issuesError} contacts={contacts} contactsError={contactsError} />
     </>
   );
 }

@@ -25,3 +25,23 @@ test("pages and admin stay private", () => {
     assert.equal(isPublicPath(path), false, path);
   }
 });
+
+test("the newsletter's four public links get through, and nothing else under /api/newsletter", () => {
+  for (const path of ["/api/newsletter/subscribe", "/api/newsletter/confirm", "/api/newsletter/unsubscribe", "/api/newsletter/feedback"]) {
+    assert.equal(isPublicPath(path), true, path);
+  }
+  for (const path of [
+    "/api/newsletter",
+    "/api/newsletter/",
+    "/api/newsletter/anything-else",
+    "/api/newsletter/subscribe/x",
+    "/api/newsletter/subscribe/",
+    "/api/newsletter/subscribex",
+    "/api/newsletter/send",
+    "/api/newsletter/contacts",
+    "/admin/newsletter",
+    "/admin/newsletter/issues/1",
+  ]) {
+    assert.equal(isPublicPath(path), false, path);
+  }
+});

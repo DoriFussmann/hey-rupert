@@ -1,0 +1,428 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useState } from "react";
+import { cancelIssueSchedule, saveIssueArticleUrl, scheduleIssue, sendIssueNow, sendIssueTest } from "@/app/admin/newsletter-send-actions";
+import { cardClass, fieldClass, labelClass, primaryButton, smallButton, type Message } from "@/app/admin/newsletter/styles";
+import { askConfirm } from "@/components/confirm-dialog";
+import {
+  CONTACT_TAGS,
+  MAX_RECIPIENTS,
+  SEND_TIME_ZONE,
+  STATUS_LABEL,
+  TAG_LABEL,
+  TEST_TOKEN,
+  buildIssueEmail,
+  defaultScheduleTime,
+  isArticleUrl,
+  sendProblems,
+  utcToZoned,
+  zonedToUtc,
+  type NewsletterContact,
+  type SendSettings,
+  type SendState,
+} from "@/lib/newsletter/send";
+import type { RunResult } from "@/lib/newsletter/send-run";
+import { PORTAL_URL } from "@/lib/portal-url";
+import type { NewsletterIssue } from "@/lib/newsletter/write";
+
+const laTime = (iso: string) =>
+  new Date(iso).toLocaleString("en-US", { timeZone: SEND_TIME_ZONE, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+
+function Status({ message }: { message: Message | null }) {
+  if (!message) return null;
+  return (
+    <p role={message.kind === "error" ? "alert" : "status"} className={`text-body-sm ${message.kind === "error" ? "text-error" : "text-success"}`}>
+      {message.text}
+    </p>
+  );
+}
+
+function runSummary(result: Extract<RunResult, { ok: true }>, scheduled: boolean): Message {
+  const parts: string[] = [];
+  if (scheduled) parts.push(`Scheduled for ${result.scheduled}.`);
+  else parts.push(`Sent to ${result.sent}.`);
+  if (result.failed) parts.push(`${result.failed} failed${result.errors[0] ? ` (${result.errors[0]})` : ""}.`);
+  if (result.alreadyHandled) parts.push(`${result.alreadyHandled} already had it, so were skipped.`);
+  if (result.notSubscribed) parts.push(`${result.notSubscribed} not subscribed, so left out.`);
+  if (result.remaining) parts.push(`${result.remaining} not reached before the time limit. Click again to continue with them.`);
+  return { kind: result.failed || result.remaining ? "error" : "ok", text: parts.join(" ") };
+}
+
+type Group = { key: string; label: string; contacts: NewsletterContact[] };
+
+export function SendStep({
+  issue,
+  state,
+  settings,
+  busy,
+  setBusy,
+}: {
+  issue: NewsletterIssue;
+  state: SendState;
+  settings: SendSettings;
+  busy: boolean;
+  setBusy: (busy: boolean) => void;
+}) {
+  const router = useRouter();
+  const [articleUrl, setArticleUrl] = useState(state.article_url ?? "");
+  const [savedUrl, setSavedUrl] = useState(state.article_url);
+  const [message, setMessage] = useState<Message | null>(null);
+  const [showText, setShowText] = useState(false);
+  const [when, setWhen] = useState({ date: "", time: "08:00" });
+
+  // The default schedule is worked out in the browser, after the first render, so server and browser agree.
+  useEffect(() => {
+    setWhen(utcToZoned(defaultScheduleTime(new Date()), SEND_TIME_ZONE));
+  }, []);
+
+  // Contacts already sent or scheduled for this issue (a certain failure can be chosen again).
+  const handled = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const row of state.recipients) if (row.contact_id && !row.retryable) map.set(row.contact_id, row.status);
+    return map;
+  }, [state.recipients]);
+  const selectable = (c: NewsletterContact) => c.status === "subscribed" && !handled.has(c.id);
+
+  const [selected, setSelected] = useState<Set<string>>(() => new Set(state.contacts.filter(selectable).map((c) => c.id)));
+  // After a send the page reloads its data: drop anyone no longer selectable.
+  const selectableKey = state.contacts.filter(selectable).map((c) => c.id).join(",");
+  useEffect(() => {
+    const allowed = new Set(selectableKey ? selectableKey.split(",") : []);
+    setSelected((current) => new Set(Array.from(current).filter((id) => allowed.has(id))));
+  }, [selectableKey]);
+
+  const groups: Group[] = useMemo(() => {
+    const list: Group[] = CONTACT_TAGS.map((tag) => ({ key: tag, label: TAG_LABEL[tag], contacts: state.contacts.filter((c) => c.tags.includes(tag)) }));
+    list.push({ key: "none", label: "No Tag", contacts: state.contacts.filter((c) => c.tags.length === 0) });
+    return list.filter((g) => g.contacts.length > 0);
+  }, [state.contacts]);
+
+  const sendIssueShape = { id: issue.id, email: issue.email, article_url: savedUrl, sent_at: state.sent_at, scheduled_for: state.scheduled_for };
+  const problems = sendProblems({ issue: sendIssueShape, settings, recipients: selected.size, baseUrl: PORTAL_URL });
+  const testProblems = sendProblems({ issue: sendIssueShape, settings, recipients: 1, baseUrl: PORTAL_URL, test: true });
+  const urlDirty = articleUrl.trim() !== (savedUrl ?? "");
+
+  const preview = useMemo(() => {
+    try {
+      return { ok: true as const, email: buildIssueEmail({ issue: sendIssueShape, settings, contact: { token: TEST_TOKEN }, baseUrl: PORTAL_URL }) };
+    } catch (err) {
+      return { ok: false as const, error: err instanceof Error ? err.message : String(err) };
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [issue.id, issue.email, savedUrl, settings]);
+
+  const scheduledAhead = state.scheduled_for && Date.parse(state.scheduled_for) > Date.now();
+  const hasScheduledRows = state.recipients.some((r) => r.status === "scheduled");
+
+  async function act<T>(work: () => Promise<T>, after: (result: T) => Message) {
+    setBusy(true);
+    setMessage(null);
+    try {
+      const result = await work();
+      setMessage(after(result));
+      router.refresh();
+    } catch (err) {
+      setMessage({ kind: "error", text: err instanceof Error ? err.message : "That didn't go through. Try again." });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveUrl() {
+    const value = articleUrl.trim();
+    if (value && !isArticleUrl(value)) {
+      setMessage({ kind: "error", text: "The article's web address must start with https://www.heyrupert.com/ or https://heyrupert.com/." });
+      return;
+    }
+    await act(
+      () => saveIssueArticleUrl(issue.id, value),
+      (result) => {
+        if (!result.ok) return { kind: "error", text: result.error };
+        setSavedUrl(result.article_url);
+        return { kind: "ok", text: "Saved." };
+      },
+    );
+  }
+
+  async function sendTest() {
+    await act(
+      () => sendIssueTest(issue.id),
+      (result) => (result.ok ? { kind: "ok", text: `Test sent to ${result.to.join(", ")}.` } : { kind: "error", text: result.error }),
+    );
+  }
+
+  async function sendNow() {
+    const n = selected.size;
+    if (!(await askConfirm(`Send this issue now to ${n} ${n === 1 ? "person" : "people"}? This cannot be undone.`, { confirmLabel: `Send to ${n}` }))) return;
+    await act(
+      () => sendIssueNow(issue.id, Array.from(selected)),
+      (result) => (result.ok ? runSummary(result, false) : { kind: "error", text: result.error }),
+    );
+  }
+
+  async function schedule() {
+    const at = zonedToUtc(when.date, when.time, SEND_TIME_ZONE);
+    if (!at) {
+      setMessage({ kind: "error", text: "Choose a date and time." });
+      return;
+    }
+    const n = selected.size;
+    if (!(await askConfirm(`Schedule this issue for ${laTime(at.toISOString())} (Los Angeles time) to ${n} ${n === 1 ? "person" : "people"}?`, { confirmLabel: `Schedule for ${n}` }))) return;
+    await act(
+      () => scheduleIssue(issue.id, Array.from(selected), at.toISOString()),
+      (result) => (result.ok ? runSummary(result, true) : { kind: "error", text: result.error }),
+    );
+  }
+
+  async function cancelSchedule() {
+    if (!(await askConfirm("Cancel the schedule? Nobody gets this issue unless you send or schedule it again.", { confirmLabel: "Cancel Schedule", cancelLabel: "Keep It" }))) return;
+    await act(
+      () => cancelIssueSchedule(issue.id),
+      (result) => {
+        if (!result.ok) return { kind: "error", text: result.error };
+        const parts = [`Cancelled ${result.cancelled}.`];
+        if (result.failed) parts.push(`${result.failed} could not be cancelled${result.errors[0] ? ` (${result.errors[0]})` : ""}.`);
+        if (result.remaining) parts.push(`${result.remaining} not reached yet. Click Cancel Schedule again.`);
+        return { kind: result.failed || result.remaining ? "error" : "ok", text: parts.join(" ") };
+      },
+    );
+  }
+
+  function setGroup(group: Group, on: boolean) {
+    setSelected((current) => {
+      const next = new Set(current);
+      for (const c of group.contacts) {
+        if (!selectable(c)) continue;
+        if (on) next.add(c.id);
+        else next.delete(c.id);
+      }
+      return next;
+    });
+  }
+
+  const recipientProblem = problems.find((p) => p.startsWith("Choose at least") || p.startsWith("Send to at most"));
+  const otherProblems = problems.filter((p) => p !== recipientProblem);
+  const stats = state.stats;
+
+  return (
+    <section id="send" className={`${cardClass} scroll-mt-lg`}>
+      <div className="border-b border-border px-lg py-lg">
+        <h2 className="text-h4">4 · Send</h2>
+        <p className="mt-xs text-body-sm text-muted">The email that links to the article. Preview it, send yourself a test, then send it or schedule it. Each person gets their own email.</p>
+      </div>
+      <div className="grid gap-lg px-lg py-lg">
+        {state.error ? (
+          <p role="alert" className="text-body-sm text-error">
+            {state.error}
+          </p>
+        ) : null}
+
+        {state.sent_at ? (
+          <p className="rounded-md border border-primary bg-primary-tint p-md text-body-sm text-heading">Sent {laTime(state.sent_at)} (Los Angeles time).</p>
+        ) : scheduledAhead ? (
+          <div className="flex flex-wrap items-center justify-between gap-sm rounded-md border border-primary bg-primary-tint p-md">
+            <p className="text-body-sm text-heading">Scheduled for {laTime(state.scheduled_for!)} (Los Angeles time).</p>
+          </div>
+        ) : null}
+        {hasScheduledRows ? (
+          <div>
+            <button type="button" className={smallButton} disabled={busy} onClick={cancelSchedule}>
+              Cancel Schedule
+            </button>
+          </div>
+        ) : null}
+
+        <div>
+          <label className={labelClass}>
+            The Article&apos;s Web Address
+            <input
+              className={fieldClass}
+              value={articleUrl}
+              maxLength={2000}
+              disabled={busy}
+              placeholder="https://www.heyrupert.com/articles/…"
+              onChange={(event) => setArticleUrl(event.target.value)}
+            />
+          </label>
+          <p className="mt-xs text-body-sm text-muted">Where the article lives on heyrupert.com. It fills in {"{{article_url}}"} in the email and the ending.</p>
+          <div className="mt-sm flex flex-wrap items-center gap-sm">
+            <button type="button" className={smallButton} disabled={busy || !urlDirty} onClick={saveUrl}>
+              Save Address
+            </button>
+            {urlDirty ? <span className="text-body-sm text-muted">Not saved yet.</span> : null}
+          </div>
+        </div>
+
+        {otherProblems.length > 0 ? (
+          <ul className="grid gap-xs rounded-md border border-border bg-background p-sm text-body-sm text-body">
+            {otherProblems.map((p) => (
+              <li key={p}>{p}</li>
+            ))}
+          </ul>
+        ) : null}
+
+        <div>
+          <p className={labelClass}>Preview</p>
+          {preview.ok ? (
+            <div className="mt-sm grid gap-sm">
+              <dl className="grid gap-xs text-body-sm">
+                <div>
+                  <dt className="inline text-muted">Subject: </dt>
+                  <dd className="inline text-heading">{preview.email.subject}</dd>
+                </div>
+                <div>
+                  <dt className="inline text-muted">Preview line: </dt>
+                  <dd className="inline text-body">{preview.email.preview || "None"}</dd>
+                </div>
+              </dl>
+              <iframe
+                title="Email preview"
+                sandbox=""
+                srcDoc={preview.email.html}
+                className="h-[640px] w-full rounded-md border border-border bg-white"
+              />
+              <p className="text-body-sm text-muted">The links in the preview are a test person&apos;s. Each recipient gets their own unsubscribe and feedback links.</p>
+              <div>
+                <button type="button" className={smallButton} onClick={() => setShowText((v) => !v)}>
+                  {showText ? "Hide Plain Text" : "Show Plain Text"}
+                </button>
+                {showText ? <pre className="mt-sm max-h-[480px] overflow-auto whitespace-pre-wrap rounded-md border border-border bg-background p-sm font-mono text-body-sm text-body">{preview.email.text}</pre> : null}
+              </div>
+            </div>
+          ) : (
+            <p className="mt-xs text-body-sm text-muted">The preview appears when the email can be built: {preview.error}</p>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-sm">
+          <button type="button" className={smallButton} disabled={busy || testProblems.length > 0 || state.testTo.length === 0} onClick={sendTest}>
+            Send a Test to Me
+          </button>
+          <span className="text-body-sm text-muted">{state.testTo.length ? `Goes to ${state.testTo.join(", ")} only, marked [Test].` : "No admin address is configured."}</span>
+        </div>
+
+        <div>
+          <p className={labelClass}>Recipients</p>
+          <p className="mt-xs text-body-sm text-muted">
+            {selected.size} chosen. Subscribed contacts are chosen by default; anyone who unsubscribed, bounced or has not confirmed is listed but cannot be chosen. Someone in two groups is one person and gets one email.
+          </p>
+          {state.contacts.length === 0 ? <p className="mt-sm text-body-sm text-muted">No contacts yet. Add them in Newsletter, Contacts.</p> : null}
+          <div className="mt-sm grid gap-sm">
+            {groups.map((group) => {
+              const choosable = group.contacts.filter(selectable);
+              const chosen = choosable.filter((c) => selected.has(c.id)).length;
+              return (
+                <details key={group.key} className="rounded-md border border-border bg-background p-sm" open={group.contacts.length <= 20}>
+                  <summary className="cursor-pointer text-body-sm text-heading">
+                    {group.label} · {chosen} of {choosable.length} chosen{group.contacts.length > choosable.length ? ` · ${group.contacts.length - choosable.length} cannot be chosen` : ""}
+                  </summary>
+                  <div className="mt-sm flex flex-wrap gap-xs">
+                    <button type="button" className={smallButton} disabled={busy || choosable.length === 0} onClick={() => setGroup(group, true)}>
+                      Select All
+                    </button>
+                    <button type="button" className={smallButton} disabled={busy || chosen === 0} onClick={() => setGroup(group, false)}>
+                      Select None
+                    </button>
+                  </div>
+                  <ul className="mt-sm grid gap-xs md:grid-cols-2">
+                    {group.contacts.map((c) => {
+                      const can = selectable(c);
+                      const done = handled.get(c.id);
+                      return (
+                        <li key={c.id}>
+                          <label className={`flex items-baseline gap-xs text-body-sm ${can ? "text-body" : "text-muted"}`}>
+                            <input
+                              type="checkbox"
+                              checked={can && selected.has(c.id)}
+                              disabled={busy || !can}
+                              onChange={(event) =>
+                                setSelected((current) => {
+                                  const next = new Set(current);
+                                  if (event.target.checked) next.add(c.id);
+                                  else next.delete(c.id);
+                                  return next;
+                                })
+                              }
+                            />
+                            <span className="min-w-0 break-all">
+                              {c.email}
+                              {c.name ? ` · ${c.name}` : ""}
+                              {done ? ` · ${done === "scheduled" ? "Scheduled" : done === "failed" ? "Failed" : "Already sent"}` : c.status !== "subscribed" ? ` · ${STATUS_LABEL[c.status]}` : ""}
+                            </span>
+                          </label>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </details>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="grid gap-sm">
+          {recipientProblem && state.contacts.length > 0 ? <p className="text-body-sm text-muted">{recipientProblem}</p> : null}
+          <div className="flex flex-wrap items-end gap-sm">
+            <button type="button" className={primaryButton} disabled={busy || problems.length > 0 || urlDirty} onClick={sendNow}>
+              Send Now
+            </button>
+            <label className={labelClass}>
+              Date
+              <input type="date" className={fieldClass} value={when.date} disabled={busy} onChange={(e) => setWhen({ ...when, date: e.target.value })} />
+            </label>
+            <label className={labelClass}>
+              Time (Los Angeles)
+              <input type="time" className={fieldClass} value={when.time} disabled={busy} onChange={(e) => setWhen({ ...when, time: e.target.value })} />
+            </label>
+            <button type="button" className={smallButton} disabled={busy || problems.length > 0 || urlDirty || !when.date} onClick={schedule}>
+              Schedule
+            </button>
+          </div>
+          <p className="text-body-sm text-muted">
+            At most {MAX_RECIPIENTS} people per send, about two emails a second. Scheduling can be up to 30 days ahead. If a send stops before everyone is reached, click again: nobody gets it twice.
+          </p>
+          <Status message={message} />
+        </div>
+
+        {state.recipients.length > 0 ? (
+          <div className="grid gap-sm">
+            <p className={labelClass}>Results</p>
+            <p className="text-body-sm text-body">
+              Sent {stats.sent} · Scheduled {stats.scheduled} · Failed {stats.failed} · Delivered {stats.delivered} · Opened {stats.opened} · Clicked {stats.clicked} · Bounced {stats.bounced} · Marked as spam {stats.complained} · Useful {stats.useful} · Not useful {stats.not_useful}
+            </p>
+            <p className="text-body-sm text-muted">Opens are estimates: some mail apps load images for everyone, others never do.</p>
+            <div className="overflow-x-auto rounded-md border border-border">
+              <table className="w-full text-left text-body-sm">
+                <thead>
+                  <tr className="border-b border-border text-label uppercase tracking-label text-muted">
+                    <th className="px-sm py-xs font-normal">Recipient</th>
+                    <th className="px-sm py-xs font-normal">Status</th>
+                    <th className="px-sm py-xs font-normal">Delivered</th>
+                    <th className="px-sm py-xs font-normal">Opened</th>
+                    <th className="px-sm py-xs font-normal">Clicked</th>
+                    <th className="px-sm py-xs font-normal">Feedback</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {state.recipients.map((row) => (
+                    <tr key={row.id} className="border-b border-border last:border-b-0">
+                      <td className="px-sm py-xs text-body">{row.email}</td>
+                      <td className={`px-sm py-xs ${row.status === "failed" || row.bounced ? "text-error" : "text-body"}`} title={row.error ?? undefined}>
+                        {row.bounced ? "Bounced" : row.status === "queued" ? "Sending" : row.status.charAt(0).toUpperCase() + row.status.slice(1)}
+                      </td>
+                      <td className="px-sm py-xs text-body">{row.delivered ? "Yes" : ""}</td>
+                      <td className="px-sm py-xs text-body">{row.opened ? "Yes" : ""}</td>
+                      <td className="px-sm py-xs text-body">{row.clicked ? "Yes" : ""}</td>
+                      <td className="px-sm py-xs text-body">{row.feedback === "useful" ? "Useful" : row.feedback === "not_useful" ? "Not useful" : ""}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : null}
+      </div>
+    </section>
+  );
+}
