@@ -596,7 +596,8 @@ export default async function ClientDetailPage({
         <ClientTimeline source={client} />
       </Disclosure>
       <Disclosure title="Client Details & Account">
-        <ClientForm client={client} />
+        {/* The form runs in the browser and reads only the client's own fields: leave the Setup rows (megabytes of investor lists) out. */}
+        <ClientForm client={{ ...client, setup_steps: [] }} />
         <ClientActions
           clientId={client.id}
           companyName={client.company_name}
