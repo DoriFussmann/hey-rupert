@@ -232,7 +232,7 @@ async function planReminders(supabase: ServiceClient, now: Date, onlyClientId?: 
 
   const ids = active.map((client) => String(client.id));
   const [setup, sowSends, orderSends] = await Promise.all([
-    loadSetupSteps(supabase, ids),
+    loadSetupSteps(supabase, ids, { content: false }),
     activeSendDates(supabase, "statement_of_work_sends", ids, errors),
     activeSendDates(supabase, "service_order_sends", ids, errors),
   ]);
