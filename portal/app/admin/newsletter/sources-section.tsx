@@ -7,6 +7,7 @@ import {
   saveDefaultSources,
   updateNewsletterSource,
 } from "@/app/admin/newsletter-actions";
+import { ScanButton, ScanResultView, type ScanState } from "@/app/admin/newsletter/scan-control";
 import { cardClass, fieldClass, labelClass, primaryButton, smallButton, type Message } from "@/app/admin/newsletter/styles";
 import { askConfirm } from "@/components/confirm-dialog";
 import type { NewsletterSource } from "@/lib/newsletter/core";
@@ -151,6 +152,8 @@ function SourceRow({ source }: { source: NewsletterSource }) {
           <a href={source.url} target="_blank" rel="noopener noreferrer" className="break-all text-body-sm text-muted underline">
             {source.url}
           </a>
+          <p className="mt-xs text-body-sm text-muted">{source.last_scanned_at ? `Last scanned ${new Date(source.last_scanned_at).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" })} UTC` : "Not scanned yet"}</p>
+          {source.last_error ? <p className="mt-xs text-body-sm text-error">{source.last_error}</p> : null}
         </div>
         <button type="button" className={smallButton} onClick={() => setEditing(true)} disabled={pending}>
           Edit
@@ -168,7 +171,7 @@ function SourceRow({ source }: { source: NewsletterSource }) {
   );
 }
 
-export function SourcesSection({ sources, areDefaults }: { sources: NewsletterSource[]; areDefaults: boolean }) {
+export function SourcesSection({ sources, areDefaults, scan }: { sources: NewsletterSource[]; areDefaults: boolean; scan: ScanState }) {
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<Message | null>(null);
 
@@ -188,10 +191,14 @@ export function SourcesSection({ sources, areDefaults }: { sources: NewsletterSo
   return (
     <div className={cardClass}>
       <div className="border-b border-border px-lg py-lg">
-        <h2 className="text-h4">Sources</h2>
+        <div className="flex flex-wrap items-center justify-between gap-sm">
+          <h2 className="text-h4">Sources</h2>
+          <ScanButton scan={scan} where="sources" />
+        </div>
         <p className="mt-xs text-body-sm text-muted">
-          The sites to watch for newsletter topics. Scanning them arrives in a later step; for now this is just the list.
+          The sites to watch for newsletter topics. A scan reads each site that is turned on: its feed when it has one, otherwise the headlines on its page.
         </p>
+        <ScanResultView scan={scan} where="sources" />
       </div>
       {areDefaults ? (
         <div className="border-b border-border bg-background px-lg py-md">
