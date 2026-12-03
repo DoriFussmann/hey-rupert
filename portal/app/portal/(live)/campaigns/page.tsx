@@ -19,7 +19,7 @@ export default async function CampaignsPage({ searchParams }: { searchParams: { 
       <BackLink href="/portal/live-campaign" label="Live Campaign" />
       <PageHeader
         title="Campaign Analytics"
-        description="How your outreach is going, by week, tier and fund type. Replies count once Rupert passes them on; opens are an estimate, since some email apps block them."
+        description="How your outreach is going, by period, tier and fund type. Replies count once Rupert passes them on; opens are an estimate, since some email apps block them."
       />
     </>
   );
