@@ -62,3 +62,11 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
   - Feedback in v1 is reply-by-email and a one-click useful / not useful; public comments on the site wait.
   - LinkedIn output is drafts to paste; posting to the Page through LinkedIn's API waits.
   - The suggested source list is applied in code and saved on request, not seeded in SQL, so deleting a source sticks.
+
+## 2026-12-03 · Newsletter Write step (#242)
+- **Decided (Claude):**
+  - The three newsletter prompts are managed prompts like every other AI call (the repo's tests require it), so the CEO can edit them under Agents. The house rules are added by the code and cannot be edited away.
+  - Web addresses are read by the portal's own reader with no new dependency; keywords are suggested by the AI for now (no Semrush key in the portal).
+  - PDFs are read by Claude as documents, with no storage bucket: only the text is kept.
+  - Merged without a signed-in browser check or a live AI run: both need a portal login Claude does not have, and the pages are admin-only and additive.
+- **Rejected:** restricting the reader to ports 80 and 443 (low risk for an admin-only tool; noted in STATUS).
