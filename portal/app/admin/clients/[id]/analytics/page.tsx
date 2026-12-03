@@ -18,7 +18,7 @@ export default async function AdminAnalyticsPage({
   searchParams,
 }: {
   params: { id: string };
-  searchParams: { from?: string; to?: string; range?: string; start?: string; end?: string };
+  searchParams: { range?: string };
 }) {
   const client = await getAdminClient(params.id);
   if (!client) notFound();
@@ -48,8 +48,7 @@ export default async function AdminAnalyticsPage({
   }
 
   // Presets only (Day, 7 Days, 30 Days, Week to Date, Month to Date); defaults to 30 Days.
-  const asked = searchParams?.range === "custom" ? undefined : searchParams?.range;
-  const range = rangeFrom({ range: asked }, data.today, data.launchDay, "30d");
+  const range = rangeFrom(searchParams ?? {}, data.today, data.launchDay, "30d");
   return (
     <CampaignAnalyticsView
       data={data}

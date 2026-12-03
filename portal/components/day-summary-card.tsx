@@ -22,7 +22,6 @@ export function DaySummaryCard({
   range,
   live,
   basePath,
-  launchDay,
   today,
 }: {
   summary: DaySummary;
@@ -30,7 +29,6 @@ export function DaySummaryCard({
   /** Today's sending window is still open: the numbers are "so far". */
   live: boolean;
   basePath: string;
-  launchDay: string;
   today: string;
 }) {
   const s = summary;
@@ -46,7 +44,7 @@ export function DaySummaryCard({
             <Link href="/portal/campaigns" className="underline">Full analytics</Link>
           </p>
         </div>
-        <RangePicker basePath={basePath} range={range} anchor="#day-summary" min={launchDay} max={today} />
+        <RangePicker basePath={basePath} range={range} anchor="#day-summary" />
       </div>
 
       <div className="mt-md grid grid-cols-2 gap-md sm:grid-cols-3 lg:grid-cols-6">

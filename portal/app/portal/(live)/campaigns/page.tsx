@@ -9,7 +9,7 @@ import { rangeFrom } from "@/lib/outreach/day-summary";
 
 export const dynamic = "force-dynamic";
 
-export default async function CampaignsPage({ searchParams }: { searchParams: { from?: string; to?: string; range?: string; start?: string; end?: string } }) {
+export default async function CampaignsPage({ searchParams }: { searchParams: { range?: string } }) {
   const { client } = await getPortalView();
   const loaded = client?.id && isServiceRoleConfigured() ? await loadCampaignData(createServiceClient(), client.id) : null;
   const data = loaded?.ok ? loaded.value : null;
@@ -36,8 +36,7 @@ export default async function CampaignsPage({ searchParams }: { searchParams: { 
   }
 
   // Presets only (Day, 7 Days, 30 Days, Week to Date, Month to Date); defaults to 30 Days.
-  const asked = searchParams?.range === "custom" ? undefined : searchParams?.range;
-  const range = rangeFrom({ range: asked }, data.today, data.launchDay, "30d");
+  const range = rangeFrom(searchParams ?? {}, data.today, data.launchDay, "30d");
   return (
     <CampaignAnalyticsView
       data={data}
