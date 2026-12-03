@@ -96,7 +96,7 @@ function Menu({
 }
 
 /**
- * The admin's top bar: the brand, the five groups (each opens a menu of its
+ * The admin's top bar: the brand, the groups (each opens a menu of its
  * pages) and Log out. The page below gets the full width of the screen.
  */
 export function AdminTopBar({ unreadCount = 0, deskCount = 0 }: { unreadCount?: number; deskCount?: number }) {
