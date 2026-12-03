@@ -1,0 +1,82 @@
+# STATUS — hey-rupert
+
+Maintained by Claude at the end of every working session. Framework: "Operating Framework" doc in the Night Ventures Claude project.
+Last updated: 2026-11-27 (initial version, from a read-only scan — builds not yet run).
+
+## What this is
+- **`site/`**: public marketing site for Rupert (heyrupert.com), an expert-managed investor-outreach service for founders. It is not SaaS and not a CRM. Positioning is in `New Build Site.md`, brand in `Design Guide.md`, all copy in `site_copy.md`.
+- **`portal/`**: client and admin portal at `/login`, `/admin`, `/portal`, `/auth`. It covers client setup, SOW/NDA signing, investor matching, outreach via Instantly, and Stripe/Resend/Cal webhooks.
+- Articles are mostly generated and published by **The Night Ventures (TNV)**. TNV commits to `site/src/content/articles/` and `site/src/assets/articles/`. New articles merge straight to `main`, and edits arrive as PRs.
+
+## Stack
+- npm workspaces: `site`, `portal`.
+- `site`: Astro 5, Tailwind 4, content collections in `src/content.config.ts` (`articles` with ~45 files, `services`, `team`). Site config is in `src/config/site.ts`.
+- `portal`: Next 14 App Router, Tailwind 3, Supabase via `@supabase/ssr`. Clients are in `portal/lib/supabase/{client,server,admin}.ts`, auth and role gating in `portal/middleware.ts`.
+- Shared: `seo-core` pinned as `github:DoriFussmann/seo-core#v1.9.0`. It is used in `astro.config.mjs` (sitemap, rehype/remark), `scripts/audit-dist.ts` and `site/middleware.js`.
+- Hosting: Vercel, as two projects. The site's production environment is `Production – hey-rupert-site`, and the portal is at `hey-rupert-portal.vercel.app`.
+
+## How to build / check
+| Where | Command | Notes |
+|---|---|---|
+| site | `npm run build -w site` | `astro build` plus the seo-core dist audit. This is the only check the site has. |
+| portal | `npm run build -w portal` | `next build`, which also type-checks |
+| portal | `npm run lint -w portal` | next lint |
+| portal | `npm test -w portal` | node:test over globs listed by hand in `package.json`. **A new test directory must be added to the script.** |
+There are no site lint, typecheck or test scripts, and no CI build workflow.
+
+## Deploy
+- Merging to `main` deploys to production on Vercel.
+- `site/vercel.json` has ~60 permanent redirects (old slugs, `/blog`, `/team`). It also has rewrites that proxy `/admin`, `/portal`, `/auth`, `/api`, `/_next` and `/login` to the portal host, which is hardcoded.
+- `portal/vercel.json` has 8 crons (reminders, site-check, outreach, daily-summary, prospects, holidays, presend twice a day), authenticated with `CRON_SECRET`.
+- `.github/workflows/indexnow.yml` submits changed URLs to IndexNow after each successful site production deploy, or by hand.
+
+## Data
+- Supabase schema lives as about 80 **flat `.sql` files in `portal/supabase/`**. They have no numbering and no runner, and appear to be applied by hand. This is an exception to the framework's numbered-migrations rule. New schema changes go in as new files there and are applied via Supabase.
+- `client_password_setups.sql` at the root duplicates `portal/supabase/client_password_setups.sql`.
+- **Env var names** (values only in Vercel):
+  - **portal:**
+    - Supabase: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`
+    - URLs: `NEXT_PUBLIC_PORTAL_URL`, `NEXT_PUBLIC_LAUNCH_CALL_URL`
+    - Email: `RESEND_API_KEY`, `RESEND_WEBHOOK_SECRET`, `EMAIL_FROM`, `EMAIL_FROM_TRACKED`, `ADMIN_NOTIFY_EMAIL`, `ADMIN_TIME_ZONE`
+    - Stripe: `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`
+    - AI and data: `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `HUNTER_API_KEY`
+    - Outreach and scheduling: `INSTANTLY_API_KEY`, `INSTANTLY_WEBHOOK_SECRET`, `CRON_SECRET`, `CAL_WEBHOOK_SECRET`
+    - `CAL_WEBHOOK_SECRET` and `ADMIN_TIME_ZONE` are missing from `.env.example`.
+  - **site:** `PUBLIC_BOOKING_ENDPOINT`, `PUBLIC_CAL_COM_URL`, `PUBLIC_ANALYTICS_ID`, `PUBLIC_SEARCH_CONSOLE_VERIFICATION`, `TNV_BOT_TOKEN` (AI-crawler tracking; inert if unset).
+
+## Sensitive areas (need CEO yes per framework)
+- Portal auth and roles (`middleware.ts`, `lib/public-paths`), Stripe, outreach sends (Instantly, Resend), and anything that emails real people.
+
+## Known quirks
+- Redirects and rewrites are duplicated with and without a trailing slash. Keep both when adding new ones.
+- `site/src/pages/index.astro` is ~550 lines and is the main home-page edit target.
+- Large PNGs are duplicated in `Images/` and `site/src/assets/`.
+- Installs need GitHub access, because `seo-core` is a git dependency.
+
+## Current state
+- HEAD at setup: `da6e36b` "Fixes from the Dayroom run (#191)".
+- 2026-12-02 baseline: `npm test -w portal` passes (526), `tsc --noEmit` and `next lint` are clean. A local `next build` fails only because the sandbox can't fetch Google Fonts; Vercel builds it.
+- Preview deploys need a portal login on the preview domain. Claude verifies on production via the signed-in built-in browser plus admin "view as client".
+
+## Bounces and the Web & Hunter Check (since #224, 2026-12-02)
+- **Web & Hunter Check** (nightly pre-send, `lib/outreach/presend*.ts`): Web first (a page shows the exact address, and the person is still at the fund), then Hunter. Hunter "valid" passes only if the address follows the firm's format; if the format differs, Hunter's lookup runs in the firm's format, otherwise the contact is Swapped. Data on Dec 2: valid + format differs bounced 2 of 4; every other pass, 0 of 55.
+- **Swapped** (the term used everywhere): the next contact at the same fund takes the failed or bounced contact's *position* (it becomes the fund's first contact and goes first in the queue).
+- **Bounce** (`bounce-server.ts`): the webhook kicks `/api/cron/presend?client=&swap=1`. That claims the bounce, then:
+  - a first-email bounce gets Hunter's lookup; a new address is checked again and sent first in the next batch, and the fund database is corrected for every client;
+  - otherwise it Swaps (a follow-up bounce, or a corrected address that bounces too, Swaps directly);
+  - then it checks the Swap and pushes only Swaps, the same day if ≥60 min remain in the window and the day has room.
+  The nightly run retries claims older than 15 minutes.
+- `SAME_DAY_SWAP_OVER_CAP` (`live.ts`), **on** (CEO, 2026-12-02): a bounce doesn't count toward the day's cap. Each bounce that day raises Instantly's campaign and inbox limits by one (the evening push resets them), so the Swap goes out that afternoon and the day reaches its declared number of delivered emails.
+- Fund-database address corrections (`contact_corrections.email`, unflagged) apply to every client's unsent rows (`applyAddressCorrections`), including at the start of each nightly check.
+- Client view: bounces are not red, show the fund only, and use calm wording ("Bounced · Swapped"). The Day Summary card on `/portal/live-campaign` has Day / 7 Days / 30 Days / Week to Date / Month to Date / Custom. Campaign Analytics has the same presets.
+
+## Day done email (since 2026-12-02)
+- One email per live client per day: "Day done · <client> · X of Y delivered · All well / Needs a look".
+  - Y is the day's scheduled emails; a same-day Swap fills its bounce's place.
+  - Each send or bounce webhook kicks `/api/cron/daily-summary?client=`. That request checks whether the day is finished (delivered ≥ planned, no Swap pending), waits 90s and sends.
+  - The weekday 5pm ET cron sends any not yet sent, short days included. This replaces the old combined daily email.
+  - Deduped on `outreach_campaigns.day_summary_on` (additive column, `supabase/day_summary_emailed.sql`). The admin "send summary now" button resends.
+
+## Open work
+- Legal templates (Service Order 4.2 and package line, Statement of Work, Launch Confirmation) still say "up to 30 emails". Replacement wording has been drafted; the CEO publishes it as new versions in admin.
+- Analytics: when a corrected address bounces too, the record no longer lists the first address, so that first bounce event isn't tied to the fund.

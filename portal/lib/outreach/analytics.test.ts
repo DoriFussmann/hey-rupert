@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { computeAnalytics, percent } from "./analytics.ts";
+import { computeAnalytics, contactActivity, percent } from "./analytics.ts";
 
 const tz = "America/Detroit";
 const messages = [
@@ -38,4 +38,35 @@ test("a period keeps only its days, and charts the days it is given", () => {
   assert.equal(week1.totals.replies, 0);
   assert.deepEqual(week1.daily, [{ day: "2026-11-02", sent: 2 }, { day: "2026-11-03", sent: 0 }]);
   assert.equal(percent(null), "–");
+});
+
+test("contactActivity: one row per investor, newest first; bounces carry what Rupert did; replies and meetings", () => {
+  const messages = [
+    { id: "a", email: "ana@north.vc", tier: 1, fund_type: "VC", fund_name: "North", firm_id: "N", person_name: "Ana Lopez", person_title: "Partner", meeting_at: "2026-12-02T18:00:00Z" },
+    { id: "b", email: "ben2@north.vc", old_emails: ["ben@north.vc"], tier: 1, fund_type: "VC", fund_name: "North", firm_id: "N", bounce: { action: "new_address", email: "ben@north.vc", new_email: "ben2@north.vc" } },
+    { id: "c", email: "cy@south.vc", tier: 2, fund_type: "VC", fund_name: "South", firm_id: "S", bounce: { action: "removed", email: "cy@south.vc", replaced_by: "Dee Ray" } },
+  ];
+  const ev = (event_type: string, lead_email: string, step: number, at: string) => ({ event_type, lead_email, step, at });
+  const events = [
+    ev("email_sent", "ana@north.vc", 1, "2026-11-27T15:00:00Z"),
+    ev("email_opened", "ana@north.vc", 1, "2026-11-27T16:00:00Z"),
+    ev("email_opened", "ana@north.vc", 1, "2026-11-27T16:30:00Z"),
+    ev("email_sent", "ben@north.vc", 1, "2026-11-27T15:10:00Z"),
+    ev("email_bounced", "ben@north.vc", 1, "2026-11-27T15:11:00Z"),
+    ev("email_sent", "cy@south.vc", 1, "2026-11-27T15:20:00Z"),
+    ev("email_bounced", "cy@south.vc", 1, "2026-11-27T15:21:00Z"),
+  ];
+  const replies = [{ message_id: "a", lead_email: "ana@north.vc", at: "2026-11-30T15:00:00Z", auto: false, label: "interested" }];
+  const act = contactActivity({ messages, events, replies, timeZone: "America/Detroit", period: { from: null, to: null }, people: true });
+  assert.deepEqual(act.sent.map((r) => [r.fund, r.status]), [["South", "Bounced · Swapped"], ["North", "Bounced · Corrected"], ["North", "Sent"]]);
+  assert.equal(act.sent[0].comment, "Swapped: Dee Ray.");
+  assert.match(act.sent[1].comment, /New address found \(ben2@north\.vc\)/);
+  // The client: the fund only, no names, calm words.
+  const client = contactActivity({ messages, events, replies, timeZone: "America/Detroit", period: { from: null, to: null }, people: false });
+  assert.equal(client.sent[0].comment, "Swapped with another partner at South.", "no check on record: no claim about it");
+  assert.doesNotMatch(client.sent.map((r) => r.comment).join(" "), /Dee Ray|ben2@/);
+  assert.deepEqual(act.delivered.map((r) => r.person), ["Ana Lopez"]);
+  assert.deepEqual(act.opened.map((r) => [r.person, r.comment]), [["Ana Lopez", "Opened 2 times"]]);
+  assert.deepEqual(act.replied.map((r) => [r.person, r.comment]), [["Ana Lopez", "interested"]]);
+  assert.deepEqual(act.booked.map((r) => r.status), ["Meeting booked"]);
 });

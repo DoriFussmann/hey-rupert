@@ -12,6 +12,13 @@ import {
 import { advanceStage } from "@/lib/kickoff";
 import { attachMaterialFile, safeFileName } from "@/lib/materials-server";
 import { notifyAdmin, notifyAdminOnce } from "@/lib/notify";
+import {
+  recordMaterialFile,
+  recordMaterialsSubmitted,
+  recordStepFeedbackAdded,
+  recordStepQuestion,
+  recordStepResponse,
+} from "@/lib/desk-hooks";
 import { requirePortalService, type PortalAccess } from "@/lib/portal-access";
 import {
   MATERIALS_BUCKET,
@@ -42,12 +49,14 @@ import {
   type SetupStepState,
 } from "@/lib/setup";
 import { commitFundFlag, type FlagPatch } from "@/lib/investor-flags";
-import { setWarmIntro } from "@/lib/outreach/campaign-server";
+import { rebuildAfterCopyConfirmed, setWarmIntro } from "@/lib/outreach/campaign-server";
 import { markRepliesRead } from "@/lib/outreach/replies-server";
-import { connectInboxWithAppPassword, loadLiveState, pollInboxConnect, requestLaunch, sendTest, startInboxConnect } from "@/lib/outreach/live-server";
+import { connectInboxWithAppPassword, launchProgressDetails, loadLiveState, pollInboxConnect, requestLaunch, sendTest, setInboxWarmup, startInboxConnect } from "@/lib/outreach/live-server";
 import { confirmGoLiveStep } from "@/lib/outreach/go-live-step-server";
+import { kickPresend } from "@/lib/outreach/presend-kick";
 import { answerFounderQuestion } from "@/lib/brief-server";
 import { notifyAdmin as notifyGoLive } from "@/lib/notify";
+import { inboxConnectedLines } from "@/lib/outreach/inbox-connect";
 import { BUCKET_LABEL, asSourceBucket } from "@/lib/outreach/source-copy";
 import {
   loadSetupStep,
@@ -244,9 +253,11 @@ export async function registerMaterialFile(file: {
   });
   if (!attached.ok) return attached;
   if (attached.late) {
+    const desk = await recordMaterialFile(access.supabase, access.user.id, attached.file, "client");
     await notifyAdminOnce(access.supabase, access.user.id, "materials_added", {
       email: true,
       details: `Files:\n- ${attached.file.name} (${formatBytes(attached.file.size)})`,
+      link: desk?.adminLink,
     });
   }
 
@@ -381,9 +392,11 @@ export async function submitMaterials(
     .join("\n\n");
 
   await advanceStage(access.supabase, access.user.id, ["nda", "intake"], "setup");
+  const desk = await recordMaterialsSubmitted(access.supabase, access.user.id, version, payload.files, details);
   await notifyAdmin(access.supabase, access.user.id, "materials_submitted", {
     email: true,
     details,
+    link: desk?.adminLink,
   });
 
   revalidateSetup(access.user.id);
@@ -552,11 +565,15 @@ export async function respondToSetupStep(input: {
     .filter(Boolean)
     .join("\n\n");
 
+  // A new copy version confirmed after the campaign was built: rebuild it now, not on the admin's turn.
+  if (confirmed && step === "email_copy") await rebuildAfterCopyConfirmed(access.supabase, access.user.id);
+
+  const desk = await recordStepResponse(access.supabase, access.user.id, step, response);
   await notifyAdmin(
     access.supabase,
     access.user.id,
     `${step}_${confirmed ? "confirmed" : "changes_requested"}`,
-    { email: true, details },
+    { email: true, details, link: desk?.adminLink },
   );
 
   revalidateSetup(access.user.id);
@@ -646,7 +663,18 @@ export async function addSetupFeedback(input: {
     ]
       .filter(Boolean)
       .join("\n\n");
-    await notifyAdmin(access.supabase, access.user.id, "email_copy_changes_requested", { email: true, details });
+    const desk = await recordStepFeedbackAdded(
+      access.supabase,
+      access.user.id,
+      step,
+      row.version,
+      [note, notesText].filter(Boolean).join("\n\n"),
+    );
+    await notifyAdmin(access.supabase, access.user.id, "email_copy_changes_requested", {
+      email: true,
+      details,
+      link: desk?.adminLink,
+    });
 
     revalidateSetup(access.user.id);
     return { ok: true };
@@ -693,8 +721,9 @@ export async function askSetupQuestion(input: {
     if (Number(input.version) !== row.version) {
       return { ok: false, error: "Rupert has updated this since you opened it. Refresh to see the latest." };
     }
+    const questionId = randomUUID();
     const added = addQuestion(questionsOf(row), {
-      id: randomUUID(),
+      id: questionId,
       question: text,
       at: nowIso(),
       version: row.version,
@@ -704,9 +733,11 @@ export async function askSetupQuestion(input: {
     if (!saved.ok) return saved;
     if (!saved.saved) continue;
 
+    const desk = await recordStepQuestion(access.supabase, access.user.id, step, questionId, text);
     await notifyAdmin(access.supabase, access.user.id, `${step}_question`, {
       email: true,
       details: `Their question on ${QUESTION_HEADING[step]}:\n${text}\n\nAnswer it on the client page. They can still confirm meanwhile.`,
+      link: desk?.adminLink,
     });
     revalidateSetup(access.user.id);
     return { ok: true };
@@ -887,19 +918,64 @@ export async function connectInboxAppPasswordAction(input: { email: string; name
     password: String(input?.password ?? ""),
   });
   if (!connected.ok) return connected;
+  await notifyInboxConnected(access.supabase, access.user.id, access.user.email ?? null, "app-password");
   revalidatePath("/portal/setup/go-live");
   return { ok: true, email: connected.value.email };
 }
 
-export async function pollInboxConnectAction(): Promise<
+export async function pollInboxConnectAction(wantedInbox?: string): Promise<
   { ok: true; state: "pending" | "connected" | "failed"; message?: string } | { ok: false; error: string }
 > {
   const access = await requirePortalService();
   if (!access.ok) return access;
-  const polled = await pollInboxConnect(access.supabase, access.user.id);
+  const polled = await pollInboxConnect(access.supabase, access.user.id, typeof wantedInbox === "string" ? wantedInbox : undefined);
   if (!polled.ok) return polled;
+  if (polled.value.justConnected) await notifyInboxConnected(access.supabase, access.user.id, access.user.email ?? null, "sign-in");
   if (polled.value.state === "connected") revalidatePath("/portal/setup/go-live");
-  return { ok: true, ...polled.value };
+  return { ok: true, state: polled.value.state, ...(polled.value.message ? { message: polled.value.message } : {}) };
+}
+
+/**
+ * The client switches inbox warm-up on or off (Go Live, step 1). Off by
+ * default. Rupert sees the change in his notifications.
+ */
+export async function setInboxWarmupAction(on: boolean): Promise<{ ok: true; warmup: boolean } | { ok: false; error: string }> {
+  const access = await requirePortalService();
+  if (!access.ok) return access;
+  const set = await setInboxWarmup(access.supabase, access.user.id, Boolean(on));
+  if (!set.ok) return set;
+  // Emailed too: the warm-up changes the sending pace Rupert plans for.
+  await notifyGoLive(access.supabase, access.user.id, set.value.warmup ? "warmup_on" : "warmup_off", {
+    email: true,
+    details: set.value.warmup ? "They turned the inbox warm-up on (the default is off)." : "They turned the inbox warm-up back off (the default).",
+  });
+  revalidatePath("/portal/setup/go-live");
+  revalidatePath("/admin", "layout");
+  return { ok: true, warmup: set.value.warmup };
+}
+
+/**
+ * A Go Live step: Rupert is told the client's sending inbox is connected: which inbox (and whether
+ * it is the default, the email they sign in to the portal with), how it was connected, and the
+ * warm-up setting (off unless they turned it on), with what is still open.
+ */
+async function notifyInboxConnected(
+  supabase: Parameters<typeof launchProgressDetails>[0],
+  clientId: string,
+  accountEmail: string | null,
+  method: "sign-in" | "app-password",
+) {
+  const live = await loadLiveState(supabase, clientId);
+  const inbox = live.ok ? live.value.inbox?.email ?? null : null;
+  const warmup = live.ok ? live.value.warmup : false;
+  const details = [
+    inboxConnectedLines({ inbox, accountEmail, method, warmup }).join("\n"),
+    await launchProgressDetails(supabase, clientId),
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+  await notifyGoLive(supabase, clientId, "inbox_connected", { email: true, details });
+  revalidatePath("/admin", "layout");
 }
 
 /**
@@ -924,8 +1000,10 @@ export async function approveLaunchAction(consent: boolean, postalAddress: strin
     await confirmGoLiveStep(access.supabase, access.user.id, access.user.email ?? null);
     await notifyGoLive(access.supabase, access.user.id, "launch_requested", {
       email: true,
-      details: `They were told the campaign goes live within 24 hours, and that they'll be emailed when it does.\n\nGo Live from the client's Setup page, Go Live panel.`,
+      details: `They were told the campaign goes live within 24 hours, and that they'll be emailed when it does.\n\nThe pre-send email check for the first batch has started; its summary comes by email. Then Add Leads from the client's Setup page, Go Live panel.`,
     });
+    // Check the first batch now, not at tonight's run: Add Leads only adds contacts that passed.
+    await kickPresend(access.user.id);
   }
   revalidateSetup(access.user.id);
   return { ok: true };

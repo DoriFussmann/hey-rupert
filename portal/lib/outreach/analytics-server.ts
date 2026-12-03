@@ -1,10 +1,14 @@
 import "server-only";
+import type { BounceRecord } from "@/lib/outreach/bounce";
+import type { ResolvedRange } from "@/lib/outreach/day-summary";
 import type { createServiceClient } from "@/lib/supabase/admin";
 import { selectAll } from "@/lib/match/db-server";
 import { loadOutreachMessages } from "@/lib/outreach/core-server";
 import { emailsPerContact } from "@/lib/outreach/campaign";
 import { isApproved } from "@/lib/outreach/core";
-import { computeAnalytics, type Analytics, type AnalyticsEvent, type AnalyticsMessage, type AnalyticsReply } from "@/lib/outreach/analytics";
+import { computeAnalytics, contactActivity, type Activity, type Analytics, type AnalyticsEvent, type AnalyticsMessage, type AnalyticsReply } from "@/lib/outreach/analytics";
+import { replyLabelText } from "@/lib/outreach/live";
+import { campaignIdsOf } from "@/lib/outreach/live-server";
 import {
   addDays,
   asLiveSettings,
@@ -29,14 +33,25 @@ export type CampaignData = {
   currentWeek: number;
   settings: LiveSettings;
   pausedAt: string | null;
+  /** The campaign's start date in Instantly (Activate): nothing went out before it. */
+  sendStartDay: string | null;
   messages: (AnalyticsMessage & {
     fund_name: string;
     firm_id: string;
+    /** The person: for Rupert's views only, never shown to the client. */
+    person_name: string;
+    person_title: string;
     pushed_at: string | null;
     slot: string;
+    bounce: BounceRecord | null;
+    old_emails: string[];
     bounced_at: string | null;
     replied_at: string | null;
     unsubscribed_at: string | null;
+    send_check: "pass" | "fail" | null;
+    send_check_at: string | null;
+    send_check_note: string | null;
+    replaces_message_id: string | null;
   })[];
   events: AnalyticsEvent[];
   /** Every reply, with its visibility. */
@@ -51,14 +66,14 @@ export type CampaignData = {
 export async function loadCampaignData(supabase: ServiceClient, clientId: string): Promise<Result<CampaignData | null>> {
   const { data: live, error } = await supabase
     .from("outreach_campaigns")
-    .select("live_at, settings, paused_at, instantly_campaign_id")
+    .select("live_at, settings, paused_at, instantly_campaign_id, instantly_campaign_ids, group_campaigns, send_start_day")
     .eq("client_id", clientId)
     .maybeSingle();
   if (error) return { ok: false, error: error.message };
-  if (!live?.live_at || !live.instantly_campaign_id) return { ok: true, value: null };
+  const campaignIds = live ? campaignIdsOf(live) : [];
+  if (!live?.live_at || campaignIds.length === 0) return { ok: true, value: null };
   const settings = asLiveSettings(live.settings);
   const tz = settings.timezone;
-  const campaignId = String(live.instantly_campaign_id);
 
   const [messages, events, replies] = await Promise.all([
     loadOutreachMessages(supabase, clientId),
@@ -67,7 +82,7 @@ export async function loadCampaignData(supabase: ServiceClient, clientId: string
         .from("outreach_events")
         .select("event_type, lead_email, step, received_at")
         .eq("client_id", clientId)
-        .eq("instantly_campaign_id", campaignId)
+        .in("instantly_campaign_id", campaignIds)
         .in("event_type", ["email_sent", "email_bounced", "email_opened"])
         .order("id")
         .range(from, to),
@@ -100,6 +115,7 @@ export async function loadCampaignData(supabase: ServiceClient, clientId: string
       currentWeek: campaignWeek(launchDay, today),
       settings,
       pausedAt: live.paused_at ? String(live.paused_at) : null,
+      sendStartDay: live.send_start_day ? String(live.send_start_day) : null,
       messages: messages.value.map((m) => ({
         id: m.id,
         email: m.person.email,
@@ -108,11 +124,19 @@ export async function loadCampaignData(supabase: ServiceClient, clientId: string
         meeting_at: m.meeting_at,
         fund_name: m.fund_name,
         firm_id: m.firm_id,
+        person_name: m.person.name ?? "",
+        person_title: m.person.title ?? "",
         pushed_at: m.pushed_at,
         slot: m.slot,
         bounced_at: m.bounced_at,
+        bounce: m.bounce,
+        old_emails: m.bounce?.action === "new_address" ? [m.bounce.email] : [],
         replied_at: m.replied_at,
         unsubscribed_at: m.unsubscribed_at,
+        send_check: m.send_check,
+        send_check_at: m.send_check_at,
+        send_check_note: m.send_check_note,
+        replaces_message_id: m.replaces_message_id,
       })),
       events: events.rows.map((e) => ({
         event_type: String(e.event_type),
@@ -168,29 +192,50 @@ export function periodChoice(params: { from?: string | string[]; to?: string | s
 export type ClientAnalytics = {
   data: CampaignData;
   choice: PeriodChoice;
+  /** A Day / 7 Days / … preset, when one was picked instead of weeks. */
+  range: ResolvedRange | null;
   label: string;
   dates: string;
   analytics: Analytics;
+  /** The lists under the cards, one row per investor, newest first. */
+  activity: Activity;
 };
 
 /** The client's Campaign Analytics: released replies only. */
-export function clientAnalytics(data: CampaignData, choice: PeriodChoice): ClientAnalytics {
-  const start = choice ? weekRange(data.launchDay, choice.from).start : data.launchDay;
-  const endRaw = choice ? weekRange(data.launchDay, choice.to).end : data.today;
+export function clientAnalytics(
+  data: CampaignData,
+  choice: PeriodChoice,
+  options: { allReplies?: boolean; people?: boolean; range?: ResolvedRange | null } = {},
+): ClientAnalytics {
+  const replies = options.allReplies ? data.replies : data.replies.filter((r) => r.visibility === "released");
+  const range = options.range ?? null;
+  const ranged = Boolean(choice || range);
+  const start = range ? range.from : choice ? weekRange(data.launchDay, choice.from).start : data.launchDay;
+  const endRaw = range ? range.to : choice ? weekRange(data.launchDay, choice.to).end : data.today;
   const end = endRaw > data.today ? data.today : endRaw;
-  const label = !choice ? "All time" : choice.from === choice.to ? `Week ${choice.from}` : `Weeks ${choice.from}–${choice.to}`;
+  const label = range ? range.label : !choice ? "All time" : choice.from === choice.to ? `Week ${choice.from}` : `Weeks ${choice.from}–${choice.to}`;
   return {
     data,
-    choice,
+    choice: range ? null : choice,
+    range,
     label,
     dates: end >= start ? weekLabel(start, end) : weekLabel(start, start),
     analytics: computeAnalytics({
       messages: data.messages,
       events: data.events,
-      replies: data.replies.filter((r) => r.visibility === "released"),
+      replies,
       timeZone: data.settings.timezone,
-      period: { from: choice ? start : null, to: choice ? end : null },
+      period: { from: ranged ? start : null, to: ranged ? end : null },
       days: weekdaysIn(start, end),
+    }),
+    activity: contactActivity({
+      messages: data.messages,
+      events: data.events,
+      replies,
+      timeZone: data.settings.timezone,
+      period: { from: ranged ? start : null, to: ranged ? end : null },
+      labelText: replyLabelText,
+      people: options.people ?? false,
     }),
   };
 }

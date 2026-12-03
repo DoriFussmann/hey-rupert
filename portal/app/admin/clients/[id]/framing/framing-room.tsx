@@ -1,4 +1,5 @@
 "use client";
+import { askConfirm } from "@/components/confirm-dialog";
 
 import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -189,11 +190,11 @@ export function FramingRoom({
                 type="button"
                 className={secondaryButton}
                 disabled={busy !== null}
-                onClick={() => {
+                onClick={async () => {
                   if (
-                    !window.confirm(
+                    !(await askConfirm(
                       "Start over? This deletes the brief and its history, the selling points, the deck feedback, the questions, and a narrative draft that was never sent. The intake, company materials (including the LinkedIn PDFs) and links stay.",
-                    )
+                    ))
                   )
                     return;
                   setBusy("reset");
@@ -213,8 +214,8 @@ export function FramingRoom({
               className={brief ? secondaryButton : primaryButton}
               disabled={busy !== null || !canBuild || !claudeReady || (!brief && !linkedinReady)}
               title={!brief && !linkedinReady ? "Upload the founder's LinkedIn PDF, or click Skip, first." : undefined}
-              onClick={() => {
-                if (brief && !window.confirm("Rebuild the brief from scratch? The current version stays in the history.")) return;
+              onClick={async () => {
+                if (brief && !(await askConfirm("Rebuild the brief from scratch? The current version stays in the history."))) return;
                 void run("build", () => buildBriefAction(clientId), "Brief rebuilt.");
               }}
             >
@@ -242,8 +243,8 @@ export function FramingRoom({
                         type="button"
                         className="text-primary disabled:opacity-40"
                         disabled={busy !== null}
-                        onClick={() => {
-                          if (!window.confirm(`Put version ${row.version} back? It becomes a new version; nothing is lost.`)) return;
+                        onClick={async () => {
+                          if (!(await askConfirm(`Put version ${row.version} back? It becomes a new version; nothing is lost.`))) return;
                           void run(`restore-${row.version}`, () => restoreBriefVersionAction(clientId, row.version), `Version ${row.version} restored.`);
                         }}
                       >
@@ -480,8 +481,8 @@ function NarrativeStage({
     }
   }
 
-  function create() {
-    if (has && !window.confirm("Make the narrative again from the confirmed selling points? The three points are replaced; your opening and closing stay.")) return;
+  async function create() {
+    if (has && !(await askConfirm("Make the narrative again from the confirmed selling points? The three points are replaced; your opening and closing stay."))) return;
     void act("narrative-create", () => createNarrativeAction(clientId), "Narrative made from the selling points. Edit it, then Finalize.");
   }
 
@@ -830,10 +831,35 @@ function FeedbackStage({
         >
           {busy === "score" ? "Scoring…" : busy === "write" ? "Writing…" : deck.scores.length > 0 ? "Score Again" : "Score Feedback"}
         </button>
+        {deck.scores.length === 0 && !confirmed ? (
+          <button
+            type="button"
+            className={secondaryButton}
+            disabled={busy !== null || !narrativeFinalized}
+            title="Only when the client shared no deck and no file. The narrative goes to the client without materials feedback."
+            onClick={() =>
+              void run(
+                "deck-confirm",
+                () => saveDeckAction(clientId, { chosen: [], writeups: {}, scores: {}, links: {}, files: {}, confirm: true }),
+                "Skipped: no deck to review. Next: the questions for the founder.",
+              )
+            }
+          >
+            {busy === "deck-confirm" ? "Skipping…" : "No Deck: Skip"}
+          </button>
+        ) : null}
         <Link href="/admin/forms/feedback-topics" className={`${secondaryButton} no-underline`}>
           Edit the List
         </Link>
       </StageHead>
+      {confirmed && deck.chosen.length === 0 ? (
+        <div className="mt-md flex flex-wrap items-center justify-between gap-sm rounded-md border border-success/30 bg-success/10 px-md py-sm">
+          <p className="text-body-sm text-heading">Skipped {formatDateAtTime(deck.confirmed_at ?? "")}: no deck or file to review. The narrative goes without materials feedback.</p>
+          <button type="button" className={secondaryButton} disabled={busy !== null} onClick={() => void run("deck-save", () => saveDeckAction(clientId, change(false)), "Unlocked.")}>
+            Undo
+          </button>
+        </div>
+      ) : null}
       <p className="mt-xs max-w-prose text-body-sm text-muted">
         Rupert scores all {topics.length} topics by how much fixing each would help this raise, and writes the top {DECK_TOPICS_PER_CLIENT}. Edit the text, change scores, re-rank, and add a link or document to any point. The client reads these; there is nothing for them to confirm.
       </p>
@@ -1193,7 +1219,7 @@ function SendStage({
     const question = sent
       ? `Push a new version to the client's portal and email it to ${to}? It replaces what they have now.`
       : `Push the narrative, the materials feedback and the questions to the client's portal, and email ${to}?`;
-    if (!window.confirm(question)) return;
+    if (!(await askConfirm(question))) return;
     setPending("send");
     setMessage(null);
     try {
@@ -1224,7 +1250,7 @@ function SendStage({
     const question = withEmail
       ? `Save this as the new version, mark it confirmed (no second confirmation), email ${clientEmail || "the client"} and open matching?`
       : "Save this as the new version and mark it confirmed (no second confirmation), without an email, and open matching?";
-    if (!window.confirm(question)) return;
+    if (!(await askConfirm(question))) return;
     setPending("apply");
     setMessage(null);
     try {

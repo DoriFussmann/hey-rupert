@@ -6,6 +6,8 @@ import {
   addLeads,
   createCampaign,
   createWebhook,
+  deleteAccount,
+  disableWarmup,
   enableWarmup,
   getAccount,
   isInstantlyConfigured,
@@ -18,9 +20,11 @@ import {
   type OAuthProvider,
 } from "@/lib/instantly";
 import { advanceStage } from "@/lib/kickoff";
-import { loadCampaignState } from "@/lib/outreach/campaign-server";
+import { ensureContactGroups, loadCampaignState, loadGroupCopy, rebuildAfterCopyConfirmed } from "@/lib/outreach/campaign-server";
+import { groupCampaignName, groupEmails, groupLeadFor, groupSequenceSteps, matchesGroup } from "@/lib/outreach/group-campaign";
+import { asSourceBucket, BUCKET_LABEL, SOURCE_BUCKETS, type SourceBucket, type SourceGroupCopy } from "@/lib/outreach/source-copy";
 import { federalHolidayOn } from "@/lib/outreach/holidays";
-import { appPasswordFailure, checkAppPasswordForm, type AppPasswordInput } from "@/lib/outreach/inbox-connect";
+import { appPasswordFailure, checkAppPasswordForm, type AppPasswordInput, sameInbox } from "@/lib/outreach/inbox-connect";
 import {
   launchStage,
   resolveStuck,
@@ -35,6 +39,10 @@ import { emailsPerContact } from "@/lib/outreach/campaign";
 import { asEmailCopy } from "@/lib/setup";
 import { loadSetupStep, loadSetupSteps } from "@/lib/setup-server";
 import { loadOutreachMessages } from "@/lib/outreach/core-server";
+import type { OutreachMessageView } from "@/lib/outreach/core-server";
+import { inboxBlockText, inboxDown } from "@/lib/outreach/inbox-health";
+import { campaignRunning, checkStop, type StopReason, type StoppedBy } from "@/lib/outreach/stop";
+import { firstSendText, firstSendWindow, launchProgressText, pushInstant, targetSendDay, upcomingDays, type UpcomingDay } from "@/lib/outreach/presend";
 import { isApproved } from "@/lib/outreach/core";
 import {
   asLiveSettings,
@@ -43,7 +51,6 @@ import {
   inboxHealthy,
   inboxStatusText,
   dripQueue,
-  leadFor,
   FALLBACK_OPT_OUT_LINE,
   testAddress,
   addDays,
@@ -53,6 +60,9 @@ import {
   MAX_DAILY_EMAILS,
   newInvestorRoom,
   nextWeekday,
+  firstEmailDay,
+  SAME_DAY_SWAP_OVER_CAP,
+  sameDaySwapOpen,
   sendingPlan,
   type LiveSettings,
   type PlanWeek,
@@ -83,6 +93,8 @@ function tableError(message: string, code?: string) {
     : message;
 }
 
+const WARMUP_MISSING = "The warm-up switch is not set up yet. Run portal/supabase/inbox_warmup.sql in the Supabase SQL editor.";
+
 const LIVE_STAGES_FROM = ["setup"];
 
 const TIER_NAMES: Record<number, string> = { 1: "Core", 2: "Sphere", 3: "Tier 3", 4: "Tier 4" };
@@ -106,6 +118,14 @@ export type LiveRow = {
   invoice_paid_at: string | null;
   instantly_campaign_id: string | null;
   instantly_webhook_id: string | null;
+  /** One Instantly campaign per copy group (group-campaign.ts). */
+  group_campaigns: GroupCampaigns;
+  /** Every Instantly campaign of the client: the group campaigns, and a single one from before groups. */
+  instantly_campaign_ids: string[];
+  /** Campaigns stopped for good (Rupert started fresh): kept for replies and analytics, never started, paused or capped again. */
+  retired_campaign_ids: string[];
+  /** The campaigns' start date in Instantly, set by Activate: the first send day. */
+  send_start_day: string | null;
   live_at: string | null;
   live_by: string | null;
   wave2_pushed_at: string | null;
@@ -120,9 +140,53 @@ export type LiveRow = {
   leads_added_count: number | null;
   leads_add_note: string | null;
   holiday_paused_at: string | null;
+  /** The client chose inbox warm-up in Instantly. Off unless they switch it on. */
+  warmup_enabled: boolean;
+  /** Stop Campaign: who stopped it and why. Null while running, and for a pause from before this existed. */
+  stopped_by: StoppedBy | null;
+  stop_reason: string | null;
+  stop_note: string | null;
 };
 
 const s = (value: unknown) => (value == null || value === "" ? null : String(value));
+
+export type GroupCampaigns = Partial<Record<SourceBucket, { id: string; webhook_id: string | null }>>;
+
+function asGroupCampaigns(value: unknown): GroupCampaigns {
+  const out: GroupCampaigns = {};
+  if (!value || typeof value !== "object") return out;
+  for (const bucket of SOURCE_BUCKETS) {
+    const entry = (value as Record<string, unknown>)[bucket] as Record<string, unknown> | undefined;
+    if (entry && typeof entry.id === "string" && entry.id) out[bucket] = { id: entry.id, webhook_id: typeof entry.webhook_id === "string" ? entry.webhook_id : null };
+  }
+  return out;
+}
+
+/** Every Instantly campaign of a client: pause, resume, holiday, activate and the daily cap act on all of them. */
+export function campaignIdsOf(row: { instantly_campaign_id?: unknown; instantly_campaign_ids?: unknown; group_campaigns?: unknown }) {
+  const ids = [
+    ...(Array.isArray(row.instantly_campaign_ids) ? row.instantly_campaign_ids.map(String) : []),
+    ...Object.values(asGroupCampaigns(row.group_campaigns)).map((entry) => entry!.id),
+    ...(row.instantly_campaign_id ? [String(row.instantly_campaign_id)] : []),
+  ];
+  return Array.from(new Set(ids.filter(Boolean)));
+}
+
+/** The campaigns Rupert still runs: every campaign but the retired ones. Activate, pause, the holiday guard and the cap act on these. */
+export function activeCampaignIdsOf(row: { instantly_campaign_id?: unknown; instantly_campaign_ids?: unknown; group_campaigns?: unknown; retired_campaign_ids?: unknown }) {
+  const retired = new Set(Array.isArray(row.retired_campaign_ids) ? row.retired_campaign_ids.map(String) : []);
+  return campaignIdsOf(row).filter((id) => !retired.has(id));
+}
+
+/** Runs one Instantly call per campaign; the first failure is reported (the rest still run). */
+async function forEachCampaign(ids: string[], call: (id: string) => Promise<{ ok: true } | { ok: false; error: string }>): Promise<{ ok: true } | { ok: false; error: string }> {
+  let failed: string | null = null;
+  for (const id of ids) {
+    const result = await call(id);
+    if (!result.ok && !failed) failed = `${result.error} (campaign ${id})`;
+  }
+  return failed ? { ok: false, error: failed } : { ok: true };
+}
 
 async function loadLiveRow(supabase: ServiceClient, clientId: string): Promise<Result<LiveRow>> {
   const { data, error } = await supabase.from("outreach_campaigns").select("*").eq("client_id", clientId).maybeSingle();
@@ -143,6 +207,10 @@ async function loadLiveRow(supabase: ServiceClient, clientId: string): Promise<R
       invoice_paid_at: s(row.invoice_paid_at),
       instantly_campaign_id: s(row.instantly_campaign_id),
       instantly_webhook_id: s(row.instantly_webhook_id),
+      group_campaigns: asGroupCampaigns(row.group_campaigns),
+      instantly_campaign_ids: Array.isArray(row.instantly_campaign_ids) ? row.instantly_campaign_ids.map(String).filter(Boolean) : [],
+      retired_campaign_ids: Array.isArray(row.retired_campaign_ids) ? row.retired_campaign_ids.map(String).filter(Boolean) : [],
+      send_start_day: s(row.send_start_day),
       live_at: s(row.live_at),
       live_by: s(row.live_by),
       wave2_pushed_at: s(row.wave2_pushed_at),
@@ -156,8 +224,16 @@ async function loadLiveRow(supabase: ServiceClient, clientId: string): Promise<R
       leads_added_count: row.leads_added_count == null ? null : Number(row.leads_added_count),
       leads_add_note: s(row.leads_add_note),
       holiday_paused_at: s(row.holiday_paused_at),
+      warmup_enabled: row.warmup_enabled === true,
+      stopped_by: row.stopped_by === "client" || row.stopped_by === "admin" ? row.stopped_by : null,
+      stop_reason: s(row.stop_reason),
+      stop_note: s(row.stop_note),
     },
   };
+}
+
+function stopOf(row: LiveRow) {
+  return row.paused_at && row.stopped_by ? { by: row.stopped_by, reason: row.stop_reason, note: row.stop_note } : null;
 }
 
 function launchRowOf(row: LiveRow): LaunchRow {
@@ -177,12 +253,49 @@ async function saveLive(supabase: ServiceClient, clientId: string, patch: Record
   return error ? { ok: false, error: tableError(error.message, error.code) } : { ok: true, value: null };
 }
 
+export type NextBatch = {
+  /** The send day (YYYY-MM-DD) the batch is for. */
+  day: string;
+  week: number;
+  warmup: boolean;
+  /** Emails a day that week (first emails and follow-ups). */
+  cap: number;
+  /** New investors that fit that day: the batch size. */
+  room: number;
+  /** Of them, contacts that passed the check and are next in line. */
+  ready: number;
+  /** Contacts still in line that haven't been checked yet. */
+  unchecked: number;
+};
+
+/** The next send day's batch, as the pre-send check and Add Leads see it. */
+function nextBatchOf(messages: OutreachMessageView[], r: LiveRow, now = Date.now()): NextBatch {
+  const settings = r.settings;
+  const tz = settings.timezone;
+  const day = targetSendDay(now, tz);
+  const week = r.live_at ? campaignWeek(localDate(r.live_at, tz), day) : 1;
+  const cap = capForWeek(settings, week);
+  const room = newInvestorRoom(messages, day, settings, cap, emailsPerContact(messages) - 1, r.send_start_day);
+  const queue = dripQueue(messages, { delayDays: settings.wave2_delay_days, releasedEarly: Boolean(r.wave2_pushed_at), limit: 0, now: pushInstant(day) });
+  return {
+    day,
+    week,
+    warmup: week <= settings.ramp.length,
+    cap,
+    room,
+    ready: Math.min(room, queue.filter((m) => m.send_check === "pass").length),
+    unchecked: queue.filter((m) => !m.send_check).length,
+  };
+}
+
 export type LiveState = {
   instantlyReady: boolean;
   campaignReady: boolean;
   /** Why the campaign isn't ready, for Rupert. */
   campaignNote: string | null;
-  inbox: { email: string; connectedAt: string | null; status: number | null; statusText: string; healthy: boolean; checkedAt: string | null } | null;
+  inbox: { email: string; connectedAt: string | null; status: number | null; statusText: string; healthy: boolean; /** Disconnected in Instantly: the client has to reconnect it. */ down: boolean; checkedAt: string | null } | null;
+  /** Inbox warm-up in Instantly: the client's choice, off by default. */
+  warmup: boolean;
   invoice: { url: string | null; paidAt: string | null };
   settings: LiveSettings;
   live: {
@@ -193,11 +306,17 @@ export type LiveState = {
     pausedAt: string | null;
     /** Paused for a US federal holiday; starts again on the next Business Day. */
     holidayPausedAt: string | null;
+    /** Stop Campaign: who stopped it and why, while it is stopped. */
+    stop: { by: StoppedBy; reason: string | null; note: string | null } | null;
   } | null;
   gaps: string[];
+  /** The copy groups and their Instantly campaigns (null: not created yet). */
+  groupCampaigns: { bucket: SourceBucket; label: string; id: string | null }[];
   counts: { funds: number; wave1: number; wave2: number; pushed: number; waiting: number };
   /** Pre-send email check, for contacts not yet in Instantly: passed, failed (moved out), not checked yet. */
   presend: { passed: number; failed: number; unchecked: number; lastAt: string | null };
+  /** The next send day's batch: its size (warm-up or full pace) and how much of it passed the pre-send check. */
+  nextBatch: NextBatch;
   /** Setup step 4: pushed to the client (with the invoice and an email), and confirmed when live. */
   step: { version: number; pushedAt: string | null; emailedAt: string | null; status: string } | null;
   testSentAt: string | null;
@@ -254,11 +373,14 @@ async function loadConfirmed(supabase: ServiceClient, clientId: string) {
 }
 
 export async function loadLiveState(supabase: ServiceClient, clientId: string): Promise<Result<LiveState>> {
-  const [row, campaign, messages, confirmed] = await Promise.all([
+  // A copy the client re-confirmed after the build: rebuild before reading, so neither side waits on the other.
+  await rebuildAfterCopyConfirmed(supabase, clientId);
+  const [row, campaign, messages, confirmed, groups] = await Promise.all([
     loadLiveRow(supabase, clientId),
     loadCampaignState(supabase, clientId),
     loadOutreachMessages(supabase, clientId),
     loadConfirmed(supabase, clientId),
+    loadGroupCopy(supabase, clientId),
   ]);
   if (!row.ok) return row;
   if (!campaign.ok) return campaign;
@@ -310,12 +432,13 @@ export async function loadLiveState(supabase: ServiceClient, clientId: string): 
       campaignReady,
       campaignNote,
       inbox: r.inbox_email
-        ? { email: r.inbox_email, connectedAt: r.inbox_connected_at, status: r.inbox_status, statusText: inboxStatusText(r.inbox_status), healthy, checkedAt: r.inbox_checked_at }
+        ? { email: r.inbox_email, connectedAt: r.inbox_connected_at, status: r.inbox_status, statusText: inboxStatusText(r.inbox_status), healthy, down: inboxDown(r.inbox_status), checkedAt: r.inbox_checked_at }
         : null,
+      warmup: r.warmup_enabled,
       invoice: { url: r.invoice_url, paidAt: r.invoice_paid_at },
       settings: r.settings,
       live: r.live_at
-        ? { at: r.live_at, by: r.live_by, campaignId: r.instantly_campaign_id, wave2PushedAt: r.wave2_pushed_at, pausedAt: r.paused_at, holidayPausedAt: r.holiday_paused_at }
+        ? { at: r.live_at, by: r.live_by, campaignId: campaignIdsOf(r).join(", ") || null, wave2PushedAt: r.wave2_pushed_at, pausedAt: r.paused_at, holidayPausedAt: r.holiday_paused_at, stop: stopOf(r) }
         : null,
       gaps: goLiveGaps({
         campaignReady,
@@ -325,6 +448,10 @@ export async function loadLiveState(supabase: ServiceClient, clientId: string): 
         alreadyLive: Boolean(r.live_at),
       }),
       step,
+      groupCampaigns: SOURCE_BUCKETS.filter((bucket) => {
+        const group = groups.get(bucket);
+        return Boolean(group && groupEmails(group).length > 0);
+      }).map((bucket) => ({ bucket, label: BUCKET_LABEL[bucket], id: r.group_campaigns[bucket]?.id ?? null })),
       counts: {
         funds: c.summary?.funds ?? 0,
         wave1: c.summary?.wave1 ?? 0,
@@ -338,6 +465,7 @@ export async function loadLiveState(supabase: ServiceClient, clientId: string): 
         unchecked: messages.value.filter((m) => m.slot === "active" && !m.pushed_at && !m.send_check && isApproved(m)).length,
         lastAt: messages.value.reduce<string | null>((at, m) => (m.send_check_at && (!at || m.send_check_at > at) ? m.send_check_at : at), null),
       },
+      nextBatch: nextBatchOf(messages.value, r),
       testSentAt: r.test_sent_at,
       consentText: r.inbox_email ? CONSENT_TEXT(r.inbox_email) : null,
       testMode,
@@ -350,7 +478,7 @@ export async function loadLiveState(supabase: ServiceClient, clientId: string): 
         addedAt: r.leads_added_at,
         addedCount: r.leads_added_count ?? 0,
         note: r.leads_add_note,
-        campaignId: r.instantly_campaign_id,
+        campaignId: campaignIdsOf(r).join(", ") || null,
       },
       requested: r.launch_requested_at ? { at: r.launch_requested_at, by: r.launch_requested_by } : null,
       plan,
@@ -367,7 +495,9 @@ export async function startInboxConnect(supabase: ServiceClient, clientId: strin
   if (!isInstantlyConfigured()) return { ok: false, error: "Sending isn't set up yet. Rupert has been told." };
   const row = await loadLiveRow(supabase, clientId);
   if (!row.ok) return row;
-  if (row.value.live_at) return { ok: false, error: "Your campaign is live. Ask Rupert before changing the inbox." };
+  // A disconnected inbox is reconnected by signing in again, live or not.
+  const reconnecting = await clearBrokenInbox(supabase, clientId, row.value.inbox_email);
+  if (row.value.live_at && !reconnecting) return { ok: false, error: "Your campaign is live. Ask Rupert before changing the inbox." };
   const init = await oauthInit(provider);
   if (!init.ok) return init;
   const saved = await saveLive(supabase, clientId, { oauth_session_id: init.value.session_id, oauth_expires_at: init.value.expires_at });
@@ -381,16 +511,61 @@ export async function checkInbox(supabase: ServiceClient, clientId: string): Pro
   if (!row.ok) return row;
   if (!row.value.inbox_email) return { ok: false, error: "No inbox is connected." };
   const account = await getAccount(row.value.inbox_email);
-  if (!account.ok) return account;
-  const status = typeof account.value.status === "number" ? account.value.status : null;
+  // Gone from Instantly counts as disconnected: it can't send, and reconnecting fixes it.
+  if (!account.ok && account.status !== 404) return account;
+  const status = account.ok ? (typeof account.value.status === "number" ? account.value.status : null) : -1;
   const saved = await saveLive(supabase, clientId, { inbox_status: status, inbox_checked_at: new Date().toISOString() });
   return saved.ok ? { ok: true, value: { status } } : saved;
+}
+
+/**
+ * Asks Instantly now whether the client's inbox can send. Anything but Active
+ * stops Add leads and Activate: a campaign must never be built on, or started
+ * from, an inbox that can't send.
+ */
+async function requireActiveInbox(supabase: ServiceClient, clientId: string, email: string | null): Promise<Result<null>> {
+  if (!email) return { ok: false, error: "No inbox connected." };
+  const checked = await checkInbox(supabase, clientId);
+  if (!checked.ok) return { ok: false, error: `The sending inbox couldn't be checked in Instantly: ${checked.error}` };
+  return checked.value.status === 1 ? { ok: true, value: null } : { ok: false, error: inboxBlockText(email, checked.value.status) };
+}
+
+/**
+ * The client's own inbox is disconnected and they are signing in again.
+ * Instantly refuses to connect an address it already has, so the broken
+ * account is taken out first; the sign-in then adds it back, working.
+ * Only ever for an inbox Instantly itself reports as broken right now.
+ */
+async function clearBrokenInbox(supabase: ServiceClient, clientId: string, email: string | null): Promise<boolean> {
+  if (!email) return false;
+  const checked = await checkInbox(supabase, clientId);
+  if (!checked.ok || !inboxDown(checked.value.status)) return false;
+  const removed = await deleteAccount(email);
+  if (!removed.ok && removed.status !== 404) console.error(`Broken inbox ${email} for ${clientId} not removed from Instantly: ${removed.error}`);
+  return true;
+}
+
+/** After a (re)connect: every campaign of the client sends from this inbox, with the client's warm-up choice. */
+async function attachInbox(row: LiveRow, email: string) {
+  for (const id of activeCampaignIdsOf(row)) {
+    const set = await updateCampaign(id, { email_list: [email] });
+    if (!set.ok) console.error(`Campaign ${id} not set to send from ${email}: ${set.error}`);
+  }
+  await applyWarmup(email, row.warmup_enabled);
+}
+
+/** Another client's connected inbox: never to be removed from Instantly on this client's behalf. */
+async function isAnotherClientsInbox(supabase: ServiceClient, clientId: string, email: string) {
+  const { data } = await supabase.from("outreach_campaigns").select("client_id").ilike("inbox_email", email.trim()).neq("client_id", clientId).limit(1);
+  return (data ?? []).length > 0;
 }
 
 export async function pollInboxConnect(
   supabase: ServiceClient,
   clientId: string,
-): Promise<Result<{ state: "pending" | "connected" | "failed"; message?: string }>> {
+  /** The inbox the client said they want to send from. Another account signed in: refused. */
+  wantedInbox?: string,
+): Promise<Result<{ state: "pending" | "connected" | "failed"; message?: string; justConnected?: boolean }>> {
   const row = await loadLiveRow(supabase, clientId);
   if (!row.ok) return row;
   const session = row.value.oauth_session_id;
@@ -400,6 +575,31 @@ export async function pollInboxConnect(
   const value = status.value;
   if (value.status === "pending") return { ok: true, value: { state: "pending" } };
   if (value.status === "success") {
+    // A live campaign keeps its inbox: reconnecting means the same address.
+    const wanted = row.value.live_at && row.value.inbox_email ? row.value.inbox_email : wantedInbox;
+    if (!sameInbox(wanted, value.email)) {
+      // They signed in to another account than the one asked for. It was added to the
+      // sending workspace by this sign-in a moment ago: take it out again, so nothing sends
+      // from it and the right account can be connected (or this one, if they change the field).
+      // Never an address that is another client's connected inbox.
+      if (await isAnotherClientsInbox(supabase, clientId, value.email)) {
+        console.error(`Sign-in for ${clientId} returned ${value.email}, another client's inbox: left alone.`);
+      } else {
+        const removed = await deleteAccount(value.email);
+        if (!removed.ok) console.error(`Wrong inbox ${value.email} for ${clientId} not removed from Instantly: ${removed.error}`);
+      }
+      await saveLive(supabase, clientId, { oauth_session_id: null, oauth_expires_at: null });
+      const want = String(wanted).trim();
+      return {
+        ok: true,
+        value: {
+          state: "failed",
+          message: row.value.live_at
+            ? `You signed in as ${value.email}, but your campaign sends from ${want}. Nothing was connected. Sign in again with ${want}.`
+            : `You signed in as ${value.email}, but the inbox to send from is ${want}. Nothing was connected. Sign in again with ${want}, or change the inbox above to ${value.email} and connect again.`,
+        },
+      };
+    }
     const saved = await saveLive(supabase, clientId, {
       inbox_email: value.email,
       inbox_account_id: value.account_id ?? null,
@@ -408,9 +608,10 @@ export async function pollInboxConnect(
       oauth_expires_at: null,
     });
     if (!saved.ok) return saved;
-    await enableWarmup([value.email]);
+    await attachInbox(row.value, value.email);
     await checkInbox(supabase, clientId);
-    return { ok: true, value: { state: "connected" } };
+    // Only this call saw the sign-in complete: later polls answer "connected" without the flag.
+    return { ok: true, value: { state: "connected", justConnected: true } };
   }
   await saveLive(supabase, clientId, { oauth_session_id: null, oauth_expires_at: null });
   if (value.status === "error" && value.error === "account_exists") {
@@ -433,7 +634,12 @@ export async function connectInboxWithAppPassword(supabase: ServiceClient, clien
   if (!form.ok) return form;
   const row = await loadLiveRow(supabase, clientId);
   if (!row.ok) return row;
-  if (row.value.live_at) return { ok: false, error: "Your campaign is live. Ask Rupert before changing the inbox." };
+  if (row.value.live_at && row.value.inbox_email && !sameInbox(row.value.inbox_email, form.email)) {
+    return { ok: false, error: `Your campaign sends from ${row.value.inbox_email}. Reconnect that inbox, or ask Rupert before changing it.` };
+  }
+  // A disconnected inbox is reconnected by connecting it again, live or not.
+  const reconnecting = await clearBrokenInbox(supabase, clientId, row.value.inbox_email);
+  if (row.value.live_at && !reconnecting) return { ok: false, error: "Your campaign is live. Ask Rupert before changing the inbox." };
   const created = await createGoogleAccountWithAppPassword(form);
   if (!created.ok) {
     console.error(`Inbox connect by app password failed for ${clientId} (${form.email}): ${created.status ?? ""} ${created.error}`);
@@ -446,9 +652,39 @@ export async function connectInboxWithAppPassword(supabase: ServiceClient, clien
     oauth_expires_at: null,
   });
   if (!saved.ok) return saved;
-  await enableWarmup([form.email]);
+  await attachInbox(row.value, form.email);
   await checkInbox(supabase, clientId);
   return { ok: true, value: { email: form.email } };
+}
+
+/**
+ * Sets the inbox's warm-up in Instantly to the client's choice. Off is sent
+ * too, so a new inbox never warms up unless the client asked for it.
+ */
+async function applyWarmup(email: string, on: boolean) {
+  const result = on ? await enableWarmup([email]) : await disableWarmup([email]);
+  if (!result.ok) console.error(`Inbox warm-up not ${on ? "enabled" : "disabled"} for ${email}: ${result.error}`);
+  return result;
+}
+
+/**
+ * The client (or Rupert) switches inbox warm-up on or off. With an inbox
+ * connected, Instantly is changed first and the choice is saved only if that
+ * worked, so the portal never shows a state Instantly isn't in. Before an
+ * inbox is connected the choice is saved and applied when it connects.
+ */
+export async function setInboxWarmup(supabase: ServiceClient, clientId: string, on: boolean): Promise<Result<{ warmup: boolean }>> {
+  const row = await loadLiveRow(supabase, clientId);
+  if (!row.ok) return row;
+  const email = row.value.inbox_email;
+  if (email) {
+    if (!isInstantlyConfigured()) return { ok: false, error: "Sending isn't set up yet. Rupert has been told." };
+    const applied = await applyWarmup(email, on);
+    if (!applied.ok) return { ok: false, error: `Warm-up couldn't be switched ${on ? "on" : "off"} right now. Try again in a minute.` };
+  }
+  const saved = await saveLive(supabase, clientId, { warmup_enabled: on });
+  if (!saved.ok) return { ok: false, error: /warmup_enabled/.test(saved.error) || saved.error === OUTREACH_LIVE_MISSING ? WARMUP_MISSING : saved.error };
+  return { ok: true, value: { warmup: on } };
 }
 
 /** Rupert links an inbox that is already in the Instantly workspace. */
@@ -481,27 +717,63 @@ export async function markInvoicePaid(supabase: ServiceClient, clientId: string,
   return saveLive(supabase, clientId, { invoice_paid_at: paid ? new Date().toISOString() : null, invoice_marked_by: paid ? actor : null });
 }
 
-/** Stripe invoice.paid: marks a client's first monthly invoice paid when the link matches. */
-export async function recordCampaignInvoicePayment(supabase: ServiceClient, invoice: PaidInvoice): Promise<"recorded" | "already_paid" | "unmatched" | "error"> {
-  if (invoice.kind === "setup_fee") return "unmatched";
+/**
+ * Rupert's Go Live emails: where the client stands on their three steps
+ * (inbox, invoice, approval). Empty when the campaign can't be read.
+ */
+export async function launchProgressDetails(supabase: ServiceClient, clientId: string) {
+  const row = await loadLiveRow(supabase, clientId);
+  if (!row.ok) return "";
+  return launchProgressText({
+    inbox: row.value.inbox_email,
+    invoicePaid: Boolean(row.value.invoice_paid_at),
+    approved: Boolean(row.value.launch_requested_at),
+  });
+}
+
+/** Rupert's "is live" email: when the first emails go out, and how many contacts are in the first batch. */
+export async function wentLiveDetails(supabase: ServiceClient, clientId: string, now: number = Date.now()) {
+  const row = await loadLiveRow(supabase, clientId);
+  if (!row.ok) return "";
+  const count = row.value.leads_added_count;
+  return [
+    `The first emails go out ${firstSendText(row.value.settings, now)}.`,
+    count ? `${count} contact${count === 1 ? "" : "s"} in the first batch. The next batches are added each Business Day.` : "",
+    "The client was emailed that they're live.",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+/**
+ * Stripe invoice.paid: marks a client's first monthly invoice paid when the link matches.
+ * `clientId` is set when a campaign's invoice matched.
+ */
+export async function recordCampaignInvoicePayment(
+  supabase: ServiceClient,
+  invoice: PaidInvoice,
+): Promise<{ outcome: "recorded" | "already_paid" | "unmatched" | "error"; clientId: string | null }> {
+  const none = (outcome: "unmatched" | "error") => ({ outcome, clientId: null });
+  if (invoice.kind === "setup_fee") return none("unmatched");
   const { data, error } = await supabase.from("outreach_campaigns").select("client_id, invoice_url, invoice_paid_at");
-  if (error) return "error";
+  if (error) return none("error");
   const rows = (data ?? []) as { client_id: string; invoice_url: string | null; invoice_paid_at: string | null }[];
   const ids = rows.filter((row) => row.invoice_url).map((row) => row.client_id);
   const emails = new Map<string, string | null>();
   if (ids.length > 0) {
     const clients = await supabase.from("clients").select("id, email").in("id", ids);
-    if (clients.error) return "error";
+    if (clients.error) return none("error");
     for (const c of clients.data ?? []) emails.set(String(c.id), c.email ? String(c.email) : null);
   }
   const match = matchCampaignInvoice(
     rows.map((row) => ({ ...row, email: emails.get(row.client_id) ?? null })),
     invoice,
   );
-  if (!match) return "unmatched";
-  if (match.invoice_paid_at) return "already_paid";
-  const saved = await saveLive(supabase, String(match.client_id), { invoice_paid_at: new Date().toISOString(), invoice_marked_by: "stripe" });
-  return saved.ok ? "recorded" : "error";
+  if (!match) return none("unmatched");
+  const clientId = String(match.client_id);
+  if (match.invoice_paid_at) return { outcome: "already_paid", clientId };
+  const saved = await saveLive(supabase, clientId, { invoice_paid_at: new Date().toISOString(), invoice_marked_by: "stripe" });
+  return { outcome: saved.ok ? "recorded" : "error", clientId };
 }
 
 export async function saveLiveSettings(supabase: ServiceClient, clientId: string, value: unknown): Promise<Result<LiveSettings>> {
@@ -550,18 +822,85 @@ export function testRecipientOf(settings: LiveSettings) {
  * of tiers (dripQueue). `limit` 0 adds everyone eligible. In test mode every
  * address is replaced with a + address of the test inbox.
  */
-async function pushBatch(supabase: ServiceClient, clientId: string, campaignId: string): Promise<Result<number>> {
-  const outcome = await pushBatchDetailed(supabase, clientId, campaignId);
+async function pushBatch(supabase: ServiceClient, clientId: string, options: { start: boolean }): Promise<Result<number>> {
+  const outcome = await pushBatchDetailed(supabase, clientId, options);
   return outcome.ok ? { ok: true, value: outcome.pushed } : { ok: false, error: outcome.error };
 }
 
-/** pushBatch, saying whether any request reached Instantly when it fails. */
-async function pushBatchDetailed(supabase: ServiceClient, clientId: string, campaignId: string): Promise<PushOutcome> {
+/**
+ * The group's Instantly campaign, created the first time a contact of that group is added: the
+ * group's real sequence, the client's inbox, this week's cap, a webhook to Rupert. `start`: the
+ * client is live and running, so a new group campaign starts at once (before Go Live they all wait
+ * for Activate).
+ */
+async function ensureGroupCampaign(
+  supabase: ServiceClient,
+  clientId: string,
+  bucket: SourceBucket,
+  ctx: { row: LiveRow; group: SourceGroupCopy; optOut: string; postalAddress: string; testMode: boolean; redirected: boolean; start: boolean; steps: number },
+): Promise<Result<string>> {
+  const existing = ctx.row.group_campaigns[bucket];
+  if (existing) return { ok: true, value: existing.id };
+  if (!ctx.row.inbox_email) return { ok: false, error: "No inbox connected." };
+  const settings = ctx.row.settings;
+  const tz = settings.timezone;
+  const week = ctx.row.live_at ? campaignWeek(localDate(ctx.row.live_at, tz), localDate(Date.now(), tz)) : 1;
+  const name = groupCampaignName(await companyName(supabase, clientId), bucket, ctx.testMode || ctx.redirected);
+  const created = await createCampaign(
+    campaignBody(name, ctx.row.inbox_email, { ...settings, daily_limit: capForWeek(settings, week) }, {
+      testMode: ctx.testMode,
+      redirected: ctx.redirected,
+      steps: ctx.steps,
+      sequence: (delays, delayUnit) => groupSequenceSteps(ctx.group, { optOutLine: ctx.optOut, postalAddress: ctx.postalAddress, delays, delayUnit }),
+    }),
+  );
+  if (!created.ok) return created;
+  const id = created.value.id;
+  const hook = await createWebhook({
+    target_hook_url: `${PORTAL_URL}/api/instantly/webhook`,
+    event_type: "all_events",
+    campaign: id,
+    name: `Hey Rupert ${clientId.slice(0, 8)} ${bucket}`,
+    headers: { Authorization: `Bearer ${process.env.INSTANTLY_WEBHOOK_SECRET}` },
+  });
+  const groups: GroupCampaigns = { ...ctx.row.group_campaigns, [bucket]: { id, webhook_id: hook.ok ? hook.value.id : null } };
+  const ids = Array.from(new Set([...ctx.row.instantly_campaign_ids, id]));
+  const saved = await saveLive(supabase, clientId, {
+    group_campaigns: groups,
+    instantly_campaign_ids: ids,
+    // The client's first campaign also marks that it has one (code from before groups reads it).
+    ...(ctx.row.instantly_campaign_id ? {} : { instantly_campaign_id: id }),
+  });
+  if (!saved.ok) return { ok: false, error: `Campaign ${id} was created in Instantly but not recorded: ${saved.error}` };
+  ctx.row.group_campaigns = groups;
+  ctx.row.instantly_campaign_ids = ids;
+  if (!ctx.row.instantly_campaign_id) ctx.row.instantly_campaign_id = id;
+  if (!hook.ok) console.error(`Webhook not created for ${name}: ${hook.error}`);
+  if (ctx.start) {
+    const started = await activateCampaign(id);
+    if (!started.ok) return { ok: false, error: `Campaign ${name} was created but not started: ${started.error}` };
+  }
+  return { ok: true, value: id };
+}
+
+/**
+ * pushBatch, saying whether any request reached Instantly when it fails. Each contact goes to its
+ * group's campaign. A contact with no group, or whose emails aren't exactly the group's text with
+ * their details (changed on their own), is held back and named in the note.
+ */
+async function pushBatchDetailed(
+  supabase: ServiceClient,
+  clientId: string,
+  options: { start: boolean; freeBouncedFirsts?: boolean; only?: (m: OutreachMessageView) => boolean; skipIfInCampaign?: boolean },
+): Promise<PushOutcome & { held?: string[] }> {
   const fail = (error: string, pushed = 0, touched = false): PushOutcome => ({ ok: false, error, pushed, touched });
-  const [row, messages, testMode] = await Promise.all([
+  const backfilled = await ensureContactGroups(supabase, clientId);
+  if (!backfilled.ok) return fail(backfilled.error);
+  const [row, messages, testMode, groups] = await Promise.all([
     loadLiveRow(supabase, clientId),
     loadOutreachMessages(supabase, clientId),
     isTestPilot(supabase, clientId),
+    loadGroupCopy(supabase, clientId),
   ]);
   if (!row.ok) return fail(row.error);
   if (!messages.ok) return fail(messages.error);
@@ -569,10 +908,12 @@ async function pushBatchDetailed(supabase: ServiceClient, clientId: string, camp
   // Today's room under this week's email cap (the ramp, then full pace; never
   // above 30): follow-ups due today and first emails already added come first.
   const tz = settings.timezone;
-  const today = localDate(Date.now(), tz);
+  // The day these contacts' first emails go out: today in the sending window, the next weekday
+  // after it closes (the evening push).
+  const today = firstEmailDay(new Date().toISOString(), settings);
   const week = row.value.live_at ? campaignWeek(localDate(row.value.live_at, tz), today) : 1;
   const followups = emailsPerContact(messages.value) - 1;
-  const room = newInvestorRoom(messages.value, today, settings, capForWeek(settings, week), followups);
+  const room = newInvestorRoom(messages.value, today, settings, capForWeek(settings, week), followups, row.value.send_start_day, options.freeBouncedFirsts);
   // A test run's contact limit (test runs only): never more than that many contacts in Instantly.
   const redirect = testMode || settings.redirect_to_test_inbox;
   const pushedSoFar = messages.value.filter((m) => m.pushed_at).length;
@@ -587,30 +928,134 @@ async function pushBatchDetailed(supabase: ServiceClient, clientId: string, camp
     releasedEarly: Boolean(row.value.wave2_pushed_at),
     limit: 0,
   });
-  const leads = (testMode ? queue : queue.filter((m) => m.send_check === "pass")).slice(0, limit);
-  if (leads.length === 0) return { ok: true, pushed: 0 };
-  const [optOut, postalAddress] = await Promise.all([optOutLine(supabase, clientId), postalAddressOf(supabase, clientId)]);
-  let pushed = 0;
-  for (let i = 0; i < leads.length; i += 1000) {
-    const chunk = leads.slice(i, i + 1000);
-    const added = await addLeads(
-      campaignId,
-      chunk.map((m) => leadFor(m, optOut, redirect ? testAddress(recipient, m) : undefined, postalAddress)),
-    );
-    // A failed request may still have added some leads in Instantly: from here on, "touched".
-    if (!added.ok) return fail(`${added.error} ${pushed} contacts were added before this.`, pushed, true);
-    const now = new Date().toISOString();
-    const ids = new Map((added.value.created_leads ?? []).map((lead) => [lead.index, lead.id]));
-    for (let index = 0; index < chunk.length; index += 1) {
-      const { error } = await supabase
-        .from("outreach_messages")
-        .update({ pushed_at: now, instantly_lead_id: ids.get(index) ?? null })
-        .eq("id", chunk[index].id);
-      if (error) return fail(tableError(error.message, error.code), pushed + index, true);
+  const held: string[] = [];
+  const routed: { message: OutreachMessageView; bucket: SourceBucket }[] = [];
+  for (const m of (testMode ? queue : queue.filter((x) => x.send_check === "pass")).filter((x) => !options.only || options.only(x))) {
+    if (routed.length >= limit) break;
+    const bucket = asSourceBucket(m.bucket);
+    const group = bucket ? groups.get(bucket) : undefined;
+    if (!bucket || !group) {
+      held.push(`${m.person.name} (${m.fund_name}): no copy group`);
+      continue;
     }
-    pushed += chunk.length;
+    if (!matchesGroup(m, group, bucket)) {
+      held.push(`${m.person.name} (${m.fund_name}): their emails differ from the ${bucket} copy`);
+      continue;
+    }
+    routed.push({ message: m, bucket });
   }
-  return { ok: true, pushed };
+  if (routed.length === 0) return held.length ? fail(`Nothing added. Held back: ${held.slice(0, 5).join("; ")}.`) : { ok: true, pushed: 0 };
+  const [optOut, postalAddress] = await Promise.all([optOutLine(supabase, clientId), postalAddressOf(supabase, clientId)]);
+  const ctx = {
+    row: row.value,
+    optOut,
+    postalAddress,
+    testMode,
+    redirected: Boolean(settings.redirect_to_test_inbox),
+    start: options.start,
+    steps: followups + 1,
+  };
+  // Every copy group gets its campaign now, even one with no contact in this batch, so all of
+  // the client's emails can be read in Instantly from the first push on.
+  for (const bucket of SOURCE_BUCKETS) {
+    const group = groups.get(bucket);
+    if (!group || groupEmails(group).length === 0 || ctx.row.group_campaigns[bucket]) continue;
+    const made = await ensureGroupCampaign(supabase, clientId, bucket, { ...ctx, group });
+    if (!made.ok) return fail(made.error);
+  }
+  let pushed = 0;
+  for (const bucket of SOURCE_BUCKETS) {
+    const leads = routed.filter((r) => r.bucket === bucket).map((r) => r.message);
+    if (leads.length === 0) continue;
+    const campaign = await ensureGroupCampaign(supabase, clientId, bucket, { ...ctx, group: groups.get(bucket)! });
+    if (!campaign.ok) return fail(`${campaign.error}${pushed ? ` ${pushed} contacts were added before this.` : ""}`, pushed, pushed > 0);
+    for (let i = 0; i < leads.length; i += 1000) {
+      const chunk = leads.slice(i, i + 1000);
+      const added = await addLeads(
+        campaign.value,
+        chunk.map((m) => groupLeadFor(m, bucket, redirect ? testAddress(recipient, m) : undefined)),
+        { skipIfInCampaign: options.skipIfInCampaign },
+      );
+      // A failed request may still have added some leads in Instantly: from here on, "touched".
+      if (!added.ok) return fail(`${added.error} ${pushed} contacts were added before this.`, pushed, true);
+      const now = new Date().toISOString();
+      const ids = new Map((added.value.created_leads ?? []).map((lead) => [lead.index, lead.id]));
+      for (let index = 0; index < chunk.length; index += 1) {
+        const { error } = await supabase
+          .from("outreach_messages")
+          .update({ pushed_at: now, instantly_lead_id: ids.get(index) ?? null })
+          .eq("id", chunk[index].id);
+        if (error) return fail(tableError(error.message, error.code), pushed + index, true);
+      }
+      pushed += chunk.length;
+    }
+  }
+  if (held.length) console.error(`Push for ${clientId}: held back ${held.length}: ${held.join("; ")}`);
+  return { ok: true, pushed, held };
+}
+
+/**
+ * Creates the Instantly campaign of every copy group that doesn't have one yet, with the group's
+ * real text and no leads, so the emails can be read in Instantly before anyone is added, and writes
+ * the group's current text into the campaigns that already exist. A new campaign starts only if
+ * the client is live and running (an empty running campaign sends nothing); otherwise it waits,
+ * like the others, for Activate or Resume.
+ */
+export async function ensureAllGroupCampaigns(supabase: ServiceClient, clientId: string): Promise<Result<{ created: string[]; updated: string[] }>> {
+  if (!isInstantlyConfigured() || !process.env.INSTANTLY_WEBHOOK_SECRET) {
+    return { ok: false, error: "Sending isn't set up yet (INSTANTLY_API_KEY, INSTANTLY_WEBHOOK_SECRET)." };
+  }
+  const [row, messages, testMode, groups] = await Promise.all([
+    loadLiveRow(supabase, clientId),
+    loadOutreachMessages(supabase, clientId),
+    isTestPilot(supabase, clientId),
+    loadGroupCopy(supabase, clientId),
+  ]);
+  if (!row.ok) return row;
+  if (!messages.ok) return messages;
+  if (!row.value.inbox_email) return { ok: false, error: "Connect the client's inbox first: each campaign sends from it." };
+  const withCopy = SOURCE_BUCKETS.filter((bucket) => {
+    const group = groups.get(bucket);
+    return Boolean(group && groupEmails(group).length > 0);
+  });
+  const missing = withCopy.filter((bucket) => !row.value.group_campaigns[bucket]);
+  const existing = withCopy.filter((bucket) => row.value.group_campaigns[bucket]);
+  if (withCopy.length === 0) return { ok: true, value: { created: [], updated: [] } };
+  if (missing.length > 0 && Object.keys(row.value.group_campaigns).length === 0) {
+    const reachable = await checkWebhookReachable();
+    if (!reachable.ok) return reachable;
+  }
+  const [optOut, postalAddress] = await Promise.all([optOutLine(supabase, clientId), postalAddressOf(supabase, clientId)]);
+  const ctx = {
+    row: row.value,
+    optOut,
+    postalAddress,
+    testMode,
+    redirected: Boolean(row.value.settings.redirect_to_test_inbox),
+    start: Boolean(row.value.live_at) && !row.value.paused_at && !row.value.holiday_paused_at,
+    steps: emailsPerContact(messages.value),
+  };
+  const created: string[] = [];
+  const updated: string[] = [];
+  const done = () => [created.length ? `created: ${created.join(", ")}` : "", updated.length ? `updated: ${updated.join(", ")}` : ""].filter(Boolean).join("; ");
+  for (const bucket of existing) {
+    // The same sequence a new campaign gets (campaignBody), written over the campaign's steps.
+    const body = campaignBody("", row.value.inbox_email, row.value.settings, {
+      testMode,
+      redirected: ctx.redirected,
+      steps: ctx.steps,
+      sequence: (delays, delayUnit) => groupSequenceSteps(groups.get(bucket)!, { optOutLine: optOut, postalAddress, delays, delayUnit }),
+    });
+    const result = await updateCampaign(row.value.group_campaigns[bucket]!.id, { sequences: body.sequences });
+    if (!result.ok) return { ok: false, error: `${BUCKET_LABEL[bucket]}: text not updated in Instantly: ${result.error}${done() ? ` (${done()})` : ""}` };
+    updated.push(BUCKET_LABEL[bucket]);
+  }
+  for (const bucket of missing) {
+    const made = await ensureGroupCampaign(supabase, clientId, bucket, { ...ctx, group: groups.get(bucket)! });
+    if (!made.ok) return { ok: false, error: `${made.error}${done() ? ` (${done()})` : ""}` };
+    created.push(BUCKET_LABEL[bucket]);
+  }
+  return { ok: true, value: { created, updated } };
 }
 
 async function companyName(supabase: ServiceClient, clientId: string) {
@@ -818,6 +1263,8 @@ export async function addLeadsPaused(
   const launch = launchRowOf(row.value);
   // Already claimed, added or live: no checks needed, runAddLeads answers without touching Instantly.
   if (launchStage(launch) === "ready") {
+    const inbox = await requireActiveInbox(supabase, clientId, row.value.inbox_email);
+    if (!inbox.ok) return inbox;
     const state = await loadLiveState(supabase, clientId);
     if (!state.ok) return state;
     if (state.value.gaps.length > 0) return { ok: false, error: state.value.gaps.join(" ") };
@@ -864,45 +1311,22 @@ export async function addLeadsPaused(
     async setup() {
       const fresh = await loadLiveRow(supabase, clientId);
       if (!fresh.ok) return fresh;
-      const state = await loadLiveState(supabase, clientId);
-      if (!state.ok) return state;
       const inbox = fresh.value.inbox_email!;
-      const { testMode, redirected } = state.value;
-      if (!fresh.value.instantly_webhook_id) {
+      if (Object.keys(fresh.value.group_campaigns).length === 0) {
         const reachable = await checkWebhookReachable();
         if (!reachable.ok) return reachable;
       }
-      campaignId = fresh.value.instantly_campaign_id;
-      if (!campaignId) {
-        const name = `${testMode || redirected ? "TEST · " : ""}${await companyName(supabase, clientId)} · investor outreach`;
-        const created = await createCampaign(
-          campaignBody(name, inbox, { ...fresh.value.settings, daily_limit: capForWeek(fresh.value.settings, 1) }, { testMode, redirected, steps: state.value.emailsPerContact }),
-        );
-        if (!created.ok) return created;
-        campaignId = created.value.id;
-        const saved = await saveLive(supabase, clientId, { instantly_campaign_id: campaignId });
-        if (!saved.ok) return saved;
-      }
-      if (!fresh.value.instantly_webhook_id) {
-        const hook = await createWebhook({
-          target_hook_url: `${PORTAL_URL}/api/instantly/webhook`,
-          event_type: "all_events",
-          campaign: campaignId,
-          name: `Hey Rupert ${clientId.slice(0, 8)}`,
-          headers: { Authorization: `Bearer ${process.env.INSTANTLY_WEBHOOK_SECRET}` },
-        });
-        if (!hook.ok) return hook;
-        const saved = await saveLive(supabase, clientId, { instantly_webhook_id: hook.value.id });
-        if (!saved.ok) return saved;
-      }
-      // The inbox itself never sends more than 30 a day, whatever the campaign.
-      const capped = await updateAccount(inbox, { daily_limit: MAX_DAILY_EMAILS });
+      // The group campaigns (one per copy group) are created as their first contacts are added (push).
+      // The inbox's own daily limit is this week's cap: it holds across the group campaigns together.
+      const capped = await updateAccount(inbox, { daily_limit: Math.min(MAX_DAILY_EMAILS, capForWeek(fresh.value.settings, 1)) });
       if (!capped.ok) console.error(`Instantly account daily limit not set for ${inbox}: ${capped.error}`);
       return { ok: true };
     },
     async push() {
-      if (!campaignId) return { ok: false, error: "No Instantly campaign.", pushed: 0, touched: false };
-      return pushBatchDetailed(supabase, clientId, campaignId);
+      const outcome = await pushBatchDetailed(supabase, clientId, { start: false });
+      const fresh = await loadLiveRow(supabase, clientId);
+      if (fresh.ok) campaignId = campaignIdsOf(fresh.value).join(", ") || null;
+      return outcome;
     },
   }).catch((err: unknown) => ({ ok: false as const, error: err instanceof Error ? err.message : "Adding leads failed." }));
   if (!result.ok) return result;
@@ -913,12 +1337,29 @@ export async function addLeadsPaused(
 export async function activateLaunch(supabase: ServiceClient, clientId: string, actor: string | null): Promise<Result<{ already: boolean }>> {
   const row = await loadLiveRow(supabase, clientId);
   if (!row.ok) return row;
-  const campaignId = row.value.instantly_campaign_id;
+  const ids = activeCampaignIdsOf(row.value);
+  const testMode = await isTestPilot(supabase, clientId);
+  if (!row.value.live_at) {
+    const inbox = await requireActiveInbox(supabase, clientId, row.value.inbox_email);
+    if (!inbox.ok) return inbox;
+  }
   const result = await runActivate(launchRowOf(row.value), {
     now: () => new Date().toISOString(),
     async activate() {
-      if (!campaignId) return { ok: false, error: "No Instantly campaign." };
-      const started = await activateCampaign(campaignId);
+      if (ids.length === 0) return { ok: false, error: "No Instantly campaign." };
+      // Activate never sends at once: each campaign's start date in Instantly is the first send
+      // day (today only before the window opens). Set before starting; if it can't be set, nothing starts.
+      // Test Pilot campaigns run on their fast test schedule and start at once.
+      if (!testMode && !row.value.settings.redirect_to_test_inbox) {
+        const settings = row.value.settings;
+        const startDay = firstSendWindow(Date.now(), settings).day;
+        const schedule = campaignBody("", row.value.inbox_email ?? "", settings).campaign_schedule;
+        const dated = await forEachCampaign(ids, (id) => updateCampaign(id, { campaign_schedule: { ...schedule, start_date: startDay } }));
+        if (!dated.ok) return { ok: false, error: `Nothing was started: the start date (${startDay}) couldn't be set in Instantly. ${dated.error}` };
+        const saved = await saveLive(supabase, clientId, { send_start_day: startDay });
+        if (!saved.ok) return { ok: false, error: `Nothing was started: ${saved.error}` };
+      }
+      const started = await forEachCampaign(ids, (id) => activateCampaign(id));
       return started.ok ? { ok: true } : started;
     },
     async markLive(now) {
@@ -974,55 +1415,97 @@ export async function goLive(supabase: ServiceClient, clientId: string, actor: s
 export async function startWave2(supabase: ServiceClient, clientId: string): Promise<Result<number>> {
   const row = await loadLiveRow(supabase, clientId);
   if (!row.ok) return row;
-  if (!row.value.live_at || !row.value.instantly_campaign_id) return { ok: false, error: "The campaign isn't live." };
+  if (!row.value.live_at || campaignIdsOf(row.value).length === 0) return { ok: false, error: "The campaign isn't live." };
   if (!row.value.wave2_pushed_at) {
     const saved = await saveLive(supabase, clientId, { wave2_pushed_at: new Date().toISOString() });
     if (!saved.ok) return saved;
   }
-  return pushBatch(supabase, clientId, row.value.instantly_campaign_id);
+  return pushBatch(supabase, clientId, { start: !row.value.paused_at });
+}
+
+/**
+ * After a bounce, once the Swap is checked: adds it today when the sending window allows (see
+ * sameDaySwapOpen) and the day has room. With SAME_DAY_SWAP_OVER_CAP, the bounced first emails
+ * leave their places free and Instantly's limits go up by that many for today. Otherwise the Swap
+ * waits, first in line, for the evening push.
+ */
+export async function pushSwapToday(supabase: ServiceClient, clientId: string): Promise<Result<{ pushed: number; reason: string }>> {
+  const row = await loadLiveRow(supabase, clientId);
+  if (!row.ok) return row;
+  if (!row.value.live_at || activeCampaignIdsOf(row.value).length === 0) return { ok: true, value: { pushed: 0, reason: "not live" } };
+  if (row.value.paused_at || row.value.holiday_paused_at) return { ok: true, value: { pushed: 0, reason: "paused" } };
+  const settings = row.value.settings;
+  const today = localDate(Date.now(), settings.timezone);
+  if (federalHolidayOn(today) || !sameDaySwapOpen(Date.now(), settings)) {
+    return { ok: true, value: { pushed: 0, reason: "outside today's window: first in the next morning's batch" } };
+  }
+  if (SAME_DAY_SWAP_OVER_CAP) {
+    const messages = await loadOutreachMessages(supabase, clientId);
+    if (!messages.ok) return messages;
+    // Every email that bounced today leaves its place free (the room below frees the same ones): a
+    // first email or a follow-up, and one whose contact went back in line with a new address.
+    const tz = settings.timezone;
+    const freed = messages.value.filter(
+      (m) =>
+        (m.pushed_at && m.bounced_at && localDate(m.bounced_at, tz) === today) ||
+        (!m.pushed_at && m.bounce?.action === "new_address" && m.bounce.at && localDate(m.bounce.at, tz) === today),
+    ).length;
+    if (freed > 0) {
+      const week = campaignWeek(localDate(row.value.live_at, settings.timezone), today);
+      const limit = Math.min(MAX_DAILY_EMAILS + freed, capForWeek(settings, week) + freed);
+      await forEachCampaign(activeCampaignIdsOf(row.value), (id) => updateCampaign(id, { daily_limit: limit }));
+      if (row.value.inbox_email) await updateAccount(String(row.value.inbox_email), { daily_limit: limit });
+    }
+  }
+  // Only Swapped-in contacts go now; the rest of the queue waits for the evening push.
+  const outcome = await pushBatchDetailed(supabase, clientId, {
+    start: true,
+    freeBouncedFirsts: SAME_DAY_SWAP_OVER_CAP,
+    only: (m) => Boolean(m.replaces_message_id),
+    skipIfInCampaign: true,
+  });
+  if (!outcome.ok) return { ok: false, error: outcome.error };
+  return { ok: true, value: { pushed: outcome.pushed, reason: outcome.pushed ? "added today" : "no room today: first in the next morning's batch" } };
 }
 
 /** Adds the next batch now, without waiting for tomorrow's (and any newly approved contacts). */
 export async function pushNewlyApproved(supabase: ServiceClient, clientId: string): Promise<Result<number>> {
   const row = await loadLiveRow(supabase, clientId);
   if (!row.ok) return row;
-  const id = row.value.instantly_campaign_id;
-  if (!row.value.live_at || !id) return { ok: false, error: "The campaign isn't live." };
-  return pushBatch(supabase, clientId, id);
+  if (!row.value.live_at || campaignIdsOf(row.value).length === 0) return { ok: false, error: "The campaign isn't live." };
+  return pushBatch(supabase, clientId, { start: !row.value.paused_at });
 }
 
-/** Saturday or Sunday in the campaign's timezone. */
-function isWeekend(timeZone: string, now = new Date()) {
-  try {
-    const day = new Intl.DateTimeFormat("en-US", { timeZone, weekday: "short" }).format(now);
-    return day === "Sat" || day === "Sun";
-  } catch {
-    return false;
-  }
-}
-
-/** Daily: adds the next mixed batch to every live, unpaused campaign. */
+/** Each evening (after the pre-send check): adds the next send day's mixed batch to every live, unpaused campaign. */
 export async function runDueWaves(supabase: ServiceClient) {
   const { data, error } = await supabase
     .from("outreach_campaigns")
-    .select("client_id, live_at, settings, paused_at, instantly_campaign_id")
+    .select("client_id, live_at, settings, paused_at, instantly_campaign_id, instantly_campaign_ids, group_campaigns, retired_campaign_ids, inbox_email")
     .not("live_at", "is", null);
   if (error) return { started: 0, added: 0, errors: [tableError(error.message, error.code)] };
   let started = 0;
   let added = 0;
   const errors: string[] = [];
   for (const row of data ?? []) {
-    if (row.paused_at || !row.instantly_campaign_id) continue;
+    if (row.paused_at || activeCampaignIdsOf(row).length === 0) continue;
     const settings = asLiveSettings(row.settings);
-    // Real campaigns send on Business Days: no new contacts on a weekend or a
-    // federal holiday, so the next Business Day isn't doubled.
+    // The evening push: these contacts first go out on the next weekday. Each day's room counts
+    // what is already added for it, so a run on a weekend evening adds nothing twice. No new
+    // contacts for a federal holiday (the campaign is paused that day).
+    const day = firstEmailDay(new Date().toISOString(), settings);
     const realClient = !(await isTestPilot(supabase, String(row.client_id)));
-    if (realClient && (isWeekend(settings.timezone) || federalHolidayOn(localDate(Date.now(), settings.timezone)))) continue;
-    // This week's email cap in Instantly: 10, then 20, then 30 (never more).
-    const week = campaignWeek(localDate(String(row.live_at), settings.timezone), localDate(Date.now(), settings.timezone));
-    const limited = await updateCampaign(String(row.instantly_campaign_id), { daily_limit: capForWeek(settings, week) });
+    if (realClient && federalHolidayOn(day)) continue;
+    // That day's email cap in Instantly: the ramp, then full pace (never more than 30).
+    const week = campaignWeek(localDate(String(row.live_at), settings.timezone), day);
+    // Each group campaign, and the inbox itself (which holds the total across them), at this week's cap.
+    const cap = capForWeek(settings, week);
+    const limited = await forEachCampaign(activeCampaignIdsOf(row), (id) => updateCampaign(id, { daily_limit: cap }));
     if (!limited.ok) errors.push(`${row.client_id}: daily limit not updated: ${limited.error}`);
-    const result = await pushBatch(supabase, String(row.client_id), String(row.instantly_campaign_id));
+    if (row.inbox_email) {
+      const capped = await updateAccount(String(row.inbox_email), { daily_limit: Math.min(MAX_DAILY_EMAILS, cap) });
+      if (!capped.ok) errors.push(`${row.client_id}: inbox daily limit not updated: ${capped.error}`);
+    }
+    const result = await pushBatch(supabase, String(row.client_id), { start: true });
     if (!result.ok) errors.push(`${row.client_id}: ${result.error}`);
     else if (result.value > 0) {
       started += 1;
@@ -1041,20 +1524,20 @@ export async function runDueWaves(supabase: ServiceClient) {
 export async function runHolidayGuard(supabase: ServiceClient, now = Date.now()) {
   const { data, error } = await supabase
     .from("outreach_campaigns")
-    .select("client_id, live_at, settings, paused_at, holiday_paused_at, instantly_campaign_id")
+    .select("client_id, live_at, settings, paused_at, holiday_paused_at, instantly_campaign_id, instantly_campaign_ids, group_campaigns, retired_campaign_ids")
     .not("live_at", "is", null);
   if (error) return { paused: [] as string[], resumed: [] as string[], errors: [tableError(error.message, error.code)] };
   const paused: string[] = [];
   const resumed: string[] = [];
   const errors: string[] = [];
   for (const row of data ?? []) {
-    const id = row.instantly_campaign_id ? String(row.instantly_campaign_id) : null;
+    const ids = activeCampaignIdsOf(row);
     const clientId = String(row.client_id);
-    if (!id || (await isTestPilot(supabase, clientId))) continue;
+    if (ids.length === 0 || (await isTestPilot(supabase, clientId))) continue;
     const settings = asLiveSettings(row.settings);
     const holiday = federalHolidayOn(localDate(now, settings.timezone));
     if (holiday && !row.paused_at && !row.holiday_paused_at) {
-      const result = await pauseCampaign(id);
+      const result = await forEachCampaign(ids, (id) => pauseCampaign(id));
       if (!result.ok) {
         errors.push(`${clientId}: not paused for ${holiday}: ${result.error}`);
         continue;
@@ -1064,7 +1547,7 @@ export async function runHolidayGuard(supabase: ServiceClient, now = Date.now())
       paused.push(clientId);
     } else if (!holiday && row.holiday_paused_at) {
       if (!row.paused_at) {
-        const result = await activateCampaign(id);
+        const result = await forEachCampaign(ids, (id) => activateCampaign(id));
         if (!result.ok) {
           errors.push(`${clientId}: not restarted after the holiday: ${result.error}`);
           continue;
@@ -1081,11 +1564,63 @@ export async function runHolidayGuard(supabase: ServiceClient, now = Date.now())
 export async function setPaused(supabase: ServiceClient, clientId: string, paused: boolean): Promise<Result<null>> {
   const row = await loadLiveRow(supabase, clientId);
   if (!row.ok) return row;
-  const id = row.value.instantly_campaign_id;
-  if (!row.value.live_at || !id) return { ok: false, error: "The campaign isn't live." };
-  const result = paused ? await pauseCampaign(id) : await activateCampaign(id);
+  const ids = activeCampaignIdsOf(row.value);
+  if (!row.value.live_at || ids.length === 0) return { ok: false, error: "The campaign isn't live." };
+  const result = await forEachCampaign(ids, (id) => (paused ? pauseCampaign(id) : activateCampaign(id)));
   if (!result.ok) return result;
-  return saveLive(supabase, clientId, { paused_at: paused ? new Date().toISOString() : null });
+  const at = paused ? new Date().toISOString() : null;
+  // A restart clears who stopped it and why. Before campaign_stop.sql has run those columns don't exist.
+  const saved = paused ? { ok: false as const } : await saveLive(supabase, clientId, { paused_at: at, stopped_by: null, stop_reason: null, stop_note: null });
+  return saved.ok ? saved : saveLive(supabase, clientId, { paused_at: at });
+}
+
+/**
+ * Stop Campaign (the red button): pauses the campaign in Instantly now, so no
+ * first email or follow-up goes out and no new contacts are added, and records
+ * who stopped it and why. Only while it is running. Only Rupert restarts it.
+ */
+export async function stopCampaign(
+  supabase: ServiceClient,
+  clientId: string,
+  by: StoppedBy,
+  input: { reason: unknown; note: unknown },
+): Promise<Result<{ reason: StopReason; note: string; at: string }>> {
+  const checked = checkStop(input);
+  if (!checked.ok) return checked;
+  const row = await loadLiveRow(supabase, clientId);
+  if (!row.ok) return row;
+  const ids = activeCampaignIdsOf(row.value);
+  if (!campaignRunning({ liveAt: row.value.live_at, pausedAt: row.value.paused_at }) || ids.length === 0) {
+    return { ok: false, error: row.value.paused_at ? "The campaign is already stopped." : "The campaign isn't live." };
+  }
+  const paused = await forEachCampaign(ids, (id) => pauseCampaign(id));
+  if (!paused.ok) return { ok: false, error: `The campaign couldn't be stopped: ${paused.error}` };
+  const at = new Date().toISOString();
+  const saved = await saveLive(supabase, clientId, { paused_at: at, stopped_by: by, stop_reason: checked.reason, stop_note: checked.note || null });
+  if (!saved.ok) {
+    // It is stopped in Instantly: record at least that, so nothing here restarts or adds to it.
+    const fallback = await saveLive(supabase, clientId, { paused_at: at });
+    if (!fallback.ok) return { ok: false, error: `The campaign is stopped in Instantly, but that wasn't recorded here: ${fallback.error}` };
+  }
+  return { ok: true, value: { reason: checked.reason, note: checked.note, at } };
+}
+
+/** The client's Live Campaign page: is the campaign running, and if it was stopped, by whom and why. */
+export async function loadStopState(
+  supabase: ServiceClient,
+  clientId: string,
+): Promise<Result<{ running: boolean; stoppedAt: string | null; stop: { by: StoppedBy; reason: string | null; note: string | null } | null; /** The sending inbox, when it is disconnected. */ inboxDown: string | null }>> {
+  const row = await loadLiveRow(supabase, clientId);
+  if (!row.ok) return row;
+  return {
+    ok: true,
+    value: {
+      running: campaignRunning({ liveAt: row.value.live_at, pausedAt: row.value.paused_at }),
+      stoppedAt: row.value.live_at ? row.value.paused_at : null,
+      stop: stopOf(row.value),
+      inboxDown: row.value.inbox_email && inboxDown(row.value.inbox_status) ? row.value.inbox_email : null,
+    },
+  };
 }
 
 /**
@@ -1101,10 +1636,25 @@ export async function sendTest(supabase: ServiceClient, clientId: string, to: st
   if (!messages.ok) return messages;
   const sample = messages.value.find((m) => m.slot === "active" && m.tier === 1 && isApproved(m)) ?? messages.value.find((m) => m.slot === "active" && isApproved(m));
   if (!sample) return { ok: false, error: "Build the campaign first: the test sends one approved contact's emails." };
-  const name = `TEST · ${await companyName(supabase, clientId)} · ${new Date().toISOString().slice(0, 16)}`;
-  const created = await createCampaign(campaignBody(name, row.value.inbox_email, row.value.settings, { test: true, steps: emailsPerContact(messages.value) }));
+  // As the real thing: the sample's group campaign, its real sequence, the sample's details as variables.
+  await ensureContactGroups(supabase, clientId);
+  const fresh = await loadOutreachMessages(supabase, clientId);
+  const groups = await loadGroupCopy(supabase, clientId);
+  const pick = fresh.ok ? fresh.value.find((m) => m.id === sample.id) ?? sample : sample;
+  const bucket = asSourceBucket(pick.bucket);
+  const group = bucket ? groups.get(bucket) : undefined;
+  if (!bucket || !group) return { ok: false, error: "The test needs the copy groups: rebuild the campaign first." };
+  const [optOut, postalAddress] = await Promise.all([optOutLine(supabase, clientId), postalAddressOf(supabase, clientId)]);
+  const name = `${groupCampaignName(await companyName(supabase, clientId), bucket, true)} · ${new Date().toISOString().slice(0, 16)}`;
+  const created = await createCampaign(
+    campaignBody(name, row.value.inbox_email, row.value.settings, {
+      test: true,
+      steps: emailsPerContact(messages.value),
+      sequence: (delays, delayUnit) => groupSequenceSteps(group, { optOutLine: optOut, postalAddress, delays, delayUnit }),
+    }),
+  );
   if (!created.ok) return created;
-  const added = await addLeads(created.value.id, [leadFor(sample, await optOutLine(supabase, clientId), to, await postalAddressOf(supabase, clientId))]);
+  const added = await addLeads(created.value.id, [groupLeadFor(pick, bucket, to)]);
   if (!added.ok) return added;
   const activated = await activateCampaign(created.value.id);
   if (!activated.ok) return activated;
@@ -1119,4 +1669,26 @@ export function webhookAuthorized(header: string | null) {
   const a = Buffer.from(header);
   const b = Buffer.from(`Bearer ${secret}`);
   return a.length === b.length && timingSafeEqual(a, b);
+}
+
+/** The client's Live page: the next five sending days, estimated from the campaign as it stands. */
+export async function loadUpcoming(
+  supabase: ServiceClient,
+  clientId: string,
+): Promise<Result<{ days: UpcomingDay[]; paused: boolean; timezone: string; left: number } | null>> {
+  const [row, messages] = await Promise.all([loadLiveRow(supabase, clientId), loadOutreachMessages(supabase, clientId)]);
+  if (!row.ok) return row;
+  if (!messages.ok) return messages;
+  const r = row.value;
+  if (!r.live_at) return { ok: true, value: null };
+  const tz = r.settings.timezone;
+  const days = upcomingDays(messages.value, {
+    settings: r.settings,
+    today: localDate(Date.now(), tz),
+    liveDay: localDate(r.live_at, tz),
+    wave2Released: Boolean(r.wave2_pushed_at),
+    followupsPerContact: emailsPerContact(messages.value) - 1,
+  });
+  const left = messages.value.filter((m) => m.slot === "active" && !m.pushed_at && isApproved(m)).length;
+  return { ok: true, value: { days, paused: Boolean(r.paused_at), timezone: tz, left } };
 }

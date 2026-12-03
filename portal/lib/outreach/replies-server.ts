@@ -1,5 +1,9 @@
 import "server-only";
 import { recordDeliveryEvent } from "@/lib/outreach/presend-server";
+import { recoverBounce } from "@/lib/outreach/bounce-server";
+import { needsRecovery } from "@/lib/outreach/bounce";
+import { kickDaySummary, kickPresend } from "@/lib/outreach/presend-kick";
+import { campaignIdsOf } from "@/lib/outreach/live-server";
 import type { createServiceClient } from "@/lib/supabase/admin";
 import { sendAdminEmail } from "@/lib/email";
 import { selectAll } from "@/lib/match/db-server";
@@ -38,8 +42,8 @@ export async function handleInstantlyEvent(supabase: ServiceClient, payload: Rec
 
   const { data: owner } = await supabase
     .from("outreach_campaigns")
-    .select("client_id, instantly_campaign_id, test_campaign_id")
-    .or(`instantly_campaign_id.eq.${campaignId},test_campaign_id.eq.${campaignId}`)
+    .select("client_id, instantly_campaign_id, instantly_campaign_ids, group_campaigns, test_campaign_id")
+    .or(`instantly_campaign_id.eq.${campaignId},test_campaign_id.eq.${campaignId},instantly_campaign_ids.cs.{${campaignId}}`)
     .limit(1)
     .maybeSingle();
   const clientId = owner?.client_id ? String(owner.client_id) : null;
@@ -56,7 +60,8 @@ export async function handleInstantlyEvent(supabase: ServiceClient, payload: Rec
     payload,
   });
   if (logged.error) return "error";
-  if (!clientId || owner?.instantly_campaign_id !== campaignId) return "ignored";
+  // A real campaign of the client's (one of its group campaigns, or its single one from before groups); a test send is only logged.
+  if (!clientId || !owner || !campaignIdsOf(owner).includes(campaignId)) return "ignored";
 
   const messages = await loadOutreachMessages(supabase, clientId);
   if (!messages.ok) return "error";
@@ -84,6 +89,21 @@ export async function handleInstantlyEvent(supabase: ServiceClient, payload: Rec
       if (error) return "error";
     }
   }
+
+  // A bounce: handled right away in its own request (Hunter's lookup can outlast this webhook):
+  // a new address, else the next contact at the fund is Swapped in, checked at once and added today
+  // when the day allows. Without that request, handled here; the nightly run covers any it missed.
+  if (eventType === "email_bounced" && message && !aliasId && needsRecovery({ ...message, bounced_at: message.bounced_at ?? at })) {
+    if (process.env.CRON_SECRET) await kickPresend(clientId, { swap: true });
+    else {
+      await recoverBounce(supabase, clientId, message, messages.value, at).catch((err) =>
+        console.error(`Bounce recovery failed for ${leadEmail}: ${err instanceof Error ? err.message : String(err)}`),
+      );
+    }
+  }
+
+  // A send or a bounce may finish the client's day: the Day done email checks, in its own request.
+  if ((eventType === "email_sent" || eventType === "email_bounced") && message && !aliasId) await kickDaySummary(clientId);
 
   if (eventType === "reply_received" || eventType === "auto_reply_received") {
     const auto = eventType === "auto_reply_received";

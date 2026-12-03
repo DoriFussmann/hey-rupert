@@ -1,0 +1,58 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { bounceLine, daySummary, passKind, rangeFrom } from "./day-summary.ts";
+
+const TODAY = "2026-12-02"; // a Wednesday
+const LAUNCH = "2026-11-24";
+
+test("rangeFrom: the six presets, clamped to launch and today", () => {
+  assert.deepEqual(rangeFrom({ range: "day" }, TODAY, LAUNCH), { preset: "day", from: TODAY, to: TODAY, label: "Today" });
+  assert.equal(rangeFrom({ range: "day" }, "2026-12-06", LAUNCH)?.from, "2026-12-04", "Sunday: Friday's summary");
+  assert.deepEqual(rangeFrom({ range: "7d" }, TODAY, LAUNCH), { preset: "7d", from: "2026-11-26", to: TODAY, label: "Last 7 days" });
+  assert.equal(rangeFrom({ range: "30d" }, TODAY, LAUNCH)?.from, LAUNCH, "never before launch");
+  assert.equal(rangeFrom({ range: "wtd" }, TODAY, LAUNCH)?.from, "2026-11-30", "from Monday");
+  assert.equal(rangeFrom({ range: "mtd" }, TODAY, LAUNCH)?.from, "2026-12-01");
+  assert.deepEqual(rangeFrom({ range: "custom", start: "2026-11-25", end: "2026-11-27" }, TODAY, LAUNCH)?.from, "2026-11-25");
+  assert.equal(rangeFrom({ range: "custom", start: "bad", end: "2027-01-01" }, TODAY, LAUNCH)?.to, TODAY);
+  assert.equal(rangeFrom({}, TODAY, LAUNCH), null);
+  assert.equal(rangeFrom({ range: "nope" }, TODAY, LAUNCH, "day")?.preset, "day");
+});
+
+test("passKind reads the verdict note", () => {
+  assert.equal(passKind("A page shows this exact address for this person."), "web");
+  assert.equal(passKind("Hunter: the mailbox accepts mail."), "hunter");
+  assert.equal(passKind("An earlier email was delivered."), "earlier");
+});
+
+test("daySummary: sends, delivery, the check at work, bounces handled", () => {
+  const at = "2026-12-02T16:00:00Z";
+  const messages = [
+    { id: "a", email: "a@x.vc", fund_name: "X", send_check: "pass" as const, send_check_at: "2026-12-02T01:00:00Z", send_check_note: "A page shows this exact address for this person." },
+    { id: "b", email: "b@accel.com", fund_name: "Accel", send_check: "pass" as const, send_check_at: "2026-12-02T01:00:00Z", send_check_note: "Hunter: the mailbox accepts mail.", bounced_at: at, bounce: { action: "removed", at, replaced_by: "Miles" } },
+    { id: "c", email: "c@y.vc", fund_name: "Y", send_check: "fail" as const, send_check_at: "2026-12-02T01:00:00Z", send_check_note: "Left the fund." },
+    { id: "d", email: "d@y.vc", fund_name: "Y", send_check: "pass" as const, send_check_at: "2026-12-02T01:00:00Z", send_check_note: "Replied to an earlier email.", replaces_message_id: "c" },
+    { id: "e", email: "e@z.vc", fund_name: "Z", send_check: "fail" as const, send_check_at: "2026-12-02T01:00:00Z", send_check_note: "Removed by Rupert." },
+  ];
+  const ev = (event_type: string, lead_email: string, step: number) => ({ event_type, lead_email, step, at });
+  const events = [ev("email_sent", "a@x.vc", 1), ev("email_sent", "b@accel.com", 1), ev("email_bounced", "b@accel.com", 1), ev("email_sent", "q@q.vc", 2), ev("email_opened", "a@x.vc", 1), ev("email_opened", "a@x.vc", 1)];
+  const s = daySummary({ messages, events, replies: [], timeZone: "America/New_York", period: { from: TODAY, to: TODAY } });
+  assert.deepEqual([s.firsts, s.followups, s.sent, s.delivered, s.bounced, s.opened], [2, 1, 3, 2, 1, 1]);
+  assert.deepEqual(s.checks, { passedWeb: 1, passedHunter: 1, passedEarlier: 1, caught: 1 });
+  assert.deepEqual(s.bounces, { total: 1, swapped: 1, corrected: 0, inHand: 0, funds: ["Accel"] });
+  assert.deepEqual(s.swappedFunds, ["Y"]);
+  assert.match(bounceLine(s.bounces), /^1 bounced \(Accel\): 1 Swapped with another partner at the same fund\./);
+  assert.equal(bounceLine({ total: 0, swapped: 0, corrected: 0, inHand: 0, funds: [] }), "No bounces.");
+});
+
+import { dayFinished, dayVerdict } from "./day-summary.ts";
+
+test("dayVerdict and dayFinished: delivered against plan, and what needs a look", () => {
+  const base = { planned: 15, sent: 16, bounced: 1, unhandledBounces: 0, pendingReplies: 0, inboxOk: true, paused: false };
+  assert.deepEqual(dayVerdict(base), { delivered: 15, allWell: true, issues: [], label: "All well" });
+  assert.equal(dayVerdict({ ...base, sent: 15 }).label, "Needs a look: 14 of 15 delivered");
+  assert.match(dayVerdict({ ...base, pendingReplies: 2, inboxOk: false }).label, /inbox needs a look.*2 replies to review/);
+  assert.equal(dayFinished(base), true);
+  assert.equal(dayFinished({ planned: 15, sent: 15, bounced: 1 }), false, "a Swap is still to go");
+  assert.equal(dayFinished({ planned: 14, sent: 15, bounced: 1, pendingSwaps: 1 }), false, "a Swap is being checked");
+  assert.equal(dayFinished({ planned: 0, sent: 0, bounced: 0 }), false);
+});

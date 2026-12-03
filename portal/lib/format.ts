@@ -65,7 +65,13 @@ export function notificationLabel(type: string) {
     return "Requested List Changes";
   }
   if (type === "email_copy_confirmed") return "Confirmed Email Copy";
+  if (type === "inbox_connected") return "Connected the Sending Inbox";
+  if (type === "warmup_on") return "Switched Inbox Warm-up On";
+  if (type === "warmup_off") return "Switched Inbox Warm-up Off";
+  if (type === "monthly_invoice_paid") return "Paid the First Monthly Invoice";
   if (type === "went_live") return "Went Live";
+  if (type === "campaign_stopped") return "Stopped the Campaign";
+  if (type === "inbox_disconnected") return "Sending Inbox Disconnected";
   if (type === "launch_requested") return "Approved the Launch";
   if (type === "email_copy_changes_requested") return "Requested Email Changes";
   if (type === "client_stalled") return "Stalled: No Response After Reminders";
@@ -74,6 +80,9 @@ export function notificationLabel(type: string) {
   if (type === "linkedin_needed") return "Upload the Founder's LinkedIn PDF";
   if (type === "sub_sector_unmatched") return "Sub-sector Not in the Taxonomy";
   if (type === "email_bounced") return "Email to the Client Bounced";
+  if (type === "desk_item") return "New on the Desk";
+  if (type === "desk_reply") return "Replied on the Desk";
+  if (type === "desk_closed") return "Closed a Desk Item";
   return statusLabel(type);
 }
 
@@ -109,7 +118,13 @@ export function notificationAction(type: string) {
     return "asked for changes to the investor list";
   }
   if (type === "email_copy_confirmed") return "confirmed the email copy";
+  if (type === "inbox_connected") return "connected their sending inbox";
+  if (type === "warmup_on") return "switched inbox warm-up on";
+  if (type === "warmup_off") return "switched inbox warm-up off";
+  if (type === "monthly_invoice_paid") return "paid the first monthly invoice";
   if (type === "went_live") return "is live: the investor campaign is sending";
+  if (type === "campaign_stopped") return "stopped their campaign: no emails are going out";
+  if (type === "inbox_disconnected") return "has a disconnected sending inbox: nothing can be sent until they reconnect it";
   if (type === "launch_requested") return "approved the launch: click Go Live within 24 hours";
   if (type === "email_copy_changes_requested") {
     return "asked for changes to the email copy";
@@ -132,6 +147,9 @@ export function notificationAction(type: string) {
   if (type === "email_bounced") {
     return "did not get an email: it bounced or was marked as spam";
   }
+  if (type === "desk_item") return "sent you something on the Desk";
+  if (type === "desk_reply") return "replied on the Desk";
+  if (type === "desk_closed") return "closed an item on the Desk";
   return notificationLabel(type).toLowerCase();
 }
 

@@ -12,7 +12,7 @@ import {
   type PaidInvoice,
 } from "@/lib/stripe-webhook";
 import { createServiceClient } from "@/lib/supabase/admin";
-import { recordCampaignInvoicePayment } from "@/lib/outreach/live-server";
+import { launchProgressDetails, recordCampaignInvoicePayment } from "@/lib/outreach/live-server";
 
 export const dynamic = "force-dynamic";
 
@@ -134,12 +134,20 @@ export async function POST(request: NextRequest) {
   // The first monthly invoice (Go Live gate) is matched by its link first.
   const supabase = createServiceClient();
   const campaign = await recordCampaignInvoicePayment(supabase, invoice);
-  if (campaign === "error") {
+  if (campaign.outcome === "error") {
     return NextResponse.json({ error: "Temporary failure." }, { status: 500 });
   }
-  if (campaign !== "unmatched") {
+  if (campaign.outcome !== "unmatched") {
+    // A Go Live step: Rupert hears about it the moment it lands, once.
+    if (campaign.outcome === "recorded" && campaign.clientId) {
+      await notifyAdmin(supabase, campaign.clientId, "monthly_invoice_paid", {
+        email: true,
+        details: await launchProgressDetails(supabase, campaign.clientId),
+      });
+    }
     revalidatePath("/portal", "layout");
-    return NextResponse.json({ received: true, outcome: `campaign_invoice_${campaign}` });
+    revalidatePath("/admin", "layout");
+    return NextResponse.json({ received: true, outcome: `campaign_invoice_${campaign.outcome}` });
   }
 
   const outcome = await recordSetupFeePayment(supabase, invoice);

@@ -26,7 +26,8 @@ export default async function GoLivePage() {
         <GoLiveView
           readOnly={viewAs}
           campaignReady={state.campaignReady}
-          inbox={state.inbox ? { email: state.inbox.email, healthy: state.inbox.healthy } : null}
+          inbox={state.inbox ? { email: state.inbox.email, healthy: state.inbox.healthy, down: state.inbox.down } : null}
+          warmup={state.warmup}
           invoice={state.invoice}
           live={state.live ? { at: state.live.at } : null}
           gaps={state.gaps}

@@ -1,4 +1,5 @@
 "use client";
+import { askConfirm } from "@/components/confirm-dialog";
 
 import { useEffect, useRef, useState } from "react";
 import {
@@ -6,7 +7,6 @@ import {
   checkReplyTrackingAction,
   activateNowAction,
   addLeadsPausedAction,
-  checkNextBatchAction,
   resolveStuckLaunchAction,
   sendSummaryNowAction,
   goLiveTestAction,
@@ -14,10 +14,13 @@ import {
   pollTestInboxAction,
   startTestInboxAction,
   checkInboxAction,
+  setWarmupAction,
+  stopCampaignAdminAction,
   linkInboxAction,
   loadLiveAction,
   markInvoiceAction,
   pushApprovedAction,
+  createGroupCampaignsAction,
   saveLiveSettingsAction,
   sendTestAction,
   setPausedAction,
@@ -31,6 +34,10 @@ import type { LiveState } from "@/lib/outreach/live-server";
 import { formatDateTime } from "@/lib/format";
 import { LiveBanner } from "@/components/live-banner";
 import { SendingPlanTable } from "@/components/sending-plan-table";
+import { NextBatchCard } from "@/app/admin/clients/[id]/setup/next-batch-card";
+import { batchComplete, firstSendText } from "@/lib/outreach/presend";
+import { stopReasonLabel } from "@/lib/outreach/stop";
+import { StopCampaign } from "@/components/stop-campaign";
 
 type Message = { kind: "ok" | "error"; text: string } | null;
 type StateResult = { ok: true; state: LiveState; [key: string]: unknown } | { ok: false; error: string };
@@ -140,6 +147,9 @@ export function LivePanel({ clientId }: { clientId: string }) {
     })();
   }, [clientId]);
 
+  // The result of Check Again, shown right under the inbox line (the panel's own message is at the bottom).
+  const [inboxNote, setInboxNote] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
+
   async function run(work: () => Promise<StateResult>, success?: (result: Extract<StateResult, { ok: true }>) => string) {
     setBusy(true);
     setMessage(null);
@@ -200,6 +210,37 @@ export function LivePanel({ clientId }: { clientId: string }) {
             Instantly isn&apos;t set up: add INSTANTLY_API_KEY and INSTANTLY_WEBHOOK_SECRET in Vercel.
           </p>
         ) : null}
+        {state.inbox && state.groupCampaigns.length > 0 ? (
+          <div className="mt-sm flex flex-wrap items-center gap-sm text-body-sm">
+            <span className="text-secondary">
+              Instantly campaigns:{" "}
+              {state.groupCampaigns.map((g, i) => (
+                <span key={g.bucket}>
+                  {i > 0 ? " · " : ""}
+                  {g.label} <span className={g.id ? "text-heading" : "text-warning"}>{g.id ? "created" : "not yet"}</span>
+                </span>
+              ))}
+            </span>
+            {state.instantlyReady ? (
+              <button
+                type="button"
+                className={secondaryButton}
+                disabled={busy}
+                title="Creates any missing campaign and writes the current copy into every group campaign. Adds no leads and sends nothing."
+                onClick={async () => {
+                  const missing = state.groupCampaigns.some((g) => !g.id);
+                  if (!(await askConfirm(`${missing ? "Create the missing Instantly campaigns and write" : "Write"} this client's current copy into every group campaign in Instantly? No leads are added and nothing is sent.`))) return;
+                  void run(() => createGroupCampaignsAction(clientId), (r) => {
+                    const { created = [], updated = [] } = r as { created?: string[]; updated?: string[] };
+                    return [created.length ? `Created: ${created.join(", ")}.` : "", updated.length ? `Text updated: ${updated.join(", ")}.` : ""].filter(Boolean).join(" ") + " No leads added.";
+                  });
+                }}
+              >
+                {state.groupCampaigns.some((g) => !g.id) ? "Create Campaigns in Instantly" : "Update Text in Instantly"}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
       </div>
 
       {live ? (
@@ -213,19 +254,7 @@ export function LivePanel({ clientId }: { clientId: string }) {
               They were told: live within 24 hours. Due by {formatDateTime(new Date(Date.parse(state.requested.at) + 86_400_000).toISOString())}.
             </p>
             {!state.testMode ? (
-              <div className="mt-md rounded-md border border-border bg-surface px-md py-sm text-body-sm">
-                <span className="text-heading">Pre-send email check:</span> {state.presend.passed} passed · {state.presend.unchecked} not checked yet · {state.presend.failed} failed and moved out
-                {state.presend.lastAt ? ` · last ${formatDateTime(state.presend.lastAt)}` : ""}. Only contacts that passed are added. Runs nightly at 8pm Pacific.
-                <button
-                  type="button"
-                  className={`${secondaryButton} ml-sm`}
-                  disabled={busy}
-                  title="Checks the next send day's contacts (plus spares) now: web search for the exact address, still at the fund, then Hunter if needed. Takes a few minutes. Emails you the summary."
-                  onClick={() => void run(() => checkNextBatchAction(clientId), (r) => String(r.note))}
-                >
-                  {busy ? "Checking…" : "Check next batch"}
-                </button>
-              </div>
+              <NextBatchCard clientId={clientId} state={state} disabled={busy} onState={apply} />
             ) : null}
             {state.launch.stage === "ready" ? (
               <div className="mt-md flex flex-wrap items-center gap-sm">
@@ -233,19 +262,25 @@ export function LivePanel({ clientId }: { clientId: string }) {
                   type="button"
                   className="rounded-md px-lg py-sm text-body text-white disabled:opacity-40"
                   style={{ backgroundColor: "#0e816c" }}
-                  disabled={busy || state.gaps.length > 0}
-                  title={state.gaps.join(" ") || undefined}
-                  onClick={() => {
-                    if (!window.confirm("Step 1 of 2: create the Instantly campaign, paused, and add today's first batch? Nothing is sent and the client isn't told. You check the leads in Instantly, then Activate.")) return;
+                  disabled={busy || state.gaps.length > 0 || !batchComplete(state.nextBatch)}
+                  title={state.gaps.join(" ") || (!batchComplete(state.nextBatch) ? "Check the next batch first: Add Leads opens once it is ready." : undefined)}
+                  onClick={async () => {
+                    if (!(await askConfirm(`Create the Instantly campaign, paused, and add the next batch (${state.nextBatch.ready} contacts)? Nothing is sent and the client isn't told. You check the leads in Instantly, then Activate.`))) return;
                     void run(
                       () => addLeadsPausedAction(clientId),
                       (r) => (r.failed ? `Not added: ${String(r.note)}` : `${String(r.added)} leads added to a paused campaign. Check every address in Instantly → Leads, then Activate.`),
                     );
                   }}
                 >
-                  {busy ? "Working…" : "1. Add leads (paused)"}
+                  {busy ? "Working…" : "Add Leads (Paused)"}
                 </button>
-                <span className="text-body-sm text-secondary">Send yourself a test first (below) if you haven&apos;t.</span>
+                {!batchComplete(state.nextBatch) ? (
+                  <span className="text-body-sm text-warning">Opens once the next batch is checked and ready (above).</span>
+                ) : (
+                  <span className="text-body-sm text-secondary">
+                    Adds the {state.nextBatch.ready} ready contact{state.nextBatch.ready === 1 ? "" : "s"} to a paused Instantly campaign. Nothing is sent. Send yourself a test first (below) if you haven&apos;t.
+                  </span>
+                )}
               </div>
             ) : state.launch.stage === "added" ? (
               <div className="mt-md space-y-sm">
@@ -255,24 +290,27 @@ export function LivePanel({ clientId }: { clientId: string }) {
                 </p>
                 <p className="text-body-sm text-secondary">
                   In Instantly, open “{state.redirected ? "TEST · " : ""}… · investor outreach”
-                  {state.launch.campaignId ? ` (id ${state.launch.campaignId})` : ""} → Leads, and check every address
+                  {state.launch.campaignId ? ` (${state.launch.campaignId.includes(",") ? "ids" : "id"} ${state.launch.campaignId})` : ""} → Leads, and check every address
                   {state.redirected && state.testRecipient ? ` is ${state.testRecipient.replace("@", "+…@")}` : ""}. Then activate.
                 </p>
                 {state.launch.note ? <p className="text-body-sm text-warning">{state.launch.note}</p> : null}
+                <p className="rounded-md border border-border bg-surface px-md py-sm text-body text-heading">
+                  First emails if you activate now: <strong>{firstSendText(settings)}</strong>.
+                </p>
                 <button
                   type="button"
                   className="rounded-md px-lg py-sm text-body text-white disabled:opacity-40"
                   style={{ backgroundColor: "#0e816c" }}
                   disabled={busy}
-                  onClick={() => {
-                    if (!window.confirm("Step 2 of 2: activate the campaign? Sending starts in the next weekday window and the client is emailed that they're live.")) return;
+                  onClick={async () => {
+                    if (!(await askConfirm(`Activate the campaign? The first emails go out ${firstSendText(settings)}, and the client is emailed that they're live.`))) return;
                     void run(
                       () => activateNowAction(clientId),
                       (r) => (r.already ? "Already live." : `Live.${r.emailError ? ` The client email didn't go out: ${String(r.emailError)}` : " The client was emailed."}`),
                     );
                   }}
                 >
-                  {busy ? "Working…" : "2. Activate"}
+                  {busy ? "Working…" : "Activate"}
                 </button>
               </div>
             ) : state.launch.stage === "stuck" ? (
@@ -286,23 +324,23 @@ export function LivePanel({ clientId }: { clientId: string }) {
                     type="button"
                     className={primaryButton}
                     disabled={busy}
-                    onClick={() => {
-                      if (!window.confirm("Instantly shows leads in the campaign: keep them as the first batch (nothing more is added today)?")) return;
+                    onClick={async () => {
+                      if (!(await askConfirm("Instantly shows leads in the campaign: keep them as the first batch (nothing more is added today)?"))) return;
                       void run(() => resolveStuckLaunchAction(clientId, "added"), () => "Kept as the first batch. Check them, then Activate.");
                     }}
                   >
-                    Leads are in Instantly: keep them
+                    Leads Are in Instantly: Keep Them
                   </button>
                   <button
                     type="button"
                     className={secondaryButton}
                     disabled={busy}
-                    onClick={() => {
-                      if (!window.confirm("Instantly shows NO leads in the campaign? Only then: Add leads can run again.")) return;
+                    onClick={async () => {
+                      if (!(await askConfirm("Instantly shows NO leads in the campaign? Only then: Add leads can run again."))) return;
                       void run(() => resolveStuckLaunchAction(clientId, "empty"), () => "Cleared. Add leads can run again.");
                     }}
                   >
-                    Instantly has no leads: try again
+                    Instantly Has No Leads: Try Again
                   </button>
                 </div>
               </div>
@@ -329,11 +367,48 @@ export function LivePanel({ clientId }: { clientId: string }) {
             detail={
               state.inbox ? (
                 <>
-                  {state.inbox.statusText}
-                  {state.inbox.checkedAt ? ` · checked ${formatDateTime(state.inbox.checkedAt)}` : ""} ·{" "}
-                  <button type="button" className="text-primary hover:text-primary-hover" disabled={busy} onClick={() => run(() => checkInboxAction(clientId), () => "Checked.")}>
-                    Check again
-                  </button>
+                  <span className="flex flex-wrap items-center gap-sm">
+                    <span className={state.inbox.down ? "text-error" : undefined}>
+                      {state.inbox.statusText}
+                      {state.inbox.checkedAt ? ` · checked ${formatDateTime(state.inbox.checkedAt)}` : ""}
+                    </span>
+                    <button
+                      type="button"
+                      className={secondaryButton}
+                      disabled={busy}
+                      onClick={() => {
+                        setInboxNote(null);
+                        void run(
+                          () => checkInboxAction(clientId),
+                          (result) => {
+                            const text = String((result as { inboxNote?: unknown }).inboxNote ?? "Checked.");
+                            setInboxNote({ kind: (result as { failed?: unknown }).failed ? "error" : "ok", text });
+                            return text;
+                          },
+                        );
+                      }}
+                    >
+                      Check Again
+                    </button>
+                  </span>
+                  {inboxNote ? (
+                    <span role={inboxNote.kind === "error" ? "alert" : "status"} className={`mt-xs block ${inboxNote.kind === "error" ? "text-error" : "text-success"}`}>
+                      {inboxNote.text}
+                    </span>
+                  ) : null}
+                  <span className="mt-xs flex flex-wrap items-center gap-sm">
+                    <span>
+                      Instantly warm-up: <span className="text-heading">{state.warmup ? "On" : "Off"}</span> (the client&apos;s choice, off by default)
+                    </span>
+                    <button
+                      type="button"
+                      className={secondaryButton}
+                      disabled={busy}
+                      onClick={() => run(() => setWarmupAction(clientId, !state.warmup), () => `Warm-up switched ${state.warmup ? "off" : "on"} in Instantly.`)}
+                    >
+                      {state.warmup ? "Turn Warm-up Off" : "Turn Warm-up On"}
+                    </button>
+                  </span>
                 </>
               ) : (
                 "They sign in with Google or Microsoft on their Go Live page."
@@ -360,7 +435,7 @@ export function LivePanel({ clientId }: { clientId: string }) {
                   {state.confirmation.version ? ` · version ${state.confirmation.version}` : ""}
                   {state.postalAddress ? ` · postal address: ${state.postalAddress}` : ""}
                   <details className="mt-xs">
-                    <summary className="cursor-pointer text-primary">What they confirmed</summary>
+                    <summary className="cursor-pointer text-primary">What They Confirmed</summary>
                     <span className="mt-xs block whitespace-pre-wrap rounded-md border border-border bg-background px-md py-sm text-body">
                       {state.confirmation.text}
                     </span>
@@ -406,8 +481,8 @@ export function LivePanel({ clientId }: { clientId: string }) {
                       type="button"
                       className={primaryButton}
                       disabled={busy || !state.campaignReady}
-                      onClick={() => {
-                        if (!window.confirm(`${state.step ? "Send the launch package again" : "Send the launch package"} and email the client?`)) return;
+                      onClick={async () => {
+                        if (!(await askConfirm(`${state.step ? "Send the launch package again" : "Send the launch package"} and email the client?`))) return;
                         void run(
                           () => pushGoLiveAction(clientId, invoice, email),
                           (r) => (r.emailError ? `Sent to the portal, but the email didn't go out: ${String(r.emailError)}` : "Launch package sent and emailed. It's the client's turn."),
@@ -416,7 +491,7 @@ export function LivePanel({ clientId }: { clientId: string }) {
                         });
                       }}
                     >
-                      {state.step ? "Send again" : "Send launch package"}
+                      {state.step ? "Send Again" : "Send Launch Package"}
                     </button>
                     <button type="button" className={secondaryButton} disabled={busy} onClick={() => setEmail(null)}>
                       Cancel
@@ -431,7 +506,7 @@ export function LivePanel({ clientId }: { clientId: string }) {
                   title={state.campaignReady ? undefined : (state.campaignNote ?? "Build the campaign first.")}
                   onClick={() => void draftEmail()}
                 >
-                  {busy ? "Working…" : state.step ? "Send the launch package again…" : "Send launch package…"}
+                  {busy ? "Working…" : state.step ? "Send the launch package again…" : "Send Launch Package…"}
                 </button>
               )}
               <button
@@ -440,12 +515,12 @@ export function LivePanel({ clientId }: { clientId: string }) {
                 disabled={busy}
                 onClick={() => run(() => markInvoiceAction(clientId, !state.invoice.paidAt), () => (state.invoice.paidAt ? "Marked unpaid." : "Marked paid."))}
               >
-                {state.invoice.paidAt ? "Mark unpaid" : "Mark paid (paid outside Stripe)"}
+                {state.invoice.paidAt ? "Mark Unpaid" : "Mark Paid (Paid Outside Stripe)"}
               </button>
               {state.testMode && !state.inbox ? (
                 <div className="flex flex-wrap gap-sm">
                   <button type="button" className={secondaryButton} disabled={busy || connecting || !state.instantlyReady} onClick={() => void connectTestInbox("google")}>
-                    Connect test inbox (Google)
+                    Connect Test Inbox (Google)
                   </button>
                   <button type="button" className={secondaryButton} disabled={busy || connecting || !state.instantlyReady} onClick={() => void connectTestInbox("microsoft")}>
                     Microsoft
@@ -466,12 +541,12 @@ export function LivePanel({ clientId }: { clientId: string }) {
                   className={`${secondaryButton} justify-self-start`}
                   disabled={busy || !state.campaignReady || !state.inbox?.healthy || !state.invoice.paidAt || !state.testRecipient}
                   title="Creates a TEST campaign in Instantly. Every email goes to the test inbox."
-                  onClick={() => {
-                    if (!window.confirm(`Go Live in test mode? Emails go to ${state.testRecipient.replace("@", "+…@")}, not to investors.`)) return;
+                  onClick={async () => {
+                    if (!(await askConfirm(`Go Live in test mode? Emails go to ${state.testRecipient.replace("@", "+…@")}, not to investors.`))) return;
                     void run(() => goLiveTestAction(clientId), (r) => `Live in test mode: ${r.added} contacts added. The first emails arrive in a few minutes.`);
                   }}
                 >
-                  Go Live (test)
+                  Go Live (Test)
                 </button>
               ) : null}
               {!state.inbox ? (
@@ -489,51 +564,61 @@ export function LivePanel({ clientId }: { clientId: string }) {
           ) : (
             <div className="grid gap-sm">
               <p className="text-secondary">
-                Live{live.pausedAt ? ` · paused ${formatDateTime(live.pausedAt)}` : ""}
+                Live
+                {live.pausedAt
+                  ? live.stop
+                    ? ` · stopped by ${live.stop.by === "client" ? "the client" : "you"} ${formatDateTime(live.pausedAt)} (${stopReasonLabel(live.stop.reason)}${live.stop.note ? `: ${live.stop.note}` : ""})`
+                    : ` · paused ${formatDateTime(live.pausedAt)}`
+                  : ""}
                 {live.holidayPausedAt && !live.pausedAt ? " · paused today for a federal holiday, starts again on the next Business Day" : ""} ·{" "}
                 {state.counts.pushed} contacts in Instantly · {state.counts.waiting} waiting
                 {` (emails a day: ${[...settings.ramp, settings.daily_limit].join(" → ")}, follow-ups first${state.testMode ? "" : ", weekdays"})`} ·{" "}
                 {live.wave2PushedAt ? "second contacts released" : `second contacts start ${settings.wave2_delay_days} days after the first`}
               </p>
               {!state.testMode ? (
-              <div className="rounded-md border border-border bg-surface px-md py-sm text-body-sm">
-                <span className="text-heading">Pre-send email check:</span> {state.presend.passed} passed · {state.presend.unchecked} not checked yet · {state.presend.failed} failed and moved out
-                {state.presend.lastAt ? ` · last ${formatDateTime(state.presend.lastAt)}` : ""}. Only contacts that passed are added. Runs nightly at 8pm Pacific.
-                <button
-                  type="button"
-                  className={`${secondaryButton} ml-sm`}
-                  disabled={busy}
-                  title="Checks the next send day's contacts (plus spares) now: web search for the exact address, still at the fund, then Hunter if needed. Takes a few minutes. Emails you the summary."
-                  onClick={() => void run(() => checkNextBatchAction(clientId), (r) => String(r.note))}
-                >
-                  {busy ? "Checking…" : "Check next batch"}
-                </button>
-              </div>
+              <NextBatchCard clientId={clientId} state={state} disabled={busy} onState={apply} />
               ) : null}
               <div className="flex flex-wrap gap-sm">
                 {!live.wave2PushedAt ? (
                   <button type="button" className={secondaryButton} disabled={busy} onClick={() => run(() => startWave2Action(clientId), (r) => `Second contacts released: ${r.pushed} added now, the rest in the daily batches.`)}>
-                    Release second contacts now
+                    Release Second Contacts Now
                   </button>
                 ) : null}
                 <button type="button" className={secondaryButton} disabled={busy} onClick={() => run(() => pushApprovedAction(clientId), (r) => `${r.pushed} contact${r.pushed === 1 ? "" : "s"} added.`)}>
-                  Add next batch now
+                  Add Next Batch Now
                 </button>
-                <button
-                  type="button"
-                  className={secondaryButton}
-                  disabled={busy}
-                  onClick={() => {
-                    if (!live.pausedAt && !window.confirm("Pause the campaign? No emails go out until you resume.")) return;
-                    void run(() => setPausedAction(clientId, !live.pausedAt), () => (live.pausedAt ? "Resumed." : "Paused."));
-                  }}
-                >
-                  {live.pausedAt ? "Resume" : "Pause"}
-                </button>
+                {live.pausedAt ? (
+                  <button
+                    type="button"
+                    className={secondaryButton}
+                    disabled={busy}
+                    onClick={async () => {
+                      if (!(await askConfirm("Resume the campaign? Emails start going out again in the next sending window."))) return;
+                      void run(() => setPausedAction(clientId, false), () => "Resumed.");
+                    }}
+                  >
+                    Resume
+                  </button>
+                ) : null}
                 <button type="button" className={secondaryButton} disabled={busy} onClick={() => run(() => sendSummaryNowAction(clientId), () => "Today's summary is on its way to your inbox.")}>
-                  Email me today&apos;s summary
+                  Email Me Today&apos;s Summary
                 </button>
               </div>
+              {!live.pausedAt ? (
+                <StopCampaign
+                  disabled={busy}
+                  explain="No emails go out from the client's inbox, first emails or follow-ups, and no new contacts are added, until you click Resume. The client isn't emailed about it."
+                  onStop={async (input) => {
+                    let result: { ok: true } | { ok: false; error: string } = { ok: true };
+                    await run(async () => {
+                      const stopped = await stopCampaignAdminAction(clientId, input);
+                      if (!stopped.ok) result = { ok: false, error: stopped.error };
+                      return stopped;
+                    }, () => "Stopped. No emails go out until you resume.");
+                    return result;
+                  }}
+                />
+              ) : null}
             </div>
           )}
         </div>
@@ -609,19 +694,19 @@ export function LivePanel({ clientId }: { clientId: string }) {
           </div>
           <div className="mt-sm flex flex-wrap items-center gap-sm">
             <button type="button" className={secondaryButton} disabled={busy || !settingsDirty} onClick={() => run(() => saveLiveSettingsAction(clientId, settings), () => "Settings saved.")}>
-              Save settings
+              Save Settings
             </button>
             <button
               type="button"
               className={secondaryButton}
               disabled={busy || !state.inbox || !state.instantlyReady}
               title={`Sends one approved contact's ${state.emailsPerContact === 2 ? "first email, then its follow-up" : "three emails"} to you only, from the client's inbox, a couple of minutes apart in one thread.`}
-              onClick={() => {
-                if (!window.confirm("Send yourself a test from the client's inbox? It will also appear in their Sent folder.")) return;
+              onClick={async () => {
+                if (!(await askConfirm("Send yourself a test from the client's inbox? It will also appear in their Sent folder."))) return;
                 void run(() => sendTestAction(clientId), (r) => `Test started to ${r.testTo}: ${r.testFund}'s emails, two minutes apart. Check formatting and that the follow-ups stay in the thread.`);
               }}
             >
-              Send test to me
+              Send Test to Me
             </button>
             {state.testSentAt ? <span className="text-body-sm text-muted">Last test {formatDateTime(state.testSentAt)}</span> : null}
             <button
@@ -631,7 +716,7 @@ export function LivePanel({ clientId }: { clientId: string }) {
               title="Checks that Instantly can reach the portal to report sends, opens and replies. Go Live checks it too."
               onClick={() => run(() => checkReplyTrackingAction(clientId), () => "Reply tracking is reachable.")}
             >
-              Check reply tracking
+              Check Reply Tracking
             </button>
           </div>
           <p className="mt-xs text-body-sm text-muted">

@@ -73,23 +73,37 @@ export function asSetupStepState(row: Record<string, unknown>): SetupStepState |
   };
 }
 
-/** Setup rows for the given clients, grouped by client id. Empty on error. */
+/**
+ * Every `setup_steps` column except `draft` and `published`. Those two hold
+ * the step content (investor lists run to megabytes per client), which status
+ * and progress views never read.
+ */
+const STATUS_COLUMNS =
+  "client_id, step, status, version, published_at, response, history, turn_since, completed_at, client_viewed_at, client_checks, updated_at";
+
+/**
+ * Setup rows for the given clients, grouped by client id. Empty on error.
+ * `content: false` skips `draft` and `published` (they come back as `{}` and
+ * null): use it for lists that only need each step's status.
+ */
 export async function loadSetupSteps(
   supabase: ServiceClient,
   clientIds: string[],
+  options: { content?: boolean } = {},
 ): Promise<Map<string, SetupStepState[]>> {
   const grouped = new Map<string, SetupStepState[]>();
   if (clientIds.length === 0) return grouped;
 
-  const { data, error } = await supabase
-    .from("setup_steps")
-    .select("*")
-    .in("client_id", clientIds);
+  const query = (columns: string) =>
+    supabase.from("setup_steps").select(columns).in("client_id", clientIds);
+  let { data, error } = await query(options.content === false ? STATUS_COLUMNS : "*");
+  // A database missing one of the named columns: fall back to every column.
+  if (error && options.content === false) ({ data, error } = await query("*"));
 
   if (error || !data) return grouped;
 
   for (const raw of data) {
-    const row = asSetupStepState(raw as Record<string, unknown>);
+    const row = asSetupStepState(raw as unknown as Record<string, unknown>);
     if (!row) continue;
     const list = grouped.get(row.client_id) ?? [];
     list.push(row);

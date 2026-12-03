@@ -23,3 +23,14 @@ test("all done: no current step, everything completed in order", () => {
   assert.equal(out.current, null);
   assert.deepEqual(keys(out.completed), ["a", "b"]);
 });
+
+test("arrangeSteps: a pinned finished step stays on top, out of Completed Steps", () => {
+  const steps = [
+    { key: "copy", done: true, turn: "none" as const },
+    { key: "go_live", done: true, turn: "none" as const },
+  ];
+  const arranged = arrangeSteps(steps, { pin: "go_live" });
+  assert.deepEqual(arranged.pinned.map((s) => s.key), ["go_live"]);
+  assert.deepEqual(arranged.completed.map((s) => s.key), ["copy"]);
+  assert.deepEqual(arrangeSteps(steps).pinned, []);
+});

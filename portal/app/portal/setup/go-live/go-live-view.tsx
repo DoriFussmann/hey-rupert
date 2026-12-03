@@ -1,10 +1,11 @@
 "use client";
+import { askConfirm } from "@/components/confirm-dialog";
 
 import Link from "next/link";
 import { useState } from "react";
 import { flushSync } from "react-dom";
 import { useRouter } from "next/navigation";
-import { approveLaunchAction, sendMeTestAction } from "@/app/portal/setup/actions";
+import { approveLaunchAction, sendMeTestAction, setInboxWarmupAction } from "@/app/portal/setup/actions";
 import { formatDateTime } from "@/lib/format";
 import { LiveBanner } from "@/components/live-banner";
 import { ConnectInbox } from "@/app/portal/setup/go-live/connect-inbox";
@@ -33,10 +34,67 @@ function Step({ n, done, title, vt, children }: { n: number; done: boolean; titl
   );
 }
 
+/**
+ * Inbox warm-up: the client's choice, off by default. The switch shows the
+ * new position at once and goes back if the change didn't go through.
+ */
+function WarmupSwitch({ initial, readOnly }: { initial: boolean; readOnly: boolean }) {
+  const [on, setOn] = useState(initial);
+  const [saving, setSaving] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  async function toggle() {
+    const next = !on;
+    setOn(next);
+    setSaving(true);
+    setProblem(null);
+    try {
+      const result = await setInboxWarmupAction(next);
+      if (!result.ok) {
+        setOn(!next);
+        setProblem(result.error);
+      } else setOn(result.warmup);
+    } catch {
+      setOn(!next);
+      setProblem("That didn't go through. Try again.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="mt-md max-w-prose border-t border-border pt-md">
+      <div className="flex items-center gap-sm">
+        <button
+          type="button"
+          role="switch"
+          aria-checked={on}
+          aria-label="Inbox warm-up"
+          disabled={readOnly || saving}
+          onClick={toggle}
+          className={`relative h-6 w-11 shrink-0 rounded-full transition-colors duration-hover disabled:opacity-40 ${on ? "bg-primary" : "bg-border"}`}
+        >
+          <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition-all duration-hover ${on ? "left-[22px]" : "left-0.5"}`} />
+        </button>
+        <span className="text-heading">Inbox warm-up: {on ? "On" : "Off"}</span>
+        <span className="text-muted">Optional. Off unless you switch it on.</span>
+      </div>
+      <p className="mt-xs text-muted">
+        When it&apos;s on, your inbox automatically trades a few emails a day with other inboxes on our sending platform. That builds
+        its sending reputation, which helps your investor emails reach the inbox and not the spam folder. You may notice those
+        automated emails in your mailbox. Leave it off if you&apos;d rather not have them; your campaign runs either way, and
+        you can change this at any time.
+      </p>
+      {problem ? <p role="alert" className="mt-xs text-error">{problem}</p> : null}
+    </div>
+  );
+}
+
 export function GoLiveView({
   readOnly,
   campaignReady,
   inbox,
+  warmup,
   invoice,
   live,
   gaps,
@@ -56,7 +114,10 @@ export function GoLiveView({
   contactName: string;
   readOnly: boolean;
   campaignReady: boolean;
-  inbox: { email: string; healthy: boolean } | null;
+  /** `down`: the inbox is disconnected and has to be reconnected before anything can be sent. */
+  inbox: { email: string; healthy: boolean; down?: boolean } | null;
+  /** Inbox warm-up on the sending platform: the client's choice, off by default. */
+  warmup: boolean;
   invoice: { url: string | null; paidAt: string | null };
   live: { at: string } | null;
   gaps: string[];
@@ -103,7 +164,7 @@ export function GoLiveView({
       setError(problem);
       return;
     }
-    if (!window.confirm("Confirm the Launch Confirmation and approve the launch? Rupert runs a final check and starts sending within 24 hours.")) return;
+    if (!(await askConfirm("Confirm the Launch Confirmation and approve the launch? Rupert runs a final check and starts sending within 24 hours."))) return;
     setLaunching(true);
     setError(null);
     try {
@@ -172,8 +233,8 @@ export function GoLiveView({
         </div>
         <p className="mt-md max-w-prose text-body-sm text-secondary">
           Each investor gets a first email and a follow-up 5 business days later, in the same thread; anyone who replies gets no more.
-          The pace starts at up to 15 emails a day for the first 10 business days, so your inbox builds a good sending record, and
-          never goes above 30 emails a day.
+          The pace starts at up to 15 delivered emails a day for the first 10 business days, so your inbox builds a good sending record,
+          and never goes above 30 delivered emails a day (a bounce doesn&apos;t count: another partner at that fund is Swapped in).
           {live ? "" : " Dates assume sending starts the next weekday."}
         </p>
         <LaunchTimeline weeks={plan} live={Boolean(live)} requested={Boolean(requested)} />
@@ -183,7 +244,7 @@ export function GoLiveView({
   const confirmedBlock = confirmation?.confirmed ? (
     <details className="mt-lg rounded-card border border-border bg-surface px-lg py-md">
       <summary className="cursor-pointer text-body-sm text-primary">
-        Your Launch Confirmation, confirmed {formatDateTime(confirmation.confirmed.at)}
+        Your Launch Confirmation, Confirmed {formatDateTime(confirmation.confirmed.at)}
       </summary>
       <div className="mt-md">
         <MarkdownBody content={confirmation.confirmed.text} emptyLabel="" />
@@ -191,9 +252,32 @@ export function GoLiveView({
     </details>
   ) : null;
 
+  // The inbox dropped its connection: reconnecting comes before everything else on this page.
+  const reconnectBlock = inbox?.down ? (
+    <section role="alert" className="mb-lg rounded-card border border-error bg-surface px-lg py-lg text-body-sm">
+      <h2 className="text-h3 text-heading">Reconnect Your Inbox</h2>
+      <p className="mt-xs max-w-prose text-secondary">
+        <span className="text-heading">{inbox.email}</span> is no longer connected, so no investor emails can go out from it
+        {live ? " and your campaign is on hold" : ""}. This usually happens after a password change, when your Google or
+        Microsoft admin changes which apps are allowed, or when the sign-in simply expires. Nothing is wrong with your campaign.
+        Sign in again below and it picks up where it left off.
+      </p>
+      <div className="mt-md">
+        <ConnectInbox
+          readOnly={readOnly}
+          company={company}
+          defaultEmail={inbox.email}
+          defaultName={contactName}
+          lockEmail={Boolean(live)}
+        />
+      </div>
+    </section>
+  ) : null;
+
   if (live) {
     return (
       <>
+        {reconnectBlock}
         <div className="mb-lg">{doneRow(false)}</div>
         <LiveBanner since={live.at}>
           <p className="max-w-prose text-body-sm text-secondary">
@@ -213,6 +297,7 @@ export function GoLiveView({
   if (approved) {
     return (
       <>
+        {reconnectBlock}
         <div className="mb-lg">{doneRow(celebrating)}</div>
         <div className={celebrating ? "launch-rise launch-rise-1" : ""}>
           <LiveBanner since={approved.at} word="Ready" sincePrefix="You approved the launch on">
@@ -232,6 +317,7 @@ export function GoLiveView({
 
   return (
     <>
+      {reconnectBlock}
       {!campaignReady ? (
         <p className="mb-md rounded-card border border-border bg-primary-tint px-lg py-md text-body-sm text-heading">
           Rupert is finishing your campaign. You can connect your inbox now.
@@ -242,17 +328,18 @@ export function GoLiveView({
         </p>
       )}
       <ol className="grid gap-md">
-        <Step n={1} done={Boolean(inbox?.healthy)} title="Connect your inbox" vt={LAUNCH_VT.inbox}>
+        <Step n={1} done={Boolean(inbox?.healthy)} title="Connect Your Inbox" vt={LAUNCH_VT.inbox}>
           {inbox ? (
             <p>
-              Connected: <span className="text-heading">{inbox.email}</span>
-              {inbox.healthy ? "" : ". Rupert is checking it and will be in touch if anything is needed."}
+              {inbox.down ? "Needs reconnecting" : "Connected"}: <span className="text-heading">{inbox.email}</span>
+              {inbox.down ? ". Use Reconnect Your Inbox at the top of this page." : inbox.healthy ? "" : ". Rupert is checking it and will be in touch if anything is needed."}
             </p>
           ) : (
             <ConnectInbox readOnly={readOnly} company={company} defaultEmail={contactEmail} defaultName={contactName} />
           )}
+          <WarmupSwitch initial={warmup} readOnly={readOnly} />
         </Step>
-        <Step n={2} done={Boolean(invoice.paidAt)} title="Pay the first monthly invoice" vt={LAUNCH_VT.invoice}>
+        <Step n={2} done={Boolean(invoice.paidAt)} title="Pay the First Monthly Invoice" vt={LAUNCH_VT.invoice}>
           {invoice.paidAt ? (
             <p>Paid {formatDateTime(invoice.paidAt)}.</p>
           ) : invoice.url ? (
@@ -266,11 +353,11 @@ export function GoLiveView({
             <p>Rupert sends it when your campaign is ready.</p>
           )}
         </Step>
-        <Step n={3} done={false} title="Confirm and approve the launch" vt={LAUNCH_VT.confirm}>
+        <Step n={3} done={false} title="Confirm and Approve the Launch" vt={LAUNCH_VT.confirm}>
           <ul className="mb-md max-w-prose list-disc pl-lg">
             <li>
-              Up to 15 emails a day from your inbox for the first 10 business days, then never more than 30 a day, follow-ups
-              included. New investors are added each weekday, mixed across your tiers, until all {total} are reached.
+              Up to 15 delivered emails a day from your inbox for the first 10 business days, then never more than 30 a day, follow-ups
+              included. A bounce doesn&apos;t count toward the day: another partner at that fund is Swapped in. New investors are added each weekday, mixed across your tiers, until all {total} are reached.
             </li>
             <li>Each investor gets a first email and a follow-up 5 business days later, in the same thread. Anyone who replies gets no follow-up.</li>
             <li>Emails go out from your inbox, in your name. Rupert reads every reply first; the ones that need you appear in your Investor Inbox.</li>
@@ -279,7 +366,7 @@ export function GoLiveView({
           {inbox ? (
             <div className="mb-md">
               <button type="button" className={secondary} disabled={readOnly || testing || !campaignReady} onClick={sendTest}>
-                {testing ? "Sending…" : "Send me a test"}
+                {testing ? "Sending…" : "Send Me a Test"}
               </button>
               <span className="ml-sm text-muted">
                 {testNote ?? (testSentAt ? `Last test ${formatDateTime(testSentAt)}.` : "Optional: see exactly what an investor gets. Two emails arrive in your own inbox: the first email, then the follow-up a couple of minutes later in the same thread. Only you receive them.")}
@@ -310,7 +397,7 @@ export function GoLiveView({
               </div>
               <label className="mt-md flex max-w-prose items-start gap-sm">
                 <input type="checkbox" className="mt-1" checked={consent} disabled={readOnly || !ready} onChange={(e) => setConsent(e.target.checked)} />
-                <span>I have read and confirm the Launch Confirmation above. {consentText}</span>
+                <span>I have read and confirm the Launch Confirmation above, on behalf of my company, and I am authorized to do so. {consentText}</span>
               </label>
             </>
           ) : (
@@ -324,7 +411,7 @@ export function GoLiveView({
             </ul>
           ) : null}
           <button type="button" className={`${primary} mt-md`} disabled={readOnly || !ready || !consent || launching || !confirmation} onClick={launch}>
-            {launching ? "Approving…" : "Confirm and approve launch"}
+            {launching ? "Approving…" : "Confirm and Approve Launch"}
           </button>
         </Step>
       </ol>

@@ -99,8 +99,9 @@ test("good copy has no problems", () => {
 
 test("checks: the hook field, 'your fund', a follow-up subject, unknown fields, links", () => {
   const noHook = sourceEmailIssues({ subject: "S", body: "Hi {{first_name}}, three lines." }, 0, "competitor");
-  assert.ok(noHook.some((i) => i.level === "error" && i.text.includes("{{backed_company}}")));
-  // Market fit without {{focus}} is only a warning.
+  // A missing hook is a warning, never a blocker: the founder may choose to leave it out.
+  assert.ok(noHook.some((i) => i.level === "warning" && i.text.includes("{{backed_company}}")));
+  assert.ok(!noHook.some((i) => i.level === "error"));
   const market = sourceEmailIssues({ subject: "S", body: "Hi {{first_name}}, three lines." }, 0, "market");
   assert.ok(market.some((i) => i.level === "warning" && i.text.includes("{{focus}}")));
   assert.ok(!market.some((i) => i.level === "error"));
@@ -223,4 +224,11 @@ test("the preview fills the fields for one fund and marks a value the data doesn
   assert.equal(filled.body.map((s) => s.text).join(""), "Hi Sarah,\nYour fund backed Rival Inc.\n\nReply stop to opt out.");
   const missing = previewFilled(email, { first_name: "Sarah", fund_name: "Beta" });
   assert.deepEqual(missing.body.filter((s) => s.missing).map((s) => s.field), ["backed_company"]);
+});
+
+test("sourceEmailIssues: a bullet that splits a word blocks the push", () => {
+  const broken = { subject: "Hi", body: "Hi {{first_name}},\n\n• A lead has committed $500K of our $2M pre-\n• seed- Two health plans are close to signing LOIs\n\nDori" };
+  assert.ok(sourceEmailIssues(broken, 0, "market", "Market Fit").some((i) => i.level === "error" && i.text.includes("splits a word")));
+  const fine = { subject: "Hi", body: "Hi {{first_name}},\n\n• A lead has committed $500K of our $2M pre-seed\n• Two health plans are close to signing LOIs\n\nDori" };
+  assert.ok(!sourceEmailIssues(fine, 0, "market", "Market Fit").some((i) => i.text.includes("splits a word")));
 });

@@ -3,15 +3,15 @@
 import { revalidatePath } from "next/cache";
 import { getAuthContext } from "@/lib/auth";
 import { isServiceRoleConfigured } from "@/lib/env";
-import { isProspectStatus, type MatchEstimate, type ProspectBrief } from "@/lib/prospects/core";
+import { isProspectStatus } from "@/lib/prospects/core";
 import {
   buildBriefAndEstimate,
   deleteProspect as deleteProspectRow,
   draftFollowUp,
-  recomputeEstimate,
   saveOutcome,
   scheduleCallEmails,
   sendFollowUp,
+  setProspectArchived,
   updateProspect as updateProspectRow,
   type ProspectEdit,
 } from "@/lib/prospects/server";
@@ -39,16 +39,6 @@ export async function refreshProspectBrief(id: string): Promise<Result<object>> 
   await scheduleCallEmails(a.supabase, id, { resend: true });
   revalidatePath(page(id));
   return { ok: true };
-}
-
-/** The estimate with filters you chose. */
-export async function updateProspectEstimate(id: string, fit: ProspectBrief["fit"]): Promise<Result<{ match: MatchEstimate }>> {
-  const a = await access();
-  if (!a.ok) return a;
-  if (!validId(id)) return { ok: false, error: "Unknown prospect." };
-  const result = await recomputeEstimate(a.supabase, id, fit);
-  if (result.ok) revalidatePath(page(id));
-  return result;
 }
 
 /** Sends the prep email again now, or reschedules it with the current brief. */
@@ -105,6 +95,19 @@ export async function updateProspect(id: string, edit: ProspectEdit): Promise<Re
     callId: edit.callId ?? null,
     callStart: edit.callStart ? String(edit.callStart) : null,
   });
+  if (result.ok) {
+    revalidatePath(page(id));
+    revalidatePath("/admin");
+  }
+  return result;
+}
+
+/** Archives a booked call (hidden from the list, nothing deleted) or brings it back. */
+export async function archiveProspect(id: string, archived: boolean): Promise<Result<object>> {
+  const a = await access();
+  if (!a.ok) return a;
+  if (!validId(id)) return { ok: false, error: "Unknown prospect." };
+  const result = await setProspectArchived(a.supabase, id, archived === true);
   if (result.ok) {
     revalidatePath(page(id));
     revalidatePath("/admin");

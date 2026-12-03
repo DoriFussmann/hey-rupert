@@ -1,4 +1,5 @@
 "use client";
+import { askConfirm } from "@/components/confirm-dialog";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { DryMatch } from "@/app/admin/matching/dry-match";
@@ -245,7 +246,7 @@ export function MatchingSteps({
           <>
             <p className="text-error">The company profile couldn&apos;t be built: {profileError}</p>
             <button type="button" className={`${secondaryButton} mt-sm`} onClick={() => void ensureProfile()}>
-              Try again
+              Try Again
             </button>
           </>
         )}
@@ -273,11 +274,11 @@ export function MatchingSteps({
               type="button"
               className={primaryButton}
               disabled={busy !== null}
-              onClick={() => {
+              onClick={async () => {
                 if (
-                  !window.confirm(
+                  !(await askConfirm(
                     "Finalize the matching? The steps lock until you reopen it.",
-                  )
+                  ))
                 )
                   return;
                 void run("finalize", () => finalizeTheMatching(clientId));
@@ -325,7 +326,7 @@ export function MatchingSteps({
           {busy === "push"
             ? "Pushing…"
             : pushed
-              ? "Push to Client again"
+              ? "Push to Client Again"
               : "Push to Client"}
         </button>
       </div>
@@ -338,7 +339,7 @@ export function MatchingSteps({
         <summary className="flex cursor-pointer list-none items-center justify-between gap-md px-lg py-md [&::-webkit-details-marker]:hidden">
           <span>
             <span className="text-h4 text-heading">
-              Matching steps (finalized)
+              Matching Steps (Finalized)
             </span>
             <span className="ml-sm text-body-sm text-muted">
               Finalized {when(fin.finalizedAt)}
@@ -351,18 +352,18 @@ export function MatchingSteps({
               type="button"
               className={secondaryButton}
               disabled={busy !== null}
-              onClick={(e) => {
+              onClick={async (e) => {
                 e.preventDefault();
                 if (
-                  !window.confirm(
+                  !(await askConfirm(
                     "Reopen the matching? The steps unlock; what was pushed to the client page stays until you push again.",
-                  )
+                  ))
                 )
                   return;
                 void run("reopen", () => reopenTheMatching(clientId));
               }}
             >
-              {busy === "reopen" ? "Reopening…" : "Reopen matching"}
+              {busy === "reopen" ? "Reopening…" : "Reopen Matching"}
             </button>
             <span className="text-muted transition-transform duration-hover group-open:rotate-180">
               ▾

@@ -18,9 +18,9 @@ import {
   type WarmIntroStatus,
 } from "@/lib/outreach/campaign";
 import { FALLBACK_OPT_OUT_LINE } from "@/lib/outreach/live";
-import { rebuildBlocker } from "@/lib/outreach/launch";
+import { copyReconfirmed, rebuildBlocker } from "@/lib/outreach/launch";
 import { loadOutreachPlan } from "@/lib/outreach/source-server";
-import type { SourceCopy } from "@/lib/outreach/source-copy";
+import type { SourceBucket, SourceCopy, SourceGroupCopy } from "@/lib/outreach/source-copy";
 import { contactStates, planFundPeople } from "@/lib/match/tiers/server";
 import { peopleOf, type PersonRecord } from "@/lib/match/tiers/core";
 import { verifyStateOf } from "@/lib/match/tiers/export";
@@ -351,6 +351,20 @@ export async function loadCampaignState(supabase: ServiceClient, clientId: strin
 }
 
 /**
+ * The client confirmed a newer version of the copy after the campaign was built (not live yet):
+ * the build is out of date only because of that confirmation, so rebuild it now. Nothing else
+ * changed, and waiting for the admin would leave both sides stuck ("waiting on client" in admin,
+ * "Rupert is finishing your campaign" in the portal). Returns true when it rebuilt.
+ */
+export async function rebuildAfterCopyConfirmed(supabase: ServiceClient, clientId: string): Promise<boolean> {
+  const [steps, campaign] = await Promise.all([loadSteps(supabase, clientId), loadCampaignRow(supabase, clientId)]);
+  if (!copyReconfirmed(campaign, steps)) return false;
+  const built = await buildCampaign(supabase, clientId, null);
+  return built.ok;
+}
+
+
+/**
  * Builds the campaign from the confirmed copy: Core contacts keep the emails
  * Rupert approved; every Sphere, Tier 3 and Tier 4 fund gets its contacts (the plan's per fund)
  * and the emails of its type's sequence, filled in and approved by the
@@ -502,7 +516,8 @@ async function buildFromPlan(
       continue;
     }
     for (const item of rendered) {
-      const base = contactRow(clientId, planId, row, item.person, item.slot, item.index, tier);
+      // The group and hook: the contact goes to its group's Instantly campaign with the hook as a variable.
+      const base = { ...contactRow(clientId, planId, row, item.person, item.slot, item.index, tier), bucket: fund.bucket, hook: fund.hook || null };
       inserts.push(
         item.slot === "active"
           ? { ...base, emails: item.emails, status: "approved", approved_by: approvedBy, approved_at: now, approved_hash: emailsHash(item.emails) }
@@ -548,4 +563,40 @@ export async function campaignExport(supabase: ServiceClient, clientId: string, 
   const optOut = steps.typed?.opt_out_line ?? (steps.source ? steps.source.opt_out_line.trim() || FALLBACK_OPT_OUT_LINE : null);
   if (optOut == null) return { ok: false as const, error: "The confirmed copy isn't written by fund type or by source." };
   return { ok: true as const, value: exportRows(messages.value, optOut, wave) };
+}
+
+/** The confirmed copy's groups, by bucket (copy version 3), for the group campaigns in Instantly. */
+export async function loadGroupCopy(supabase: ServiceClient, clientId: string): Promise<Map<SourceBucket, SourceGroupCopy>> {
+  const steps = await loadSteps(supabase, clientId);
+  return new Map((steps.source?.groups ?? []).map((group) => [group.bucket, group]));
+}
+
+/**
+ * Contacts built before they kept their group and hook (Dayroom Labs): set both from the Plan, so
+ * they can go to their group's campaign. Only fills what is missing.
+ */
+export async function ensureContactGroups(supabase: ServiceClient, clientId: string): Promise<Result<number>> {
+  const { data, error } = await supabase.from("outreach_messages").select("id, firm_id").eq("client_id", clientId).is("bucket", null);
+  if (error) return { ok: false, error: tableError(error.message, error.code) };
+  if (!data || data.length === 0) return { ok: true, value: 0 };
+  const plan = await loadOutreachPlan(supabase, clientId);
+  if (!plan.ok) return plan;
+  const byFirm = new Map(plan.value.funds.map((fund) => [fund.firmId, fund]));
+  let set = 0;
+  const byGroup = new Map<string, string[]>();
+  for (const row of data) {
+    const fund = byFirm.get(String(row.firm_id));
+    if (!fund) continue;
+    const key = JSON.stringify([fund.bucket, fund.hook || null]);
+    byGroup.set(key, [...(byGroup.get(key) ?? []), String(row.id)]);
+  }
+  for (const [key, ids] of Array.from(byGroup.entries())) {
+    const [bucket, hook] = JSON.parse(key) as [string, string | null];
+    for (let i = 0; i < ids.length; i += 200) {
+      const { error: updateError } = await supabase.from("outreach_messages").update({ bucket, hook }).in("id", ids.slice(i, i + 200));
+      if (updateError) return { ok: false, error: tableError(updateError.message, updateError.code) };
+      set += Math.min(200, ids.length - i);
+    }
+  }
+  return { ok: true, value: set };
 }

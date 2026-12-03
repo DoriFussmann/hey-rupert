@@ -1,4 +1,5 @@
 "use client";
+import { askConfirm } from "@/components/confirm-dialog";
 
 import { AutoTextarea, EmailBodyField } from "@/components/email-body-field";
 import { useEffect, useRef, useState } from "react";
@@ -205,7 +206,7 @@ export function DocumentStep({
   async function onDraftEmail() {
     if (
       (email.subject.trim() || email.body.trim()) &&
-      !window.confirm("Replace the subject and email with a new draft?")
+      !(await askConfirm("Replace the subject and email with a new draft?"))
     ) {
       return;
     }
@@ -244,7 +245,7 @@ export function DocumentStep({
     ]
       .filter(Boolean)
       .join("\n\n");
-    if (!window.confirm(question)) return;
+    if (!(await askConfirm(question))) return;
 
     setPending("send");
     setMessage(null);
@@ -287,7 +288,7 @@ export function DocumentStep({
     ]
       .filter(Boolean)
       .join("\n\n");
-    if (!window.confirm(question)) return;
+    if (!(await askConfirm(question))) return;
 
     setPending("push");
     setMessage(null);
@@ -314,7 +315,7 @@ export function DocumentStep({
       <section className="border-t border-border px-lg py-md">
         <div className="flex flex-wrap items-center justify-between gap-sm">
           <div>
-            <h4 className="text-h4">Email to the client</h4>
+            <h4 className="text-h4">Email to the Client</h4>
             <p className="mt-xs text-body-sm text-muted">
               {to ? `To ${to}. ` : ""}Goes out when you push. Edit anything before it goes.
             </p>
@@ -489,7 +490,7 @@ export function DocumentStep({
       {row && history.length > 0 ? (
         <details className="border-t border-border px-lg py-md">
           <summary className="cursor-pointer text-label uppercase tracking-label text-muted">
-            Send log ({history.length})
+            Send Log ({history.length})
           </summary>
           <div className="mt-sm overflow-x-auto">
             <table className="w-full text-left text-body-sm">

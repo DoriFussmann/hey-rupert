@@ -1,5 +1,7 @@
 "use server";
 
+import { alertInboxDown } from "@/lib/outreach/inbox-health-server";
+import { inboxDown } from "@/lib/outreach/inbox-health";
 import { revalidatePath } from "next/cache";
 import { getAuthContext } from "@/lib/auth";
 import { isClaudeConfigured } from "@/lib/anthropic";
@@ -18,17 +20,21 @@ import {
   loadLiveState,
   markInvoicePaid,
   pushNewlyApproved,
+  ensureAllGroupCampaigns,
   saveLiveSettings,
   sendTest,
   setInvoiceUrl,
+  setInboxWarmup,
   setPaused,
   startWave2,
+  stopCampaign,
+  wentLiveDetails,
   type LiveState,
 } from "@/lib/outreach/live-server";
 import { decideReply } from "@/lib/outreach/replies-server";
 import { runPresendChecks } from "@/lib/outreach/presend-report-server";
 import { notifyAdmin, notifyClient } from "@/lib/notify";
-import { sendDailySummary } from "@/lib/outreach/daily-summary-server";
+import { sendClientDaySummary } from "@/lib/outreach/daily-summary-server";
 import { confirmGoLiveStep, pushGoLive, renderGoLiveEmail, type GoLiveEmail } from "@/lib/outreach/go-live-step-server";
 import { labelReply } from "@/lib/outreach/reply-label-server";
 import type { ReplyVisibility } from "@/lib/outreach/live";
@@ -72,6 +78,31 @@ export async function checkInboxAction(clientId: string) {
   if (!access.ok) return access;
   const checked = await checkInbox(access.supabase, clientId);
   if (!checked.ok) return checked;
+  // Found disconnected: the client is emailed how to reconnect (once per outage).
+  const down = inboxDown(checked.value.status);
+  const alerted = down ? await alertInboxDown(access.supabase, clientId) : null;
+  // The notification bell and the client list show it at once.
+  revalidatePath("/admin", "layout");
+  const inboxNote = !down
+    ? checked.value.status === 1
+      ? "Active in Instantly: it can send."
+      : checked.value.status === 2
+        ? "Paused in Instantly. Resume it there."
+        : "Instantly gave no clear status for this inbox. Look at it in Instantly."
+    : alerted?.emailed
+      ? "Disconnected in Instantly. The client was just emailed how to reconnect it, and you have a notification and an email."
+      : alerted?.reason === "already told"
+        ? "Still disconnected in Instantly. The client was already emailed how to reconnect it; they are not emailed twice for one outage."
+        : `Disconnected in Instantly. The client was NOT emailed (${alerted?.reason ?? "unknown reason"}): tell them to reconnect it on their Go Live page.`;
+  return withState(clientId, access.supabase, { inboxNote, failed: down });
+}
+
+/** Rupert switches the client's inbox warm-up in Instantly on or off. */
+export async function setWarmupAction(clientId: string, on: boolean) {
+  const access = await requireAdmin(clientId);
+  if (!access.ok) return access;
+  const set = await setInboxWarmup(access.supabase, clientId, Boolean(on));
+  if (!set.ok) return set;
   return withState(clientId, access.supabase);
 }
 
@@ -124,18 +155,57 @@ export async function pushApprovedAction(clientId: string) {
   return withState(clientId, access.supabase, { pushed: pushed.value });
 }
 
+/** Creates the Instantly campaign of every copy group that has none yet (no leads), and writes the current text into the others. */
+export async function createGroupCampaignsAction(clientId: string) {
+  const access = await requireAdmin(clientId);
+  if (!access.ok) return access;
+  const made = await ensureAllGroupCampaigns(access.supabase, clientId);
+  if (!made.ok) return made;
+  return withState(clientId, access.supabase, { created: made.value.created, updated: made.value.updated });
+}
+
 /** Runs the pre-send email check for this client now (the nightly one, for its next send day), and emails the summary. */
+export type BatchCheckSummary = {
+  day: string;
+  room: number;
+  ready: number;
+  byWeb: number;
+  byHunter: number;
+  reused: number;
+  failed: { person: string; fund: string; reason: string; replacedBy: string | null; replacement: boolean }[];
+  replacements: { person: string; fund: string }[];
+  outOfTime: boolean;
+  errors: string[];
+  usd: number;
+};
+
 export async function checkNextBatchAction(clientId: string) {
   const access = await requireAdmin(clientId);
   if (!access.ok) return access;
   const result = await runPresendChecks(access.supabase, { clientId, email: "always" });
   if (result.error && result.campaigns.length === 0) return { ok: false as const, error: result.error };
   const c = result.campaigns[0];
-  if (!c) return { ok: false as const, error: "No Instantly campaign yet, or this is a Test Pilot client (no check needed)." };
+  if (!c) return { ok: false as const, error: "Nothing to check: build the campaign first. Test Pilot clients need no check." };
   const failed = c.outcomes.filter((o) => !o.pass).length;
   const note = `${c.ready} of ${c.room} ready for ${c.day}. Checked ${c.outcomes.length}${failed ? `, ${failed} didn't pass` : ""}${c.errors.length ? `, ${c.errors.length} errors (see the email)` : ""}. Summary emailed.`;
+  const fresh = c.outcomes.filter((o) => o.how !== "reused");
+  const summary: BatchCheckSummary = {
+    day: c.day,
+    room: c.room,
+    ready: c.ready,
+    byWeb: fresh.filter((o) => o.pass && o.how === "web").length,
+    byHunter: fresh.filter((o) => o.pass && o.how === "hunter").length,
+    reused: c.outcomes.filter((o) => o.how === "reused").length,
+    failed: c.outcomes
+      .filter((o) => !o.pass)
+      .map((o) => ({ person: o.person, fund: o.fund, reason: o.reason, replacedBy: o.replacedBy ?? null, replacement: Boolean(o.replacement) })),
+    replacements: c.outcomes.filter((o) => o.replacement && o.pass).map((o) => ({ person: o.person, fund: o.fund })),
+    outOfTime: c.outOfTime,
+    errors: Array.from(new Set(c.errors)).slice(0, 5),
+    usd: c.cost.usd,
+  };
   revalidatePath(`/admin/clients/${clientId}`);
-  return withState(clientId, access.supabase, { note, failed: c.errors.length > 0 && c.ready === 0 });
+  return withState(clientId, access.supabase, { note, summary, failed: c.errors.length > 0 && c.ready === 0 });
 }
 
 export async function setPausedAction(clientId: string, paused: boolean) {
@@ -143,6 +213,16 @@ export async function setPausedAction(clientId: string, paused: boolean) {
   if (!access.ok) return access;
   const saved = await setPaused(access.supabase, clientId, Boolean(paused));
   if (!saved.ok) return saved;
+  return withState(clientId, access.supabase);
+}
+
+/** Rupert presses Stop Campaign: paused in Instantly now, with his reason on record. */
+export async function stopCampaignAdminAction(clientId: string, input: { reason: string; note: string }) {
+  const access = await requireAdmin(clientId);
+  if (!access.ok) return access;
+  const stopped = await stopCampaign(access.supabase, clientId, "admin", { reason: input?.reason, note: input?.note });
+  if (!stopped.ok) return stopped;
+  revalidatePath("/portal", "layout");
   return withState(clientId, access.supabase);
 }
 
@@ -222,6 +302,7 @@ export async function addLeadsPausedAction(clientId: string) {
   if (!access.ok) return access;
   const added = await addLeadsPaused(access.supabase, clientId);
   if (!added.ok) {
+    await alertInboxDown(access.supabase, clientId);
     revalidatePath(`/admin/clients/${clientId}`);
     return withState(clientId, access.supabase, { added: 0, already: false, note: added.error, failed: true });
   }
@@ -234,10 +315,13 @@ export async function activateNowAction(clientId: string) {
   const access = await requireAdmin(clientId);
   if (!access.ok) return access;
   const started = await activateLaunch(access.supabase, clientId, access.actor);
-  if (!started.ok) return started;
+  if (!started.ok) {
+    await alertInboxDown(access.supabase, clientId);
+    return started;
+  }
   if (started.value.already) return withState(clientId, access.supabase, { emailError: null, already: true });
   await confirmGoLiveStep(access.supabase, clientId, access.actor);
-  await notifyAdmin(access.supabase, clientId, "went_live", { email: false });
+  await notifyAdmin(access.supabase, clientId, "went_live", { email: true, details: await wentLiveDetails(access.supabase, clientId) });
   const emailed = await notifyClient(access.supabase, clientId, "campaign_live");
   revalidateClient(clientId);
   revalidatePath("/portal/live-campaign");
@@ -254,13 +338,13 @@ export async function resolveStuckLaunchAction(clientId: string, choice: "added"
   return withState(clientId, access.supabase, {});
 }
 
-/** Emails Rupert today's daily summary now (it also goes out weekdays at 5pm Eastern). */
+/** Emails Rupert this client's Day done summary now (it also goes out when the day finishes, or at 5pm Eastern). */
 export async function sendSummaryNowAction(clientId: string) {
   const access = await requireAdmin(clientId);
   if (!access.ok) return access;
-  const result = await sendDailySummary(access.supabase, { force: true });
-  if (!result.sent) return { ok: false as const, error: result.email && !result.email.ok ? result.email.reason : `Not sent: ${result.reason ?? "unknown"}.` };
-  return withState(clientId, access.supabase, { clients: result.clients });
+  const result = await sendClientDaySummary(access.supabase, clientId, { force: true, resend: true });
+  if (!result.sent) return { ok: false as const, error: `Not sent: ${result.reason ?? "unknown"}.` };
+  return withState(clientId, access.supabase, { clients: 1 });
 }
 
 /** Checks that Instantly can reach the portal's webhook (reply tracking). */

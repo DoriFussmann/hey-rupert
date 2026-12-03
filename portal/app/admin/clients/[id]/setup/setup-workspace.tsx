@@ -8,7 +8,10 @@ import { FeedbackInbox } from "@/app/admin/clients/[id]/setup/feedback-inbox";
 import {
   asFeedback,
   asInvestorList,
+  asInvestorListDraft,
   isSharedWithClient,
+  questionsOf,
+  withPublishedQuestions,
   getSetupItems,
   tierCounts,
   workingNarrative,
@@ -16,6 +19,7 @@ import {
   type SetupSource,
   type SetupStepId,
 } from "@/lib/setup";
+import type { SetupStepState } from "@/lib/setup";
 import type { ListAudit } from "@/lib/list-audit";
 import type { BriefTopic, CompanyBrief } from "@/lib/brief";
 import { pointEvidence } from "@/lib/outreach/point-evidence";
@@ -158,7 +162,7 @@ export function setupPanels({
           <InvestorListPanel
             clientId={clientId}
             item={item("investor_list")}
-            row={row("investor_list")}
+            row={panelListRow(row("investor_list"))}
             to={clientEmail}
             companyName={companyName}
             clientFirstName={clientFirstName}
@@ -207,4 +211,20 @@ export function setupPanels({
   }
   // Before it is sent, there is nothing here that stage 5 does not already show.
   return briefNarrative && !framingSent ? panels.filter((panel) => panel.key !== "framing") : panels;
+}
+
+/**
+ * The investor list row as the panel needs it. The panel runs in the browser
+ * and shows the draft when it has a list, otherwise the published version, so
+ * only that half is sent (each half is about a megabyte). The published
+ * version's questions are kept either way.
+ */
+function panelListRow(row: SetupStepState | null): SetupStepState | null {
+  if (!row) return null;
+  const draft = asInvestorListDraft(row.draft);
+  if (draft.rows.length > 0 || draft.summaries) {
+    return { ...row, published: withPublishedQuestions(null, questionsOf(row)) };
+  }
+  const raw = (row.draft && typeof row.draft === "object" ? row.draft : {}) as Record<string, unknown>;
+  return { ...row, draft: { admin_note: raw.admin_note, client_email: raw.client_email } };
 }

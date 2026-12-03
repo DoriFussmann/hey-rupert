@@ -160,7 +160,8 @@ export type ClientTurn =
   | "investor_list_ready"
   | "email_copy_ready"
   | "go_live_ready"
-  | "campaign_live";
+  | "campaign_live"
+  | "inbox_disconnected";
 
 export type AdminEmailType =
   | "framing_question"
@@ -184,7 +185,12 @@ export type AdminEmailType =
   | "investor_list_changes_requested"
   | "email_copy_confirmed"
   | "email_copy_changes_requested"
+  | "inbox_connected"
+  | "monthly_invoice_paid"
   | "launch_requested"
+  | "went_live"
+  | "inbox_disconnected"
+  | "campaign_stopped"
   | "client_stalled";
 
 export type EmailTemplateKey =
@@ -270,7 +276,7 @@ export const QUESTION_ANSWERED_KEY = "client:question_answered";
 const QUESTION_ANSWERED_TEMPLATE: EmailTemplateDefinition = {
   key: QUESTION_ANSWERED_KEY,
   group: "client",
-  title: "Answer to your question",
+  title: "Answer to Your Question",
   trigger:
     "When you answer a client's question on the Outreach Narrative, Investor List or Email Copy. It goes even when automatic emails are paused, because you send it yourself.",
   subject: "Rupert answered your question",
@@ -288,7 +294,7 @@ const QUESTION_ANSWERED_TEMPLATE: EmailTemplateDefinition = {
 const WELCOME_TEMPLATE: EmailTemplateDefinition = {
   key: WELCOME_EMAIL_KEY,
   group: "client",
-  title: "Welcome email (new client)",
+  title: "Welcome Email (New Client)",
   trigger:
     "Drafted when you add a client, and again from Welcome Email on the client page. Edit it there, then Send to client (from the portal's address, never tracked) or copy it and send it yourself.",
   subject: "Your Rupert Portal & Statement of Work",
@@ -323,7 +329,7 @@ export const VIEWER_WELCOME_KEY = "viewer_welcome";
 const VIEWER_WELCOME_TEMPLATE: EmailTemplateDefinition = {
   key: VIEWER_WELCOME_KEY,
   group: "client",
-  title: "Welcome email (viewer)",
+  title: "Welcome Email (Viewer)",
   trigger:
     "When you click Send Welcome Email for a viewer on the client page (Client details & account → Viewers). {first_name} and {login_email} are the viewer's; {company} is the client. It goes even when automatic emails are paused, because you send it yourself.",
   subject: "You've been added to {company}'s Rupert portal",
@@ -431,7 +437,7 @@ const CLIENT_TEMPLATES: EmailTemplateDefinition[] = [
   {
     key: "client:email_copy_ready",
     group: "client",
-    title: "Outreach emails ready",
+    title: "Outreach Emails Ready",
     trigger:
       "Fills Draft Email under Email Copy when Claude is not set up. You review and edit it, then it goes with Push to Client Portal & Send. When Claude drafts it, the 30-minute call offer is added the same way.",
     subject: "Your outreach emails are ready — you're up",
@@ -451,7 +457,7 @@ const CLIENT_TEMPLATES: EmailTemplateDefinition[] = [
   {
     key: "client:go_live_ready",
     group: "client",
-    title: "Ready to go live",
+    title: "Ready to Go Live",
     trigger:
       "Fills the email under Go Live when you send the launch package with the invoice link. You review and edit it, then it goes with Send launch package.",
     subject: "Your investor campaign is ready — you're up",
@@ -475,6 +481,15 @@ const CLIENT_TEMPLATES: EmailTemplateDefinition[] = [
     "Your investor campaign is live",
     "Your investor campaign is live. The first emails go out from your inbox in the next weekday window, 9am to 5pm Eastern.",
     "Nothing to do now. Replies that need you appear in your Investor Inbox, and you can follow progress in Campaign Analytics.",
+  ),
+  clientTemplate(
+    "inbox_disconnected",
+    "Inbox disconnected: reconnect",
+    "When a check finds the client's sending inbox disconnected (the daily check, Check Again, Add leads or Activate). Sent once per outage.",
+    "/portal/setup/go-live",
+    "Your sending inbox needs reconnecting",
+    "The inbox your investor emails are sent from is no longer connected, so no emails can go out from it until you reconnect it.",
+    "This usually happens after a password change, when your Google or Microsoft admin changes which apps are allowed, or when the sign-in simply expires. Nothing is wrong with your campaign. Reconnecting takes about a minute: open your Go Live page and sign in to the inbox again.",
   ),
 ];
 
@@ -556,8 +571,28 @@ const ADMIN_TEMPLATES: EmailTemplateDefinition[] = [
     "asked for changes to the email copy",
   ),
   {
+    ...adminTemplate("inbox_connected", "Go Live: sending inbox connected", "connected their sending inbox"),
+    trigger: "When a client connects their sending inbox on their Go Live page. The email says which Go Live steps are still open.",
+  },
+  {
+    ...adminTemplate("monthly_invoice_paid", "Go Live: first monthly invoice paid", "paid the first monthly invoice"),
+    trigger: "When Stripe reports the client's first monthly invoice as paid. The email says which Go Live steps are still open.",
+  },
+  {
     ...adminTemplate("launch_requested", "Launch approved: Go Live within 24 hours", "approved the launch"),
     trigger: "When a client approves the launch on their Go Live page. They were told it goes live within 24 hours; you click Go Live.",
+  },
+  {
+    ...adminTemplate("inbox_disconnected", "Client's sending inbox disconnected", "has a disconnected sending inbox"),
+    trigger: "When a check finds a client's sending inbox disconnected in Instantly. Once per outage; the client is emailed at the same time.",
+  },
+  {
+    ...adminTemplate("campaign_stopped", "Client stopped the campaign", "stopped their campaign"),
+    trigger: "When a client presses Stop Campaign on their Live Campaign page. The email carries their reason. Only you can restart it.",
+  },
+  {
+    ...adminTemplate("went_live", "Campaign is live", "is live"),
+    trigger: "When you click Activate. The email says when the first emails go out.",
   },
   {
     ...adminTemplate(
@@ -573,7 +608,7 @@ const ADMIN_TEMPLATES: EmailTemplateDefinition[] = [
 const REMINDER_TEMPLATE: EmailTemplateDefinition = {
   key: "reminder",
   group: "reminder",
-  title: "Reminder email",
+  title: "Reminder Email",
   trigger:
     "Sent on the schedule below while a step waits on the client. Several waiting steps are combined into one email.",
   subject: "Reminder: {task_summary} — you're up",

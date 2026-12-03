@@ -11,19 +11,40 @@
 //      it passes), still at the fund (left or a non-investing role fails),
 //      and the firm's address format.
 //   5. Hunter's mailbox check, only when the search found no page with the
-//      exact address. Valid passes; invalid fails; a server that accepts
-//      every address passes only when the firm's format matches.
+//      exact address. Valid passes when the address follows the firm's format
+//      (or the format isn't known); valid with a different format gets Hunter's
+//      lookup for the address in the firm's format (a valid one is used, else
+//      the contact is replaced); invalid fails; a server that accepts every
+//      address passes only when the firm's format matches.
+// Steps 4 and 5 together are the Web & Hunter Check.
 
 import { emailConfirmed, VERIFY_FRESH_DAYS, type CheckSteps } from "../match/verify.ts";
+import { validButFormatDiffers } from "./bounce.ts";
 import { federalHolidayOn } from "./holidays.ts";
-import { addDays, localDate } from "./live.ts";
+import {
+  addDays,
+  campaignWeek,
+  capForWeek,
+  dripQueue,
+  followupDaysFor,
+  localDate,
+  newInvestorRoom,
+  type LiveSettings,
+  type PacedContact,
+  type QueueMessage,
+} from "./live.ts";
 
 const DAY_MS = 86_400_000;
 export const FRESH_MS = VERIFY_FRESH_DAYS * DAY_MS;
 /** Sent and no bounce for this long: delivered. */
 export const DELIVERED_AFTER_MS = 72 * 60 * 60 * 1000;
-/** The morning push (vercel.json, /api/cron/outreach) runs at this UTC hour. */
-export const PUSH_HOUR_UTC = 15;
+/**
+ * The evening push (vercel.json, /api/cron/presend, right after the check) runs at this UTC hour:
+ * 5pm Pacific in winter (PST), 6pm in summer. Its contacts first go out the next Business Day.
+ */
+export const PUSH_HOUR_UTC = 1;
+/** A check started this long after the push hour is still for that push (the cron runs both in one call). */
+const PUSH_GRACE_MS = 2 * 60 * 60 * 1000;
 
 export type DeliveryProof = {
   last_sent_at: string | null;
@@ -43,7 +64,12 @@ export type Verdict =
   | { kind: "pass"; reason: string; source: "delivered" | "replied" | "kept" | "check" }
   | { kind: "fail"; reason: string }
   /** Run the web search (and Hunter if it doesn't settle it). `mailbox`: a fresh Hunter result to reuse. */
-  | { kind: "check"; reuseMailbox: boolean };
+  | { kind: "check"; reuseMailbox: boolean }
+  /** Hunter rated it valid but the firm's format differs: Hunter's lookup for the address in the firm's format. */
+  | { kind: "lookup" };
+
+/** The stepsVerdict reason for a valid mailbox whose address doesn't follow the firm's format. */
+export const FORMAT_DIFFERS_REASON = "Hunter: the mailbox accepts mail, but the firm's other addresses use a different format.";
 
 const ms = (at: string | null | undefined) => (at ? Date.parse(at) : NaN);
 const within = (at: string | null | undefined, now: number, span: number) => {
@@ -64,6 +90,7 @@ export function stepsVerdict(steps: CheckSteps): { pass: boolean; reason: string
   if (steps.public?.result === "found") return { pass: true, reason: "A page shows this exact address for this person." };
   const mailbox = steps.mailbox?.result;
   if (mailbox === "invalid") return { pass: false, reason: "Hunter: the mailbox does not exist." };
+  if (validButFormatDiffers(steps)) return { pass: false, reason: FORMAT_DIFFERS_REASON };
   if (mailbox === "disposable") return { pass: false, reason: "Hunter: a disposable address." };
   if (mailbox === "valid") return { pass: true, reason: "Hunter: the mailbox accepts mail." };
   if (emailConfirmed(steps)) {
@@ -113,6 +140,7 @@ export function presendVerdict(input: {
       steps.mailbox?.result === "invalid" ||
       steps.mailbox?.result === "disposable";
     if (settled && hard) return { kind: "fail", reason: settled.reason };
+    if (validButFormatDiffers(steps)) return { kind: "lookup" };
     // A fresh check that never searched for the exact address (Verify Emails) gets that search, reusing its Hunter result.
     if (!steps.public) return { kind: "check", reuseMailbox: Boolean(steps.mailbox && steps.mailbox.result !== "error") };
     return { kind: "fail", reason: settled?.reason ?? "Not confirmed by the last check." };
@@ -134,15 +162,15 @@ export function nextBusinessDay(day: string) {
 }
 
 /**
- * The day of the next morning push this check is for, in the campaign's
- * timezone: the next push at PUSH_HOUR_UTC, moved to a Business Day.
+ * The send day this check is for, in the campaign's timezone: the next evening push at
+ * PUSH_HOUR_UTC (or the one that started under two hours ago), whose contacts first go out the
+ * next Business Day after that evening.
  */
 export function targetSendDay(now: number, timeZone: string) {
   const d = new Date(now);
   const pushToday = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), PUSH_HOUR_UTC);
-  const push = now < pushToday ? pushToday : pushToday + DAY_MS;
-  const day = localDate(push, timeZone);
-  return isBusinessDay(day) ? day : nextBusinessDay(day);
+  const push = now < pushToday + PUSH_GRACE_MS ? pushToday : pushToday + DAY_MS;
+  return nextBusinessDay(localDate(push, timeZone));
 }
 
 /** The push instant on a day, for the queue's "now". */
@@ -153,4 +181,138 @@ export function pushInstant(day: string) {
 /** Spare contacts checked beyond the day's room, so a failure doesn't leave the day short. */
 export function spareFor(room: number) {
   return room <= 0 ? 0 : Math.max(3, Math.ceil(room * 0.3));
+}
+
+/**
+ * Add Leads opens when the next batch is complete: full (every place taken by a contact that passed
+ * the check), or as full as the list allows (some passed and nothing is left to check for that day).
+ */
+export function batchComplete(batch: { room: number; ready: number; unchecked: number }) {
+  return batch.room > 0 && (batch.ready >= batch.room || (batch.ready > 0 && batch.unchecked === 0));
+}
+
+/** HH:MM on the clock of `timeZone`. */
+function localClock(now: number, timeZone: string) {
+  try {
+    const parts = new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(now));
+    const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "00";
+    return `${get("hour")}:${get("minute")}`;
+  } catch {
+    return new Date(now).toISOString().slice(11, 16);
+  }
+}
+
+/**
+ * When the first emails go out if the campaign is activated at `now`. Activate never sends at once:
+ * before the sending window opens on a Business Day, from its opening that day; once it has opened
+ * (or after it closed, or on a day off), from its opening on the next Business Day. Activate sets
+ * the campaigns' start date in Instantly to `day`. Times are on the campaign's clock (`timeZone`).
+ */
+export function firstSendWindow(now: number, settings: { timezone: string; from: string; to: string }) {
+  const today = localDate(now, settings.timezone);
+  const clock = localClock(now, settings.timezone);
+  if (isBusinessDay(today) && clock < settings.from) {
+    return { day: today, today: true, startsNow: false, from: settings.from, to: settings.to };
+  }
+  return { day: nextBusinessDay(today), today: false, startsNow: false, from: settings.from, to: settings.to };
+}
+
+const clockText = (hhmm: string) => {
+  const [h, m] = hhmm.split(":").map(Number);
+  return `${((h + 11) % 12) + 1}${m ? `:${String(m).padStart(2, "0")}` : ""}${h < 12 ? "am" : "pm"}`;
+};
+const zoneText = (tz: string) => (tz === "America/Detroit" || tz === "America/New_York" ? "Eastern" : tz);
+
+/** firstSendWindow in words: "today, from 9am Eastern" or "Monday, Nov 30, from 9am Eastern". */
+export function firstSendText(settings: { timezone: string; from: string; to: string }, now: number = Date.now()) {
+  const w = firstSendWindow(now, settings);
+  const zone = zoneText(settings.timezone);
+  if (w.today) return `today, from ${clockText(w.from)} ${zone}`;
+  const day = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "short", day: "numeric", timeZone: "UTC" }).format(new Date(`${w.day}T12:00:00Z`));
+  return `${day}, from ${clockText(w.from)} ${zone}`;
+}
+
+/**
+ * Where the client stands on their three Go Live steps, for Rupert's emails:
+ * what is done, what is left, and whose move it is once all three are in.
+ */
+export function launchProgressText(steps: { inbox: string | null; invoicePaid: boolean; approved: boolean }) {
+  const done = [
+    steps.inbox ? `inbox connected (${steps.inbox})` : null,
+    steps.invoicePaid ? "first monthly invoice paid" : null,
+    steps.approved ? "launch approved" : null,
+  ].filter(Boolean);
+  const left = [
+    steps.inbox ? null : "connect the inbox",
+    steps.invoicePaid ? null : "pay the first monthly invoice",
+    steps.approved ? null : "approve the launch",
+  ].filter(Boolean);
+  const lines = [`Go Live steps done: ${done.length} of 3${done.length ? `: ${done.join(", ")}` : ""}.`];
+  lines.push(
+    left.length
+      ? `Still with the client: ${left.join(", ")}.`
+      : "All three are in. Activation is manual: Add leads (paused), check them in Instantly, then Activate. Nothing is sent until you activate.",
+  );
+  return lines.join("\n");
+}
+
+export type UpcomingDay = {
+  day: string;
+  /** New investors whose first email goes out that day. */
+  firsts: number;
+  /** Follow-ups due that day. */
+  followups: number;
+  /** A few of the funds getting a first email that day, in order. */
+  funds: string[];
+  /** How many funds that day in all (funds can repeat across contacts). */
+  fundCount: number;
+};
+
+/**
+ * The next `count` Business Days from `today` (today included while it is one), as they will run:
+ * the contacts already in Instantly, then each day's new investors taken from the queue in order,
+ * as the daily push does (the room the day's cap leaves after follow-ups), with their follow-ups
+ * counted on later days. An estimate: replies stop follow-ups, and the pre-send check can swap a
+ * contact for another at the same fund.
+ */
+export function upcomingDays<T extends QueueMessage & PacedContact>(
+  messages: T[],
+  options: {
+    settings: Pick<LiveSettings, "followup_days" | "timezone" | "ramp" | "daily_limit" | "wave2_delay_days">;
+    today: string;
+    liveDay: string;
+    wave2Released: boolean;
+    followupsPerContact: number;
+    count?: number;
+  },
+): UpcomingDay[] {
+  const { settings } = options;
+  const sim: T[] = messages.map((m) => ({ ...m }));
+  const days: UpcomingDay[] = [];
+  let day = isBusinessDay(options.today) ? options.today : nextBusinessDay(options.today);
+  for (let i = 0; i < (options.count ?? 5); i += 1) {
+    const cap = capForWeek(settings, campaignWeek(options.liveDay, day));
+    const room = newInvestorRoom(sim, day, settings, cap, options.followupsPerContact);
+    // Only days after today get new investors here: today's were added by this morning's push.
+    const taken = day === options.today ? [] : dripQueue(sim, { delayDays: settings.wave2_delay_days, releasedEarly: options.wave2Released, limit: room, now: pushInstant(day) });
+    const stamp = `${day}T17:00:00.000Z`;
+    for (const m of taken) m.pushed_at = stamp;
+    let firsts = 0;
+    let followups = 0;
+    const fundsToday: string[] = [];
+    for (const c of sim) {
+      if (c.slot !== "active" || !c.pushed_at) continue;
+      const first = localDate(c.pushed_at, settings.timezone);
+      if (first === day) {
+        firsts += 1;
+        fundsToday.push(c.fund_name);
+      } else if (!c.replied_at && !c.bounced_at && !c.unsubscribed_at && followupDaysFor(first, settings.followup_days, options.followupsPerContact).includes(day)) {
+        followups += 1;
+      }
+    }
+    const unique = Array.from(new Set(fundsToday.filter(Boolean)));
+    days.push({ day, firsts, followups, funds: unique.slice(0, 4), fundCount: unique.length });
+    day = nextBusinessDay(day);
+  }
+  return days;
 }

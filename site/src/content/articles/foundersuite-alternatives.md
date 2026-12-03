@@ -176,7 +176,7 @@ If you're happy running outreach yourself, these tools compete with Foundersuite
 
 **Type:** Free investor database and deck submission · **Fees:** free; Premium $99/month or $299/year · **Success fee:** none
 
-OpenVC lists more than 10,000 investors (company-reported) and lets founders submit their deck to investors through the platform. According to its [help center](https://openvc.app/help), submissions go out from OpenVC's own address with replies going to the founder; free users can send one outreach a day and Premium users five, and Premium adds warm-intro finding.
+OpenVC lists more than 16,000 investors (company-reported) and lets founders submit their deck to investors through the platform. According to its [help center](https://openvc.app/help), submissions go out from OpenVC's own address with replies going to the founder; free users can send one outreach a day and Premium users five, and Premium adds warm-intro finding.
 
 **Best fit:** founders on a tight budget who want a free starting point.
 

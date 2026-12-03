@@ -1,12 +1,17 @@
 import "server-only";
 import type { createServiceClient } from "@/lib/supabase/admin";
-import { sendAdminEmail, type EmailResult } from "@/lib/email";
+import { sendAdminEmail } from "@/lib/email";
 import { getAccount, isInstantlyConfigured } from "@/lib/instantly";
 import { computeAnalytics, percent, TIER_LABEL } from "@/lib/outreach/analytics";
 import { loadCampaignData, type CampaignData } from "@/lib/outreach/analytics-server";
+import { dayFinished, dayVerdict } from "@/lib/outreach/day-summary";
 import {
   addDays,
   campaignWeek,
+  inboxHealthy,
+  firstEmailDay,
+  SAME_DAY_SWAP_OVER_CAP,
+  sameDaySwapOpen,
   capForWeek,
   inboxStatusText,
   isWeekendDay,
@@ -17,6 +22,7 @@ import {
   weekLabel,
 } from "@/lib/outreach/live";
 import { PORTAL_URL } from "@/lib/portal-url";
+import { CLAIM_NOTE } from "@/lib/outreach/bounce";
 
 // Rupert's daily summary, weekdays at 5pm Eastern: per live client, what was
 // sent today, what needs him (replies to review, bounces to replace), the
@@ -24,9 +30,9 @@ import { PORTAL_URL } from "@/lib/portal-url";
 
 type ServiceClient = ReturnType<typeof createServiceClient>;
 
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const plural = (n: number, word: string) => `${n} ${n === 1 ? word : word.endsWith("y") ? `${word.slice(0, -1)}ies` : `${word}s`}`;
 
-type ClientSummary = { text: string; sent: number; pending: number; bounces: number };
+type ClientSummary = { text: string; sent: number; pending: number; bounces: number; planned: number; bounced: number; unhandled: number; pendingSwaps: number };
 
 function summarize(data: CampaignData, company: string, test: boolean, inbox: string): ClientSummary {
   const tz = data.settings.timezone;
@@ -52,7 +58,12 @@ function summarize(data: CampaignData, company: string, test: boolean, inbox: st
 
   const pending = data.replies.filter((r) => r.visibility === "pending" && !r.auto);
   const bouncedToday = data.messages.filter((m) => sameDay(m.bounced_at));
-  const startedToday = data.messages.filter((m) => sameDay(m.pushed_at));
+  // Investors whose first email went out today: added the evening before (or earlier, held for the campaign's start day).
+  const firstDayOf = (pushedAt: string) => {
+    const added = firstEmailDay(pushedAt, data.settings);
+    return data.sendStartDay && data.sendStartDay > added ? data.sendStartDay : added;
+  };
+  const startedToday = data.messages.filter((m) => m.slot === "active" && m.pushed_at && firstDayOf(m.pushed_at) === today);
   const byTier = [1, 2, 3, 4]
     .map((t) => [TIER_LABEL[t], startedToday.filter((m) => m.tier === t).length] as const)
     .filter(([, n]) => n > 0)
@@ -72,71 +83,139 @@ function summarize(data: CampaignData, company: string, test: boolean, inbox: st
     const names = pending.slice(0, 5).map((r) => `${r.fund_name || r.lead_email}${r.label ? ` (${replyLabelText(r.label).toLowerCase()})` : ""}`);
     needs.push(`- ${plural(pending.length, "reply")} to review: ${names.join(", ")}${pending.length > 5 ? "…" : ""}. ${PORTAL_URL}/admin/replies`);
   }
+  // Bounces are handled on their own (new address or a Swap); only one with no one left at the fund needs Rupert.
+  const bounceLines: string[] = [];
   for (const m of bouncedToday) {
-    const reserves = data.messages.filter((r) => r.firm_id === m.firm_id && r.slot === "reserve").length;
-    needs.push(`- Bounce at ${m.fund_name}. ${reserves > 0 ? `${plural(reserves, "reserve contact")} available.` : "No reserve contacts."} ${PORTAL_URL}/admin/clients/${data.clientId}/setup`);
+    const b = m.bounce;
+    const who = `${m.person_name || "Contact"} (${m.fund_name})`;
+    if (b?.action === "new_address") bounceLines.push(`- ${who}: new address ${b.new_email}, first in the next batch.`);
+    else if (b?.replaced_by) bounceLines.push(`- ${who}: Swapped: ${b.replaced_by}.`);
+    else if (b?.note === CLAIM_NOTE) needs.push(`- Bounce at ${m.fund_name}: handling didn't finish; the nightly check retries it. ${PORTAL_URL}/admin/clients/${data.clientId}/analytics#who-we-sent-to`);
+    else if (b) needs.push(`- Bounce at ${m.fund_name}: no one else at the fund to Swap in. ${PORTAL_URL}/admin/clients/${data.clientId}/setup`);
+    else needs.push(`- Bounce at ${m.fund_name}: not handled yet (the nightly check retries). ${PORTAL_URL}/admin/clients/${data.clientId}/analytics#who-we-sent-to`);
   }
 
   const lines = [
     `${company}${test ? " (Test Pilot)" : ""} · Week ${data.currentWeek}${data.pausedAt ? " · PAUSED" : ""}`,
     `Today: ${todayStats.sent} sent · ${todayStats.opened} opened · ${plural(todayStats.replies, "reply")} · ${plural(todayStats.bounced, "bounce")}`,
     needs.length ? `Needs you:\n${needs.join("\n")}` : "Needs you: nothing.",
+    ...(bounceLines.length ? [`Bounces, handled:\n${bounceLines.join("\n")}`] : []),
     `Started today: ${startedToday.length} new investor${startedToday.length === 1 ? "" : "s"}${byTier ? ` (${byTier})` : ""}.`,
     `Inbox: ${inbox}.`,
     `So far: ${allTime.sent} sent · ${percent(allTime.sent ? allTime.delivered / allTime.sent : null)} delivered · ${percent(allTime.openRate)} opened · ${plural(allTime.replies, "reply")} · ${plural(allTime.meetings, "meeting")}. ${started} of ${data.activeTotal} investors started${lastFirst && remaining > 0 ? `; first emails done by ${weekLabel(lastFirst.end, lastFirst.end)}` : ""}.`,
     data.pausedAt
       ? "Tomorrow: paused, nothing goes out."
       : `Tomorrow (${weekLabel(tomorrow, tomorrow)}): up to ${tomorrowCap} emails: ${tomorrowCap - tomorrowRoom} follow-ups and ${tomorrowNew} new investor${tomorrowNew === 1 ? "" : "s"}, ${data.settings.from}–${data.settings.to} Eastern.`,
-    `Analytics: ${PORTAL_URL}/admin/clients/${data.clientId}/view`,
+    `Analytics: ${PORTAL_URL}/admin/clients/${data.clientId}/analytics`,
   ];
-  return { text: lines.join("\n\n"), sent: todayStats.sent, pending: pending.length, bounces: bouncedToday.length };
+  const todayCap = capForWeek(data.settings, campaignWeek(data.launchDay, today));
+  // What the day was set to deliver: its scheduled emails (a bounced one included), less the places a
+  // same-day Swap took over (the Swap fills the bounce's place, it doesn't add one).
+  const bouncedIds = new Set(bouncedToday.map((m) => m.id));
+  const swapsAddedToday = data.messages.filter(
+    (m) => m.replaces_message_id && bouncedIds.has(m.replaces_message_id) && m.pushed_at && firstEmailDay(m.pushed_at, data.settings) === today,
+  ).length;
+  const planned = isWeekendDay(today) ? 0 : todayCap - newInvestorRoom(data.messages, today, data.settings, todayCap, data.followups, data.sendStartDay) - swapsAddedToday;
+  // Swaps for today's bounces not added yet, while they can still go out today.
+  const pendingSwaps =
+    SAME_DAY_SWAP_OVER_CAP && sameDaySwapOpen(Date.now(), data.settings)
+      ? data.messages.filter((m) => m.slot === "active" && !m.pushed_at && m.replaces_message_id && bouncedIds.has(m.replaces_message_id) && m.send_check !== "fail").length
+      : 0;
+  const unhandled = bouncedToday.filter((m) => !m.bounce || m.bounce.note === CLAIM_NOTE).length;
+  return { text: lines.join("\n\n"), sent: todayStats.sent, pending: pending.length, bounces: bouncedToday.length, planned, bounced: todayStats.bounced, unhandled, pendingSwaps };
+}
+
+async function inboxOf(row: { inbox_email?: unknown }) {
+  if (!row.inbox_email) return { text: "not connected", ok: false };
+  if (!isInstantlyConfigured()) return { text: String(row.inbox_email), ok: true };
+  const account = await getAccount(String(row.inbox_email));
+  if (!account.ok) return { text: `${row.inbox_email}, couldn't check (${account.error})`, ok: false };
+  const status = typeof account.value.status === "number" ? account.value.status : null;
+  return { text: `${row.inbox_email}, ${inboxStatusText(status).toLowerCase()}`, ok: inboxHealthy(status) };
+}
+
+/** Whether the client's day looks finished now (not yet emailed today), without checking the inbox. */
+export async function dayLooksFinished(supabase: ServiceClient, clientId: string) {
+  const { data: row } = await supabase.from("outreach_campaigns").select("day_summary_on").eq("client_id", clientId).maybeSingle();
+  const loaded = await loadCampaignData(supabase, clientId);
+  if (!loaded.ok || !loaded.value || isWeekendDay(loaded.value.today) || row?.day_summary_on === loaded.value.today) return false;
+  const s = summarize(loaded.value, "", false, "");
+  return dayFinished({ planned: s.planned, sent: s.sent, bounced: s.bounced, pendingSwaps: s.pendingSwaps });
 }
 
 /**
- * Builds and emails the summary for every live campaign. Skipped on
- * weekends (Eastern) unless `force`, and when nothing is live.
+ * Rupert's "Day done" email for one client: once a day, when the day's sending is finished (from the
+ * webhook, after a short wait so a last bounce is in), or at the end of the window (the 5pm run) for a
+ * day that didn't finish. `force`: send whatever the state (the 5pm run). Claimed on
+ * outreach_campaigns.day_summary_on, so it goes once.
+ */
+export async function sendClientDaySummary(
+  supabase: ServiceClient,
+  clientId: string,
+  options: { force?: boolean; resend?: boolean } = {},
+): Promise<{ sent: boolean; reason?: string }> {
+  const { data: row } = await supabase
+    .from("outreach_campaigns")
+    .select("client_id, inbox_email, day_summary_on, live_at")
+    .eq("client_id", clientId)
+    .maybeSingle();
+  if (!row?.live_at) return { sent: false, reason: "not live" };
+  const loaded = await loadCampaignData(supabase, clientId);
+  if (!loaded.ok) return { sent: false, reason: loaded.error };
+  if (!loaded.value) return { sent: false, reason: "not live" };
+  const data = loaded.value;
+  if (!options.force && isWeekendDay(data.today)) return { sent: false, reason: "weekend" };
+  if (row.day_summary_on === data.today && !options.resend) return { sent: false, reason: "already sent today" };
+  const { data: client } = await supabase.from("clients").select("company_name, is_test_pilot").eq("id", clientId).maybeSingle();
+  const inbox = await inboxOf(row);
+  const summary = summarize(data, String(client?.company_name ?? "Client"), Boolean(client?.is_test_pilot), inbox.text);
+  if (!options.force && !dayFinished({ planned: summary.planned, sent: summary.sent, bounced: summary.bounced, pendingSwaps: summary.pendingSwaps })) return { sent: false, reason: "not finished" };
+
+  // The claim: one email per client per day (Rupert's "send now" button resends).
+  let claim = supabase.from("outreach_campaigns").update({ day_summary_on: data.today }).eq("client_id", clientId);
+  if (!options.resend) claim = claim.or(`day_summary_on.is.null,day_summary_on.neq.${data.today}`);
+  const { data: claimed } = await claim.select("client_id");
+  if (!claimed?.length) return { sent: false, reason: "already sent today" };
+
+  const verdict = dayVerdict({
+    planned: summary.planned,
+    sent: summary.sent,
+    bounced: summary.bounced,
+    unhandledBounces: summary.unhandled,
+    pendingReplies: summary.pending,
+    inboxOk: inbox.ok,
+    paused: Boolean(data.pausedAt),
+  });
+  const company = String(client?.company_name ?? "Client");
+  const subject = `Day done · ${company} · ${verdict.delivered} of ${summary.planned} delivered · ${verdict.allWell ? "All well" : "Needs a look"}`;
+  const body = [`${verdict.label}.`, summary.text].join("\n\n");
+  const email = await sendAdminEmail(subject, body);
+  if (!email.ok) await supabase.from("outreach_campaigns").update({ day_summary_on: row.day_summary_on ?? null }).eq("client_id", clientId);
+  return { sent: email.ok, reason: email.ok ? undefined : "email failed" };
+}
+
+/**
+ * The end-of-window run (weekdays, 5pm Eastern): every live client that hasn't had its "Day done"
+ * email today gets it now, one email per client, whether or not the day finished (a short day says
+ * so). Skipped on weekends unless `force`.
  */
 export async function sendDailySummary(
   supabase: ServiceClient,
   { force = false }: { force?: boolean } = {},
-): Promise<{ sent: boolean; clients: number; reason?: string; errors: string[]; email?: EmailResult }> {
+): Promise<{ sent: boolean; clients: number; reason?: string; errors: string[] }> {
   const todayEastern = localDate(Date.now(), "America/New_York");
   if (!force && isWeekendDay(todayEastern)) return { sent: false, clients: 0, reason: "weekend", errors: [] };
-
-  const { data: rows, error } = await supabase
-    .from("outreach_campaigns")
-    .select("client_id, inbox_email")
-    .not("live_at", "is", null);
+  const { data: rows, error } = await supabase.from("outreach_campaigns").select("client_id").not("live_at", "is", null);
   if (error) return { sent: false, clients: 0, reason: error.message, errors: [error.message] };
   if (!rows || rows.length === 0) return { sent: false, clients: 0, reason: "nothing live", errors: [] };
-
-  const ids = rows.map((r) => String(r.client_id));
-  const { data: clients } = await supabase.from("clients").select("id, company_name, is_test_pilot").in("id", ids);
-  const byId = new Map((clients ?? []).map((c) => [String(c.id), c]));
-
-  const sections: ClientSummary[] = [];
   const errors: string[] = [];
+  let sent = 0;
   for (const row of rows) {
     const id = String(row.client_id);
-    const loaded = await loadCampaignData(supabase, id);
-    if (!loaded.ok) {
-      errors.push(`${id}: ${loaded.error}`);
-      continue;
-    }
-    if (!loaded.value) continue;
-    let inbox = row.inbox_email ? String(row.inbox_email) : "not connected";
-    if (row.inbox_email && isInstantlyConfigured()) {
-      const account = await getAccount(String(row.inbox_email));
-      inbox = account.ok ? `${row.inbox_email}, ${inboxStatusText(typeof account.value.status === "number" ? account.value.status : null).toLowerCase()}` : `${row.inbox_email}, couldn't check (${account.error})`;
-    }
-    const client = byId.get(id);
-    sections.push(summarize(loaded.value, String(client?.company_name ?? "Client"), Boolean(client?.is_test_pilot), inbox));
+    const result = await sendClientDaySummary(supabase, id, { force: true }).catch((err) => ({ sent: false, reason: err instanceof Error ? err.message : String(err) }));
+    if (result.sent) sent += 1;
+    else if (result.reason && result.reason !== "already sent today" && result.reason !== "not live") errors.push(`${id}: ${result.reason}`);
   }
-  if (sections.length === 0) return { sent: false, clients: 0, reason: "nothing live", errors };
-
-  const total = (key: "sent" | "pending" | "bounces") => sections.reduce((sum, s) => sum + s[key], 0);
-  const subject = `Rupert daily: ${total("sent")} sent · ${plural(total("pending"), "reply")} to review · ${plural(total("bounces"), "bounce")}`;
-  const body = [...sections.map((s) => s.text), errors.length ? `Couldn't summarize:\n${errors.join("\n")}` : ""].filter(Boolean).join("\n\n————————\n\n");
-  const email = await sendAdminEmail(subject, body);
-  return { sent: email.ok, clients: sections.length, errors, email };
+  if (errors.length) await sendAdminEmail("Rupert daily: some day summaries failed", errors.join("\n")).catch(() => undefined);
+  return { sent: sent > 0, clients: sent, errors };
 }

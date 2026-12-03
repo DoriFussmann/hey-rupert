@@ -33,6 +33,8 @@ import { ClientEmails } from "@/app/admin/clients/[id]/client-emails";
 import { portalViews, type StepView } from "@/lib/email-tracking";
 import { ClientTimeline } from "@/app/admin/clients/[id]/client-timeline";
 import { Disclosure } from "@/components/disclosure";
+import { adminDeskPath } from "@/lib/desk";
+import { listDeskItems } from "@/lib/desk-server";
 import { ViewAsClientLink } from "@/components/eye-icon";
 import { listEmailLog, type EmailLogResult } from "@/lib/email-log";
 import { loadEmailSettings } from "@/lib/email-settings";
@@ -55,7 +57,8 @@ import {
 } from "@/lib/setup";
 import { signFileLinks, signMaterialLinks } from "@/lib/setup-server";
 import { createServiceClient } from "@/lib/supabase/admin";
-import { reanalyzeState } from "@/lib/reanalyze";
+import { reanalyzeState, startOverPlan } from "@/lib/reanalyze";
+import { listFactUpdates } from "@/lib/update-facts-server";
 import { latestAudit } from "@/lib/list-audit-server";
 import type { ListAudit } from "@/lib/list-audit";
 
@@ -336,7 +339,7 @@ export default async function ClientDetailPage({
     );
   }
 
-  const arranged = arrangeSteps(panels);
+  const arranged = arrangeSteps(panels, { pin: client.stage === "live" ? "go_live" : null });
   const currentPanel = arranged.current;
   // Rupert's own open steps stay in view next to the current one (e.g. Core
   // contacts, which the Email Copy push waits for); only the client's or
@@ -372,6 +375,8 @@ export default async function ClientDetailPage({
       : null;
   const narrative = narrativeRow ? asNarrative(narrativeRow.draft ?? narrativeRow.published) : null;
   const brief = interview?.admin_brief ?? null;
+  const factUpdates = service ? await listFactUpdates(service, client.id) : { ok: true as const, value: [] };
+  const lastFactUpdate = factUpdates.ok ? (factUpdates.value[0] ?? null) : null;
   const reanalysis = reanalyzeState({
     intakeCompleted: Boolean(client.intake_completed_at),
     materialsIn,
@@ -384,6 +389,8 @@ export default async function ClientDetailPage({
       ? { builtAt: matchProfile.builtAt, sourceInterviewAt: matchProfile.sourceInterviewAt, editedAt: matchProfile.editedAt }
       : null,
     files: materialsFiles.map((file) => ({ uploadedAt: file.uploaded_at })),
+    factsUpdatedAt: lastFactUpdate?.createdAt ?? null,
+    notes: (feedback.ok ? feedback.value : []).map((item) => ({ createdAt: item.createdAt })),
     narrative: {
       hasText: Boolean(
         narrative && [narrative.summary, narrative.core, narrative.key_messages, narrative.approach].some((part) => part.trim()),
@@ -392,6 +399,9 @@ export default async function ClientDetailPage({
       changesRequested: narrativeRow?.status === "changes_requested",
     },
   });
+  // Best effort: before desk.sql is run the link just shows no count.
+  const deskItems = service ? await listDeskItems(service, client.id) : null;
+  const deskWaiting = deskItems?.ok ? deskItems.value.filter((item) => item.status === "waiting_us").length : 0;
   const showWelcome =
     !client.is_test_pilot && (access.status === "pending" || access.status === "expired");
 
@@ -421,7 +431,13 @@ export default async function ClientDetailPage({
               href={`/admin/clients/${client.id}/profile`}
               className="rounded-md border border-border bg-surface px-md py-sm text-body-sm text-secondary no-underline transition-colors duration-hover hover:text-heading"
             >
-              Company profile
+              Company Profile
+            </Link>
+            <Link
+              href={adminDeskPath(client.id)}
+              className="rounded-md border border-border bg-surface px-md py-sm text-body-sm text-secondary no-underline transition-colors duration-hover hover:text-heading"
+            >
+              Desk{deskWaiting > 0 ? ` · ${deskWaiting} waiting on us` : ""}
             </Link>
             <Link
               href={matchPath(client.id)}
@@ -429,6 +445,14 @@ export default async function ClientDetailPage({
             >
               Matching
             </Link>
+            {client.stage === "live" ? (
+              <Link
+                href={`/admin/clients/${client.id}/analytics`}
+                className="rounded-md border border-border bg-surface px-md py-sm text-body-sm text-secondary no-underline transition-colors duration-hover hover:text-heading"
+              >
+                Analytics
+              </Link>
+            ) : null}
             {nudgeDetail ? <NudgeButton detail={nudgeDetail} /> : null}
             <ViewAsClientLink
               clientId={client.id}
@@ -463,7 +487,23 @@ export default async function ClientDetailPage({
         }
       />
       {/* First run goes step by step (Build Brief first); the banner only flags later founder updates. */}
-      {reanalysis.firstRun ? null : <ReanalyzeBanner clientId={client.id} state={reanalysis} claudeReady={claudeReady} />}
+      {reanalysis.firstRun ? null : (
+        <ReanalyzeBanner
+          clientId={client.id}
+          state={reanalysis}
+          startOver={startOverPlan({
+            hasInterview: Boolean(interview && interview.messages.length > 0),
+            narrativeSent: (narrativeRow?.version ?? 0) > 0,
+          })}
+          lastFactUpdate={lastFactUpdate}
+          claudeReady={claudeReady}
+        />
+      )}
+      {arranged.pinned.map((panel) => (
+        <div key={panel.key} id="live-controls" className="scroll-mt-lg">
+          {panel.node}
+        </div>
+      ))}
       {currentPanel ? (
         <div id="current-step" className="scroll-mt-lg">
           {currentPanel.node}
@@ -474,14 +514,14 @@ export default async function ClientDetailPage({
       ))}
       {client.nda_signed_at ? <ClientFeedbackPanel clientId={client.id} items={feedback.ok ? feedback.value : []} /> : null}
       {completedPanels.length > 0 ? (
-        <Disclosure title="Completed steps" meta={`${completedPanels.length}`}>
+        <Disclosure title="Completed Steps" meta={`${completedPanels.length}`}>
           {completedPanels.map((panel) => (
             <Fragment key={panel.key}>{panel.node}</Fragment>
           ))}
         </Disclosure>
       ) : null}
       {upcomingPanels.length > 0 ? (
-        <Disclosure title="Other steps" meta={`${upcomingPanels.length}: waiting on the client or not open yet`}>
+        <Disclosure title="Other Steps" meta={`${upcomingPanels.length}: waiting on the client or not open yet`}>
           {upcomingPanels.map((panel) => (
             <Fragment key={panel.key}>{panel.node}</Fragment>
           ))}
@@ -555,8 +595,9 @@ export default async function ClientDetailPage({
       <Disclosure title="Timeline">
         <ClientTimeline source={client} />
       </Disclosure>
-      <Disclosure title="Client details & account">
-        <ClientForm client={client} />
+      <Disclosure title="Client Details & Account">
+        {/* The form runs in the browser and reads only the client's own fields: leave the Setup rows (megabytes of investor lists) out. */}
+        <ClientForm client={{ ...client, setup_steps: [] }} />
         <ClientActions
           clientId={client.id}
           companyName={client.company_name}

@@ -21,6 +21,8 @@ import {
   replyText,
   suggestsRelease,
   toInstantlyHtml,
+  toInstantlySequenceHtml,
+  firstEmailDay,
 } from "./live.ts";
 import { emailsHash } from "./core.ts";
 
@@ -77,6 +79,7 @@ test("a lead carries its own emails as HTML variables, opt-out on the first only
   assert.equal(withAddress.custom_variables.body_2, "One more.<br/><br/>Dana");
   assert.equal(leadFor(message("a"), "", "dori@test.com").email, "dori@test.com");
   assert.equal(toInstantlyHtml("a & b\r\nc"), "a &amp; b<br/>c");
+  assert.equal(toInstantlySequenceHtml("Hi {{firstName}},\n\na & b\r\nc"), "<div>Hi {{firstName}},</div><div><br /></div><div>a &amp; b</div><div>c</div>");
 });
 
 test("waves push approved, unpushed, active contacts once each", () => {
@@ -166,8 +169,8 @@ test("drip: a daily batch, second contacts only after their fund's first plus th
 });
 
 test("test addresses go to the test inbox and map back to the contact", () => {
-  const address = testAddress("dori@thenightventures.com", { id: "1a2b3c4d-0000-0000-0000-000000000000", fund_name: "Acre Venture Partners", person: { first_name: "Lucas" } });
-  assert.equal(address, "dori+acre-venture-partner-lucas-1a2b3c4d@thenightventures.com");
+  const address = testAddress("dori@heyrupert.com", { id: "1a2b3c4d-0000-0000-0000-000000000000", fund_name: "Acre Venture Partners", person: { first_name: "Lucas" } });
+  assert.equal(address, "dori+acre-venture-partner-lucas-1a2b3c4d@heyrupert.com");
   assert.equal(testAddressId(address), "1a2b3c4d");
   assert.equal(testAddressId("lucas@acre.vc"), null);
 });
@@ -213,6 +216,7 @@ test("campaign weeks are 5 weekdays from the launch day", () => {
   assert.equal(campaignWeek("2026-11-04", "2026-11-11"), 2);
   assert.deepEqual(weekRange("2026-11-02", 2), { start: "2026-11-09", end: "2026-11-13" });
   assert.equal(weekLabel("2026-11-30", "2026-12-04"), "Nov 30 – Dec 4");
+  assert.equal(weekLabel("2027-01-14", "2027-01-14"), "Jan 14");
 });
 
 test("the sending plan reaches everyone, marks the current week, then follow-ups only", () => {
@@ -297,4 +301,100 @@ test("a test run for a real client: redirect and contact limit are kept, off by 
   assert.equal(body.stop_for_company, false, "every test address shares one domain");
   assert.equal(body.campaign_schedule.schedules[0].days["0"], false, "real pace: weekdays only");
   assert.equal(body.sequences[0].steps[0].delay_unit, "days");
+});
+
+import { upcomingDays } from "./presend.ts";
+
+test("upcomingDays: today's added contacts, then the cap's room each Business Day, follow-ups a week later", () => {
+  const settings = { ...asLiveSettings({}), ramp: [15, 15], followup_days: [7, 7] as [number, number] };
+  const today = "2026-11-27"; // Friday
+  const pushedToday = Array.from({ length: 15 }, (_, i) => ({ ...qm(`t${i}`, `T${i}`, 1, 0, { pushed_at: "2026-11-27T19:41:00Z" }), fund_name: `Fund T${i}` }));
+  const waiting = Array.from({ length: 60 }, (_, i) => ({ ...qm(`w${i}`, `W${i}`, 1, 0), fund_name: `Fund W${i}` }));
+  const days = upcomingDays([...pushedToday, ...waiting], { settings, today, liveDay: today, wave2Released: false, followupsPerContact: 1 });
+  assert.deepEqual(days.map((d) => d.day), ["2026-11-27", "2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03"]);
+  assert.deepEqual(days.map((d) => d.firsts), [15, 15, 15, 15, 15]);
+  assert.ok(days.every((d) => d.followups === 0), "follow-ups start a week after the first email");
+  assert.equal(days[1].funds.length, 4);
+  assert.equal(days[1].fundCount, 15);
+  // A week on, Friday's follow-ups take the room: no new investors that day.
+  const later = upcomingDays([...pushedToday, ...waiting], { settings, today, liveDay: today, wave2Released: false, followupsPerContact: 1, count: 6 });
+  assert.equal(later[5].day, "2026-12-04");
+  assert.equal(later[5].followups, 15);
+  assert.equal(later[5].firsts, 0);
+});
+
+test("dripQueue: a contact back in line with a new address after a bounce goes first", () => {
+  const a = qm("a", "A", 1, 0);
+  const b = qm("b", "B", 1, 0);
+  const back = { ...qm("c", "C", 1, 0), bounce: { action: "new_address" } };
+  const queue = dripQueue([a, b, back], { delayDays: 7, releasedEarly: false, limit: 0 });
+  assert.equal(queue[0].id, back.id);
+});
+
+test("firstEmailDay and the room: an evening push counts for the next weekday; a stopped sequence has no follow-ups", () => {
+  const s = { timezone: "America/Detroit", to: "17:00", followup_days: [7, 7] as [number, number] };
+  assert.equal(firstEmailDay("2026-11-30T15:00:00Z", s), "2026-11-30", "10am Eastern: today");
+  assert.equal(firstEmailDay("2026-12-01T01:00:00Z", s), "2026-12-01", "8pm Eastern Monday: Tuesday");
+  assert.equal(firstEmailDay("2026-11-28T01:00:00Z", s), "2026-11-30", "8pm Eastern Friday: Monday");
+  const evening = Array.from({ length: 5 }, () => ({ slot: "active", pushed_at: "2026-12-01T01:00:00Z" }));
+  assert.equal(newInvestorRoom(evening, "2026-12-01", s, 15, 1), 10, "Monday evening's 5 take Tuesday's room");
+  assert.equal(newInvestorRoom(evening, "2026-11-30", s, 15, 1), 15);
+  const stopped = [{ slot: "active", pushed_at: "2026-11-27T19:41:00Z", sequence_stopped_at: "2026-12-01T00:30:00Z" }];
+  assert.equal(newInvestorRoom(stopped, "2026-12-04", s, 15, 1), 15, "no follow-up is coming");
+  assert.equal(newInvestorRoom([{ slot: "active", pushed_at: "2026-11-27T19:41:00Z" }], "2026-12-04", s, 15, 1), 14);
+});
+
+test("newInvestorRoom: contacts added before the campaign's start date count for the start date", () => {
+  const s = { timezone: "America/Detroit", to: "17:00", followup_days: [7, 7] as [number, number] };
+  // Added Monday evening (Tuesday's room), activated Tuesday 10am: Instantly starts them Wednesday.
+  const added = Array.from({ length: 15 }, () => ({ slot: "active", pushed_at: "2026-12-01T00:31:00Z" }));
+  assert.equal(newInvestorRoom(added, "2026-12-02", s, 15, 1, "2026-12-02"), 0, "Wednesday is full");
+  assert.equal(newInvestorRoom(added, "2026-12-01", s, 15, 1, "2026-12-02"), 15);
+  assert.equal(newInvestorRoom(added, "2026-12-02", s, 15, 1), 15, "without a start date: Tuesday's");
+});
+
+import { sameDaySwapOpen } from "./live.ts";
+
+test("drip: a Swapped-in contact goes first, as the fund's first contact", () => {
+  const now = Date.parse("2026-12-02T20:00:00Z");
+  const all = [
+    // The bounced contact: sent, moved to the Swap's old place (wave 2).
+    qm("x0", "X", 1, 3, { pushed_at: "2026-12-01T00:30:00Z" }),
+    qm("x1", "X", 1, 1),
+    // The Swap took place 0.
+    qm("x3", "X", 1, 0, { replaces_message_id: "x0" }),
+    qm("y0", "Y", 1, 0),
+    qm("z0", "Z", 2, 0),
+  ];
+  const queue = dripQueue(all, { delayDays: 3, releasedEarly: false, limit: 0, now });
+  assert.equal(queue[0].id, "x3");
+  assert.ok(!queue.some((m) => m.id === "x1"), "the fund's Backup still waits for its first contact plus the delay");
+});
+
+test("newInvestorRoom: a first email that bounced the same day frees its place only when asked", () => {
+  const s = { followup_days: [5, 5] as [number, number], timezone: "America/New_York", to: "17:00" };
+  const contacts = [
+    { slot: "active", pushed_at: "2026-12-02T14:00:00Z" },
+    { slot: "active", pushed_at: "2026-12-02T14:00:00Z", bounced_at: "2026-12-02T15:50:33Z" },
+  ];
+  assert.equal(newInvestorRoom(contacts, "2026-12-02", s, 2), 0);
+  assert.equal(newInvestorRoom(contacts, "2026-12-02", s, 2, 2, null, true), 1);
+});
+
+test("sameDaySwapOpen: a weekday, inside the window, an hour before it closes", () => {
+  const s = { timezone: "America/New_York", from: "09:00", to: "17:00" };
+  assert.equal(sameDaySwapOpen(Date.parse("2026-12-02T15:51:00Z"), s), true, "10:51am Eastern, Wednesday");
+  assert.equal(sameDaySwapOpen(Date.parse("2026-12-02T21:10:00Z"), s), false, "4:10pm: past the cutoff");
+  assert.equal(sameDaySwapOpen(Date.parse("2026-12-02T13:00:00Z"), s), false, "8am: before the window");
+  assert.equal(sameDaySwapOpen(Date.parse("2026-12-05T16:00:00Z"), s), false, "Saturday");
+});
+
+test("newInvestorRoom: a bounce sent back in line with a new address still used its day's place", () => {
+  const s = { followup_days: [5, 5] as [number, number], timezone: "America/New_York", to: "17:00" };
+  const contacts = [
+    { slot: "active", pushed_at: "2026-12-02T14:00:00Z" },
+    { slot: "active", pushed_at: null, bounce: { action: "new_address", at: "2026-12-02T15:00:00Z" } },
+  ];
+  assert.equal(newInvestorRoom(contacts, "2026-12-02", s, 2), 0);
+  assert.equal(newInvestorRoom(contacts, "2026-12-03", s, 2), 2);
 });

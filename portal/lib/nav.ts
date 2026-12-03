@@ -8,10 +8,9 @@ export type AdminNavGroup = { id: string; label: string; items: readonly AdminNa
 /** The admin nav: a top bar of groups, each opening a menu of its pages. */
 export const adminNavGroups: readonly AdminNavGroup[] = [
   {
-    id: "clients",
-    label: "Clients",
+    id: "activity",
+    label: "Activity",
     items: [
-      { href: "/admin", label: "Clients & Prospects" },
       { href: "/admin/timeline", label: "Timeline" },
       { href: "/admin/notifications", label: "Notify & Nudge" },
       { href: "/admin/replies", label: "Replies" },
@@ -30,10 +29,10 @@ export const adminNavGroups: readonly AdminNavGroup[] = [
     id: "emails",
     label: "Emails",
     items: [
-      { href: "/admin/forms/emails", hash: "emails-client", label: "Client emails" },
-      { href: "/admin/forms/emails", hash: "emails-admin", label: "Emails to me" },
+      { href: "/admin/forms/emails", hash: "emails-client", label: "Client Emails" },
+      { href: "/admin/forms/emails", hash: "emails-admin", label: "Emails to Me" },
       { href: "/admin/forms/emails", hash: "emails-reminder", label: "Reminders" },
-      { href: "/admin/forms/outreach-styles", label: "Investor email styles" },
+      { href: "/admin/forms/outreach-styles", label: "Investor Email Styles" },
       { href: "/admin/nudge", label: "Nudge" },
     ],
   },
@@ -41,11 +40,11 @@ export const adminNavGroups: readonly AdminNavGroup[] = [
     id: "agents",
     label: "Agents",
     items: [
-      { href: "/admin/forms/agents", label: "All prompts", exact: true },
-      { href: "/admin/forms/intake", label: "Intake topics" },
-      { href: "/admin/forms/brief-topics", label: "Brief topics" },
-      { href: "/admin/forms/selling-points", label: "Selling points" },
-      { href: "/admin/forms/feedback-topics", label: "Feedback topics" },
+      { href: "/admin/forms/agents", label: "All Prompts", exact: true },
+      { href: "/admin/forms/intake", label: "Intake Topics" },
+      { href: "/admin/forms/brief-topics", label: "Brief Topics" },
+      { href: "/admin/forms/selling-points", label: "Selling Points" },
+      { href: "/admin/forms/feedback-topics", label: "Feedback Topics" },
       ...PROMPT_LIST.map((prompt) => ({ href: promptPath(prompt.key), label: prompt.title })),
     ],
   },
@@ -62,9 +61,24 @@ export const adminNavGroups: readonly AdminNavGroup[] = [
   },
 ];
 
+/** Clients & Prospects: its own button in the top bar, not a menu. */
+export const CLIENTS_NAV_HREF = "/admin";
+
+export function isClientsPath(pathname: string) {
+  return navPathMatches(pathname, CLIENTS_NAV_HREF);
+}
+
+/** The Desk: the cross-client inbox, a client's Desk, or one item on it. */
+export const DESK_NAV_HREF = "/admin/desk";
+
+export function isDeskPath(pathname: string) {
+  return pathname === DESK_NAV_HREF || pathname.startsWith(`${DESK_NAV_HREF}/`) || /^\/admin\/clients\/[^/]+\/desk(\/|$)/.test(pathname);
+}
+
 /** Whether a page path belongs to a nav link (ignoring its hash). */
 export function navPathMatches(pathname: string, href: string) {
-  if (href === "/admin") return pathname === "/admin" || pathname.startsWith("/admin/clients") || pathname.startsWith("/admin/prospects");
+  // A client's Desk belongs to the Desk link in the top bar, not to Clients.
+  if (href === "/admin") return pathname === "/admin" || (pathname.startsWith("/admin/clients") && !isDeskPath(pathname)) || pathname.startsWith("/admin/prospects");
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 

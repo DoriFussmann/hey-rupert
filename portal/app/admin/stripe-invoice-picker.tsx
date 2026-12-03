@@ -1,4 +1,5 @@
 "use client";
+import { askConfirm } from "@/components/confirm-dialog";
 
 import { useState } from "react";
 import { createStripeInvoiceAction, listStripePricesAction } from "@/app/admin/actions";
@@ -61,7 +62,7 @@ export function StripeInvoicePicker({
   async function create() {
     const price = prices?.find((p) => p.priceId === priceId);
     if (!price) return;
-    if (!window.confirm(`Create and finalize a Stripe invoice for ${price.product} (${money(price)})? The client pays it through the link.`)) return;
+    if (!(await askConfirm(`Create and finalize a Stripe invoice for ${price.product} (${money(price)})? The client pays it through the link.`))) return;
     setBusy("create");
     setMessage(null);
     try {
@@ -98,7 +99,7 @@ export function StripeInvoicePicker({
             ))}
           </select>
           <button type="button" className={smallButton} disabled={busy !== null || !priceId} onClick={() => void create()}>
-            {busy === "create" ? "Creating…" : "Create invoice"}
+            {busy === "create" ? "Creating…" : "Create Invoice"}
           </button>
           <button type="button" className={linkButton} disabled={busy !== null} onClick={() => setPrices(null)}>
             Cancel
@@ -106,7 +107,7 @@ export function StripeInvoicePicker({
         </span>
       ) : (
         <button type="button" className={linkButton} disabled={disabled || busy !== null} onClick={() => void open()}>
-          {busy === "load" ? "Loading Stripe products…" : "Create the invoice in Stripe from here"}
+          {busy === "load" ? "Loading Stripe Products…" : "Create the Invoice in Stripe from Here"}
         </button>
       )}
       {message ? (

@@ -11,10 +11,17 @@ type ServiceClient = ReturnType<typeof createServiceClient>;
 /** email: "always" (default), "if_checked" (only when a contact was checked or an error came up), or "never". */
 export async function runPresendChecks(
   supabase: ServiceClient,
-  options: { clientId?: string; email?: "always" | "if_checked" | "never"; now?: number } = {},
+  options: {
+    clientId?: string;
+    email?: "always" | "if_checked" | "never";
+    now?: number;
+    /** Runs after the check, before the email (the evening push); its lines go at the top of the summary. */
+    after?: () => Promise<string[]>;
+  } = {},
 ): Promise<{ campaigns: CampaignOutcome[]; delivered: number; emailed: boolean; error: string | null }> {
   const result = await checkPresend(supabase, { clientId: options.clientId, now: options.now });
-  const summary = summaryText(result.campaigns, result.delivered);
+  const extra = options.after ? await options.after().catch((err: unknown) => [`Push to Instantly failed: ${err instanceof Error ? err.message : "unknown error"}`]) : [];
+  const summary = [...extra, ...(extra.length ? [""] : []), summaryText(result.campaigns, result.delivered)].join("\n");
   const mode = options.email ?? "always";
   const worked = result.campaigns.some((c) => c.outcomes.length > 0 || c.errors.length > 0);
   let emailed = false;

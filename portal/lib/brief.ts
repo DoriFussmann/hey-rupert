@@ -444,6 +444,8 @@ export type DeckFeedback = {
   links: Record<string, DeckLink[]>;
   /** Documents Rupert adds to a point of feedback, by topic (private storage). */
   files: Record<string, DeckFile[]>;
+  /** Confirmed with no feedback: the client shared no deck or file. */
+  skipped?: boolean;
   /** Set when Rupert confirms the feedback; it then goes into the narrative's send step. */
   confirmed_at: string | null;
 };
@@ -557,7 +559,8 @@ export function asDeck(value: unknown): DeckFeedback {
     scored_at: str(raw.scored_at, 40) || null,
     links,
     files,
-    confirmed_at: chosen.length > 0 ? str(raw.confirmed_at, 40) || null : null,
+    skipped: raw.skipped === true && chosen.length === 0,
+    confirmed_at: chosen.length > 0 || (raw.skipped === true && chosen.length === 0) ? str(raw.confirmed_at, 40) || null : null,
   };
 }
 
@@ -640,7 +643,7 @@ export function stripCitations(value: string) {
   return value.replace(/<\/?cite\b[^>]*>/gi, "").replace(/[ \t]{2,}/g, " ");
 }
 
-const SMALL_WORDS = new Set(["a", "an", "and", "as", "at", "but", "by", "for", "in", "nor", "of", "on", "or", "per", "the", "to", "vs", "via", "with"]);
+const SMALL_WORDS = new Set(["a", "an", "and", "as", "at", "but", "by", "for", "from", "in", "into", "nor", "of", "on", "or", "per", "the", "to", "vs", "via", "with"]);
 
 /** Title Case for headings: "The round" → "The Round", "go-to-market" → "Go-to-Market". Keeps acronyms (AI, MRR). */
 export function titleCase(text: string): string {

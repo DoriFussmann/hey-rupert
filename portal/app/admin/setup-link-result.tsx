@@ -1,4 +1,5 @@
 "use client";
+import { askConfirm } from "@/components/confirm-dialog";
 
 import { useEffect, useState } from "react";
 import { formatDate } from "@/lib/format";
@@ -109,7 +110,7 @@ export function SetupLinkResult({
   async function sendToClient() {
     if (!send) return;
     const again = sentDraft !== null ? " again" : "";
-    if (!window.confirm(`Send this email${again} to ${details.email} now, from the portal's address?`)) return;
+    if (!(await askConfirm(`Send this email${again} to ${details.email} now, from the portal's address?`))) return;
     setSending(true);
     setSendMessage(null);
     try {
@@ -168,7 +169,7 @@ export function SetupLinkResult({
               className={copyButtonClass}
               onClick={() => copy(emailDraft, "body")}
             >
-              {copied === "body" ? "Copied" : "Copy email"}
+              {copied === "body" ? "Copied" : "Copy Email"}
             </button>
             {send ? (
               <button
@@ -177,7 +178,7 @@ export function SetupLinkResult({
                 disabled={sending || alreadySent}
                 onClick={() => void sendToClient()}
               >
-                {sending ? "Sending…" : alreadySent ? "Sent" : "Send to client"}
+                {sending ? "Sending…" : alreadySent ? "Sent" : "Send to Client"}
               </button>
             ) : null}
           </span>

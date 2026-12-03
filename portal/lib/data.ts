@@ -174,13 +174,17 @@ function asClient(row: Record<string, unknown>): Client {
   };
 }
 
-/** Attaches each client's Setup rows. Best effort: no rows on error. */
-async function withSetupSteps(clients: Client[]): Promise<Client[]> {
+/**
+ * Attaches each client's Setup rows. Best effort: no rows on error.
+ * `content: false` leaves out each step's draft and published content.
+ */
+async function withSetupSteps(clients: Client[], content = true): Promise<Client[]> {
   if (clients.length === 0 || !isServiceRoleConfigured()) return clients;
   try {
     const grouped = await loadSetupSteps(
       createServiceClient(),
       clients.map((client) => client.id),
+      { content },
     );
     return clients.map((client) => ({
       ...client,
@@ -204,7 +208,16 @@ function listed(rows: unknown[]) {
     .filter((client) => !client.is_match_sandbox);
 }
 
+/**
+ * Every client with each Setup step's status, for lists and pickers. Step
+ * content (drafts and published versions, including investor lists) is left
+ * out: it runs to megabytes and the lists never read it.
+ */
 export async function listClients() {
+  return loadClientList(false);
+}
+
+async function loadClientList(content: boolean) {
   if (!isSupabaseConfigured()) return placeholderClients;
 
   if (isServiceRoleConfigured()) {
@@ -215,7 +228,7 @@ export async function listClients() {
         .select("*")
         .order("created_at", { ascending: false });
       if (!error && data) {
-        return withSetupSteps(listed(data));
+        return withSetupSteps(listed(data), content);
       }
     } catch {
       // Fall through to the cookie-scoped lookup.
@@ -229,14 +242,14 @@ export async function listClients() {
       .select("*")
       .order("created_at", { ascending: false });
     if (error || !data) return [];
-    return withSetupSteps(listed(data));
+    return withSetupSteps(listed(data), content);
   } catch {
     return [];
   }
 }
 
 export async function getClient(id: string) {
-  const clients = await listClients();
+  const clients = await loadClientList(true);
   return clients.find((client) => client.id === id) ?? null;
 }
 

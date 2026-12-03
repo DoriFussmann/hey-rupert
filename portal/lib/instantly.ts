@@ -17,7 +17,7 @@ export function isInstantlyConfigured() {
   return Boolean(process.env.INSTANTLY_API_KEY);
 }
 
-async function call<T>(method: "GET" | "POST" | "PATCH", path: string, body?: unknown): Promise<InstantlyResult<T>> {
+async function call<T>(method: "GET" | "POST" | "PATCH" | "DELETE", path: string, body?: unknown): Promise<InstantlyResult<T>> {
   const key = process.env.INSTANTLY_API_KEY;
   if (!key) return { ok: false, error: "Instantly is not configured (INSTANTLY_API_KEY)." };
   try {
@@ -103,6 +103,15 @@ export function enableWarmup(emails: string[]) {
   return call<unknown>("POST", "/accounts/warmup/enable", { emails });
 }
 
+/** Removes an account from the sending workspace: an inbox connected by mistake a moment ago. */
+export function deleteAccount(email: string) {
+  return call<unknown>("DELETE", `/accounts/${encodeURIComponent(email)}`);
+}
+
+export function disableWarmup(emails: string[]) {
+  return call<unknown>("POST", "/accounts/warmup/disable", { emails });
+}
+
 // ---------------------------------------------------------------------------
 // Campaigns and leads
 
@@ -147,9 +156,9 @@ export type AddLeadsResponse = {
   created_leads?: { index: number; id: string; email?: string }[];
 };
 
-/** Up to 1,000 leads per request. */
-export function addLeads(campaignId: string, leads: LeadInput[]) {
-  return call<AddLeadsResponse>("POST", "/leads/add", { campaign_id: campaignId, leads, skip_if_in_campaign: false });
+/** Up to 1,000 leads per request. `skipIfInCampaign`: Instantly skips an address already in the campaign (a backstop against a double push). */
+export function addLeads(campaignId: string, leads: LeadInput[], options: { skipIfInCampaign?: boolean } = {}) {
+  return call<AddLeadsResponse>("POST", "/leads/add", { campaign_id: campaignId, leads, skip_if_in_campaign: Boolean(options.skipIfInCampaign) });
 }
 
 export function createWebhook(body: { target_hook_url: string; event_type: string; campaign: string; name: string; headers: Record<string, string> }) {

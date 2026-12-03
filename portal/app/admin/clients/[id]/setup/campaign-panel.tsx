@@ -1,4 +1,5 @@
 "use client";
+import { askConfirm } from "@/components/confirm-dialog";
 
 import { useCallback, useEffect, useState } from "react";
 import {
@@ -64,11 +65,11 @@ export function CampaignPanel({ clientId, claudeReady, bySource = false }: { cli
       });
     });
 
-  const override = (firmId: string, on: boolean, name: string) => {
+  const override = async (firmId: string, on: boolean, name: string) => {
     const text = on
       ? `Put ${name} back into the campaign? The client marked it as a fund they know; they'll see that you added it. Redraft the copy or rebuild the campaign afterwards so it's included.`
       : `Take ${name} out of the campaign again? The client approaches it directly.`;
-    if (!window.confirm(text)) return;
+    if (!(await askConfirm(text))) return;
     void run("Saving", () => overrideKnownAction(clientId, firmId, on), (result) => {
       if (result.ok) apply(result.state);
     });
@@ -81,8 +82,8 @@ export function CampaignPanel({ clientId, claudeReady, bySource = false }: { cli
       setState((current) => (current ? { ...current, blurb: { ask: result.ask, blurb: result.blurb } } : current));
     });
 
-  const draftBlurb = () => {
-    if ((ask || blurb) && !window.confirm("Replace the ask and blurb with a new AI draft? The client sees it right away.")) return;
+  const draftBlurb = async () => {
+    if ((ask || blurb) && !(await askConfirm("Replace the ask and blurb with a new AI draft? The client sees it right away."))) return;
     void run("Drafting", () => draftBlurbAction(clientId), (result) => {
       if (!result.ok) return;
       setAsk(result.ask);
@@ -140,7 +141,7 @@ export function CampaignPanel({ clientId, claudeReady, bySource = false }: { cli
 
           <div className="mt-md flex flex-wrap items-center gap-sm">
             <button type="button" className={primaryButton} disabled={Boolean(busy) || state.blockers.length > 0} onClick={build}>
-              {busy === "Building" ? "Building…" : state.built ? "Build again" : "Build campaign"}
+              {busy === "Building" ? "Building…" : state.built ? "Build Again" : "Build Campaign"}
             </button>
           </div>
           <p className="mt-sm max-w-prose text-body-sm text-secondary">
@@ -148,7 +149,7 @@ export function CampaignPanel({ clientId, claudeReady, bySource = false }: { cli
             starts sending, all through the API.
           </p>
           <details className="mt-sm text-body-sm text-muted">
-            <summary className="cursor-pointer">Backup only: download the contacts as CSV</summary>
+            <summary className="cursor-pointer">Backup Only: Download the Contacts as CSV</summary>
             <p className="mt-xs">Not needed for sending. For your records, or if you ever have to rebuild a campaign by hand.</p>
             <div className="mt-xs flex flex-wrap gap-sm">
               {[
@@ -173,7 +174,7 @@ export function CampaignPanel({ clientId, claudeReady, bySource = false }: { cli
 
       {bySource ? null : (
       <div className="border-t border-border px-lg py-md">
-        <h4 className="text-body text-heading">Warm intros: funds the client knows</h4>
+        <h4 className="text-body text-heading">Warm Intros: Funds the Client Knows</h4>
         <p className="mt-xs text-body-sm text-muted">
           Left out of the emails; the client approaches them directly and tracks it on Your warm intros. Put one back to
           email it anyway.
@@ -186,7 +187,7 @@ export function CampaignPanel({ clientId, claudeReady, bySource = false }: { cli
                 <tr className="text-label uppercase tracking-label text-muted">
                   <th className="py-xs pr-md font-medium">Fund</th>
                   <th className="py-xs pr-md font-medium">Contacts</th>
-                  <th className="py-xs pr-md font-medium">Client&apos;s progress</th>
+                  <th className="py-xs pr-md font-medium">Client&apos;s Progress</th>
                   <th className="py-xs font-medium" />
                 </tr>
               </thead>
@@ -207,11 +208,11 @@ export function CampaignPanel({ clientId, claudeReady, bySource = false }: { cli
                     <td className="py-sm text-right">
                       {fund.override ? (
                         <button type="button" className="text-primary hover:text-primary-hover" disabled={Boolean(busy)} onClick={() => override(fund.firm_id, false, fund.fund_name)}>
-                          In the campaign · take out
+                          In the Campaign · Take Out
                         </button>
                       ) : (
                         <button type="button" className="text-primary hover:text-primary-hover" disabled={Boolean(busy)} onClick={() => override(fund.firm_id, true, fund.fund_name)}>
-                          Put back in the campaign
+                          Put Back in the Campaign
                         </button>
                       )}
                     </td>

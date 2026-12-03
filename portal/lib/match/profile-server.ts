@@ -32,7 +32,7 @@ import type { TaxIndex } from "@/lib/taxonomy/core";
 
 type ServiceClient = ReturnType<typeof createServiceClient>;
 
-const TEXT_MAX = 2000;
+const TEXT_MAX = 4000;
 const LEVELS: Level[] = [-3, -2, -1, 0, 1, 2, 3];
 
 function allowedValues(field: MatchField): string[] | null {

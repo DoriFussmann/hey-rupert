@@ -1,4 +1,5 @@
 "use client";
+import { askConfirm } from "@/components/confirm-dialog";
 
 import { useState } from "react";
 import { saveMaterialFields } from "@/app/admin/agent-actions";
@@ -97,11 +98,11 @@ export function MaterialFieldsEditor({
     });
   }
 
-  function restoreDefaults() {
+  async function restoreDefaults() {
     if (
-      !window.confirm(
+      !(await askConfirm(
         "Replace the fields with the defaults? Nothing is saved until you click Save.",
-      )
+      ))
     ) {
       return;
     }
@@ -251,7 +252,7 @@ export function MaterialFieldsEditor({
             onClick={addField}
             disabled={fields.length >= MATERIAL_FIELDS_MAX}
           >
-            Add field
+            Add Field
           </button>
         </div>
       </section>
@@ -271,7 +272,7 @@ export function MaterialFieldsEditor({
           disabled={pending}
           className="rounded-md border border-border bg-surface px-md py-sm text-body-sm text-secondary transition-colors duration-hover hover:text-heading disabled:opacity-40"
         >
-          Restore defaults
+          Restore Defaults
         </button>
         {flash?.kind === "ok" ? <p className="text-body-sm text-success">{flash.text}</p> : null}
         {flash?.kind === "error" ? (

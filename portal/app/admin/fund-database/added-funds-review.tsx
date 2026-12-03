@@ -1,4 +1,5 @@
 "use client";
+import { askConfirm } from "@/components/confirm-dialog";
 
 import { Fragment, useEffect, useState } from "react";
 import { approveAllAdded, dismissAddedSuggestion, skipAddedFields, editAdded, fillAdded, loadAddedFunds, loadMissingFields, reviewAdded, suggestAddedFields, type AddedView } from "@/app/admin/added-funds-actions";
@@ -9,7 +10,7 @@ import type { LabelLists } from "@/lib/match/added/server";
 import { inputClass, labelClass, primaryButton, secondaryButton, smallButton } from "@/app/admin/clients/[id]/match/ui";
 
 const n = (v: number) => v.toLocaleString("en-US");
-const STATUS_LABEL: Record<AddedStatus, string> = { pending: "Pending review", approved: "Approved", rejected: "Rejected" };
+const STATUS_LABEL: Record<AddedStatus, string> = { pending: "Pending Review", approved: "Approved", rejected: "Rejected" };
 const STATUS_TONE: Record<AddedStatus, string> = { pending: "text-warning", approved: "text-success", rejected: "text-muted" };
 
 function host(url: string) {
@@ -130,8 +131,8 @@ function Details({ fund, labels, onChange }: { fund: AddedView; labels: LabelLis
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const review = async (status: AddedStatus) => {
-    if (status === "approved" && !window.confirm(`Approve ${fund.name}? It joins the shared Fund Database and can match every client.`)) return;
-    if (status === "pending" && fund.status === "approved" && !window.confirm(`Move ${fund.name} back to pending? It leaves the shared Fund Database for every client except ${fund.clientName ?? "the one it was found for"}.`)) return;
+    if (status === "approved" && !(await askConfirm(`Approve ${fund.name}? It joins the shared Fund Database and can match every client.`))) return;
+    if (status === "pending" && fund.status === "approved" && !(await askConfirm(`Move ${fund.name} back to pending? It leaves the shared Fund Database for every client except ${fund.clientName ?? "the one it was found for"}.`))) return;
     setBusy(true);
     setError(null);
     const result = await reviewAdded(fund.id, status, note);
@@ -205,7 +206,7 @@ function Details({ fund, labels, onChange }: { fund: AddedView; labels: LabelLis
           </>
         ) : (
           <button type="button" className={secondaryButton} disabled={busy} onClick={() => void review("pending")}>
-            Back to pending
+            Back to Pending
           </button>
         )}
         <input className={`${inputClass} max-w-sm`} placeholder="Review note (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
@@ -255,7 +256,7 @@ export function AddedFundsReview() {
   const update = (f: AddedView) => setFunds((prev) => (prev ?? []).map((x) => (x.id === f.id ? f : x)));
   const approveAll = async () => {
     const pending = count("pending");
-    if (!window.confirm(`Approve all ${pending} pending funds? They join the shared Fund Database and can match every client. A fund whose website the database already has stays pending.`)) return;
+    if (!(await askConfirm(`Approve all ${pending} pending funds? They join the shared Fund Database and can match every client. A fund whose website the database already has stays pending.`))) return;
     setBulk({ busy: true, text: "" });
     const r = await approveAllAdded(null);
     setBulk({
@@ -312,7 +313,7 @@ export function AddedFundsReview() {
             <tr>
               <th className="py-xs pr-md font-medium">Fund</th>
               <th className="py-xs pr-md font-medium">Kind</th>
-              <th className="py-xs pr-md font-medium">Found for</th>
+              <th className="py-xs pr-md font-medium">Found For</th>
               <th className="py-xs pr-md text-right font-medium">Contacts</th>
               <th className="py-xs font-medium">Status</th>
             </tr>

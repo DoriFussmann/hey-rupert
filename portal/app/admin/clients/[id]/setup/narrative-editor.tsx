@@ -1,4 +1,5 @@
 "use client";
+import { askConfirm } from "@/components/confirm-dialog";
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
@@ -136,9 +137,9 @@ function NarrativeEditorInner({
 
   async function onInternalUpdate() {
     if (
-      !window.confirm(
+      !(await askConfirm(
         "Save this as an internal update? The email copy will be written from it. The client is not emailed and is not asked to confirm again; their page keeps the version they confirmed.",
-      )
+      ))
     ) {
       return;
     }
@@ -247,7 +248,7 @@ function NarrativeEditorInner({
             )}
             {narrative.core.trim() ? (
             <details className="mt-sm text-body-sm">
-              <summary className="cursor-pointer text-label uppercase tracking-label text-muted">Core story, key messages and approach · stay with you</summary>
+              <summary className="cursor-pointer text-label uppercase tracking-label text-muted">Core Story, Key Messages and Approach · Stay with You</summary>
               <div className="mt-sm grid gap-md">
                 <MarkdownBody content={narrative.core} emptyLabel="" className="sow-markdown" />
                 <MarkdownBody content={narrative.key_messages} emptyLabel="" className="sow-markdown" />

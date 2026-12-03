@@ -1,4 +1,5 @@
 import "server-only";
+import type { BounceRecord } from "@/lib/outreach/bounce";
 import type { createServiceClient } from "@/lib/supabase/admin";
 import { callClaudeAgent, webSearchTool, type ClaudeTool } from "@/lib/anthropic";
 import { outreachCompanyContext } from "@/lib/agents-server";
@@ -120,12 +121,25 @@ export type Delivery = {
   opened_at: string | null;
   replied_at: string | null;
   bounced_at: string | null;
+  /** Their campaign was stopped for good: no follow-ups are coming. */
+  sequence_stopped_at: string | null;
   unsubscribed_at: string | null;
   meeting_at: string | null;
+  /** What Rupert did after a bounce (bounce-server.ts). */
+  bounce: BounceRecord | null;
+  /** The copy group (competitor, lookalike, market) and its hook: the contact's Instantly campaign and variable. */
+  bucket: string | null;
+  hook: string | null;
 };
 
 /** The nightly pre-send check's verdict (presend-server.ts); the morning push adds only "pass". */
-export type SendCheck = { send_check: "pass" | "fail" | null; send_check_at: string | null; send_check_note: string | null };
+export type SendCheck = {
+  send_check: "pass" | "fail" | null;
+  send_check_at: string | null;
+  send_check_note: string | null;
+  /** Swapped in for this contact (a bounce or a failed pre-send check). */
+  replaces_message_id: string | null;
+};
 
 export type OutreachMessageView = CoreMessageView & Delivery & SendCheck & { tier: number };
 
@@ -139,8 +153,12 @@ function deliveryOf(row: Record<string, unknown>): Delivery {
     opened_at: at(row.opened_at),
     replied_at: at(row.replied_at),
     bounced_at: at(row.bounced_at),
+    sequence_stopped_at: at(row.sequence_stopped_at),
     unsubscribed_at: at(row.unsubscribed_at),
     meeting_at: at(row.meeting_at),
+    bounce: row.bounce && typeof row.bounce === "object" ? (row.bounce as BounceRecord) : null,
+    bucket: row.bucket ? String(row.bucket) : null,
+    hook: row.hook ? String(row.hook) : null,
   };
 }
 
@@ -165,6 +183,7 @@ export async function loadOutreachMessages(supabase: ServiceClient, clientId: st
       send_check: row.send_check === "pass" || row.send_check === "fail" ? row.send_check : null,
       send_check_at: row.send_check_at ? String(row.send_check_at) : null,
       send_check_note: row.send_check_note ? String(row.send_check_note) : null,
+      replaces_message_id: row.replaces_message_id ? String(row.replaces_message_id) : null,
       tier: Number(row.tier) || 1,
     })),
   };

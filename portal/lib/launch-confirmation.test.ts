@@ -34,7 +34,7 @@ test("leaves the earlier-Service-Order paragraph out for a client on the current
   const text = fillLaunchConfirmation(DEFAULT_LAUNCH_CONFIRMATION, fields);
   assert.doesNotMatch(text, /Current terms/);
   assert.doesNotMatch(text, /Include only/);
-  assert.match(text, /\*\*9\. Part of the Service Order\.\*\*/);
+  assert.match(text, /\*\*15\. Part of the Service Order\.\*\*/);
 });
 
 test("keeps it, filled in, for a client who signed an earlier version", () => {
@@ -42,7 +42,7 @@ test("keeps it, filled in, for a client who signed an earlier version", () => {
     ...fields,
     earlierServiceOrder: { currentVersion: 3, signedOn: "October 27, 2026" },
   });
-  assert.match(text, /\*\*10\. Current terms\.\*\* Service Order version 3, available/);
+  assert.match(text, /\*\*16\. Current terms\.\*\* Service Order version 3, available/);
   assert.match(text, /signed on October 27, 2026\./);
   assert.doesNotMatch(text, /Include only/);
 });
@@ -66,4 +66,23 @@ test("turns plan weeks into whole months", () => {
   assert.equal(planMonthsOf(4), 1);
   assert.equal(planMonthsOf(8), 2);
   assert.equal(planMonthsOf(10), 3);
+});
+
+test("v4: the client takes responsibility, releases Rupert and confirms authority", () => {
+  const text = fillLaunchConfirmation(DEFAULT_LAUNCH_CONFIRMATION, fields);
+  assert.match(text, /the exact text of every campaign email/);
+  assert.match(text, /first name, the fund's name, and either a company the fund backed or the fund's sector/);
+  assert.match(text, /\*\*2\. Client's campaign and Client's responsibility\.\*\*/);
+  assert.match(text, /contacts outside the United States/);
+  assert.match(text, /\*\*12\. Release\.\*\*/);
+  assert.match(text, /\*\*13\. Authority and record\.\*\* The person confirming represents/);
+});
+
+test("v5: delivered emails are defined, bounces have their own section", () => {
+  const text = fillLaunchConfirmation(DEFAULT_LAUNCH_CONFIRMATION, fields);
+  assert.match(text, /up to 30 delivered emails per Business Day/);
+  assert.match(text, /An email is delivered when the recipient's email server accepts it/);
+  assert.match(text, /\*\*8\. Contact data and bounces\.\*\*/);
+  assert.match(text, /does not commit to any bounce rate/);
+  assert.match(text, /checked contact addresses/);
 });

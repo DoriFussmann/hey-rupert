@@ -10,10 +10,6 @@
       "schedule": "0 9 * * *"
     },
     {
-      "path": "/api/cron/outreach",
-      "schedule": "0 15 * * *"
-    },
-    {
       "path": "/api/cron/daily-summary",
       "schedule": "0 22 * * 1-5"
     },
@@ -27,11 +23,11 @@
     },
     {
       "path": "/api/cron/presend",
-      "schedule": "0 4 * * *"
+      "schedule": "0 1 * * *"
     },
     {
-      "path": "/api/cron/presend",
-      "schedule": "0 13 * * *"
+      "path": "/api/cron/inbox-check",
+      "schedule": "30 13 * * *"
     }
   ]
 }

@@ -11,8 +11,21 @@ import { interleaveByTier } from "./mix.ts";
 // ---------------------------------------------------------------------------
 // Sending settings
 
-/** Never more than this many emails a day from one inbox, follow-ups included. */
+/** Never more than this many delivered emails a day from one inbox, follow-ups included (a bounce doesn't count; see SAME_DAY_SWAP_OVER_CAP). */
 export const MAX_DAILY_EMAILS = 30;
+
+/**
+ * Same-day Swap over the day's cap (on, CEO decision 2026-12-02: reach the declared number of
+ * delivered emails every day when we can): a first email that bounces leaves
+ * its place free, so the Swapped-in contact can go out the same afternoon and the day still reaches
+ * its full number of delivered emails; Instantly's limit goes up by one per bounce for that day
+ * (reset by the evening push). A Swap checked too late in the day goes first in the next morning's
+ * batch. Off: a Swap goes out the same day only when the day has a free place.
+ */
+export const SAME_DAY_SWAP_OVER_CAP = true;
+
+/** A Swap is sent the same day only when checked at least this long before the sending window closes. */
+export const SAME_DAY_SWAP_CUTOFF_MIN = 60;
 
 export type LiveSettings = {
   /** Emails a day from the client's inbox at full pace, follow-ups included. At most MAX_DAILY_EMAILS. */
@@ -133,7 +146,14 @@ export function testAddressId(email: string) {
 
 export { interleaveByTier };
 
-export type QueueMessage = LeadMessage & { tier: number; firm_id: string; pushed_at?: string | null };
+export type QueueMessage = LeadMessage & {
+  tier: number;
+  firm_id: string;
+  pushed_at?: string | null;
+  bounce?: { action: string } | null;
+  /** Swapped in for another contact: goes first. */
+  replaces_message_id?: string | null;
+};
 
 /**
  * The next contacts to add to the live campaign: approved, active, not yet
@@ -169,7 +189,9 @@ export function dripQueue<T extends QueueMessage>(
     }
     seen.add(email);
   }
-  const queue = [...interleaveByTier(seconds), ...interleaveByTier(firsts)];
+  // Back in line with a new address after a bounce, or Swapped in for another contact: first.
+  const back = (m: T) => m.bounce?.action === "new_address" || Boolean(m.replaces_message_id);
+  const queue = [...firsts.filter(back), ...interleaveByTier(seconds), ...interleaveByTier(firsts.filter((m) => !back(m)))];
   return options.limit > 0 ? queue.slice(0, options.limit) : queue;
 }
 
@@ -186,16 +208,23 @@ export function campaignBody(
   name: string,
   inbox: string,
   settings: LiveSettings,
-  options: { test?: boolean; testMode?: boolean; redirected?: boolean; steps?: number } = {},
+  options: {
+    test?: boolean;
+    testMode?: boolean;
+    redirected?: boolean;
+    steps?: number;
+    /** A group campaign: its real sequence (group-campaign.ts), given the delays and their unit. */
+    sequence?: (delays: number[], delayUnit: "days" | "minutes") => unknown[];
+  } = {},
 ) {
   // A test send, or a Test Pilot campaign in test mode: every day, minutes instead of days.
   const fast = Boolean(options.test || options.testMode);
   const days = Object.fromEntries(["0", "1", "2", "3", "4", "5", "6"].map((key) => [key, fast ? true : key >= "1" && key <= "5"]));
-  const delayUnit = fast ? "minutes" : "days";
+  const delayUnit: "days" | "minutes" = fast ? "minutes" : "days";
   // Test send: 2 minutes apart. Test mode: the settings' days, read as minutes.
   const delays = options.test ? [2, 2] : settings.followup_days;
   const count = Math.max(1, Math.min(3, Math.round(options.steps ?? 3)));
-  const steps = Array.from({ length: count }, (_, i) => ({
+  const steps = options.sequence ? options.sequence(delays, delayUnit) : Array.from({ length: count }, (_, i) => ({
     type: "email",
     delay: i < count - 1 ? delays[i] : 0,
     delay_unit: delayUnit,
@@ -230,7 +259,20 @@ function escapeHtml(value: string) {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
-/** Plain text as Instantly HTML: line breaks become <br/>. */
+/**
+ * Plain text as the HTML of an Instantly sequence step: one <div> per line, an empty line as
+ * <div><br /></div>, as Instantly's own editor writes it. Instantly keeps only what is inside an
+ * element in a sequence body: bare text between <br/> tags is dropped, leaving an empty email.
+ */
+export function toInstantlySequenceHtml(value: string) {
+  return value
+    .trim()
+    .split(/\r?\n/)
+    .map((line) => (line.trim() ? `<div>${escapeHtml(line)}</div>` : "<div><br /></div>"))
+    .join("");
+}
+
+/** Plain text as Instantly HTML for a lead variable: line breaks become <br/>. */
 export function toInstantlyHtml(value: string) {
   return escapeHtml(value.trim()).replace(/\r?\n/g, "<br/>");
 }
@@ -356,13 +398,39 @@ export function followupDaysFor(firstDay: string, followupDays: [number, number]
   return days;
 }
 
-type PacedContact = {
+export type PacedContact = {
   slot: string;
   pushed_at?: string | null;
   replied_at?: string | null;
   bounced_at?: string | null;
   unsubscribed_at?: string | null;
+  /** Their campaign was stopped for good: no follow-ups are coming, so none takes a day's room. */
+  sequence_stopped_at?: string | null;
+  /** After a bounce: a new address goes back in line (pushed_at cleared), but the email that bounced still used its day's place. */
+  bounce?: { action: string; at: string } | null;
 };
+
+/** HH:MM on the clock of `timeZone`. */
+export function clockIn(at: string | number, timeZone: string) {
+  try {
+    const parts = new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(at));
+    const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "00";
+    return `${get("hour")}:${get("minute")}`;
+  } catch {
+    return new Date(at).toISOString().slice(11, 16);
+  }
+}
+
+/**
+ * The day a contact's first email goes out: the day they were added, or, when they were added after
+ * the sending window closed (the evening push) or on a weekend, the next weekday.
+ */
+export function firstEmailDay(pushedAt: string, settings: { timezone: string; to?: string }) {
+  const day = localDate(pushedAt, settings.timezone);
+  if (isWeekendDay(day)) return nextWeekday(day);
+  if (settings.to && clockIn(pushedAt, settings.timezone) >= settings.to) return nextWeekday(addDays(day, 1));
+  return day;
+}
 
 /**
  * How many new investors fit on `day`: the cap, minus the follow-ups due that
@@ -372,22 +440,48 @@ type PacedContact = {
 export function newInvestorRoom(
   contacts: PacedContact[],
   day: string,
-  settings: Pick<LiveSettings, "followup_days" | "timezone">,
+  settings: Pick<LiveSettings, "followup_days" | "timezone"> & { to?: string },
   cap: number,
   followups = 2,
+  /** The campaign's start date in Instantly (Activate): nothing goes out before it. */
+  startDay?: string | null,
+  /** A first email that bounced the same day leaves its place free (same-day Swap over the cap; see SAME_DAY_SWAP_OVER_CAP). */
+  freeBouncedFirsts = false,
 ) {
   let used = 0;
   for (const c of contacts) {
-    if (c.slot !== "active" || !c.pushed_at) continue;
-    const first = localDate(c.pushed_at, settings.timezone);
-    if (first === day) {
+    // A bounced email whose contact went back in line with a new address: it still went out that day.
+    if (!freeBouncedFirsts && !c.pushed_at && c.bounce?.action === "new_address" && c.bounce.at && localDate(c.bounce.at, settings.timezone) === day) {
       used += 1;
       continue;
     }
-    if (c.replied_at || c.bounced_at || c.unsubscribed_at) continue;
+    if (c.slot !== "active" || !c.pushed_at) continue;
+    const added = firstEmailDay(c.pushed_at, settings);
+    const first = startDay && startDay > added ? startDay : added;
+    if (first === day) {
+      if (freeBouncedFirsts && c.bounced_at && localDate(c.bounced_at, settings.timezone) === day) continue;
+      used += 1;
+      continue;
+    }
+    if (c.replied_at || c.bounced_at || c.unsubscribed_at || c.sequence_stopped_at) continue;
     if (followupDaysFor(first, settings.followup_days, followups).includes(day)) used += 1;
   }
   return Math.max(0, cap - used);
+}
+
+/**
+ * Whether a Swap checked at `now` can still go out today: a weekday, inside the sending window,
+ * at least SAME_DAY_SWAP_CUTOFF_MIN minutes before it closes. Federal holidays are paused anyway.
+ */
+export function sameDaySwapOpen(now: number, settings: { timezone: string; from: string; to: string }) {
+  const day = localDate(now, settings.timezone);
+  if (isWeekendDay(day)) return false;
+  const clock = clockIn(now, settings.timezone);
+  const [h, m] = settings.to.split(":").map(Number);
+  const cutoff = (h || 0) * 60 + (m || 0) - SAME_DAY_SWAP_CUTOFF_MIN;
+  if (cutoff <= 0) return false;
+  const cutoffText = `${String(Math.floor(cutoff / 60)).padStart(2, "0")}:${String(cutoff % 60).padStart(2, "0")}`;
+  return clock >= settings.from && clock < cutoffText;
 }
 
 export type PlanPhase = "Warm-up" | "Ramp-up" | "Full pace" | "Follow-ups only";
@@ -482,10 +576,11 @@ export function sendingPlan(input: {
   return weeks;
 }
 
-/** "Nov 2 – 6" or "Nov 30 – Dec 4". */
+/** "Nov 2 – 6" or "Nov 30 – Dec 4"; one day reads "Jan 14". */
 export function weekLabel(start: string, end: string) {
   const fmt = (day: string, withMonth: boolean) =>
     new Intl.DateTimeFormat("en-US", withMonth ? { month: "short", day: "numeric", timeZone: "UTC" } : { day: "numeric", timeZone: "UTC" }).format(new Date(toUtc(day)));
+  if (start === end) return fmt(start, true);
   return `${fmt(start, true)} – ${fmt(end, start.slice(0, 7) !== end.slice(0, 7))}`;
 }
 
@@ -565,12 +660,12 @@ export function deliveryPatch(eventType: string, at: string, step: number | null
 export const REPLY_LABELS = [
   { value: "interested", label: "Interested", release: true },
   { value: "question", label: "Question", release: true },
-  { value: "not_now", label: "Not now", release: true },
+  { value: "not_now", label: "Not Now", release: true },
   { value: "pass", label: "Pass", release: true },
-  { value: "out_of_office", label: "Out of office", release: false },
-  { value: "wrong_person", label: "Wrong person / left", release: false },
+  { value: "out_of_office", label: "Out of Office", release: false },
+  { value: "wrong_person", label: "Wrong Person / Left", release: false },
   { value: "bounce", label: "Bounce", release: false },
-  { value: "opt_out", label: "Opt-out", release: false },
+  { value: "opt_out", label: "Opt-Out", release: false },
   { value: "other", label: "Other", release: false },
 ] as const;
 

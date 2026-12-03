@@ -167,7 +167,7 @@ This Service Order is a binding agreement between the parties below for a Hey Ru
 
 **Client notice email:** ${CLIENT_TOKENS.signer_email}
 
-**Rupert notice email:** dori@thenightventures.com
+**Rupert notice email:** dori@heyrupert.com
 
 ## Commercial Summary
 
@@ -175,7 +175,7 @@ This Service Order is a binding agreement between the parties below for a Hey Ru
 - **Setup Period:** Typically 2 to 4 weeks from Kick-off; extended by any Client delay
 - **Monthly Campaign Fee:** $1,000 per Service Month, invoiced and paid in advance
 - **First Monthly Invoice:** Issued with the Launch Confirmation when Setup is complete; confirming it and paying is the Client's decision to launch
-- **Basic package:** One Client-approved inbox. Up to 15 emails per Business Day for the first 10 Business Days, then up to 30 per Business Day, including one follow-up per contact
+- **Basic package:** One Client-approved inbox. Up to 15 delivered emails per Business Day for the first 10 Business Days, then up to 30 per Business Day, including one follow-up per contact. A bounced email does not count
 - **Term:** Month-to-month after Launch
 - **Cancellation by the Client:** Written notice at least 7 days before the next Renewal Date; effective at that Renewal Date
 - **Ending by Rupert:** At any time by written notice; unused days of the current Service Month are refunded unless the ending is for cause
@@ -250,7 +250,7 @@ If this summary conflicts with the sections below, the sections below control.
 
 4.1 **Basic package.** The campaign is sent from one Client inbox approved by both parties (the "Approved Inbox"). Additional inboxes are not included. They are available only by written agreement and at an additional fee.
 
-4.2 **Pace.** Emails are sent on Business Days only. For the first 10 Business Days after the Launch Date, Rupert sends up to 15 emails per Business Day (the warm-up). After that, Rupert sends up to 30 emails per Business Day. The warm-up is part of the first Service Month.
+4.2 **Pace.** Emails are sent on Business Days only. For the first 10 Business Days after the Launch Date, Rupert sends up to 15 delivered emails per Business Day (the warm-up). After that, Rupert sends up to 30 delivered emails per Business Day. An email is delivered when the recipient's email server accepts it, that is, when it does not bounce. Rupert does not control, and cannot see, whether a delivered email lands in the recipient's inbox, a spam folder or another tab. When an email bounces, Rupert may send to another contact at the same fund in its place, the same day where possible or otherwise the next Business Day. The warm-up is part of the first Service Month.
 
 4.3 **What counts.** Each contact receives a first email and at most one follow-up. The follow-up is sent 5 Business Days after the first email, unless the contact has replied or opted out. First emails and follow-ups both count toward the daily limits.
 

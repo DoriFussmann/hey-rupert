@@ -1,18 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { activeNavGroup, adminNavGroups, navItemActive, navSections } from "./nav.ts";
+import { activeNavGroup, adminNavGroups, isClientsPath, isDeskPath, navItemActive, navSections } from "./nav.ts";
 
 const group = (id: string) => adminNavGroups.find((item) => item.id === id)!;
 const item = (id: string, label: string) => group(id).items.find((entry) => entry.label === label)!;
 
-test("the admin nav has five groups and keeps every page it had", () => {
+test("the admin nav has a Clients button, five groups, and keeps every page it had", () => {
   assert.deepEqual(
     adminNavGroups.map((g) => g.label),
-    ["Clients", "Matching", "Emails", "Agents", "Admin"],
+    ["Activity", "Matching", "Emails", "Agents", "Admin"],
   );
   const paths = new Set(adminNavGroups.flatMap((g) => g.items.map((i) => i.href)));
+  assert.ok(!paths.has("/admin"), "Clients & Prospects is its own button, not in a menu");
   for (const href of [
-    "/admin",
     "/admin/nudge",
     "/admin/timeline",
     "/admin/fund-database",
@@ -33,8 +33,9 @@ test("the admin nav has five groups and keeps every page it had", () => {
 });
 
 test("the current page opens its group and highlights its link", () => {
-  assert.equal(activeNavGroup("/admin"), "clients");
-  assert.equal(activeNavGroup("/admin/clients/abc/setup"), "clients");
+  assert.equal(activeNavGroup("/admin"), null);
+  assert.equal(activeNavGroup("/admin/clients/abc/setup"), null);
+  assert.equal(activeNavGroup("/admin/timeline"), "activity");
   assert.equal(activeNavGroup("/admin/matching"), "matching");
   assert.equal(activeNavGroup("/admin/forms/nda"), "admin");
   assert.equal(activeNavGroup("/admin/forms/emails"), "emails");
@@ -42,14 +43,16 @@ test("the current page opens its group and highlights its link", () => {
   assert.equal(activeNavGroup("/admin/forms/agents"), "agents");
   assert.equal(activeNavGroup("/admin/forms/agents/feedback_email"), "agents");
   assert.equal(activeNavGroup("/nowhere"), null);
-  assert.ok(navItemActive("/admin/clients/x", "", item("clients", "Clients & Prospects"), group("clients")));
-  assert.ok(navItemActive("/admin/prospects/x", "", item("clients", "Clients & Prospects"), group("clients")));
-  assert.ok(!navItemActive("/admin/timeline", "", item("clients", "Clients & Prospects"), group("clients")));
+  assert.ok(isClientsPath("/admin"));
+  assert.ok(isClientsPath("/admin/clients/x"));
+  assert.ok(isClientsPath("/admin/prospects/x"));
+  assert.ok(!isClientsPath("/admin/clients/x/desk"));
+  assert.ok(!isClientsPath("/admin/timeline"));
 });
 
 test("section links: the one in the hash is current, the first one when there is no hash", () => {
   const emails = group("emails");
-  const client = item("emails", "Client emails");
+  const client = item("emails", "Client Emails");
   const reminders = item("emails", "Reminders");
   assert.ok(navItemActive("/admin/forms/emails", "", client, emails));
   assert.ok(!navItemActive("/admin/forms/emails", "", reminders, emails));
@@ -58,12 +61,12 @@ test("section links: the one in the hash is current, the first one when there is
   assert.ok(!navItemActive("/admin/nudge", "", client, emails));
 });
 
-test("Agents: one link per managed prompt; All prompts is current only on the list itself", () => {
+test("Agents: one link per managed prompt; All Prompts is current only on the list itself", () => {
   const agents = group("agents");
-  const all = item("agents", "All prompts");
-  const narrative = item("agents", "Narrative email");
+  const all = item("agents", "All Prompts");
+  const narrative = item("agents", "Narrative Email");
   assert.equal(narrative.href, "/admin/forms/agents/narrative_email");
-  assert.equal(agents.items.length, 5 + 42);
+  assert.equal(agents.items.length, 5 + 43);
   assert.ok(navItemActive("/admin/forms/agents", "", all, agents));
   assert.ok(!navItemActive("/admin/forms/agents/narrative_email", "", all, agents));
   assert.ok(navItemActive("/admin/forms/agents/narrative_email", "", narrative, agents));
@@ -73,12 +76,22 @@ test("menus: Agents is split into the lists and the prompts by area, every link 
   const agents = group("agents");
   const sections = navSections(agents);
   assert.equal(sections[0].label, "Lists");
-  assert.deepEqual(sections[0].items.map((entry) => entry.label), ["All prompts", "Intake topics", "Brief topics", "Selling points", "Feedback topics"]);
+  assert.deepEqual(sections[0].items.map((entry) => entry.label), ["All Prompts", "Intake Topics", "Brief Topics", "Selling Points", "Feedback Topics"]);
   assert.equal(sections.reduce((sum, section) => sum + section.items.length, 0), agents.items.length);
-  assert.ok(sections.some((section) => section.label === "Emails to founders"));
+  assert.ok(sections.some((section) => section.label === "Emails to Founders"));
   const found = navSections(agents, "narrative email");
   assert.ok(found.length > 0 && found.every((section) => section.items.every((entry) => /narrative/i.test(entry.label) && /email/i.test(entry.label))));
   assert.deepEqual(navSections(agents, "zzzz"), []);
   // The other groups are one plain list.
-  assert.deepEqual(navSections(group("clients")).map((section) => [section.label, section.items.length]), [[null, 4]]);
+  assert.deepEqual(navSections(group("activity")).map((section) => [section.label, section.items.length]), [[null, 3]]);
+});
+
+test("the Desk has its own link: the inbox, a client's Desk and its items", () => {
+  assert.ok(isDeskPath("/admin/desk"));
+  assert.ok(isDeskPath("/admin/clients/abc/desk"));
+  assert.ok(isDeskPath("/admin/clients/abc/desk/item-1"));
+  assert.ok(!isDeskPath("/admin/clients/abc"));
+  assert.ok(!isDeskPath("/admin/clients/abc/setup"));
+  assert.equal(activeNavGroup("/admin/clients/abc/desk"), null);
+  assert.ok(isClientsPath("/admin/clients/abc"));
 });

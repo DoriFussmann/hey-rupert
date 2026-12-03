@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { adminMessage, appPasswordFailure, checkAppPasswordForm, cleanAppPassword, clientIdFromAuthUrl } from "./inbox-connect.ts";
+import { adminMessage, appPasswordFailure, checkAppPasswordForm, cleanAppPassword, clientIdFromAuthUrl, inboxConnectedLines } from "./inbox-connect.ts";
 
 test("client ID: read from a Google sign-in address, never guessed", () => {
   assert.equal(
@@ -46,4 +46,15 @@ test("failures are explained plainly, and never echo the password", () => {
   assert.match(appPasswordFailure(400, "Account already exists"), /already connected/);
   assert.match(appPasswordFailure(400, "IMAP authentication failed"), /didn't accept/);
   assert.match(appPasswordFailure(500, "boom"), /Try again/);
+});
+
+test("inboxConnectedLines: the inbox and whether it is the default, how, and the warm-up", () => {
+  const same = inboxConnectedLines({ inbox: "dori@dayroomlabs.com", accountEmail: "Dori@dayroomlabs.com", method: "sign-in", warmup: false });
+  assert.match(same[0], /the default/);
+  assert.match(same[1], /sign-in/);
+  assert.equal(same[2], "Warm-up: Off (the default).");
+  const other = inboxConnectedLines({ inbox: "nabil@fund.com", accountEmail: "nabil@gmail.com", method: "app-password", warmup: true });
+  assert.match(other[0], /not the default: they sign in to the portal as nabil@gmail\.com/);
+  assert.match(other[1], /app password/);
+  assert.match(other[2], /^Warm-up: On/);
 });

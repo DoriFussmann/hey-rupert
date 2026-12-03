@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { presendVerdict, spareFor, stepsVerdict, targetSendDay } from "./presend.ts";
+import { batchComplete, firstSendText, firstSendWindow, launchProgressText, presendVerdict, spareFor, stepsVerdict, targetSendDay } from "./presend.ts";
 
 const NOW = Date.parse("2026-11-24T04:00:00Z");
 const daysAgo = (n: number) => new Date(NOW - n * 86_400_000).toISOString();
@@ -61,17 +61,19 @@ test("steps: catch-all servers pass only when the firm's format matches", () => 
   assert.equal(stepsVerdict({ role: role("confirmed"), public: notFound }), null, "Hunter still to run");
 });
 
-test("the send day: tonight checks the next Business Day; before the push, today", () => {
+test("the send day: the evening run (5pm PT, 01:00 UTC) checks and pushes for the next Business Day", () => {
   const tz = "America/Los_Angeles";
-  // Mon Nov 23, 8pm PT (Tue 04:00 UTC): Tuesday.
-  assert.equal(targetSendDay(Date.parse("2026-11-24T04:00:00Z"), tz), "2026-11-24");
-  // Tue Nov 24, 5am PT (13:00 UTC), before the 15:00 UTC push: still Tuesday.
-  assert.equal(targetSendDay(Date.parse("2026-11-24T13:00:00Z"), tz), "2026-11-24");
-  // Wed Nov 25, 8pm PT: Thursday is Thanksgiving, so Friday.
-  assert.equal(targetSendDay(Date.parse("2026-11-26T04:00:00Z"), tz), "2026-11-27");
-  // Fri Nov 27, 8pm PT: Monday.
-  assert.equal(targetSendDay(Date.parse("2026-11-28T04:00:00Z"), tz), "2026-11-30");
-  assert.equal(targetSendDay(Date.parse("2026-11-24T04:00:00Z"), "America/New_York"), "2026-11-24");
+  // Mon Nov 30, 5pm PT (Tue 01:00 UTC): Tuesday.
+  assert.equal(targetSendDay(Date.parse("2026-12-01T01:00:00Z"), tz), "2026-12-01");
+  // Still the same run 40 minutes in: Tuesday.
+  assert.equal(targetSendDay(Date.parse("2026-12-01T01:40:00Z"), tz), "2026-12-01");
+  // Tue 5am PT (13:00 UTC): the next run is Tuesday evening, for Wednesday.
+  assert.equal(targetSendDay(Date.parse("2026-12-01T13:00:00Z"), tz), "2026-12-02");
+  // Wed Nov 25, 5pm PT: Thursday is Thanksgiving, so Friday.
+  assert.equal(targetSendDay(Date.parse("2026-11-26T01:00:00Z"), tz), "2026-11-27");
+  // Fri Nov 27, 5pm PT: Monday.
+  assert.equal(targetSendDay(Date.parse("2026-11-28T01:00:00Z"), tz), "2026-11-30");
+  assert.equal(targetSendDay(Date.parse("2026-12-01T01:00:00Z"), "America/Detroit"), "2026-12-01");
 });
 
 test("spares: about 30% more than the day's room, at least 3", () => {
@@ -79,4 +81,66 @@ test("spares: about 30% more than the day's room, at least 3", () => {
   assert.equal(spareFor(5), 3);
   assert.equal(spareFor(15), 5);
   assert.equal(spareFor(30), 9);
+});
+
+test("batchComplete: Add Leads opens when the batch is full, or as full as the list allows", () => {
+  assert.equal(batchComplete({ room: 15, ready: 15, unchecked: 400 }), true);
+  assert.equal(batchComplete({ room: 15, ready: 12, unchecked: 400 }), false);
+  assert.equal(batchComplete({ room: 15, ready: 12, unchecked: 0 }), true);
+  assert.equal(batchComplete({ room: 15, ready: 0, unchecked: 0 }), false);
+  assert.equal(batchComplete({ room: 0, ready: 0, unchecked: 10 }), false);
+});
+
+test("firstSendWindow: never at once; today only before the window opens, else the next Business Day", () => {
+  const w = { timezone: "America/Detroit", from: "09:00", to: "17:00" };
+  // Fri Nov 27 2026, 2:48pm Eastern: the window has opened, so Monday.
+  assert.deepEqual(firstSendWindow(Date.parse("2026-11-27T19:48:00Z"), w), { day: "2026-11-30", today: false, startsNow: false, from: "09:00", to: "17:00" });
+  // 9:05am Eastern: just opened, so the next Business Day.
+  assert.equal(firstSendWindow(Date.parse("2026-12-01T14:05:00Z"), w).day, "2026-12-02");
+  // 7am Eastern: today, from 9.
+  assert.equal(firstSendWindow(Date.parse("2026-11-27T12:00:00Z"), w).today, true);
+  assert.equal(firstSendWindow(Date.parse("2026-11-27T12:00:00Z"), w).day, "2026-11-27");
+  // 6pm Eastern Friday: Monday.
+  assert.equal(firstSendWindow(Date.parse("2026-11-27T23:00:00Z"), w).day, "2026-11-30");
+  // Thanksgiving (a federal holiday), before 9: the next Business Day.
+  assert.equal(firstSendWindow(Date.parse("2026-11-26T12:00:00Z"), w).day, "2026-11-27");
+});
+
+test("the first send in words, on the campaign's clock", () => {
+  const settings = { timezone: "America/New_York", from: "09:00", to: "17:00" };
+  // Monday Nov 30, 2026, 4:40pm Pacific (7:40pm Eastern): Tuesday.
+  assert.equal(firstSendText(settings, Date.parse("2026-12-01T00:40:00Z")), "Tuesday, Dec 1, from 9am Eastern");
+  // Tuesday 10:30 Eastern: the window is open, so Wednesday.
+  assert.equal(firstSendText(settings, Date.parse("2026-12-01T15:30:00Z")), "Wednesday, Dec 2, from 9am Eastern");
+  // Monday 07:00 Eastern: later today.
+  assert.equal(firstSendText(settings, Date.parse("2026-11-30T12:00:00Z")), "today, from 9am Eastern");
+  // Saturday: Monday.
+  assert.equal(firstSendText(settings, Date.parse("2026-11-28T15:30:00Z")), "Monday, Nov 30, from 9am Eastern");
+  // Friday after the window closed: Monday.
+  assert.equal(firstSendText(settings, Date.parse("2026-12-04T23:00:00Z")), "Monday, Dec 7, from 9am Eastern");
+});
+
+test("Go Live progress for Rupert's emails: what is done, what is left, whose move", () => {
+  assert.equal(
+    launchProgressText({ inbox: "liron@wearedex.com", invoicePaid: true, approved: false }),
+    "Go Live steps done: 2 of 3: inbox connected (liron@wearedex.com), first monthly invoice paid.\nStill with the client: approve the launch.",
+  );
+  assert.equal(
+    launchProgressText({ inbox: null, invoicePaid: false, approved: false }),
+    "Go Live steps done: 0 of 3.\nStill with the client: connect the inbox, pay the first monthly invoice, approve the launch.",
+  );
+  const all = launchProgressText({ inbox: "a@b.co", invoicePaid: true, approved: true });
+  assert.match(all, /^Go Live steps done: 3 of 3: inbox connected \(a@b\.co\), first monthly invoice paid, launch approved\.\nAll three are in\. Activation is manual/);
+  assert.match(all, /Nothing is sent until you activate\.$/);
+});
+
+test("Web & Hunter Check: Hunter valid but the firm's format differs is not a pass; a fresh one gets Hunter's lookup", () => {
+  const p = (result: string) => ({ result, pattern: "" }) as never;
+  const differs = { role: role("confirmed"), public: notFound, mailbox: mailbox("valid"), pattern: p("differs") };
+  assert.equal(stepsVerdict(differs)?.pass, false);
+  assert.match(stepsVerdict(differs)!.reason, /different format/);
+  assert.equal(stepsVerdict({ ...differs, pattern: p("matches") })?.pass, true);
+  assert.equal(stepsVerdict({ ...differs, pattern: p("unknown") })?.pass, true);
+  assert.equal(stepsVerdict({ ...differs, public: found })?.pass, true, "a page with the exact address still passes");
+  assert.deepEqual(v({ check: check(differs) }), { kind: "lookup" });
 });

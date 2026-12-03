@@ -139,7 +139,7 @@ The right approach is to build a deeply researched list before any outreach begi
 
 ### Start With Databases — But Don't Stop There
 
-Platforms like OpenVC let founders search more than 10,000 investors (company-reported), including venture capitalists, angel investors and family offices, build target lists, send pitch decks and track their pipeline in one place.
+Platforms like OpenVC let founders search more than 16,000 investors (company-reported), including venture capitalists, angel investors and family offices, build target lists, send pitch decks and track their pipeline in one place.
  Crunchbase, PitchBook, and AngelList serve similar discovery functions. These databases are necessary starting points, but they are not sufficient. A name in a database tells you that an investor has invested somewhere, sometime. It does not tell you whether they are actively deploying capital right now, whether their fund is in its investment period, or whether their current thesis still maps to your category. The real research layer comes from stacking three additional signals on top of the database entry. As Rupert's founder, Dori Fussmann, puts it: "Buying a database is buying raw material. Someone still has to turn it into a working pipeline."
 
 **Thesis recency.** Has the investor written, spoken, or posted publicly about your problem space in the last 12 months? An investor with an old thesis post about fintech and a portfolio full of fintech from 2018–2020 may have moved on entirely. Recency signals active interest far better than historical activity.

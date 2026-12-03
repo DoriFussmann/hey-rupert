@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { redirect } from "next/navigation";
 import { cookies } from "next/headers";
 import type { User } from "@supabase/supabase-js";
@@ -57,7 +58,7 @@ function accessTokenFromCookies() {
   }
 }
 
-export async function getAuthContext(): Promise<AuthContext> {
+async function loadAuthContext(): Promise<AuthContext> {
   if (!isSupabaseConfigured()) {
     return { user: null, role: null };
   }
@@ -85,6 +86,13 @@ export async function getAuthContext(): Promise<AuthContext> {
 
   return { user, role };
 }
+
+/**
+ * Who is signed in, checked against Supabase Auth once per request: the admin
+ * layout, the page and each loader it calls all ask, and without the cache each
+ * ask was its own round trip to Supabase.
+ */
+export const getAuthContext = cache(loadAuthContext);
 
 export async function requireAdmin() {
   const context = await getAuthContext();

@@ -123,7 +123,7 @@ export function FieldInput({
           rows={2}
           className={`${inputClass} mt-xs`}
           value={text}
-          maxLength={2000}
+          maxLength={4000}
           onChange={(event) => onChange(event.target.value)}
         />
       );
@@ -166,7 +166,7 @@ export function FieldInput({
           id={id}
           className={`${inputClass} mt-xs`}
           value={text}
-          maxLength={2000}
+          maxLength={4000}
           onChange={(event) => onChange(event.target.value)}
         />
       );

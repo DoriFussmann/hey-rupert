@@ -73,7 +73,7 @@ The most transparent free platforms are ones where investors share exactly what 
 Mid-tier, founder-focused platforms go further on both coverage and functionality. 
 The strongest paid options in this tier offer databases of more than 125,000 angel investors and venture capitalists built specifically for founders who are actively raising, with each profile including verified email addresses, phone numbers, LinkedIn, investment focus, and past investments.
 
-Platforms like Foundersuite combine [a CRM](/articles/investor-crm/) with a database of 230,000+ investors to help founders build their funnel — an all-in-one approach that streamlines fundraising and investor relations for startups.
+Platforms like Foundersuite combine [a CRM](/articles/investor-crm/) with a database of 150,000+ investors to help founders build their funnel — an all-in-one approach that streamlines fundraising and investor relations for startups.
  These platforms are priced for founders rather than institutions, 
 with founder-focused paid databases sitting in the affordable middle (some starting around $29–$59/month with verified contact details included) while institutional tools run upwards of $20,000/year and are built for VC firms and analysts, not bootstrapped founders.
 
