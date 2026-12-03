@@ -71,7 +71,7 @@ export async function oauthStatus(sessionId: string): Promise<InstantlyResult<OA
   return result;
 }
 
-export type InstantlyAccount = { email: string; status?: number; warmup_status?: number; setup_pending?: boolean };
+export type InstantlyAccount = { email: string; status?: number; warmup_status?: number; setup_pending?: boolean; stat_warmup_score?: number | null; daily_limit?: number | null };
 
 export function getAccount(email: string) {
   return call<InstantlyAccount>("GET", `/accounts/${encodeURIComponent(email)}`);
@@ -163,4 +163,30 @@ export function addLeads(campaignId: string, leads: LeadInput[], options: { skip
 
 export function createWebhook(body: { target_hook_url: string; event_type: string; campaign: string; name: string; headers: Record<string, string> }) {
   return call<{ id: string }>("POST", "/webhooks", body);
+}
+
+// ---------------------------------------------------------------------------
+// Read-only health data for the War Room (scopes: accounts and campaigns, as above)
+
+export type WarmupAggregate = { sent?: number; received?: number; landed_inbox?: number; landed_spam?: number; health_score?: number; health_score_label?: string };
+
+/** Warm-up results per inbox: how many warm-up emails landed in the inbox or in spam, and Instantly's health score. Empty for an inbox with warm-up off. */
+export function getWarmupAnalytics(emails: string[]) {
+  return call<{ aggregate_data?: Record<string, WarmupAggregate> }>("POST", "/accounts/warmup-analytics", { emails });
+}
+
+export type CampaignAnalytics = {
+  campaign_id: string;
+  campaign_name?: string;
+  /** 0 draft, 1 active, 2 paused, 3 completed, 4 running subsequences, -99 account suspended, -1 accounts unhealthy, -2 bounce protect. */
+  campaign_status: number;
+  emails_sent_count?: number;
+  bounced_count?: number;
+  reply_count?: number;
+};
+
+/** Instantly's own status and totals for the given campaigns. */
+export function getCampaignsAnalytics(ids: string[]) {
+  const query = ids.map((id) => `ids=${encodeURIComponent(id)}`).join("&");
+  return call<CampaignAnalytics[]>("GET", `/campaigns/analytics?${query}&exclude_total_leads_count=true`);
 }

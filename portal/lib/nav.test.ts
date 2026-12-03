@@ -83,7 +83,7 @@ test("menus: Agents is split into the lists and the prompts by area, every link 
   assert.ok(found.length > 0 && found.every((section) => section.items.every((entry) => /narrative/i.test(entry.label) && /email/i.test(entry.label))));
   assert.deepEqual(navSections(agents, "zzzz"), []);
   // The other groups are one plain list.
-  assert.deepEqual(navSections(group("activity")).map((section) => [section.label, section.items.length]), [[null, 3]]);
+  assert.deepEqual(navSections(group("activity")).map((section) => [section.label, section.items.length]), [[null, 4]]);
 });
 
 test("the Desk has its own link: the inbox, a client's Desk and its items", () => {

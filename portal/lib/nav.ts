@@ -11,6 +11,7 @@ export const adminNavGroups: readonly AdminNavGroup[] = [
     id: "activity",
     label: "Activity",
     items: [
+      { href: "/admin/war-room", label: "War Room" },
       { href: "/admin/timeline", label: "Timeline" },
       { href: "/admin/notifications", label: "Notify & Nudge" },
       { href: "/admin/replies", label: "Replies" },

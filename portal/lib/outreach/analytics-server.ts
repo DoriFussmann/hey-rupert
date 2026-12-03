@@ -3,7 +3,7 @@ import type { BounceRecord } from "@/lib/outreach/bounce";
 import type { ResolvedRange } from "@/lib/outreach/day-summary";
 import type { createServiceClient } from "@/lib/supabase/admin";
 import { selectAll } from "@/lib/match/db-server";
-import { loadOutreachMessages } from "@/lib/outreach/core-server";
+import { loadOutreachMessages, type OutreachMessageView } from "@/lib/outreach/core-server";
 import { emailsPerContact } from "@/lib/outreach/campaign";
 import { isApproved } from "@/lib/outreach/core";
 import { computeAnalytics, contactActivity, type Activity, type Analytics, type AnalyticsEvent, type AnalyticsMessage, type AnalyticsReply } from "@/lib/outreach/analytics";
@@ -63,7 +63,8 @@ export type CampaignData = {
 };
 
 /** Everything a live campaign's analytics need. Null: not live. */
-export async function loadCampaignData(supabase: ServiceClient, clientId: string): Promise<Result<CampaignData | null>> {
+/** `preloaded`: the client's contact rows, when the caller already has them (the War Room), so they aren't read twice. */
+export async function loadCampaignData(supabase: ServiceClient, clientId: string, preloaded?: OutreachMessageView[]): Promise<Result<CampaignData | null>> {
   const { data: live, error } = await supabase
     .from("outreach_campaigns")
     .select("live_at, settings, paused_at, instantly_campaign_id, instantly_campaign_ids, group_campaigns, send_start_day")
@@ -76,7 +77,7 @@ export async function loadCampaignData(supabase: ServiceClient, clientId: string
   const tz = settings.timezone;
 
   const [messages, events, replies] = await Promise.all([
-    loadOutreachMessages(supabase, clientId),
+    preloaded ? Promise.resolve({ ok: true as const, value: preloaded }) : loadOutreachMessages(supabase, clientId),
     selectAll<Record<string, unknown>>((from, to) =>
       supabase
         .from("outreach_events")
