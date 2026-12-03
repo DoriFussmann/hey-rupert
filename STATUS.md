@@ -1,7 +1,7 @@
 # STATUS — hey-rupert
 
 Maintained by Claude at the end of every working session. Framework: "Operating Framework" doc in the Night Ventures Claude project.
-Last updated: 2026-11-27 (initial version, from a read-only scan — builds not yet run).
+Last updated: 2026-12-03.
 
 ## What this is
 - **`site/`**: public marketing site for Rupert (heyrupert.com), an expert-managed investor-outreach service for founders. It is not SaaS and not a CRM. Positioning is in `New Build Site.md`, brand in `Design Guide.md`, all copy in `site_copy.md`.
@@ -77,6 +77,16 @@ There are no site lint, typecheck or test scripts, and no CI build workflow.
   - The weekday 5pm ET cron sends any not yet sent, short days included. This replaces the old combined daily email.
   - Deduped on `outreach_campaigns.day_summary_on` (additive column, `supabase/day_summary_emailed.sql`). The admin "send summary now" button resends.
 
+## War Room (since #237, 2026-12-03)
+- `/admin/war-room` (Activity → War Room): every live campaign on one read-only page. A status grid (a row per client, an icon per check, worst first), Launching Next (Setup-stage clients who confirmed their email copy), Needs Attention, Week Ahead, and when the scheduled jobs last ran.
+- Rules: `lib/outreach/war-room.ts` (pure, tested). Bounce 3% watch, 5% problem, counted from 30 sent (CEO). Delivered uses the same lines turned round, since launch; Bounce looks at the last 7 days. Warm-up off is not an alert. Replies is green when none waits for review.
+- Data: `lib/outreach/war-room-server.ts`. Reads the portal's tables and, with the existing key, three Instantly endpoints (account, `accounts/warmup-analytics`, `campaigns/analytics` for each campaign's status). Writes nothing. If Instantly can't confirm a campaign is running, the check is a watch.
+- Today's planned count is the Day done email's sum (`newInvestorRoom`), so the two agree.
+- Loads every live client's contact rows on each page view: fine for a handful of clients; at a few dozen it needs a stored snapshot (open work).
+- Not yet checked signed in on production by Claude: the built-in browser had no portal session on 2026-12-03.
+
 ## Open work
+- War Room: confirm it signed in on production. Then, as clients grow, a snapshot table filled by a cron so the page doesn't recompute every client on each load.
+- Suspected, not confirmed: `upcomingDays` (`presend.ts`, the client's "next five sending days") dates a contact's first email by the day it was added, so a contact added by the evening push shows a day early, and its follow-up too. The War Room uses `firstEmailDay` instead.
 - Legal templates (Service Order 4.2 and package line, Statement of Work, Launch Confirmation) still say "up to 30 emails". Replacement wording has been drafted; the CEO publishes it as new versions in admin.
 - Analytics: when a corrected address bounces too, the record no longer lists the first address, so that first bounce event isn't tied to the fund.
