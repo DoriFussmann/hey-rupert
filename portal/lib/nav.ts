@@ -38,6 +38,15 @@ export const adminNavGroups: readonly AdminNavGroup[] = [
     ],
   },
   {
+    id: "newsletter",
+    label: "Newsletter",
+    items: [
+      { href: "/admin/newsletter", hash: "ideas", label: "Idea Bank" },
+      { href: "/admin/newsletter", hash: "sources", label: "Sources" },
+      { href: "/admin/newsletter", hash: "settings", label: "Settings" },
+    ],
+  },
+  {
     id: "agents",
     label: "Agents",
     items: [

@@ -5,10 +5,10 @@ import { activeNavGroup, adminNavGroups, isClientsPath, isDeskPath, navItemActiv
 const group = (id: string) => adminNavGroups.find((item) => item.id === id)!;
 const item = (id: string, label: string) => group(id).items.find((entry) => entry.label === label)!;
 
-test("the admin nav has a Clients button, five groups, and keeps every page it had", () => {
+test("the admin nav has a Clients button, six groups, and keeps every page it had", () => {
   assert.deepEqual(
     adminNavGroups.map((g) => g.label),
-    ["Activity", "Matching", "Emails", "Agents", "Admin"],
+    ["Activity", "Matching", "Emails", "Newsletter", "Agents", "Admin"],
   );
   const paths = new Set(adminNavGroups.flatMap((g) => g.items.map((i) => i.href)));
   assert.ok(!paths.has("/admin"), "Clients & Prospects is its own button, not in a menu");
@@ -27,6 +27,7 @@ test("the admin nav has a Clients button, five groups, and keeps every page it h
     "/admin/forms/materials",
     "/admin/forms/agents",
     "/admin/forms/outreach-styles",
+    "/admin/newsletter",
   ]) {
     assert.ok(paths.has(href), href);
   }
@@ -40,6 +41,7 @@ test("the current page opens its group and highlights its link", () => {
   assert.equal(activeNavGroup("/admin/forms/nda"), "admin");
   assert.equal(activeNavGroup("/admin/forms/emails"), "emails");
   assert.equal(activeNavGroup("/admin/nudge"), "emails");
+  assert.equal(activeNavGroup("/admin/newsletter"), "newsletter");
   assert.equal(activeNavGroup("/admin/forms/agents"), "agents");
   assert.equal(activeNavGroup("/admin/forms/agents/feedback_email"), "agents");
   assert.equal(activeNavGroup("/nowhere"), null);
@@ -94,4 +96,14 @@ test("the Desk has its own link: the inbox, a client's Desk and its items", () =
   assert.ok(!isDeskPath("/admin/clients/abc/setup"));
   assert.equal(activeNavGroup("/admin/clients/abc/desk"), null);
   assert.ok(isClientsPath("/admin/clients/abc"));
+});
+
+test("Newsletter: section links, the first is current without a hash", () => {
+  const newsletter = group("newsletter");
+  const ideas = item("newsletter", "Idea Bank");
+  const sources = item("newsletter", "Sources");
+  assert.deepEqual(newsletter.items.map((entry) => entry.hash), ["ideas", "sources", "settings"]);
+  assert.ok(navItemActive("/admin/newsletter", "", ideas, newsletter));
+  assert.ok(!navItemActive("/admin/newsletter", "", sources, newsletter));
+  assert.ok(navItemActive("/admin/newsletter", "sources", sources, newsletter));
 });
