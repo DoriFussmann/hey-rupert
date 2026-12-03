@@ -2,6 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   TEST_TOKEN,
+  contactActions,
+  contactsLeft,
+  countsAsClick,
+  leftoverPlaceholder,
+  normaliseEmail,
   buildIssueEmail,
   confirmUrl,
   defaultScheduleTime,
@@ -202,10 +207,11 @@ test("sendProblems lists what blocks a send", () => {
   assert.ok(sendProblems({ issue: issue(), settings: settings(), recipients: 0 }).some((p) => /at least one recipient/.test(p)));
   assert.ok(sendProblems({ issue: issue(), settings: settings(), recipients: 201 }).some((p) => /at most 200.*limit is 200/.test(p)));
   assert.deepEqual(sendProblems({ issue: issue(), settings: settings(), recipients: 200 }), []);
-  assert.ok(sendProblems({ issue: issue({ sent_at: "2026-12-01T00:00:00Z" }), settings: settings(), recipients: 3 }).some((p) => /already been sent/.test(p)));
+  // A sent issue can go to people who have not had it: no refusal (the per-person claim stops a second copy).
+  assert.deepEqual(sendProblems({ issue: issue({ sent_at: "2026-12-01T00:00:00Z" }), settings: settings(), recipients: 3 }), []);
   const now = Date.parse("2026-12-03T00:00:00Z");
   assert.ok(sendProblems({ issue: issue({ scheduled_for: "2026-12-05T16:00:00Z" }), settings: settings(), recipients: 3, now }).some((p) => /scheduled/.test(p)));
-  assert.ok(sendProblems({ issue: issue({ scheduled_for: "2026-12-01T16:00:00Z" }), settings: settings(), recipients: 3, now }).some((p) => /already been sent/.test(p)));
+  assert.deepEqual(sendProblems({ issue: issue({ scheduled_for: "2026-12-01T16:00:00Z" }), settings: settings(), recipients: 3, now }), [], "a schedule whose time has passed is a sent issue");
   assert.ok(sendProblems({ issue: issue({ email: { subject: "x", preview: "", body_md: "{{oops}}" } }), settings: settings(), recipients: 3 }).some((p) => /placeholder/.test(p)));
   // A test send ignores the count and "already sent".
   assert.deepEqual(sendProblems({ issue: issue({ sent_at: "2026-12-01T00:00:00Z" }), settings: settings(), recipients: 0, test: true }), []);
@@ -253,7 +259,7 @@ test("planContactSync adds new people, tags them, and skips archived and interna
   });
   assert.deepEqual(plan.updates, []);
   assert.deepEqual(plan.inserts, [
-    { email: "Live@A.com", name: "Ann", tags: ["client"] },
+    { email: "live@a.com", name: "Ann", tags: ["client"] },
     { email: "setup@b.com", name: "Ben", tags: ["onboarding"] },
     { email: "pros@e.com", name: "Pat", tags: ["prospect"] },
   ]);
@@ -368,12 +374,103 @@ test("issueStats counts each recipient once", () => {
 
 test("the sender's display name can never add a header or an address", async () => {
   const { withSenderName } = await import("../email-from.ts");
-  assert.equal(withSenderName("Rupert <hello@mail.heyrupert.com>", "Dori Fussmann"), "Dori Fussmann <hello@mail.heyrupert.com>");
-  assert.equal(withSenderName("hello@heyrupert.com", "Dori Fussmann"), "Dori Fussmann <hello@heyrupert.com>");
+  assert.equal(withSenderName("Rupert <hello@mail.heyrupert.com>", "Dori Fussmann"), '"Dori Fussmann" <hello@mail.heyrupert.com>');
+  assert.equal(withSenderName("hello@heyrupert.com", "Dori Fussmann"), '"Dori Fussmann" <hello@heyrupert.com>');
+  // Commas, quotes and backslashes are removed; the name is always one quoted string.
+  assert.equal(withSenderName("hello@heyrupert.com", 'Fussmann, Dori "D" \\ x'), '"Fussmann Dori D x" <hello@heyrupert.com>');
   assert.equal(withSenderName("Rupert <hello@heyrupert.com>", ""), "Rupert <hello@heyrupert.com>");
   assert.equal(withSenderName("Rupert <hello@heyrupert.com>", undefined), "Rupert <hello@heyrupert.com>");
   const hostile = withSenderName("Rupert <hello@heyrupert.com>", 'Evil" <x@evil.com>\r\nBcc: y@evil.com');
-  assert.match(hostile, / <hello@heyrupert\.com>$/);
-  assert.doesNotMatch(hostile, /[\r\n"]|@evil|<x/);
+  assert.match(hostile, /^"[^"]*" <hello@heyrupert\.com>$/);
+  assert.doesNotMatch(hostile, /[\r\n,\\]|@evil|<x/);
   assert.equal((hostile.match(/@/g) ?? []).length, 1);
+});
+
+// ---------------------------------------------------------------------------
+// Review fixes
+
+test("addresses are normalised and only a small set of characters is accepted", () => {
+  assert.equal(normaliseEmail("  Ann.Smith+news@Example.COM "), "ann.smith+news@example.com");
+  for (const ok of ["ann@example.com", "o'brien@example.co.uk", "a_b-c+d@sub-domain.example.org"]) assert.ok(isLikelyEmail(ok), ok);
+  for (const bad of ["a*@example.com", "*@example.com", "a%b@example.com", "a,b@example.com", "a(b)@example.com", "a b@example.com", "a\tb@example.com", "a\u0000@example.com", "a@exa*mple.com", "a@example.c0m", ".a@example.com", "a.@example.com", "a@-example.com"]) {
+    assert.equal(isLikelyEmail(bad), false, JSON.stringify(bad));
+  }
+});
+
+test("planContactSync skips archived and poor-fit prospects, and untags archived clients", () => {
+  const plan = planContactSync({
+    clients: [{ email: "Gone@A.com", stage: "live", archived: true }],
+    prospects: [
+      { email: "fit@a.com", status: "call_done" },
+      { email: "nofit@a.com", status: "not_a_fit" },
+      { email: "cancel@a.com", status: "cancelled" },
+      { email: "noshow@a.com", status: "no_show" },
+      { email: "old@a.com", status: "follow_up", archived: true },
+    ],
+    existing: [
+      { id: "1", email: "gone@a.com", tags: ["client", "subscriber"], status: "unsubscribed" },
+      { id: "2", email: "nofit@a.com", tags: ["subscriber"], status: "subscribed" },
+    ],
+  });
+  assert.deepEqual(plan.inserts, [{ email: "fit@a.com", name: null, tags: ["prospect"] }]);
+  assert.deepEqual(plan.updates, [{ id: "1", tags: ["subscriber"] }], "the archived client keeps the contact, its subscriber tag and its status");
+});
+
+test("contactActions: which buttons the admin gets", () => {
+  const c = (over: Record<string, unknown>) => ({ status: "subscribed", source: "system", confirmed_at: null, unsubscribed_at: null, ...over }) as Parameters<typeof contactActions>[0];
+  assert.deepEqual(contactActions(c({})), { canUnsubscribe: true, canResubscribe: false, needsConfirm: false });
+  assert.deepEqual(contactActions(c({ status: "pending", source: "website" })), { canUnsubscribe: true, canResubscribe: false, needsConfirm: false });
+  assert.deepEqual(contactActions(c({ status: "bounced" })), { canUnsubscribe: false, canResubscribe: false, needsConfirm: false });
+  assert.deepEqual(contactActions(c({ status: "unsubscribed" })), { canUnsubscribe: false, canResubscribe: true, needsConfirm: false });
+  assert.deepEqual(contactActions(c({ status: "unsubscribed", unsubscribed_at: "2026-12-01T00:00:00Z" })), { canUnsubscribe: false, canResubscribe: true, needsConfirm: true });
+  assert.deepEqual(contactActions(c({ status: "unsubscribed", source: "website" })), { canUnsubscribe: false, canResubscribe: false, needsConfirm: false }, "a site sign-up that never confirmed");
+  assert.equal(contactActions(c({ status: "unsubscribed", source: "website", confirmed_at: "2026-11-01T00:00:00Z" })).canResubscribe, true);
+});
+
+test("any {{ … }} left over is caught, however long or across lines, and the body must link the article", () => {
+  assert.equal(leftoverPlaceholder("fine { } {x}"), null);
+  assert.equal(leftoverPlaceholder("a {{ lonely"), null);
+  assert.equal(leftoverPlaceholder(`see {{${"x".repeat(200)}}}`)?.endsWith("…"), true);
+  assert.equal(leftoverPlaceholder("see {{first\nname}} now"), "{{first name}}");
+  const started = performance.now();
+  leftoverPlaceholder("{{".repeat(200_000));
+  assert.ok(performance.now() - started < 200);
+  assert.throws(() => buildIssueEmail({ issue: issue({ email: { subject: "S", preview: "", body_md: `Read: {{article_url}} {{${"long".repeat(40)}}}` } }), settings: settings(), contact: { token: TOKEN }, baseUrl: BASE }), /email body.*placeholder/);
+  assert.throws(() => buildIssueEmail({ issue: issue({ email: { subject: "S", preview: "", body_md: "Read: {{article_url}} {{first\nname}}" } }), settings: settings(), contact: { token: TOKEN }, baseUrl: BASE }), /placeholder/);
+  // The ending has the link, but the body does not: refused.
+  assert.throws(() => buildIssueEmail({ issue: issue({ email: { subject: "S", preview: "", body_md: "No link here." } }), settings: settings(), contact: { token: TOKEN }, baseUrl: BASE }), /no link to the article/);
+  assert.ok(sendProblems({ issue: issue({ email: { subject: "S", preview: "", body_md: "No link here." } }), settings: settings(), recipients: 1 }).some((p) => /no link to the article/.test(p)));
+  // The article's address written out in full counts.
+  assert.ok(buildIssueEmail({ issue: issue({ email: { subject: "S", preview: "", body_md: "Read https://www.heyrupert.com/articles/what-vcs-fund" } }), settings: settings(), contact: { token: TOKEN }, baseUrl: BASE }));
+});
+
+test("clicks on the unsubscribe, feedback and confirm links are not counted as clicks", () => {
+  const sends = [
+    { id: "s1", contact_id: "c1", email: "a@x.com", resend_id: "r1", status: "sent" },
+    { id: "s2", contact_id: "c2", email: "b@x.com", resend_id: "r2", status: "sent" },
+  ];
+  const events = [
+    { resend_id: "r1", type: "clicked", link: `${BASE}/api/newsletter/unsubscribe?t=${TOKEN}` },
+    { resend_id: "r1", type: "clicked", link: `${BASE}/api/newsletter/feedback?t=${TOKEN}&i=x&v=useful` },
+    { resend_id: "r2", type: "clicked", link: `${BASE}/articles/what-vcs-fund` },
+    { resend_id: "r2", type: "clicked", link: null },
+  ];
+  assert.equal(issueStats(sends, events, []).clicked, 1);
+  assert.deepEqual(recipientRows(sends, events, []).map((r) => r.clicked), [false, true]);
+  assert.equal(countsAsClick({ resend_id: "r", type: "opened", link: `${BASE}/api/newsletter/unsubscribe` }), true);
+  assert.equal(countsAsClick({ resend_id: "r", type: "clicked", link: `${BASE}/api/newsletter/unsubscribe-guide` }), true);
+});
+
+test("contactsLeft: subscribed people who have not had the issue", () => {
+  const contacts = [
+    { id: "a", status: "subscribed" },
+    { id: "b", status: "subscribed" },
+    { id: "c", status: "subscribed" },
+    { id: "d", status: "unsubscribed" },
+  ] as const;
+  const recipients = [
+    { contact_id: "a", retryable: false },
+    { contact_id: "b", retryable: true },
+  ];
+  assert.deepEqual(contactsLeft(contacts as unknown as { id: string; status: "subscribed" }[], recipients), ["b", "c"]);
 });

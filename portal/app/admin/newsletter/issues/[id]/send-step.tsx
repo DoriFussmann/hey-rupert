@@ -13,6 +13,7 @@ import {
   TAG_LABEL,
   TEST_TOKEN,
   buildIssueEmail,
+  contactsLeft,
   defaultScheduleTime,
   isArticleUrl,
   sendProblems,
@@ -22,7 +23,7 @@ import {
   type SendSettings,
   type SendState,
 } from "@/lib/newsletter/send";
-import type { RunResult } from "@/lib/newsletter/send-run";
+import { uncertainNote, type RunResult } from "@/lib/newsletter/send-run";
 import { PORTAL_URL } from "@/lib/portal-url";
 import type { NewsletterIssue } from "@/lib/newsletter/write";
 
@@ -113,6 +114,7 @@ export function SendStep({
   }, [issue.id, issue.email, savedUrl, settings]);
 
   const scheduledAhead = state.scheduled_for && Date.parse(state.scheduled_for) > Date.now();
+  const left = contactsLeft(state.contacts, state.recipients).length;
   const hasScheduledRows = state.recipients.some((r) => r.status === "scheduled");
 
   async function act<T>(work: () => Promise<T>, after: (result: T) => Message) {
@@ -184,7 +186,8 @@ export function SendStep({
         const parts = [`Cancelled ${result.cancelled}.`];
         if (result.failed) parts.push(`${result.failed} could not be cancelled${result.errors[0] ? ` (${result.errors[0]})` : ""}.`);
         if (result.remaining) parts.push(`${result.remaining} not reached yet. Click Cancel Schedule again.`);
-        return { kind: result.failed || result.remaining ? "error" : "ok", text: parts.join(" ") };
+        if (result.uncertain) parts.push(uncertainNote(result.uncertain));
+        return { kind: result.failed || result.remaining || result.uncertain ? "error" : "ok", text: parts.join(" ") };
       },
     );
   }
@@ -219,7 +222,10 @@ export function SendStep({
         ) : null}
 
         {state.sent_at ? (
-          <p className="rounded-md border border-primary bg-primary-tint p-md text-body-sm text-heading">Sent {laTime(state.sent_at)} (Los Angeles time).</p>
+          <p className="rounded-md border border-primary bg-primary-tint p-md text-body-sm text-heading">
+            Sent {laTime(state.sent_at)} (Los Angeles time).{" "}
+            {left === 0 ? "Every subscribed contact has had it." : `${left} subscribed ${left === 1 ? "contact has" : "contacts have"} not had it yet. You can send it to them below.`}
+          </p>
         ) : scheduledAhead ? (
           <div className="flex flex-wrap items-center justify-between gap-sm rounded-md border border-primary bg-primary-tint p-md">
             <p className="text-body-sm text-heading">Scheduled for {laTime(state.scheduled_for!)} (Los Angeles time).</p>
@@ -305,7 +311,8 @@ export function SendStep({
         <div>
           <p className={labelClass}>Recipients</p>
           <p className="mt-xs text-body-sm text-muted">
-            {selected.size} chosen. Subscribed contacts are chosen by default; anyone who unsubscribed, bounced or has not confirmed is listed but cannot be chosen. Someone in two groups is one person and gets one email.
+            {selected.size} chosen. Subscribed contacts who have not had this issue are chosen by default; anyone who unsubscribed or bounced is listed but cannot be chosen. Someone in two groups is one person and gets one email.
+            {state.pendingCount > 0 ? ` ${state.pendingCount} sign-ups from the site have not confirmed yet; they are not listed here.` : ""}
           </p>
           {state.contacts.length === 0 ? <p className="mt-sm text-body-sm text-muted">No contacts yet. Add them in Newsletter, Contacts.</p> : null}
           <div className="mt-sm grid gap-sm">
@@ -380,7 +387,7 @@ export function SendStep({
             </button>
           </div>
           <p className="text-body-sm text-muted">
-            At most {MAX_RECIPIENTS} people per send, about two emails a second. Scheduling can be up to 30 days ahead. If a send stops before everyone is reached, click again: nobody gets it twice.
+            Up to {MAX_RECIPIENTS} people per click, about two emails a second. Scheduling can be up to 30 days ahead. If a send stops before everyone is reached, click again. After the issue is sent you can send it again to people who have not had it, such as new subscribers: nobody gets it twice.
           </p>
           <Status message={message} />
         </div>

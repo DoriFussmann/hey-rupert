@@ -12,6 +12,7 @@ import {
   SOURCE_LABEL,
   STATUS_LABEL,
   TAG_LABEL,
+  contactActions,
   type ContactTag,
   type NewsletterContact,
 } from "@/lib/newsletter/send";
@@ -49,7 +50,8 @@ function ContactRow({ contact, busy, run }: { contact: NewsletterContact; busy: 
   const [editing, setEditing] = useState(false);
   const [tags, setTags] = useState<ContactTag[]>(contact.tags);
   const [name, setName] = useState(contact.name ?? "");
-  const selfUnsubscribed = contact.status === "unsubscribed" && Boolean(contact.unsubscribed_at);
+  const actions = contactActions(contact);
+  const unsubscribedOn = contact.unsubscribed_at ? new Date(contact.unsubscribed_at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "";
 
   async function save() {
     const ok = await run(() => updateNewsletterContact(contact.id, { name, tags }), "Saved.");
@@ -57,7 +59,7 @@ function ContactRow({ contact, busy, run }: { contact: NewsletterContact; busy: 
   }
 
   async function resubscribe() {
-    if (selfUnsubscribed) {
+    if (actions.needsConfirm) {
       const yes = await askConfirm(`${contact.email} unsubscribed themselves. Resubscribe them only if they asked you to. Resubscribe?`, { confirmLabel: "Resubscribe" });
       if (!yes) return;
       await run(() => setContactStatus(contact.id, "subscribed", true), "Resubscribed.");
@@ -86,7 +88,7 @@ function ContactRow({ contact, busy, run }: { contact: NewsletterContact; busy: 
       </td>
       <td className={`px-sm py-sm text-body-sm ${STATUS_TONE[contact.status] ?? "text-body"}`}>
         {STATUS_LABEL[contact.status]}
-        {contact.status === "unsubscribed" ? <span className="block text-muted">{selfUnsubscribed ? "Themselves" : "By you"}</span> : null}
+        {contact.status === "unsubscribed" ? <span className="block text-muted">{unsubscribedOn ? `Asked to stop on ${unsubscribedOn}` : "By you"}</span> : null}
       </td>
       <td className="px-sm py-sm text-body-sm text-muted">{SOURCE_LABEL[contact.source]}</td>
       <td className="px-lg py-sm">
@@ -114,11 +116,11 @@ function ContactRow({ contact, busy, run }: { contact: NewsletterContact; busy: 
               Edit
             </button>
           )}
-          {contact.status === "subscribed" || contact.status === "pending" ? (
+          {actions.canUnsubscribe ? (
             <button type="button" className={smallButton} disabled={busy} onClick={unsubscribe}>
               Unsubscribe
             </button>
-          ) : contact.status === "unsubscribed" ? (
+          ) : actions.canResubscribe ? (
             <button type="button" className={smallButton} disabled={busy} onClick={resubscribe}>
               Resubscribe
             </button>
@@ -129,7 +131,7 @@ function ContactRow({ contact, busy, run }: { contact: NewsletterContact; busy: 
   );
 }
 
-export function ContactsSection({ contacts, error }: { contacts: NewsletterContact[]; error: string | null }) {
+export function ContactsSection({ contacts, error, cut = false }: { contacts: NewsletterContact[]; error: string | null; cut?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<Message | null>(null);
   const [filter, setFilter] = useState("");
@@ -209,6 +211,11 @@ export function ContactsSection({ contacts, error }: { contacts: NewsletterConta
               {contacts.length} contacts. {CONTACT_STATUSES.map((s) => `${STATUS_LABEL[s]}: ${counts.byStatus[s]}`).join(" · ")}
             </p>
             <p className="text-muted">{CONTACT_TAGS.map((t) => `${TAG_LABEL[t]}: ${counts.byTag[t]}`).join(" · ")}</p>
+            {cut ? (
+              <p role="status" className="text-warning">
+                The list is cut at {contacts.length.toLocaleString("en-US")} contacts. Sign-ups from the site that have not confirmed are listed last, so some of them are not shown.
+              </p>
+            ) : null}
           </div>
           <form onSubmit={add} className="grid gap-sm border-b border-border px-lg py-md md:grid-cols-[2fr_1.5fr_auto] md:items-end">
             <label className={labelClass}>

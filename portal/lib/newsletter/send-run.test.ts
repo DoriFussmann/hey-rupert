@@ -1,126 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { runCancelSchedule, runSendIssue, failureNote, type Db, type SendMessage, type SendResult } from "./send-run.ts";
+import { REMINDER_KEY, cancelContactSchedules, claimReminderDay, failureNote, releaseReminderDay, runCancelSchedule, runSendIssue, uncertainNote, type SendMessage, type SendResult } from "./send-run.ts";
 
-// An in-memory stand-in for the few Supabase calls the send loop makes, with
-// the same unique rules as newsletter_send.sql. Nothing here talks to a
-// network: the sender is a fake that records what it was asked to send.
+import { FakeDb } from "./fake-db.ts";
 
-type Row = Record<string, unknown>;
-
-const UNIQUE: Record<string, string[][]> = {
-  newsletter_sends: [["issue_id", "contact_id"]],
-  newsletter_contacts: [["token"]],
-};
-
-let nextId = 1;
-const uuid = () => `00000000-0000-4000-8000-${String(nextId++).padStart(12, "0")}`;
-
-class Query implements PromiseLike<{ data: unknown; error: { message: string; code?: string } | null }> {
-  private op: "select" | "insert" | "update" | "delete" = "select";
-  private payload: Row | null = null;
-  private filters: ((row: Row) => boolean)[] = [];
-  private mode: "many" | "single" | "maybe" = "many";
-  private db: FakeDb;
-  private table: string;
-  constructor(db: FakeDb, table: string) {
-    this.db = db;
-    this.table = table;
-  }
-  select() {
-    return this;
-  }
-  insert(row: Row) {
-    this.op = "insert";
-    this.payload = row;
-    return this;
-  }
-  update(patch: Row) {
-    this.op = "update";
-    this.payload = patch;
-    return this;
-  }
-  delete() {
-    this.op = "delete";
-    return this;
-  }
-  eq(col: string, value: unknown) {
-    this.filters.push((row) => row[col] === value);
-    return this;
-  }
-  neq(col: string, value: unknown) {
-    this.filters.push((row) => row[col] !== value);
-    return this;
-  }
-  in(col: string, values: unknown[]) {
-    this.filters.push((row) => values.includes(row[col]));
-    return this;
-  }
-  like(col: string, pattern: string) {
-    assert.ok(pattern.endsWith("%") && !pattern.slice(0, -1).includes("%"), "the fake only supports a prefix pattern");
-    const prefix = pattern.slice(0, -1);
-    this.filters.push((row) => typeof row[col] === "string" && (row[col] as string).startsWith(prefix));
-    return this;
-  }
-  order() {
-    return this;
-  }
-  limit() {
-    return this;
-  }
-  single() {
-    this.mode = "single";
-    return this;
-  }
-  maybeSingle() {
-    this.mode = "maybe";
-    return this;
-  }
-  then<A, B>(onFulfilled?: ((value: { data: unknown; error: { message: string; code?: string } | null }) => A | PromiseLike<A>) | null, onRejected?: ((reason: unknown) => B | PromiseLike<B>) | null) {
-    // Runs in one step, like a single SQL statement.
-    return Promise.resolve(this.run()).then(onFulfilled, onRejected);
-  }
-  private shape(rows: Row[]) {
-    if (this.mode === "many") return { data: rows.map((r) => ({ ...r })), error: null };
-    if (rows.length === 0) return this.mode === "maybe" ? { data: null, error: null } : { data: null, error: { message: "no rows", code: "PGRST116" } };
-    return { data: { ...rows[0] }, error: null };
-  }
-  private run() {
-    const rows = (this.db.tables[this.table] ??= []);
-    const failure = this.db.fail?.(this.table, this.op, this.payload);
-    if (failure) return { data: null, error: failure };
-    const match = (row: Row) => this.filters.every((f) => f(row));
-    if (this.op === "insert") {
-      const row: Row = { id: uuid(), ...this.payload };
-      for (const cols of UNIQUE[this.table] ?? []) {
-        if (rows.some((r) => cols.every((c) => r[c] !== null && r[c] !== undefined && r[c] === row[c]))) {
-          return { data: null, error: { message: "duplicate key value violates unique constraint", code: "23505" } };
-        }
-      }
-      rows.push(row);
-      return this.shape([row]);
-    }
-    if (this.op === "update") {
-      const hit = rows.filter(match);
-      for (const row of hit) Object.assign(row, this.payload);
-      return this.shape(hit);
-    }
-    if (this.op === "delete") {
-      const hit = rows.filter(match);
-      this.db.tables[this.table] = rows.filter((r) => !hit.includes(r));
-      return this.shape(hit);
-    }
-    return this.shape(rows.filter(match));
-  }
-}
-
-class FakeDb implements Db {
-  tables: Record<string, Row[]> = {};
-  fail?: (table: string, op: string, payload: Row | null) => { message: string; code?: string } | null;
-  from(table: string) {
-    return new Query(this, table);
-  }
-}
+// The database is the in-memory fake in fake-db.ts, with the same unique and
+// foreign-key rules as newsletter_send.sql. Nothing here talks to a network:
+// the sender is a fake that records what it was asked to send.
 
 const ISSUE = "11111111-2222-4333-8444-555555555555";
 const BASE = "https://www.heyrupert.com";
@@ -207,17 +93,31 @@ test("sending twice is impossible: a second run, or two at once, sends nothing m
   assert.equal(a.alreadyHandled + b.alreadyHandled, 3);
   assert.deepEqual(new Set(sender.sent.map((m) => m.to[0])).size, 3);
 
-  // Once the issue is marked sent, another run is refused outright.
+  // A sent issue may be sent again (item: send to people who have not had it), but the rows still guard every person.
+  const firstSentAt = db.tables.newsletter_issues[0].sent_at;
+  assert.ok(firstSentAt);
   const again = await runSendIssue(db, ISSUE, ids, { send: sender.send, baseUrl: BASE, now: c.now, sleep: c.sleep });
-  assert.equal(again.ok, false);
-  assert.match(!again.ok ? again.error : "", /already been sent/);
-  // Even with the issue's mark removed, the rows still guard every person.
-  db.tables.newsletter_issues[0].sent_at = null;
-  const third = await runSendIssue(db, ISSUE, ids, { send: sender.send, baseUrl: BASE, now: c.now, sleep: c.sleep });
-  assert.ok(third.ok);
-  assert.equal(third.sent, 0);
-  assert.equal(third.alreadyHandled, 3);
+  assert.ok(again.ok);
+  assert.equal(again.sent, 0);
+  assert.equal(again.alreadyHandled, 3);
   assert.equal(sender.sent.length, 3);
+});
+
+test("a sent issue goes to a new subscriber only, and keeps its first send time", async () => {
+  const { db, ids } = setup(["subscribed", "subscribed"]);
+  const sender = fakeSender();
+  const c = clock();
+  const first = await runSendIssue(db, ISSUE, ids, { send: sender.send, baseUrl: BASE, now: c.now, sleep: c.sleep });
+  assert.ok(first.ok && first.sent === 2);
+  const firstSentAt = db.tables.newsletter_issues[0].sent_at;
+  db.tables.newsletter_contacts.push({ id: "aaaaaaaa-0000-4000-8000-000000000099", email: "new@example.com", token: token(99), status: "subscribed" });
+  c.advance(86_400_000);
+  const second = await runSendIssue(db, ISSUE, [...ids, "aaaaaaaa-0000-4000-8000-000000000099"], { send: sender.send, baseUrl: BASE, now: c.now, sleep: c.sleep });
+  assert.ok(second.ok);
+  assert.equal(second.sent, 1);
+  assert.equal(second.alreadyHandled, 2);
+  assert.deepEqual(sender.sent.map((m) => m.to[0]), ["person1@example.com", "person2@example.com", "new@example.com"]);
+  assert.equal(db.tables.newsletter_issues[0].sent_at, firstSentAt);
 });
 
 test("a failed recipient does not stop the rest; only a certain failure can be sent again", async () => {
@@ -356,4 +256,63 @@ test("nothing is sent when the issue is not ready, or the claim cannot be writte
     baseUrl: BASE,
   });
   assert.equal(tooMany.ok, false);
+});
+
+test("cancelling a schedule reports emails that may already be with Resend", async () => {
+  const { db, ids } = setup(["subscribed", "subscribed", "subscribed"]);
+  const c = clock();
+  const at = "2026-12-04T16:00:00.000Z";
+  // person1 times out (may have gone), person2 is scheduled, person3 is still being sent by another click.
+  const sender = fakeSender((m) => (m.to[0] === "person1@example.com" ? "throw" : { ok: true }));
+  await runSendIssue(db, ISSUE, ids.slice(0, 2), { send: sender.send, baseUrl: BASE, now: c.now, sleep: c.sleep, scheduledFor: at });
+  db.tables.newsletter_sends.push({ id: "q1", issue_id: ISSUE, contact_id: ids[2], email: "person3@example.com", status: "queued", resend_id: null, error: null });
+  const result = await runCancelSchedule(db, ISSUE, { cancel: async (id) => ({ ok: true, id }), now: c.now, sleep: c.sleep });
+  assert.ok(result.ok);
+  assert.equal(result.cancelled, 1);
+  assert.equal(result.uncertain, 2);
+  assert.equal(uncertainNote(2), "2 emails may already be with Resend and could not be cancelled; check them in Resend.");
+  assert.equal(uncertainNote(0), "");
+});
+
+test("a contact who stops getting mail has their scheduled emails cancelled; a refused cancel is recorded", async () => {
+  const { db, ids } = setup(["subscribed", "subscribed"]);
+  const c = clock();
+  const at = "2026-12-04T16:00:00.000Z";
+  await runSendIssue(db, ISSUE, ids, { send: fakeSender().send, baseUrl: BASE, now: c.now, sleep: c.sleep, scheduledFor: at });
+  const cancelled: string[] = [];
+  const ok = await cancelContactSchedules(db, ids[0], async (id) => (cancelled.push(id), { ok: true, id }));
+  assert.deepEqual(ok, { cancelled: 1, failed: 0 });
+  assert.equal(db.tables.newsletter_sends.filter((r) => r.contact_id === ids[0]).length, 0);
+  assert.equal(db.tables.newsletter_issues[0].scheduled_for, at, "the other person is still scheduled");
+
+  const refused = await cancelContactSchedules(db, ids[1], async () => ({ ok: false, reason: "Resend did not cancel the email (422): already sent" }));
+  assert.deepEqual(refused, { cancelled: 0, failed: 1 });
+  const row = db.tables.newsletter_sends.find((r) => r.contact_id === ids[1])!;
+  assert.equal(row.status, "scheduled");
+  assert.match(String(row.error), /Could not cancel.*already sent/);
+
+  const last = await cancelContactSchedules(db, ids[1], async (id) => ({ ok: true, id }));
+  assert.equal(last.cancelled, 1);
+  assert.equal(db.tables.newsletter_issues[0].scheduled_for, null, "no scheduled rows left: the issue is no longer scheduled");
+});
+
+test("a contact with send records cannot be deleted (on delete restrict)", async () => {
+  const { db, ids } = setup(["subscribed"]);
+  const c = clock();
+  await runSendIssue(db, ISSUE, ids, { send: fakeSender().send, baseUrl: BASE, now: c.now, sleep: c.sleep });
+  const removed = await db.from("newsletter_contacts").delete().eq("id", ids[0]);
+  assert.equal(removed.error?.code, "23503");
+  assert.equal(db.tables.newsletter_contacts.length, 1);
+  assert.equal(db.tables.newsletter_sends[0].contact_id, ids[0]);
+});
+
+test("the reminder day is claimed once, even by two runs at once, and can be given back", async () => {
+  const db = new FakeDb();
+  const [a, b] = await Promise.all([claimReminderDay(db, "2026-12-02"), claimReminderDay(db, "2026-12-02")]);
+  assert.equal([a.claimed, b.claimed].filter(Boolean).length, 1);
+  assert.equal((await claimReminderDay(db, "2026-12-02")).claimed, false);
+  assert.equal(db.tables.newsletter_settings.find((r) => r.key === REMINDER_KEY)?.value && (db.tables.newsletter_settings.find((r) => r.key === REMINDER_KEY)!.value as { text: string }).text, "2026-12-02");
+  await releaseReminderDay(db, "2026-12-02");
+  assert.equal((await claimReminderDay(db, "2026-12-02")).claimed, true, "after a failed email, a retry can send");
+  assert.equal((await claimReminderDay(db, "2026-12-09")).claimed, true, "next week is a new day");
 });

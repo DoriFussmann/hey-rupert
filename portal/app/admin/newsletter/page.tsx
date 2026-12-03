@@ -35,6 +35,7 @@ export default async function NewsletterPage() {
   let issuesError: string | null = "Service role key is not configured.";
   let contacts: NewsletterContact[] = [];
   let contactsError: string | null = "Service role key is not configured.";
+  let contactsCut = false;
   if (isServiceRoleConfigured()) {
     await requireAdmin();
     const supabase = createServiceClient();
@@ -44,6 +45,7 @@ export default async function NewsletterPage() {
     issuesError = list.error;
     contacts = contactList.contacts;
     contactsError = contactList.error;
+    contactsCut = contactList.cut;
   }
 
   return (
@@ -57,7 +59,7 @@ export default async function NewsletterPage() {
           {data.error} Until then, the defaults apply.
         </p>
       ) : null}
-      <NewsletterView data={data} issues={issues} issuesError={issuesError} contacts={contacts} contactsError={contactsError} />
+      <NewsletterView data={data} issues={issues} issuesError={issuesError} contacts={contacts} contactsError={contactsError} contactsCut={contactsCut} />
     </>
   );
 }

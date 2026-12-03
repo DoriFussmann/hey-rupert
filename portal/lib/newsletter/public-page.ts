@@ -89,3 +89,24 @@ export async function readLimited(body: ReadableStream<Uint8Array> | null, max: 
   }
   return new TextDecoder().decode(all);
 }
+
+/** The site's own origins. The portal's is added by the caller (from PORTAL_URL). */
+export const SITE_ORIGINS = ["https://www.heyrupert.com", "https://heyrupert.com"];
+
+/**
+ * Whether a subscribe POST may act. With an Origin header, it must be the
+ * site's or the portal's own. Without one (a script or server, not a
+ * browser form), only a JSON request may act: browsers always send Origin
+ * on a cross-site form post, and a plain form is accepted only from our own pages.
+ */
+export function subscribeOriginAllowed(origin: string | null, contentType: string | null, portalUrl: string): boolean {
+  const allowed = new Set(SITE_ORIGINS);
+  try {
+    allowed.add(new URL(portalUrl).origin);
+  } catch {
+    // A broken PORTAL_URL adds nothing.
+  }
+  const given = (origin ?? "").trim();
+  if (given) return allowed.has(given.replace(/\/+$/, "").toLowerCase());
+  return (contentType ?? "").toLowerCase().includes("application/json");
+}

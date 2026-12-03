@@ -70,15 +70,36 @@ export function asContact(raw: unknown): NewsletterContact {
   };
 }
 
-/** A plausible email address: one @, no spaces or brackets, a dot in the domain. Not proof it exists. */
+/**
+ * A plausible email address, from a deliberately small set of characters:
+ * letters, digits and . _ + ' - before the @, letters, digits, dots and
+ * hyphens after it, and a top-level domain of letters. Anything else (spaces,
+ * control characters, * % , ( ) and so on) is refused, so an address can
+ * never act as a pattern or a filter in a query. Not proof it exists.
+ */
 export function isLikelyEmail(raw: unknown): boolean {
   if (typeof raw !== "string") return false;
   const value = raw.trim();
   if (!value || value.length > MAX_EMAIL) return false;
-  return /^[^\s@<>()[\]",;:\\]+@[^\s@<>()[\]",;:\\]+\.[^\s@<>()[\]",;:\\.]{2,}$/.test(value) && !value.includes("..");
+  return /^[A-Za-z0-9._+'-]{1,64}@(?:[A-Za-z0-9-]{1,63}\.){1,8}[A-Za-z]{2,24}$/.test(value) && !value.includes("..") && !value.startsWith(".") && !value.includes(".@") && !value.includes("@-");
 }
 
-export const emailKey = (email: string) => email.trim().toLowerCase();
+/** The one form an address is stored and looked up in: trimmed and lowercase. */
+export const normaliseEmail = (email: string) => email.trim().toLowerCase();
+export const emailKey = normaliseEmail;
+
+/**
+ * What the admin may do to a contact. Unsubscribe: only someone subscribed
+ * or not yet confirmed. Resubscribe: only someone unsubscribed, never a
+ * bounced address, never a sign-up from the site that was never confirmed;
+ * and when the person unsubscribed themselves (`unsubscribed_at` is set) only
+ * with an explicit "they asked for it".
+ */
+export function contactActions(contact: Pick<NewsletterContact, "status" | "source" | "confirmed_at" | "unsubscribed_at">) {
+  const canUnsubscribe = contact.status === "subscribed" || contact.status === "pending";
+  const canResubscribe = contact.status === "unsubscribed" && !(contact.source === "website" && !contact.confirmed_at);
+  return { canUnsubscribe, canResubscribe, needsConfirm: canResubscribe && Boolean(contact.unsubscribed_at) };
+}
 
 /** The tag a client gets from its stage: Live is a client, any earlier stage is onboarding. */
 export function tagsForClient(stage: string | null | undefined): ContactTag[] {
@@ -86,7 +107,9 @@ export function tagsForClient(stage: string | null | undefined): ContactTag[] {
 }
 
 export type SyncClient = { email: string | null | undefined; name?: string | null; stage?: string | null; archived?: boolean; internal?: boolean };
-export type SyncProspect = { email: string | null | undefined; name?: string | null; client_id?: string | null };
+export type SyncProspect = { email: string | null | undefined; name?: string | null; client_id?: string | null; status?: string | null; archived?: boolean };
+/** Prospects in these states are not added to the newsletter. */
+export const SKIPPED_PROSPECT_STATUSES: readonly string[] = ["not_a_fit", "cancelled", "no_show"];
 export type SyncExisting = { id: string; email: string; tags: readonly string[]; status: string };
 export type ContactSyncPlan = {
   inserts: { email: string; name: string | null; tags: ContactTag[] }[];
@@ -96,26 +119,34 @@ export type ContactSyncPlan = {
 /**
  * What "Refresh from Clients and Prospects" changes. Clients not archived
  * get `client` (Live) or `onboarding`; prospects not yet a client get
- * `prospect`. A new address is added as subscribed. An existing contact only
+ * `prospect` (not archived, and not a poor fit, cancelled or a no-show). A
+ * new address is added as subscribed, in lowercase. An existing contact only
  * has its client / onboarding / prospect tags brought up to date: its status
  * is never touched (so an unsubscribed, bounced or unconfirmed contact stays
- * so) and its other tags, `subscriber` included, are kept. Contacts no
- * longer matched by a client or prospect are left as they are.
+ * so) and its other tags, `subscriber` included, are kept. When a client is
+ * archived, its contact loses the client / onboarding tag (it stays a
+ * contact with its other tags and status). Other contacts no longer matched
+ * are left as they are.
  */
 export function planContactSync({ clients, prospects, existing }: { clients: SyncClient[]; prospects: SyncProspect[]; existing: SyncExisting[] }): ContactSyncPlan {
   const wanted = new Map<string, { email: string; name: string | null; tags: Set<ContactTag>; fromClient: boolean }>();
+  const archivedClients = new Set<string>();
   for (const client of clients) {
-    const email = str(client.email);
-    if (client.archived || client.internal || !isLikelyEmail(email)) continue;
-    const key = emailKey(email);
+    const email = normaliseEmail(str(client.email));
+    if (!isLikelyEmail(email) || client.internal) continue;
+    if (client.archived) {
+      archivedClients.add(email);
+      continue;
+    }
+    const key = email;
     const entry = wanted.get(key) ?? { email, name: str(client.name) || null, tags: new Set<ContactTag>(), fromClient: true };
     for (const tag of tagsForClient(client.stage)) entry.tags.add(tag);
     wanted.set(key, entry);
   }
   for (const prospect of prospects) {
-    const email = str(prospect.email);
-    if (prospect.client_id || !isLikelyEmail(email)) continue;
-    const key = emailKey(email);
+    const email = normaliseEmail(str(prospect.email));
+    if (prospect.client_id || prospect.archived || SKIPPED_PROSPECT_STATUSES.includes(String(prospect.status ?? "")) || !isLikelyEmail(email)) continue;
+    const key = email;
     const entry = wanted.get(key);
     if (entry?.fromClient) continue;
     if (entry) entry.tags.add("prospect");
@@ -136,6 +167,14 @@ export function planContactSync({ clients, prospects, existing }: { clients: Syn
     const tags = asTags([...kept, ...Array.from(entry.tags)]);
     const current = asTags(row.tags);
     if (tags.join(",") !== current.join(",") || current.length !== row.tags.length) plan.updates.push({ id: row.id, tags });
+  }
+  // Archived clients no longer matched by anything else: drop only their client / onboarding tag.
+  for (const row of existing) {
+    const key = emailKey(row.email);
+    if (wanted.has(key) || !archivedClients.has(key)) continue;
+    const current = asTags(row.tags);
+    const tags = current.filter((tag) => tag !== "client" && tag !== "onboarding");
+    if (tags.length !== current.length) plan.updates.push({ id: row.id, tags });
   }
   return plan;
 }
@@ -508,7 +547,16 @@ export type SendContact = { token: string };
 export type BuiltEmail = { subject: string; preview: string; html: string; text: string; headers: Record<string, string>; unsubscribeUrl: string };
 
 const PLACEHOLDER = /\{\{\s*(article_url|subscribe_url|feedback_url)\s*\}\}/g;
-const ANY_PLACEHOLDER = /\{\{[^{}\n]{0,80}\}\}/;
+
+/** The first "{{ … }}" left in a text, whatever its length or line breaks, or null. Linear. */
+export function leftoverPlaceholder(value: string): string | null {
+  const open = value.indexOf("{{");
+  if (open < 0) return null;
+  const close = value.indexOf("}}", open + 2);
+  if (close < 0) return null;
+  const found = value.slice(open, close + 2).replace(/\s+/g, " ");
+  return found.length > 60 ? `${found.slice(0, 57)}…` : found;
+}
 
 /** The email with its body, ending, feedback links and footer, for one contact. Throws when anything is missing or a placeholder would go out unfilled. */
 export function buildIssueEmail({ issue, settings, contact, baseUrl }: { issue: SendIssue; settings: SendSettings; contact: SendContact; baseUrl: string }): BuiltEmail {
@@ -534,9 +582,10 @@ export function buildIssueEmail({ issue, settings, contact, baseUrl }: { issue: 
     ["email body", body],
     ["standard ending", ending],
   ] as const) {
-    const left = ANY_PLACEHOLDER.exec(value);
-    if (left) throw new Error(`The ${label} has a placeholder that cannot be filled: ${left[0]}. Remove it or use {{article_url}}, {{subscribe_url}} or {{feedback_url}}.`);
+    const left = leftoverPlaceholder(value);
+    if (left) throw new Error(`The ${label} has a placeholder that cannot be filled: ${left}. Remove it or use {{article_url}}, {{subscribe_url}} or {{feedback_url}}.`);
   }
+  if (!body.includes(values.article_url)) throw new Error("The email body has no link to the article. Add {{article_url}} where the reader should go to read it.");
 
   const md = [body, ending, `Was this issue useful? [Useful](${useful}) · [Not useful](${notUseful})`].filter(Boolean).join("\n\n");
   const content = markdownToEmail(md);
@@ -594,7 +643,7 @@ export function sendProblems({
   recipients: number;
   baseUrl?: string;
   now?: number;
-  /** A test send: the recipient count and "already sent" do not apply. */
+  /** A test send: the recipient count and the schedule do not apply. */
   test?: boolean;
 }): string[] {
   const problems: string[] = [];
@@ -606,8 +655,8 @@ export function sendProblems({
   if (!test) {
     if (recipients <= 0) problems.push("Choose at least one recipient.");
     else if (recipients > MAX_RECIPIENTS) problems.push(`Send to at most ${MAX_RECIPIENTS} recipients at a time. The limit is ${MAX_RECIPIENTS}.`);
-    if (issue.sent_at || (issue.scheduled_for && Date.parse(issue.scheduled_for) <= now)) problems.push("This issue has already been sent.");
-    else if (issue.scheduled_for) problems.push("This issue is scheduled. Cancel the schedule first to change it.");
+    // A sent issue can go to people who have not had it yet: the per-person claim stops a second copy.
+    if (issue.scheduled_for && Date.parse(issue.scheduled_for) > now) problems.push("This issue is scheduled. Cancel the schedule first to change it.");
   }
   if (problems.length === 0) {
     try {
@@ -687,7 +736,17 @@ export function defaultScheduleTime(now: Date): Date {
 // Numbers for an issue
 
 export type SendRow = { id: string; contact_id: string | null; email: string; resend_id: string | null; status: string; scheduled_for?: string | null; error?: string | null };
-export type EventRow = { resend_id: string; type: string };
+export type EventRow = { resend_id: string; type: string; link?: string | null };
+
+/**
+ * Resend's click tracking is set for the whole sending domain, with no way
+ * to leave single links out, so it rewrites the unsubscribe and feedback
+ * links too. Clicks on those are not counted as clicks.
+ */
+const UNCOUNTED_CLICK = /\/api\/newsletter\/(?:unsubscribe|feedback|confirm)(?:[?#/]|$)/;
+export function countsAsClick(event: EventRow): boolean {
+  return event.type !== "clicked" || !UNCOUNTED_CLICK.test(String(event.link ?? ""));
+}
 export type FeedbackRow = { contact_id: string; value: string };
 
 export type IssueStats = {
@@ -707,6 +766,7 @@ export type IssueStats = {
 function eventsById(events: readonly EventRow[]) {
   const map = new Map<string, Set<string>>();
   for (const event of events) {
+    if (!countsAsClick(event)) continue;
     const set = map.get(event.resend_id) ?? new Set<string>();
     set.add(event.type);
     map.set(event.resend_id, set);
@@ -802,10 +862,22 @@ export type SendState = {
   article_url: string | null;
   sent_at: string | null;
   scheduled_for: string | null;
+  /** Everyone except unconfirmed sign-ups, who cannot be chosen. */
   contacts: NewsletterContact[];
+  /** Unconfirmed sign-ups, counted only. */
+  pendingCount: number;
   stats: IssueStats;
   recipients: RecipientRow[];
   /** Admin addresses a test goes to. */
   testTo: string[];
   error: string | null;
 };
+
+/**
+ * Subscribed contacts who have not had this issue yet (no send row, or only
+ * a certain failure). After a send, these are who another send would reach.
+ */
+export function contactsLeft(contacts: readonly Pick<NewsletterContact, "id" | "status">[], recipients: readonly Pick<RecipientRow, "contact_id" | "retryable">[]): string[] {
+  const handled = new Set(recipients.filter((r) => r.contact_id && !r.retryable).map((r) => String(r.contact_id)));
+  return contacts.filter((c) => c.status === "subscribed" && !handled.has(c.id)).map((c) => c.id);
+}

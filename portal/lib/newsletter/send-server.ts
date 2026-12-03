@@ -17,17 +17,22 @@ import {
   type SendMessage,
 } from "./send-run.ts";
 import {
-  CONTACT_STATUSES,
+  addContactRun,
+  applyContactEventRun,
+  confirmRun,
+  loadContactList,
+  setContactStatusRun,
+  subscribeRun,
+  syncContactsRun,
+  unsubscribeRun,
+} from "./contacts-run.ts";
+import {
   CONTACT_TAGS,
   TEST_TOKEN,
-  asContact,
   asTags,
   buildIssueEmail,
   confirmUrl,
-  emailKey,
-  isLikelyEmail,
   issueStats,
-  planContactSync,
   recipientRows,
   sendProblems,
   type ContactStatus,
@@ -74,91 +79,29 @@ async function realSend(message: SendMessage) {
 // ---------------------------------------------------------------------------
 // Contacts
 
-export async function loadContacts(supabase: ServiceClient): Promise<{ contacts: NewsletterContact[]; error: string | null }> {
+const cancel = (id: string) => cancelScheduledEmail(id);
+
+/** The contacts for the admin pages; unconfirmed sign-ups come last. `cut` says the list stopped at its limit. */
+export async function loadContacts(supabase: ServiceClient): Promise<{ contacts: NewsletterContact[]; cut: boolean; error: string | null }> {
   try {
-    const { data, error } = await supabase
-      .from("newsletter_contacts")
-      .select("id, email, name, tags, status, source, confirmed_at, unsubscribed_at, created_at")
-      .order("email", { ascending: true })
-      .limit(5000);
-    if (error) return { contacts: [], error: sendErrorMessage(error) };
-    return { contacts: (data ?? []).map(asContact), error: null };
+    return await loadContactList(supabase);
   } catch (err) {
-    return { contacts: [], error: err instanceof Error ? err.message : "Unable to load the contacts." };
+    return { contacts: [], cut: false, error: err instanceof Error ? err.message : "Unable to load the contacts." };
   }
 }
-
-const text = (raw: unknown) => (typeof raw === "string" ? raw.trim() : "");
 
 /** Brings the contact list up to date with Clients and Prospects. Never changes anyone's status. */
 export async function syncContacts(supabase: ServiceClient): Promise<Result<{ added: number; updated: number }>> {
-  const [clientsRes, prospectsRes, existingRes] = await Promise.all([
-    supabase.from("clients").select("*"),
-    supabase.from("prospects").select("email, name, client_id"),
-    supabase.from("newsletter_contacts").select("id, email, tags, status"),
-  ]);
-  if (existingRes.error) return { ok: false, error: sendErrorMessage(existingRes.error) };
-  if (clientsRes.error) return { ok: false, error: `Clients could not be read: ${clientsRes.error.message}` };
-  if (prospectsRes.error) return { ok: false, error: `Prospects could not be read: ${prospectsRes.error.message}` };
-
-  const clients = (clientsRes.data ?? []).map((row: Record<string, unknown>) => ({
-    email: text(row.email) || text(row.founder_email),
-    name: [text(row.first_name), text(row.last_name)].filter(Boolean).join(" ") || text(row.founder_name) || null,
-    stage: typeof row.stage === "string" ? row.stage : null,
-    archived: Boolean(row.archived_at),
-    // The Match Sandbox and test pilots are internal, not people.
-    internal: row.is_match_sandbox === true || row.is_test_pilot === true,
-  }));
-  const prospects = (prospectsRes.data ?? []).map((row: Record<string, unknown>) => ({
-    email: text(row.email),
-    name: text(row.name) || null,
-    client_id: typeof row.client_id === "string" ? row.client_id : null,
-  }));
-  const existing = (existingRes.data ?? []).map((row: Record<string, unknown>) => ({
-    id: String(row.id),
-    email: String(row.email ?? ""),
-    tags: Array.isArray(row.tags) ? row.tags.map(String) : [],
-    status: String(row.status ?? ""),
-  }));
-  const plan = planContactSync({ clients, prospects, existing });
-
-  let added = 0;
-  for (const row of plan.inserts) {
-    const { error } = await supabase.from("newsletter_contacts").insert({ ...row, status: "subscribed", source: "system", token: newToken() });
-    // Added meanwhile (another tab, or the site): the next sync tags it.
-    if (error && error.code !== "23505") return { ok: false, error: sendErrorMessage(error) };
-    if (!error) added += 1;
-  }
-  let updated = 0;
-  for (const row of plan.updates) {
-    const { error } = await supabase.from("newsletter_contacts").update({ tags: row.tags, updated_at: nowIso() }).eq("id", row.id);
-    if (error) return { ok: false, error: sendErrorMessage(error) };
-    updated += 1;
-  }
-  return { ok: true, added, updated };
-}
-
-async function findByEmail(supabase: ServiceClient, email: string) {
-  // Exact match, any case: the address's own % and _ are escaped for ilike.
-  const pattern = emailKey(email).replace(/[\\%_]/g, (c) => `\\${c}`);
-  return supabase.from("newsletter_contacts").select("id, email, name, tags, status, token, confirm_sent_at").ilike("email", pattern).limit(1).maybeSingle();
+  return syncContactsRun(supabase, newToken);
 }
 
 export async function addContact(supabase: ServiceClient, raw: { email: string; name?: string; tags?: string[] }): Promise<Result> {
-  const email = text(raw.email);
-  if (!isLikelyEmail(email)) return { ok: false, error: "Enter a valid email address." };
-  const name = text(raw.name).slice(0, 100) || null;
-  const existing = await findByEmail(supabase, email);
-  if (existing.error) return { ok: false, error: sendErrorMessage(existing.error) };
-  if (existing.data) return { ok: false, error: "That address is already in the list." };
-  const { error } = await supabase.from("newsletter_contacts").insert({ email, name, tags: asTags(raw.tags ?? []), status: "subscribed", source: "manual", token: newToken() });
-  if (error) return { ok: false, error: error.code === "23505" ? "That address is already in the list." : sendErrorMessage(error) };
-  return { ok: true };
+  return addContactRun(supabase, raw, newToken);
 }
 
 export async function updateContact(supabase: ServiceClient, id: string, raw: { name?: string; tags?: string[] }): Promise<Result> {
   const patch: Record<string, unknown> = { updated_at: nowIso() };
-  if (raw.name !== undefined) patch.name = text(raw.name).slice(0, 100) || null;
+  if (raw.name !== undefined) patch.name = (typeof raw.name === "string" ? raw.name.trim() : "").slice(0, 100) || null;
   if (raw.tags !== undefined) {
     if (!Array.isArray(raw.tags) || raw.tags.some((tag) => !CONTACT_TAGS.includes(tag as ContactTag))) return { ok: false, error: "Unknown tag." };
     patch.tags = asTags(raw.tags);
@@ -169,29 +112,9 @@ export async function updateContact(supabase: ServiceClient, id: string, raw: { 
   return { ok: true };
 }
 
-/**
- * Unsubscribes or resubscribes a contact from the admin. Someone who
- * unsubscribed themselves (from an email link) is resubscribed only with
- * `confirmed`, i.e. they asked for it. A bounced address cannot be resubscribed here.
- */
+/** Unsubscribes or resubscribes a contact from the admin (rules in `contactActions`). Unsubscribing cancels their scheduled emails. */
 export async function setContactStatus(supabase: ServiceClient, id: string, status: ContactStatus, confirmed = false): Promise<Result> {
-  if (!CONTACT_STATUSES.includes(status) || (status !== "subscribed" && status !== "unsubscribed")) return { ok: false, error: "Unknown status." };
-  const { data, error } = await supabase.from("newsletter_contacts").select("id, status, unsubscribed_at").eq("id", id).maybeSingle();
-  if (error) return { ok: false, error: sendErrorMessage(error) };
-  if (!data) return { ok: false, error: "That contact no longer exists." };
-  if (status === "unsubscribed") {
-    // unsubscribed_at stays empty: it is set only when the person unsubscribes themselves (a link, one-click, a spam complaint).
-    const { error: updateError } = await supabase.from("newsletter_contacts").update({ status: "unsubscribed", unsubscribed_at: null, updated_at: nowIso() }).eq("id", id);
-    return updateError ? { ok: false, error: sendErrorMessage(updateError) } : { ok: true };
-  }
-  if (data.status === "bounced") return { ok: false, error: "This address bounced. Fix the address by adding it again as a new contact." };
-  if (data.status === "pending") return { ok: false, error: "This person has not confirmed yet. They are subscribed when they click the link in the confirmation email." };
-  // Unsubscribed themselves (unsubscribed_at is set only then) needs the explicit confirm.
-  if (data.status === "unsubscribed" && data.unsubscribed_at && !confirmed) {
-    return { ok: false, error: "This person unsubscribed. Resubscribe them only if they asked you to." };
-  }
-  const { error: updateError } = await supabase.from("newsletter_contacts").update({ status: "subscribed", unsubscribed_at: null, updated_at: nowIso() }).eq("id", id);
-  return updateError ? { ok: false, error: sendErrorMessage(updateError) } : { ok: true };
+  return setContactStatusRun(supabase, id, status, confirmed, cancel);
 }
 
 // ---------------------------------------------------------------------------
@@ -244,7 +167,7 @@ async function inChunks<T>(ids: string[], load: (chunk: string[]) => Promise<{ d
 
 /** Everything step 4 shows. Never throws: `error` says what is missing. */
 export async function loadSendState(supabase: ServiceClient, issueId: string): Promise<SendState> {
-  const empty: SendState = { article_url: null, sent_at: null, scheduled_for: null, contacts: [], stats: EMPTY_STATS, recipients: [], testTo: adminAddresses(), error: null };
+  const empty: SendState = { article_url: null, sent_at: null, scheduled_for: null, contacts: [], pendingCount: 0, stats: EMPTY_STATS, recipients: [], testTo: adminAddresses(), error: null };
   try {
     const issue = await supabase.from("newsletter_issues").select("article_url, sent_at, scheduled_for").eq("id", issueId).maybeSingle();
     if (issue.error) return { ...empty, error: sendTableError(issue.error) ? SEND_TABLES_MISSING : issue.error.message };
@@ -255,11 +178,14 @@ export async function loadSendState(supabase: ServiceClient, issueId: string): P
     ]);
     const failed = sendsRes.error ?? feedbackRes.error;
     if (contacts.error || failed) return { ...empty, error: contacts.error ?? sendErrorMessage(failed!) };
+    // Unconfirmed sign-ups cannot be chosen: they are left out of the step, so a flood of them cannot slow it down.
+    const pendingCount = contacts.contacts.filter((c) => c.status === "pending").length;
+    contacts.contacts = contacts.contacts.filter((c) => c.status !== "pending");
     const sends = (sendsRes.data ?? []) as SendRow[];
     const feedback = (feedbackRes.data ?? []) as FeedbackRow[];
     const ids = sends.map((row) => row.resend_id).filter((id): id is string => Boolean(id));
     const events = await inChunks<EventRow>(ids, async (chunk) => {
-      const res = await supabase.from("email_events").select("resend_id, type").in("resend_id", chunk);
+      const res = await supabase.from("email_events").select("resend_id, type, link").in("resend_id", chunk);
       return { data: (res.data ?? []) as EventRow[], error: res.error };
     });
     const now = Date.now();
@@ -268,6 +194,7 @@ export async function loadSendState(supabase: ServiceClient, issueId: string): P
       sent_at: typeof issue.data?.sent_at === "string" ? issue.data.sent_at : null,
       scheduled_for: typeof issue.data?.scheduled_for === "string" ? issue.data.scheduled_for : null,
       contacts: contacts.contacts,
+      pendingCount,
       stats: issueStats(sends, events, feedback, now),
       recipients: recipientRows(sends, events, feedback, now),
       testTo: adminAddresses(),
@@ -281,8 +208,6 @@ export async function loadSendState(supabase: ServiceClient, issueId: string): P
 // ---------------------------------------------------------------------------
 // The public links
 
-export const CONFIRM_RESEND_MS = 10 * 60_000;
-
 /** Builds and sends the double opt-in email. Not tracked: it is an access link. */
 async function sendConfirmation(email: string, token: string, fromName: string) {
   const link = confirmUrl(PORTAL_URL, token);
@@ -290,101 +215,34 @@ async function sendConfirmation(email: string, token: string, fromName: string) 
   const body = [
     "Hi,",
     `Please confirm that you want the weekly newsletter from ${who} at Rupert. It comes once a week, on Friday, and every issue has an unsubscribe link.`,
-    `[Confirm Subscription] → ${link}`,
+    "Open the link and press Confirm:",
+    `[Open the Confirmation Page] → ${link}`,
     "If you did not ask for this, ignore this email. You will not be added.",
   ].join("\n\n");
   return sendEmail({ to: [email], subject: "Confirm your subscription", text: body, html: plainEmailHtml(body), ...(fromName.trim() ? { fromName: fromName.trim() } : {}) });
 }
 
-/**
- * A subscribe request from the site. Whatever happens, the caller answers
- * the same way, so nobody can learn whether an address is on the list.
- * New: pending, tagged subscriber, confirmation sent. Pending or unsubscribed
- * again: a confirmation, at most once per 10 minutes. Subscribed or bounced: nothing sent.
- */
-export async function handleSubscribe(supabase: ServiceClient, email: string, name: string | null): Promise<void> {
+/** A subscribe request from the site (rules and limits in `subscribeRun`). The caller answers the same way whatever happens. */
+export async function handleSubscribe(supabase: ServiceClient, email: string, name: string | null) {
   const settings = await loadSendSettings(supabase);
   const fromName = settings.ok ? settings.settings.from_name : "";
-  let found = await findByEmail(supabase, email);
-  if (found.error) throw new Error(found.error.message);
-  if (!found.data) {
-    const token = newToken();
-    const { error } = await supabase
-      .from("newsletter_contacts")
-      .insert({ email, name, tags: ["subscriber"], status: "pending", source: "website", token, confirm_sent_at: nowIso() });
-    if (!error) {
-      const sent = await sendConfirmation(email, token, fromName);
-      if (!sent.ok) console.error(`Newsletter confirmation not sent: ${sent.reason}`);
-      return;
-    }
-    if (error.code !== "23505") throw new Error(error.message);
-    found = await findByEmail(supabase, email);
-    if (found.error || !found.data) return;
-  }
-  const contact = found.data as { id: string; status: string; tags: string[] | null; token: string };
-  const tags = asTags([...(contact.tags ?? []), "subscriber"]);
-  if (contact.status === "subscribed") {
-    if (!(contact.tags ?? []).includes("subscriber")) await supabase.from("newsletter_contacts").update({ tags, updated_at: nowIso() }).eq("id", contact.id);
-    return;
-  }
-  if (contact.status !== "pending" && contact.status !== "unsubscribed") return;
-  // One conditional update claims the right to send, so two requests at once send one email.
-  const cutoff = new Date(Date.now() - CONFIRM_RESEND_MS).toISOString();
-  const claimed = await supabase
-    .from("newsletter_contacts")
-    .update({ status: "pending", tags, confirm_sent_at: nowIso(), updated_at: nowIso() })
-    .eq("id", contact.id)
-    .in("status", ["pending", "unsubscribed"])
-    .or(`confirm_sent_at.is.null,confirm_sent_at.lt."${cutoff}"`)
-    .select("id");
-  if (claimed.error) throw new Error(claimed.error.message);
-  if (!claimed.data || claimed.data.length === 0) return;
-  const sent = await sendConfirmation(String((found.data as { email: string }).email), contact.token, fromName);
-  if (!sent.ok) console.error(`Newsletter confirmation not sent: ${sent.reason}`);
+  return subscribeRun(supabase, email, name, { sendConfirmation: (to, token) => sendConfirmation(to, token, fromName), newToken });
 }
 
-type TokenContact = { id: string; status: string };
-
-async function byToken(supabase: ServiceClient, token: string): Promise<TokenContact | null> {
-  // Looked up by the unique index only; the token itself is never logged.
-  const { data, error } = await supabase.from("newsletter_contacts").select("id, status").eq("token", token).maybeSingle();
-  if (error) throw new Error(sendTableError(error) ? SEND_TABLES_MISSING : "The contact could not be read.");
-  return data ? { id: String(data.id), status: String(data.status) } : null;
+/** The confirm button: an unconfirmed contact becomes a subscriber. */
+export async function handleConfirm(supabase: ServiceClient, token: string) {
+  return confirmRun(supabase, token);
 }
 
-/** The confirm link: pending becomes subscribed. Already subscribed: the same answer. */
-export async function handleConfirm(supabase: ServiceClient, token: string): Promise<"subscribed" | "unknown"> {
-  const contact = await byToken(supabase, token);
-  if (!contact) return "unknown";
-  if (contact.status === "subscribed") return "subscribed";
-  if (contact.status !== "pending") return "unknown";
-  const { error } = await supabase
-    .from("newsletter_contacts")
-    .update({ status: "subscribed", confirmed_at: nowIso(), unsubscribed_at: null, updated_at: nowIso() })
-    .eq("id", contact.id)
-    .eq("status", "pending");
-  if (error) throw new Error("The subscription could not be saved.");
-  return "subscribed";
-}
-
-/** The unsubscribe button (or a mail app's one-click). Idempotent. */
-export async function handleUnsubscribe(supabase: ServiceClient, token: string): Promise<"unsubscribed" | "unknown"> {
-  const contact = await byToken(supabase, token);
-  if (!contact) return "unknown";
-  if (contact.status === "subscribed" || contact.status === "pending") {
-    const { error } = await supabase
-      .from("newsletter_contacts")
-      .update({ status: "unsubscribed", unsubscribed_at: nowIso(), updated_at: nowIso() })
-      .eq("id", contact.id)
-      .in("status", ["subscribed", "pending"]);
-    if (error) throw new Error("The change could not be saved.");
-  }
-  return "unsubscribed";
+/** The unsubscribe button (or a mail app's one-click). Also cancels the contact's scheduled emails. Idempotent. */
+export async function handleUnsubscribe(supabase: ServiceClient, token: string) {
+  return unsubscribeRun(supabase, token, cancel);
 }
 
 /** Useful / Not useful, from someone the issue was sent to. A second answer replaces the first. */
 export async function handleFeedback(supabase: ServiceClient, token: string, issueId: string, value: "useful" | "not_useful"): Promise<"saved" | "unknown"> {
-  const contact = await byToken(supabase, token);
+  const { data: contact, error: contactError } = await supabase.from("newsletter_contacts").select("id").eq("token", token).maybeSingle();
+  if (contactError) throw new Error("The contact could not be read.");
   if (!contact) return "unknown";
   const sent = await supabase.from("newsletter_sends").select("id").eq("issue_id", issueId).eq("contact_id", contact.id).maybeSingle();
   if (sent.error || !sent.data) return "unknown";
@@ -398,26 +256,7 @@ export async function handleFeedback(supabase: ServiceClient, token: string, iss
 // ---------------------------------------------------------------------------
 // Resend webhook
 
-/**
- * After the webhook stored an event: when the email was a newsletter send
- * and it bounced or was marked as spam, the contact gets no more issues
- * (bounced, or unsubscribed for a complaint). Never throws; a missing table
- * just means nothing to do.
- */
+/** After the webhook stored an event: a bounce or complaint stops the contact's mail and cancels what is scheduled for them. Never throws. */
 export async function applyNewsletterEvent(supabase: ServiceClient, resendId: string, type: string): Promise<void> {
-  if (type !== "bounced" && type !== "complained") return;
-  try {
-    const { data, error } = await supabase.from("newsletter_sends").select("contact_id").eq("resend_id", resendId).limit(1).maybeSingle();
-    if (error || !data?.contact_id) return;
-    const patch =
-      type === "bounced"
-        ? { status: "bounced", updated_at: nowIso() }
-        : { status: "unsubscribed", unsubscribed_at: nowIso(), updated_at: nowIso() };
-    // A bounce does not overwrite an unsubscribe: both stop the mail, and the unsubscribe was the person's own choice.
-    const query = supabase.from("newsletter_contacts").update(patch).eq("id", String(data.contact_id));
-    const { error: updateError } = type === "bounced" ? await query.neq("status", "unsubscribed") : await query;
-    if (updateError) console.error(`Newsletter contact not updated after a ${type} event: ${updateError.message}`);
-  } catch (err) {
-    console.error(`Newsletter event not applied: ${err instanceof Error ? err.message : String(err)}`);
-  }
+  await applyContactEventRun(supabase, resendId, type, cancel);
 }

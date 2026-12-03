@@ -233,8 +233,13 @@ export async function runSendIssue(db: Db, issueId: string, contactIds: readonly
 
   const done = result.remaining === 0;
   if (done && (result.sent > 0 || result.scheduled > 0 || result.alreadyHandled > 0)) {
-    const patch = scheduledFor ? { scheduled_for: scheduledFor } : { sent_at: new Date(now()).toISOString(), status: "sent" };
-    const updated = await db.from("newsletter_issues").update({ ...patch, updated_at: new Date(now()).toISOString() }).eq("id", issue.id);
+    const stamp = new Date(now()).toISOString();
+    // A later send to people who had not had it keeps the first send's time.
+    const updated = scheduledFor
+      ? await db.from("newsletter_issues").update({ scheduled_for: scheduledFor, updated_at: stamp }).eq("id", issue.id)
+      : issue.sent_at
+        ? await db.from("newsletter_issues").update({ status: "sent", updated_at: stamp }).eq("id", issue.id)
+        : await db.from("newsletter_issues").update({ sent_at: stamp, status: "sent", updated_at: stamp }).eq("id", issue.id).is("sent_at", null);
     if (updated?.error) note(`The issue could not be marked: ${updated.error.message}`);
   }
   return { ok: true, ...result, done };
@@ -270,7 +275,22 @@ async function claimRecipient(
   return { ok: true, id: id ? String(id) : null };
 }
 
-export type CancelResult = { ok: true; cancelled: number; failed: number; remaining: number; errors: string[] } | { ok: false; error: string };
+export type CancelResult =
+  | {
+      ok: true;
+      cancelled: number;
+      failed: number;
+      remaining: number;
+      /** Rows still being sent, or that may have gone out (a timeout): they may be with Resend and cannot be cancelled here. */
+      uncertain: number;
+      errors: string[];
+    }
+  | { ok: false; error: string };
+
+/** The words for `uncertain` in a cancel result. */
+export function uncertainNote(n: number) {
+  return n > 0 ? `${n} ${n === 1 ? "email" : "emails"} may already be with Resend and could not be cancelled; check them in Resend.` : "";
+}
 
 /**
  * Cancels every scheduled email of an issue through Resend. A cancelled
@@ -292,7 +312,10 @@ export async function runCancelSchedule(
   const rowsRes = await db.from("newsletter_sends").select("id, email, resend_id, scheduled_for").eq("issue_id", issueId).eq("status", "scheduled");
   if (rowsRes.error) return { ok: false, error: sendErrorMessage(rowsRes.error) };
   const rows = (rowsRes.data ?? []) as { id: string; email: string; resend_id: string | null; scheduled_for: string | null }[];
-  const result = { cancelled: 0, failed: 0, remaining: 0, errors: [] as string[] };
+  const unsureRes = await db.from("newsletter_sends").select("id, status, error").eq("issue_id", issueId).in("status", ["queued", "failed"]);
+  if (unsureRes.error) return { ok: false, error: sendErrorMessage(unsureRes.error) };
+  const uncertain = ((unsureRes.data ?? []) as { status: string; error: string | null }[]).filter((r) => r.status === "queued" || String(r.error ?? "").startsWith(UNKNOWN)).length;
+  const result = { cancelled: 0, failed: 0, remaining: 0, uncertain, errors: [] as string[] };
   let lastCall = -Infinity;
   for (let index = 0; index < rows.length; index += 1) {
     if (now() - started > budget) {
@@ -329,4 +352,63 @@ export async function runCancelSchedule(
     await db.from("newsletter_issues").update({ scheduled_for: null, updated_at: new Date(now()).toISOString() }).eq("id", issueId);
   }
   return { ok: true, ...result };
+}
+
+/**
+ * Cancels every scheduled email of one contact (they unsubscribed, bounced
+ * or complained), so a scheduled issue does not reach them. A cancelled
+ * row is removed; when Resend refuses, the row stays and the reason is
+ * written on it. An issue left with no scheduled rows is no longer scheduled.
+ */
+export async function cancelContactSchedules(db: Db, contactId: string, cancel: Canceller): Promise<{ cancelled: number; failed: number }> {
+  const out = { cancelled: 0, failed: 0 };
+  const rowsRes = await db.from("newsletter_sends").select("id, issue_id, resend_id").eq("contact_id", contactId).eq("status", "scheduled");
+  if (rowsRes.error) return out;
+  const issues = new Set<string>();
+  for (const row of (rowsRes.data ?? []) as { id: string; issue_id: string; resend_id: string | null }[]) {
+    let result: SendResult;
+    try {
+      result = row.resend_id ? await cancel(row.resend_id) : { ok: false, reason: "Resend gave no id for it." };
+    } catch (err) {
+      result = { ok: false, reason: err instanceof Error ? err.message : String(err) };
+    }
+    if (result.ok) {
+      await db.from("newsletter_sends").delete().eq("id", row.id).eq("status", "scheduled");
+      issues.add(String(row.issue_id));
+      out.cancelled += 1;
+    } else {
+      await db.from("newsletter_sends").update({ error: `Could not cancel after an unsubscribe or bounce: ${result.reason}`.slice(0, 500), updated_at: new Date().toISOString() }).eq("id", row.id);
+      out.failed += 1;
+    }
+  }
+  for (const issueId of Array.from(issues)) {
+    const left = await db.from("newsletter_sends").select("id").eq("issue_id", issueId).eq("status", "scheduled");
+    if (!left.error && (left.data ?? []).length === 0) await db.from("newsletter_issues").update({ scheduled_for: null, updated_at: new Date().toISOString() }).eq("id", issueId);
+  }
+  return out;
+}
+
+/** The settings key that records the day the Wednesday reminder went out. */
+export const REMINDER_KEY = "reminder_sent_on";
+
+/**
+ * Claims today's reminder, so two runs at once (or a retry) send one email.
+ * One conditional update: it changes the saved day only if it is not
+ * already today. `release` gives the day back when the email then fails.
+ */
+export async function claimReminderDay(db: Db, day: string): Promise<{ claimed: boolean; error?: string }> {
+  const created = await db.from("newsletter_settings").insert({ key: REMINDER_KEY, value: { text: "" } });
+  if (created?.error && created.error.code !== "23505") return { claimed: false, error: sendErrorMessage(created.error) };
+  const { data, error } = await db
+    .from("newsletter_settings")
+    .update({ value: { text: day }, updated_at: new Date().toISOString() })
+    .eq("key", REMINDER_KEY)
+    .neq("value->>text", day)
+    .select("key");
+  if (error) return { claimed: false, error: sendErrorMessage(error) };
+  return { claimed: (data ?? []).length > 0 };
+}
+
+export async function releaseReminderDay(db: Db, day: string): Promise<void> {
+  await db.from("newsletter_settings").update({ value: { text: "" }, updated_at: new Date().toISOString() }).eq("key", REMINDER_KEY).eq("value->>text", day);
 }

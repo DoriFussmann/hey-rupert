@@ -16,12 +16,14 @@ export function NewsletterView({
   issuesError,
   contacts,
   contactsError,
+  contactsCut,
 }: {
   data: NewsletterData;
   issues: IssueSummary[];
   issuesError: string | null;
   contacts: NewsletterContact[];
   contactsError: string | null;
+  contactsCut: boolean;
 }) {
   // One scan at a time, whichever section started it.
   const scan = useScan();
@@ -31,7 +33,7 @@ export function NewsletterView({
         <IssuesSection issues={issues} error={issuesError} />
       </section>
       <section id="contacts" className="scroll-mt-lg">
-        <ContactsSection contacts={contacts} error={contactsError} />
+        <ContactsSection contacts={contacts} error={contactsError} cut={contactsCut} />
       </section>
       <section id="ideas" className="scroll-mt-lg">
         <IdeasSection ideas={data.ideas} defaultAudience={data.settings.audience} scan={scan} />
