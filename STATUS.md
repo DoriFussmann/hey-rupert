@@ -1,7 +1,7 @@
 # STATUS — hey-rupert
 
 Maintained by Claude at the end of every working session. Framework: "Operating Framework" doc in the Night Ventures Claude project.
-Last updated: 2026-12-03.
+Last updated: 2026-12-03 (Newsletter foundation).
 
 ## What this is
 - **`site/`**: public marketing site for Rupert (heyrupert.com), an expert-managed investor-outreach service for founders. It is not SaaS and not a CRM. Positioning is in `New Build Site.md`, brand in `Design Guide.md`, all copy in `site_copy.md`.
@@ -85,7 +85,18 @@ There are no site lint, typecheck or test scripts, and no CI build workflow.
 - Loads every live client's contact rows on each page view: fine for a handful of clients; at a few dozen it needs a stored snapshot (open work).
 - Not yet checked signed in on production by Claude: the built-in browser had no portal session on 2026-12-03.
 
+## Newsletter (since #239, 2026-12-03)
+- **What it is:** a weekly newsletter tool in the admin. Each issue will be an Article on the site (a "Newsletter" series) plus a Friday email with a link to it. The full plan and the CEO's choices are in `DECISIONS.md` (2026-12-03).
+- **Live now:** `/admin/newsletter` (nav group Newsletter): Idea Bank, Sources, Settings (default audience, voice, standard ending). No email, AI or URL fetching yet.
+- **Code:** `lib/newsletter/` (`defaults.ts`, `core.ts` pure and tested, `server.ts`), `app/admin/newsletter/`, `app/admin/newsletter-actions.ts`.
+- **Tables** (`supabase/newsletter.sql`, applied 2026-12-03): `newsletter_settings` (key → `{"text"}`; no row means the default), `newsletter_sources`, `newsletter_ideas` (`sources` is a JSON list of links and pasted text).
+- **Voice default** is a copy of Rupert's Voice text in TNV's AEO Playbook, taken 2026-12-03. TNV and the portal have separate Supabase projects, so it does not follow later edits there.
+- Not yet checked signed in on production by Claude: the built-in browser had no portal session on 2026-12-03. Signed out, `/admin/newsletter` redirects to the login page.
+
 ## Open work
+- Newsletter, next packages: (2) Write: link, text or PDF plus audience → angles → draft with The Short Answer, FAQ, keywords and LinkedIn drafts; (3) Scan for Potential Topics over `newsletter_sources` (sites and RSS) into the Idea Bank with a score; (4) Send: preview, test send, recipient list with tags (client, onboarding, prospect, subscriber), unsubscribe, schedule, stats, feedback, Wednesday reminder email to the admin; (5) Publish the article to `site/src/content/articles/`, a `/newsletter` page and a subscribe form with a confirmation email.
+- Newsletter, waiting on the CEO (asked 2026-12-03): three public endpoints (subscribe, unsubscribe, feedback) in `lib/public-paths.ts`; a GitHub token and an OpenAI key in the portal's Vercel env; whether the first issue goes to all 14 addresses (12 active clients, 2 prospects).
+- Newsletter ideas accepted for later: none yet. Offered 2026-12-03: a subscribe box at the end of every article; a newsletter opt-in on the call booking form.
 - War Room: confirm it signed in on production. Then, as clients grow, a snapshot table filled by a cron so the page doesn't recompute every client on each load.
 - Suspected, not confirmed: `upcomingDays` (`presend.ts`, the client's "next five sending days") dates a contact's first email by the day it was added, so a contact added by the evening push shows a day early, and its follow-up too. The War Room uses `firstEmailDay` instead.
 - Legal templates (Service Order 4.2 and package line, Statement of Work, Launch Confirmation) still say "up to 30 emails". Replacement wording has been drafted; the CEO publishes it as new versions in admin.
