@@ -8,7 +8,7 @@ import type { RunMode, StepId } from "@/lib/outreach/readiness";
  * to show the steps as they are saved. Best effort: if it doesn't start, the button can be pressed
  * again, and the Saturday run covers the week anyway.
  */
-export async function kickReadiness(options: { mode: RunMode; clientId?: string | null; step?: StepId | null; weekStart: string }): Promise<boolean> {
+export async function kickReadiness(options: { mode: Exclude<RunMode, "preflight" | "all">; clientId?: string | null; step?: StepId | null; weekStart: string }): Promise<boolean> {
   const secret = process.env.CRON_SECRET;
   if (!secret) return false;
   const params = new URLSearchParams({ mode: options.mode, week: options.weekStart });

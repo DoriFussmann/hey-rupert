@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { startReadinessRun } from "@/app/admin/readiness-actions";
 import { STATE_LABEL, StateIcon } from "@/app/admin/war-room/state-icon";
 import {
@@ -32,9 +32,10 @@ export type ReadinessViewRow = {
 
 const OVERALL_STATE: Record<Overall, CellState> = { Ready: "ok", "Needs you": "watch", Blocked: "problem", "Not checked": "pending" };
 const LEGEND: CellState[] = ["ok", "watch", "problem", "pending", "na"];
-/** How long the page keeps refreshing after a button starts a run. */
+/** The page refreshes this often while a run is in progress. */
 const POLL_MS = 5_000;
-const POLL_FOR_MS = 6 * 60_000;
+/** After a click, how long to wait for the run to show up before giving up on it. */
+const START_GRACE_MS = 60_000;
 
 const button =
   "rounded-md border border-border bg-surface px-sm py-xs text-body-sm text-secondary transition-colors duration-hover hover:text-heading disabled:opacity-40";
@@ -115,21 +116,28 @@ const HEAD = [
   "Overall",
 ];
 
-export function ReadinessGrid({ rows, weekStart, running }: { rows: ReadinessViewRow[]; weekStart: string; running: boolean }) {
+export function ReadinessGrid({ rows, weekStart, running }: { rows: ReadinessViewRow[]; weekStart: string; /** The lock message while a run is in progress, else null. */ running: string | null }) {
   const router = useRouter();
   const [open, setOpen] = useState<Set<string>>(new Set());
-  const [pollUntil, setPollUntil] = useState<number>(running ? Date.now() + POLL_FOR_MS : 0);
+  const [pollUntil, setPollUntil] = useState<number>(0);
+  const runningRef = useRef(running);
+  runningRef.current = running;
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
+  // Buttons wait while a run holds the lock or the page is following one.
+  const locked = Boolean(busy) || Boolean(running) || pollUntil > 0;
+
+  // Follow any run in progress (one started here, the Saturday one, another tab) until it ends.
+  useEffect(() => {
+    if (running) setPollUntil((until) => until || Date.now());
+  }, [running]);
 
   useEffect(() => {
     if (!pollUntil) return;
     const timer = setInterval(() => {
-      if (Date.now() > pollUntil) {
-        setPollUntil(0);
-        return;
-      }
       router.refresh();
+      // Stops once the run has finished (or the 15-minute lock has lapsed) and the start grace is over.
+      if (!runningRef.current && Date.now() > pollUntil) setPollUntil(0);
     }, POLL_MS);
     return () => clearInterval(timer);
   }, [pollUntil, router]);
@@ -141,7 +149,7 @@ export function ReadinessGrid({ rows, weekStart, running }: { rows: ReadinessVie
       const res = await startReadinessRun(input);
       if (res.ok) {
         setMessage({ kind: "ok", text: "Started. The page refreshes as each step finishes; the Web & Hunter Check can take a few minutes." });
-        setPollUntil(Date.now() + POLL_FOR_MS);
+        setPollUntil(Date.now() + START_GRACE_MS);
       } else setMessage({ kind: "error", text: res.error });
     } catch (err) {
       setMessage({ kind: "error", text: err instanceof Error ? err.message : "The run didn't start. Try again." });
@@ -170,15 +178,21 @@ export function ReadinessGrid({ rows, weekStart, running }: { rows: ReadinessVie
           ))}
         </div>
         <div className="flex flex-wrap items-center gap-sm">
-          {pollUntil ? <span className="text-[12px] text-secondary">Running… refreshing</span> : null}
-          <button type="button" className={button} disabled={Boolean(busy)} onClick={() => start("all", { kind: "all", weekStart })}>
-            {busy === "all" ? "Starting…" : "Re-do all steps"}
-          </button>
-          <button type="button" className={primary} disabled={Boolean(busy)} onClick={() => start("recheck", { kind: "recheck", weekStart })}>
+          {pollUntil || running ? <span className="text-[12px] text-secondary">Running… refreshing</span> : null}
+          <button type="button" className={primary} disabled={locked} onClick={() => start("recheck", { kind: "recheck", weekStart })}>
             {busy === "recheck" ? "Starting…" : "Run check"}
           </button>
         </div>
       </div>
+      <p className="mb-sm text-[12px] text-secondary">
+        Run check re-runs every step. Verify continues with the week&apos;s contacts not verified yet; a contact that already passed keeps its pass (a check is
+        reused for 180 days), and the nightly run fails a held pass whose address has bounced since or that you removed. There is no re-verify of passes.
+      </p>
+      {running ? (
+        <p role="status" className="mb-sm text-body-sm text-secondary">
+          {running}
+        </p>
+      ) : null}
       {message ? (
         <p role={message.kind === "error" ? "alert" : "status"} className={`mb-sm text-body-sm ${message.kind === "error" ? "text-error" : "text-secondary"}`}>
           {message.text}
@@ -290,7 +304,7 @@ export function ReadinessGrid({ rows, weekStart, running }: { rows: ReadinessVie
                                 <button
                                   type="button"
                                   className={button}
-                                  disabled={Boolean(busy)}
+                                  disabled={locked}
                                   onClick={() => start(key, { kind: "step", weekStart, clientId: row.clientId, step: s.id as StepId })}
                                 >
                                   {busy === key ? "Starting…" : "Re-do"}

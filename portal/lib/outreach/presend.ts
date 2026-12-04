@@ -316,3 +316,30 @@ export function upcomingDays<T extends QueueMessage & PacedContact>(
   }
   return days;
 }
+
+/**
+ * The nightly check's walk over the queue, in order: contacts that passed or are unchecked count
+ * toward what the day needs plus spares (`want`); failed ones and ones skipped this run don't.
+ * Returns that window; its unchecked contacts get the Web & Hunter Check, its passed ones only the
+ * cheap re-check (heldPassFailure).
+ */
+export function walkQueue<T extends { id: string; send_check?: "pass" | "fail" | null }>(queue: T[], want: number, skipped: Set<string>) {
+  const window: T[] = [];
+  for (const m of queue) {
+    if (window.length >= want) break;
+    if (skipped.has(m.id)) continue;
+    if (m.send_check === "pass" || !m.send_check) window.push(m);
+  }
+  return { window, toCheck: window.filter((m) => m.send_check !== "pass"), passed: window.filter((m) => m.send_check === "pass") };
+}
+
+/**
+ * A contact that already passed and isn't pushed yet (a pass can wait days, e.g. from the Saturday
+ * Weekly Readiness run): only presendVerdict's cheap fail cases, no new search. The address has
+ * bounced since (shared proof, any client) or Rupert removed it for this client: the reason, and
+ * it fails and is Swapped like a fresh fail. Null: the pass stands.
+ */
+export function heldPassFailure(input: { delivery: DeliveryProof | null; decision: "keep" | "remove" | null; now: number }): string | null {
+  const verdict = presendVerdict({ delivery: input.delivery, check: null, decision: input.decision, now: input.now });
+  return verdict.kind === "fail" ? verdict.reason : null;
+}

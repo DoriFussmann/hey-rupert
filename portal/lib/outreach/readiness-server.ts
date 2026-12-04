@@ -4,7 +4,7 @@ import { getCampaign, isInstantlyConfigured, listCampaignLeads } from "@/lib/ins
 import { loadCampaignData, type CampaignData } from "@/lib/outreach/analytics-server";
 import { isApproved } from "@/lib/outreach/core";
 import { loadOutreachMessages, type OutreachMessageView } from "@/lib/outreach/core-server";
-import { EASTERN, dripQueue, localDate } from "@/lib/outreach/live";
+import { EASTERN, addDays, dripQueue, localDate } from "@/lib/outreach/live";
 import { activeCampaignIdsOf, expectedGroupSequences } from "@/lib/outreach/live-server";
 import { pushInstant, targetSendDay } from "@/lib/outreach/presend";
 import { checkPresendAhead } from "@/lib/outreach/presend-server";
@@ -20,8 +20,11 @@ import {
   planCell,
   readCampaign,
   readLeadsPage,
+  runInProgress,
+  RUN_LOCK_MS,
   stepsForMode,
   targetWeekStart,
+  verifyBudget,
   verifyCell,
   weekPlan,
   type CampaignRead,
@@ -30,6 +33,7 @@ import {
   type Overall,
   type ReadinessRow,
   type RunMode,
+  type RunRecord,
   type StepId,
   type StepResult,
   type Steps,
@@ -48,9 +52,9 @@ type Row = Record<string, unknown>;
 
 /** Leads pages read per campaign (100 each): past this the count is a "couldn't read all". */
 const MAX_LEAD_PAGES = 50;
-/** Time a step needs left before the deadline to start; verify gets the nightly check's budget. */
+/** Time a step needs left before the deadline to start. */
 const STEP_RESERVE_MS = 20_000;
-const VERIFY_RESERVE_MS = 260_000;
+
 
 export type ScopeClient = { id: string; company: string; campaign: Row };
 
@@ -146,6 +150,11 @@ function contextFor(supabase: ServiceClient, client: ScopeClient, weekStart: str
     const paused = Boolean(client.campaign.paused_at);
     // Waiting: the War Room's count (approved, not in Instantly, not failed by the check).
     const waiting = m.filter((x) => x.slot === "active" && !x.pushed_at && isApproved(x) && x.send_check !== "fail").length;
+    // Available: what the queue can actually give the week, as of its last push (the verify step walks the same queue).
+    const lastDay = addDays(weekStart, 4);
+    const available = dripQueue(m, { delayDays: d.settings.wave2_delay_days, releasedEarly: Boolean(client.campaign.wave2_pushed_at), limit: 0, now: pushInstant(lastDay) }).filter(
+      (x) => x.send_check !== "fail",
+    ).length;
     const result = weekPlan({
       weekStart,
       launchDay: d.launchDay,
@@ -154,6 +163,7 @@ function contextFor(supabase: ServiceClient, client: ScopeClient, weekStart: str
       followups: d.followups,
       contacts: m,
       waiting,
+      available,
       nextPushDay: targetSendDay(now, d.settings.timezone),
       paused,
     });
@@ -194,7 +204,7 @@ async function planStep(ctx: Context): Promise<StepResult> {
   return result(planCell(plan, paused), { plan, sendStartDay, launchDay });
 }
 
-async function verifyStep(supabase: ServiceClient, ctx: Context): Promise<StepResult> {
+async function verifyStep(supabase: ServiceClient, ctx: Context, budgetMs?: number): Promise<StepResult> {
   const { plan } = await ctx.plan();
   const required = plan.required;
   const lastDay = [...plan.days].reverse().find((d) => d.sending)?.day ?? plan.weekEnd;
@@ -211,7 +221,7 @@ async function verifyStep(supabase: ServiceClient, ctx: Context): Promise<StepRe
     const numbers: VerifyNumbers = { required, available: stats.available, verified: 0, swapped: 0, failed: 0, unchecked: 0, outOfTime: false, errors: [] };
     return result(verifyCell(numbers), numbers);
   }
-  const checked = await checkPresendAhead(supabase, ctx.client.id, { day: lastDay, room: required, now: ctx.now });
+  const checked = await checkPresendAhead(supabase, ctx.client.id, { day: lastDay, room: required, now: ctx.now, budgetMs });
   if (!checked.ok) return result({ state: "watch", value: "Not run", detail: `The Web & Hunter Check didn't run: ${checked.error}` });
   const outcome = checked.value;
   const reloaded = await loadOutreachMessages(supabase, ctx.client.id);
@@ -331,12 +341,12 @@ async function copyStep(supabase: ServiceClient, ctx: Context, shared: Shared): 
   return result(copyStepCell({ confirmed: cells.copy, campaigns }), { campaigns: stored });
 }
 
-async function runStep(supabase: ServiceClient, id: StepId, ctx: Context, shared: Shared): Promise<StepResult> {
+async function runStep(supabase: ServiceClient, id: StepId, ctx: Context, shared: Shared, budgetMs?: number): Promise<StepResult> {
   switch (id) {
     case "plan":
       return planStep(ctx);
     case "verify":
-      return verifyStep(supabase, ctx);
+      return verifyStep(supabase, ctx, budgetMs);
     case "instantly":
       return instantlyStep(ctx);
     case "inbox":
@@ -348,6 +358,37 @@ async function runStep(supabase: ServiceClient, id: StepId, ctx: Context, shared
     case "copy":
       return copyStep(supabase, ctx, shared);
   }
+}
+
+// ---------------------------------------------------------------------------
+// Saving and the lock
+
+/**
+ * Saves one step's result: the row is read again just before, and only this step is replaced, so
+ * steps another run saved in the meantime are kept (not overwritten with what this run loaded at
+ * its start). Returns the row's steps as saved.
+ */
+async function saveStep(supabase: ServiceClient, weekStart: string, clientId: string, id: StepId, res: StepResult): Promise<{ ok: boolean; error?: string; steps?: Steps }> {
+  const { data, error: readError } = await supabase.from("weekly_readiness").select("steps").eq("week_start", weekStart).eq("client_id", clientId).maybeSingle();
+  if (readError) return { ok: false, error: readError.message };
+  const current = (data?.steps && typeof data.steps === "object" ? data.steps : {}) as Steps;
+  const merged: Steps = { ...current, [id]: res };
+  const { error } = await supabase
+    .from("weekly_readiness")
+    .upsert({ week_start: weekStart, client_id: clientId, steps: merged, overall: overallOf(merged), updated_at: new Date().toISOString() }, { onConflict: "week_start,client_id" });
+  return error ? { ok: false, error: error.message } : { ok: true, steps: merged };
+}
+
+/** The Saturday or button run holding the lock now (readiness.ts runInProgress), if any. */
+export async function readinessRunInProgress(supabase: ServiceClient, now = Date.now()): Promise<RunRecord | null> {
+  const { data } = await supabase
+    .from("cron_runs")
+    .select("job, started_at, finished_at")
+    .in("job", ["readiness", "readiness-run"])
+    .gte("started_at", new Date(now - RUN_LOCK_MS).toISOString())
+    .order("started_at", { ascending: false })
+    .limit(20);
+  return runInProgress(((data ?? []) as Row[]).map((r) => ({ job: String(r.job), started_at: s(r.started_at), finished_at: s(r.finished_at) })), now);
 }
 
 // ---------------------------------------------------------------------------
@@ -381,6 +422,7 @@ export async function runReadiness(
   const clients = options.clientId ? scope.clients.filter((c) => c.id === options.clientId) : scope.clients;
   if (options.clientId && clients.length === 0) errors.push("That client isn't live, so it has no weekly readiness.");
 
+  // What is stored now, for the rows returned; each save re-reads its row, so another run's newer steps are kept.
   const stored = await loadReadinessRows(supabase, weekStart);
   if (stored.error) errors.push(`weekly_readiness: ${stored.error}`);
   const steps = new Map<string, Steps>(clients.map((c) => [c.id, { ...(stored.rows.find((r) => r.clientId === c.id)?.steps ?? {}) }]));
@@ -393,23 +435,26 @@ export async function runReadiness(
 
   for (const id of ordered) {
     for (const client of clients) {
-      const reserve = id === "verify" ? VERIFY_RESERVE_MS : STEP_RESERVE_MS;
-      if (options.deadline && Date.now() > options.deadline - reserve) {
+      let res: StepResult;
+      // Verify: at most the nightly budget, and never so long that the run can't finish in time.
+      const budget = id === "verify" ? verifyBudget(options.deadline, Date.now()) : undefined;
+      if (id !== "verify" && options.deadline && Date.now() > options.deadline - STEP_RESERVE_MS) {
         skipped.push(`${client.company}: ${id}`);
         continue;
       }
-      let res: StepResult;
-      try {
-        res = await runStep(supabase, id, contexts.get(client.id)!, shared);
-      } catch (err) {
-        res = result({ state: "watch", value: "Failed", detail: `This step failed: ${err instanceof Error ? err.message : String(err)}` });
+      if (budget !== undefined && budget <= 0) {
+        skipped.push(`${client.company}: ${id}`);
+        res = result({ state: "watch", value: "Out of time", detail: "This run ran out of time before this client's Web & Hunter Check: click Run check to verify." });
+      } else {
+        try {
+          res = await runStep(supabase, id, contexts.get(client.id)!, shared, budget);
+        } catch (err) {
+          res = result({ state: "watch", value: "Failed", detail: `This step failed: ${err instanceof Error ? err.message : String(err)}` });
+        }
       }
-      const merged = { ...steps.get(client.id), [id]: res };
-      steps.set(client.id, merged);
-      const { error } = await supabase
-        .from("weekly_readiness")
-        .upsert({ week_start: weekStart, client_id: client.id, steps: merged, overall: overallOf(merged), updated_at: new Date().toISOString() }, { onConflict: "week_start,client_id" });
-      if (error) errors.push(`${client.company} ${id}: not saved: ${error.message}`);
+      const saved = await saveStep(supabase, weekStart, client.id, id, res);
+      if (!saved.ok) errors.push(`${client.company} ${id}: not saved: ${saved.error}`);
+      steps.set(client.id, saved.steps ?? { ...steps.get(client.id), [id]: res });
     }
   }
 

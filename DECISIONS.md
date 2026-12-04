@@ -111,5 +111,15 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
   - The campaign daily-limit check compares with the week's first sending day's cap, not the week's highest: the evening push sets the limit for each next day, so a mid-week ramp step would otherwise always read as a fault.
   - A fourth overall state, "Not checked", for a client whose steps haven't all run, so a half-run week never reads as Ready.
   - Button runs start in their own request (the kickPresend pattern) and the page polls; no server action waits minutes.
-  - Not added to the admin nav in this branch: `lib/nav.test.ts` fixes the Activity menu at 4 items and existing test expectations were not to change. Linked from the War Room header instead.
+  - In the admin nav under Activity next to War Room (the nav test's count went from 4 to 5 with it), and linked from the War Room header.
+
+## 2026-12-03 · Weekly Readiness: fixes from the review
+- **Decided (Claude):**
+  - Shortfall and verify count only the contacts `dripQueue` can give the week, so a short week is never Ready.
+  - One run at a time: a 15-minute lock on unfinished `readiness`/`readiness-run` rows in `cron_runs`, for the buttons, button runs and the Saturday cron (which emails the admin when it is refused). Each step's save replaces only that step in a freshly read row.
+  - The nightly check re-checks held passes cheaply (bounced since, or removed by Rupert) and Swaps them like a fresh fail; `pushBatch` is unchanged and no new web or Hunter calls are made.
+  - Verify is bounded per client by min(230 s, time left − 200 s), so the Saturday email always goes.
+  - The client's Day Summary dates a pass by its first email's day once pushed.
+  - Copy compare also compares link targets; nothing compared is n/a, not ok.
+  - "Re-do all steps" was removed: re-verifying a pass would need clearing its verdict and bypassing the 180-day check reuse, which changes the check functions. Run check re-runs everything that can be re-run.
 - **Rejected:** a separate verify implementation (would drift from the nightly verdicts); writing anything to Instantly in Stage 1.

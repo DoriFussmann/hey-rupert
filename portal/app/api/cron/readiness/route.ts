@@ -3,17 +3,21 @@ import { isServiceRoleConfigured } from "@/lib/env";
 import { sendAdminEmail } from "@/lib/email";
 import { cronLogged } from "@/lib/cron-log";
 import { EASTERN, localDate } from "@/lib/outreach/live";
-import { isMonday, isRunMode, isStepId, targetWeekStart, weeklyEmail } from "@/lib/outreach/readiness";
-import { runReadiness } from "@/lib/outreach/readiness-server";
+import { isMonday, isRunMode, isStepId, lockMessage, monthDay, targetWeekStart, weeklyEmail } from "@/lib/outreach/readiness";
+import { readinessRunInProgress, runReadiness } from "@/lib/outreach/readiness-server";
+import { createServiceClient } from "@/lib/supabase/admin";
 import { PORTAL_URL } from "@/lib/portal-url";
 
 // Vercel Cron, Saturdays at 20:00 UTC (12:00 Pacific in winter): Weekly Readiness for the next
-// Monday to Friday. Runs every step for every live client (a fresh week has nothing stored, so
-// "recheck" runs everything; verify checks only contacts not verified yet), saves each step as it
-// finishes, then emails the admin (ADMIN_NOTIFY_EMAIL) the summary. Never emails clients, never
-// pushes to Instantly.
+// Monday to Friday. Runs the "recheck" steps for every live client: the six read-only steps, then
+// verify, which runs the Web & Hunter Check on the week's contacts not verified yet (a contact that
+// already passed keeps its pass). Each step is saved as it finishes; verify is bounded so the run
+// always ends in time for the summary email to the admin (ADMIN_NOTIFY_EMAIL). Never emails
+// clients, never pushes to Instantly.
 // With ?mode= (the admin page's buttons, through readiness-kick.ts): that run only, for ?week=,
 // ?client= and ?step=, and no email.
+// One run at a time: while a readiness run started under 15 minutes ago hasn't finished, both the
+// cron and the buttons' runs refuse to start.
 // Same CRON_SECRET check as the other crons.
 export const dynamic = "force-dynamic";
 export const maxDuration = 800;
@@ -34,8 +38,12 @@ export async function GET(request: NextRequest) {
   const params = request.nextUrl.searchParams;
   const mode = params.get("mode");
 
+  const service = createServiceClient();
+  const busy = await readinessRunInProgress(service);
+
   if (mode) {
-    if (!isRunMode(mode) || mode === "preflight") return NextResponse.json({ error: "Unknown mode." }, { status: 400 });
+    if (busy) return NextResponse.json({ error: lockMessage(busy) }, { status: 409 });
+    if (!isRunMode(mode) || mode === "preflight" || mode === "all") return NextResponse.json({ error: "Unknown mode." }, { status: 400 });
     const week = params.get("week");
     const client = params.get("client");
     const step = params.get("step");
@@ -52,6 +60,16 @@ export async function GET(request: NextRequest) {
       })),
     );
     return NextResponse.json(run);
+  }
+
+  if (busy) {
+    // Recorded and told to the admin, so a missed Saturday run is never silent.
+    const refused = await cronLogged("readiness", async () => {
+      const weekStart = targetWeekStart(localDate(started, EASTERN));
+      const sent = await sendAdminEmail(`Weekly Readiness · week of ${monthDay(weekStart)} · not run`, `The Saturday run didn't start. ${lockMessage(busy)}\n\nClick Run check: ${PORTAL_URL}/admin/readiness`);
+      return { weekStart, refused: lockMessage(busy), emailed: sent.ok };
+    });
+    return NextResponse.json(refused, { status: 409 });
   }
 
   const result = await cronLogged("readiness", async (supabase) => {

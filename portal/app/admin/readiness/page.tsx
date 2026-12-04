@@ -3,8 +3,8 @@ import { ReadinessGrid, type ReadinessViewRow } from "@/app/admin/readiness/read
 import { requireAdmin } from "@/lib/auth";
 import { isServiceRoleConfigured } from "@/lib/env";
 import { EASTERN, localDate } from "@/lib/outreach/live";
-import { byOverall, currentWeekStart, dayLabel, isMonday, monthDay, overallOf, targetWeekStart, weekHolidays } from "@/lib/outreach/readiness";
-import { latestReadinessWeek, loadReadinessRows, readinessScope } from "@/lib/outreach/readiness-server";
+import { byOverall, currentWeekStart, dayLabel, isMonday, lockMessage, monthDay, overallOf, targetWeekStart, weekHolidays } from "@/lib/outreach/readiness";
+import { latestReadinessWeek, loadReadinessRows, readinessRunInProgress, readinessScope } from "@/lib/outreach/readiness-server";
 import { createServiceClient } from "@/lib/supabase/admin";
 
 // Weekly Readiness: per live client, whether next week's (Mon–Fri) campaign is ready. Results are
@@ -33,21 +33,22 @@ export default async function ReadinessPage({ searchParams }: { searchParams: { 
   const requested = searchParams.week && isMonday(searchParams.week) ? searchParams.week : null;
   const weekStart = requested ?? (latest && latest >= thisWeek ? latest : nextWeek);
 
-  const [scope, stored, runs] = await Promise.all([
+  const [scope, stored, runs, busy] = await Promise.all([
     readinessScope(supabase),
     loadReadinessRows(supabase, weekStart),
     supabase.from("cron_runs").select("job, started_at, finished_at, ok, detail").in("job", ["readiness", "readiness-run", "readiness-preflight"]).order("started_at", { ascending: false }).limit(30),
+    readinessRunInProgress(supabase),
   ]);
   const errors = [scope.error, stored.error].filter((e): e is string => Boolean(e));
   const lastOf = (job: string) => ((runs.data ?? []) as Row[]).find((r) => r.job === job) ?? null;
   const weekly = lastOf("readiness");
-  const manual = lastOf("readiness-run");
   const preflight = lastOf("readiness-preflight");
   const detailWeek = (run: Row | null) => {
     const d = run?.detail as { weekStart?: unknown } | null | undefined;
     return typeof d?.weekStart === "string" ? d.weekStart : null;
   };
-  const running = manual && !manual.finished_at && Date.now() - Date.parse(String(manual.started_at)) < 15 * 60 * 1000;
+  // The same 15-minute lock the buttons and the cron obey: a killed run stops showing as running after it.
+  const running = busy ? lockMessage(busy) : null;
 
   const rows: ReadinessViewRow[] = scope.clients.map((c) => {
     const row = stored.rows.find((r) => r.clientId === c.id);
@@ -102,7 +103,7 @@ export default async function ReadinessPage({ searchParams }: { searchParams: { 
         </p>
       ) : null}
 
-      <ReadinessGrid rows={sorted} weekStart={weekStart} running={Boolean(running)} />
+      <ReadinessGrid rows={sorted} weekStart={weekStart} running={running} />
     </>
   );
 }

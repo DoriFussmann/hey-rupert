@@ -5,18 +5,22 @@ import {
   campaignCell,
   compareCopy,
   copyStepCell,
+  copyLinks,
   copyWords,
   currentWeekStart,
   instantlyCell,
+  lockMessage,
   overallOf,
   planCell,
   preflightChanges,
   preflightEmail,
   readCampaign,
   readLeadsPage,
+  runInProgress,
   sendingDaysLabel,
   stepsForMode,
   targetWeekStart,
+  verifyBudget,
   verifyCell,
   weekPlan,
   weeklyEmail,
@@ -167,7 +171,10 @@ test("copy step: words differ is a watch; per-lead-variable campaigns are not co
   const confirmed = { state: "ok" as const, value: "v3", detail: "Copy v3, confirmed by the client." };
   assert.equal(copyStepCell({ confirmed, campaigns: [{ label: "Market Fit", words: { state: "match" } }] }).state, "ok");
   assert.equal(copyStepCell({ confirmed, campaigns: [{ label: "Market Fit", words: { state: "differ", differ: [2] } }] }).state, "watch");
-  assert.equal(copyStepCell({ confirmed, campaigns: [{ label: "Campaign", words: { state: "na", note: "per-lead variables" } }] }).state, "ok");
+  // Nothing compared is never "ok": only nothing to judge (review item 9).
+  assert.equal(copyStepCell({ confirmed, campaigns: [{ label: "Campaign", words: { state: "na", note: "per-lead variables" } }] }).state, "na");
+  assert.equal(copyStepCell({ confirmed, campaigns: [] }).state, "na");
+  assert.match(copyStepCell({ confirmed, campaigns: [] }).detail, /No Instantly campaign to compare/);
   assert.equal(copyStepCell({ confirmed: { state: "watch", value: "Open", detail: "not confirmed" }, campaigns: [{ label: "A", words: { state: "match" } }] }).state, "watch");
   assert.equal(copyStepCell({ confirmed, campaigns: [{ label: "A", words: { state: "unread" } }] }).state, "watch");
 });
@@ -177,7 +184,11 @@ test("verify cell", () => {
   assert.equal(verifyCell(base).state, "ok");
   assert.equal(verifyCell({ ...base, verified: 30, unchecked: 10, outOfTime: true }).state, "watch");
   assert.equal(verifyCell({ ...base, required: 0 }).state, "na");
-  assert.equal(verifyCell({ ...base, available: 20, verified: 20 }).state, "ok");
+  // Every available contact verified, but fewer available than required: a short week, not Ready (review item 1).
+  const short = verifyCell({ ...base, available: 20, verified: 20 });
+  assert.equal(short.state, "watch");
+  assert.equal(short.value, "20 short");
+  assert.doesNotMatch(short.detail, /the plan shows/);
   assert.equal(verifyCell({ ...base, available: 0, verified: 0 }).state, "watch");
 });
 
@@ -264,4 +275,49 @@ test("pre-flight email: only what turned not-ok since Saturday; nothing changed,
   assert.match(email.text, /^Weekly Readiness pre-flight · week of Dec 7 · 1 client changed/);
   assert.match(email.text, /Inbox \(ok → problem, Disconnected\)/);
   assert.doesNotMatch(email.text, /Dex World/);
+});
+
+test("week plan: shortfall counts only the contacts the queue can give (held second contacts don't count)", () => {
+  // 200 approved and waiting, but only 100 available this week (the rest held by the second-contact delay).
+  const plan = weekPlan({ weekStart: "2026-12-07", launchDay: "2026-10-01", sendStartDay: null, settings, followups: 2, contacts: [], waiting: 200, available: 100, nextPushDay: "2026-12-07" });
+  assert.equal(plan.waiting, 200);
+  assert.equal(plan.available, 100);
+  assert.equal(plan.shortfall, 50);
+  assert.equal(plan.newInvestors, 100);
+  const c = planCell(plan, false);
+  assert.equal(c.state, "watch");
+  assert.match(c.detail, /only 100 are available \(200 approved and waiting, 100 of them held/);
+  // Without `available`, waiting is used.
+  assert.equal(weekPlan({ weekStart: "2026-12-07", launchDay: "2026-10-01", sendStartDay: null, settings, followups: 2, contacts: [], waiting: 200, nextPushDay: "2026-12-07" }).shortfall, 0);
+});
+
+test("run lock: an unfinished run under 15 minutes old holds it; a killed or finished one doesn't", () => {
+  const now = Date.parse("2026-12-05T20:10:00Z");
+  const ago = (min: number) => new Date(now - min * 60_000).toISOString();
+  assert.equal(runInProgress([], now), null);
+  const live = runInProgress([{ job: "readiness-run", started_at: ago(3), finished_at: null }], now);
+  assert.equal(live?.job, "readiness-run");
+  assert.equal(runInProgress([{ job: "readiness", started_at: ago(9), finished_at: null }], now)?.job, "readiness");
+  assert.equal(runInProgress([{ job: "readiness-run", started_at: ago(3), finished_at: ago(1) }], now), null);
+  assert.equal(runInProgress([{ job: "readiness-run", started_at: ago(16), finished_at: null }], now), null, "a killed run frees the lock after 15 minutes");
+  assert.equal(runInProgress([{ job: "readiness-preflight", started_at: ago(1), finished_at: null }], now), null);
+  assert.match(lockMessage(live!), /^A run is already in progress, started 3:07 PM ET/);
+});
+
+test("copy compare: link targets count, so a changed link behind the same text differs", () => {
+  const mine = [{ subject: "Intro", body: toInstantlySequenceHtml("Our deck: https://deck.example.com/acme") }];
+  // Instantly auto-linked the same address: same.
+  assert.deepEqual(compareCopy(mine, [{ variants: [{ subject: "Intro", body: '<div>Our deck: <a href="https://deck.example.com/acme">https://deck.example.com/acme</a></div>' }] }]), []);
+  // Same text, different target: differs.
+  assert.deepEqual(compareCopy(mine, [{ variants: [{ subject: "Intro", body: '<div>Our deck: <a href="https://evil.example.net/x">https://deck.example.com/acme</a></div>' }] }]), [1]);
+  assert.deepEqual(copyLinks('<a href="https://a.co/x/">A</a> and https://b.co.'), ["https://a.co/x", "https://b.co"]);
+});
+
+test("verify budget: at most 230 s, and 200 s always left for the email; out of time skips it", () => {
+  const now = 1_000_000;
+  assert.equal(verifyBudget(undefined, now), 230_000);
+  assert.equal(verifyBudget(now + 760_000, now), 230_000);
+  assert.equal(verifyBudget(now + 300_000, now), 100_000);
+  assert.ok(verifyBudget(now + 200_000, now) <= 0);
+  assert.ok(verifyBudget(now + 50_000, now) <= 0);
 });

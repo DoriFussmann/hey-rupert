@@ -54,3 +54,22 @@ test("dayVerdict and dayFinished: delivered against plan, and what needs a look"
   assert.equal(dayFinished({ planned: 14, sent: 15, bounced: 1, pendingSwaps: 1 }), false, "a Swap is being checked");
   assert.equal(dayFinished({ planned: 0, sent: 0, bounced: 0 }), false);
 });
+
+test("daySummary: a pass counts on the day its first email goes out once pushed, not the day it was checked", () => {
+  const web = "A page shows this exact address for this person.";
+  const tz = "America/New_York";
+  // Today's evening run: checked and pushed the same evening (Tue Dec 1, ET) for Wed Dec 2. Unchanged.
+  const evening = [
+    { id: "a", email: "a@x.vc", fund_name: "X", send_check: "pass" as const, send_check_at: "2026-12-02T01:00:00Z", pushed_at: "2026-12-02T01:04:00Z", send_check_note: web },
+  ];
+  const wed = { from: "2026-12-02", to: "2026-12-02" };
+  assert.equal(daySummary({ messages: evening, events: [], replies: [], timeZone: tz, period: wed }).checks.passedWeb, 1);
+  assert.equal(daySummary({ messages: evening.map((m) => ({ ...m, pushed_at: null })), events: [], replies: [], timeZone: tz, period: wed }).checks.passedWeb, 1);
+  // Checked Saturday Dec 5 (Weekly Readiness), pushed Wednesday evening for Thu Dec 10: counts on Thursday, not Monday.
+  const saturday = [{ id: "b", email: "b@y.vc", fund_name: "Y", send_check: "pass" as const, send_check_at: "2026-12-05T20:30:00Z", pushed_at: "2026-12-10T01:02:00Z", send_check_note: web }];
+  assert.equal(daySummary({ messages: saturday, events: [], replies: [], timeZone: tz, period: { from: "2026-12-07", to: "2026-12-07" } }).checks.passedWeb, 0);
+  assert.equal(daySummary({ messages: saturday, events: [], replies: [], timeZone: tz, period: { from: "2026-12-10", to: "2026-12-10" } }).checks.passedWeb, 1);
+  // A fail is still dated by its check.
+  const fail = [{ id: "c", email: "c@z.vc", fund_name: "Z", send_check: "fail" as const, send_check_at: "2026-12-02T01:00:00Z", send_check_note: "Left the fund." }];
+  assert.equal(daySummary({ messages: fail, events: [], replies: [], timeZone: tz, period: wed }).checks.caught, 1);
+});

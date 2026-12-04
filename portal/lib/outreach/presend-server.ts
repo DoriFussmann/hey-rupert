@@ -37,6 +37,8 @@ import {
   spareFor,
   stepsVerdict,
   targetSendDay,
+  heldPassFailure,
+  walkQueue,
   type DeliveryProof,
   type StoredCheck,
 } from "@/lib/outreach/presend";
@@ -502,8 +504,10 @@ async function checkCampaign(
   started: number,
   now: number,
   /** Weekly Readiness only (checkPresendAhead): check the first `room` contacts in line (plus spares) as of `day`'s push, instead of the next send day's room. Absent: the nightly behaviour, unchanged. */
-  ahead?: { day: string; room: number },
+  ahead?: { day: string; room: number; budgetMs?: number },
 ): Promise<CampaignOutcome> {
+  // How long new checks may start for: the nightly budget, or less when Weekly Readiness has less time left.
+  const budget = Math.min(TIME_BUDGET_MS, ahead?.budgetMs ?? TIME_BUDGET_MS);
   const clientId = String(row.client_id);
   const settings = asLiveSettings(row.settings);
   const tz = settings.timezone;
@@ -555,20 +559,25 @@ async function checkCampaign(
     });
     const want = outcome.room + spareFor(outcome.room);
     // Walk the queue in order: passed ones count; unchecked ones are checked, up to what the day needs plus spares.
-    const toCheck: OutreachMessageView[] = [];
-    let counted = 0;
-    for (const m of queue) {
-      if (counted >= want) break;
-      if (skipped.has(m.id)) continue;
-      if (m.send_check === "pass" || !m.send_check) {
-        counted += 1;
-        if (m.send_check !== "pass") toCheck.push(m);
+    const walk = walkQueue(queue, want, skipped);
+    // Passed ones not pushed yet get only the cheap re-check (a pass can be days old): the address
+    // bounced since (shared proof, any client) or Rupert removed it. Those fail and are Swapped like
+    // a fresh fail; the rest stand, with no new search.
+    const heldFails = new Map<string, string>();
+    if (walk.passed.length > 0) {
+      const proof = await loadDelivery(supabase, walk.passed.map((m) => m.person.email));
+      if (!proof.ok) outcome.errors.push(proof.error);
+      else {
+        for (const m of walk.passed) {
+          const reason = heldPassFailure({ delivery: proof.value.get(emailKey(m.person.email)) ?? null, decision: decisionMap.get(m.person_key)?.decision ?? null, now });
+          if (reason) heldFails.set(m.id, reason);
+        }
       }
     }
-    // Already-passed ones are re-read from the shared proof (a bounce at another client counts); no new search.
-    outcome.ready = Math.min(outcome.room, queue.filter((m) => m.send_check === "pass").length);
+    const toCheck = [...walk.toCheck, ...walk.passed.filter((m) => heldFails.has(m.id))];
+    outcome.ready = Math.min(outcome.room, queue.filter((m) => m.send_check === "pass" && !heldFails.has(m.id)).length);
     if (toCheck.length === 0) break;
-    if (Date.now() - started > TIME_BUDGET_MS) {
+    if (Date.now() - started > budget) {
       outcome.outOfTime = true;
       break;
     }
@@ -583,11 +592,12 @@ async function checkCampaign(
     const check = async (m: OutreachMessageView) => blockedCheck(m, messages) ?? settle(supabase, m, ctx);
 
     await mapLimit(toCheck, CONCURRENCY, async (m) => {
-      if (Date.now() - started > TIME_BUDGET_MS) {
+      if (Date.now() - started > budget) {
         outcome.outOfTime = true;
         return;
       }
-      const result = await check(m);
+      const held = heldFails.get(m.id);
+      const result: Checked = held ? { pass: false, reason: held, how: "reused", cost: {} } : await check(m);
       costs.push(result.cost);
       if (result.error) outcome.errors.push(`${m.person.email}: ${result.error}`);
       // A check that couldn't run is left unchecked, so the next run tries again; nothing is sent meanwhile.
@@ -754,7 +764,7 @@ export async function checkPresend(
 export async function checkPresendAhead(
   supabase: ServiceClient,
   clientId: string,
-  options: { day: string; room: number; now?: number },
+  options: { day: string; room: number; now?: number; /** At most this long starting new checks (default and cap: the nightly 230 s). */ budgetMs?: number },
 ): Promise<{ ok: true; value: CampaignOutcome } | { ok: false; error: string }> {
   const { data, error } = await supabase
     .from("outreach_campaigns")
@@ -770,7 +780,7 @@ export async function checkPresendAhead(
     if (loaded.ok) prompt = loaded.value;
   }
   const started = Date.now();
-  const outcome = await checkCampaign(supabase, data as Record<string, unknown>, prompt, started, options.now ?? started, { day: options.day, room: options.room });
+  const outcome = await checkCampaign(supabase, data as Record<string, unknown>, prompt, started, options.now ?? started, { day: options.day, room: options.room, budgetMs: options.budgetMs });
   return { ok: true, value: outcome };
 }
 

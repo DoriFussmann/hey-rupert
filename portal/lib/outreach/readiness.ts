@@ -83,6 +83,42 @@ export function failingSteps(steps: Steps): { id: StepId; label: string; result:
 }
 
 // ---------------------------------------------------------------------------
+// The run lock
+
+/** A run (Saturday's or a button's) that started this recently and hasn't finished holds the lock. A killed run frees it after this. */
+export const RUN_LOCK_MS = 15 * 60 * 1000;
+
+export type RunRecord = { job: string; started_at: string | null; finished_at: string | null };
+
+/** The run holding the lock now, if any: a `readiness` or `readiness-run` row under 15 minutes old, unfinished. */
+export function runInProgress(runs: RunRecord[], now: number): RunRecord | null {
+  return (
+    runs
+      .filter((r) => (r.job === "readiness" || r.job === "readiness-run") && r.started_at && !r.finished_at && now - Date.parse(r.started_at) < RUN_LOCK_MS)
+      .sort((a, b) => Date.parse(b.started_at!) - Date.parse(a.started_at!))[0] ?? null
+  );
+}
+
+/** "A run is already in progress, started 3:05 PM ET." */
+export function lockMessage(run: RunRecord) {
+  const at = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "2-digit" }).format(new Date(run.started_at!));
+  return `A run is already in progress, started ${at} ET. Wait for it to finish (at most 15 minutes) and try again.`;
+}
+
+/** The nightly check's budget for starting new checks: a readiness verify never gets more. */
+export const VERIFY_BUDGET_MS = 230_000;
+/**
+ * Kept free after a verify's budget ends: checks already started run on (a web search waits up to
+ * 120 s, a Swap's reserves after it), and the run's email and cron_runs finish must still happen.
+ */
+export const VERIFY_TAIL_MS = 200_000;
+
+/** How long one client's verify may start checks: min(230 s, deadline − now − 200 s). ≤ 0: skip it (out of time). No deadline: 230 s. */
+export function verifyBudget(deadline: number | undefined, now: number) {
+  return deadline ? Math.min(VERIFY_BUDGET_MS, deadline - now - VERIFY_TAIL_MS) : VERIFY_BUDGET_MS;
+}
+
+// ---------------------------------------------------------------------------
 // The target week
 
 const dow = (day: string) => new Date(`${day}T12:00:00Z`).getUTCDay();
@@ -139,6 +175,9 @@ export type WeekPlan = {
   required: number;
   /** Approved contacts not yet pushed. */
   waiting: number;
+  /** Of them, the ones the queue can give this week (not held by the second-contact delay, no repeated address). */
+  available: number;
+  /** max(0, required − available). */
   shortfall: number;
   holidays: { day: string; name: string }[];
   /** The campaign's first sending day when it falls inside the week. */
@@ -162,6 +201,11 @@ export function weekPlan(input: {
   contacts: PacedContact[];
   /** Approved investors not in Instantly yet. */
   waiting: number;
+  /**
+   * Of them, the ones the queue can actually give the week (dripQueue as of its last push): a second
+   * contact still held by the delay, or an address already used, is not available. Default: waiting.
+   */
+  available?: number;
   /** The send day the next evening push fills (presend.ts targetSendDay). */
   nextPushDay: string;
   /** Paused: no new investors are planned. */
@@ -177,7 +221,8 @@ export function weekPlan(input: {
     nextPushDay: input.nextPushDay,
   };
   const waiting = Math.max(0, input.waiting);
-  const real = weekAhead({ ...base, queued: input.paused ? 0 : waiting }).slice(1, 6);
+  const available = Math.max(0, Math.min(waiting, input.available ?? waiting));
+  const real = weekAhead({ ...base, queued: input.paused ? 0 : available }).slice(1, 6);
   const endless = weekAhead({ ...base, queued: input.paused ? 0 : Number.MAX_SAFE_INTEGER }).slice(1, 6);
   const days: PlanDay[] = real.map((d, i) => ({
     day: d.day,
@@ -209,7 +254,8 @@ export function weekPlan(input: {
     pace,
     required,
     waiting,
-    shortfall: Math.max(0, required - waiting),
+    available,
+    shortfall: Math.max(0, required - available),
     holidays,
     startsOn,
   };
@@ -254,10 +300,12 @@ export function planCell(plan: WeekPlan, paused: boolean): Cell {
   const summary = `${plural(plan.totalSends, "email")} over ${plural(plan.sendingDays, "sending day")} (${plan.pace}): ${plural(plan.followups, "follow-up")}, ${plural(plan.newInvestors, "new investor")}.`;
   if (paused) return cell("problem", "Paused", `The campaign is paused: no new investors are planned. ${summary}`);
   if (plan.sendingDays === 0) return cell("na", "No sending", "No sending day in the week.");
+  const held = plan.waiting - plan.available;
+  const heldText = held > 0 ? ` (${plan.waiting} approved and waiting, ${held} of them held by the second-contact delay or a repeated address)` : "";
   if (plan.shortfall > 0) {
-    return cell("watch", `${plan.shortfall} short`, `The week needs ${plural(plan.required, "new investor")} not yet in Instantly and ${plan.waiting} ${plan.waiting === 1 ? "is" : "are"} approved and waiting: ${plan.shortfall} short. ${summary}`);
+    return cell("watch", `${plan.shortfall} short`, `The week needs ${plural(plan.required, "new investor")} not yet in Instantly and only ${plan.available} ${plan.available === 1 ? "is" : "are"} available${heldText}: ${plan.shortfall} short. ${summary}`);
   }
-  return cell("ok", String(plan.totalSends), `${summary} Needs ${plan.required} new, ${plan.waiting} waiting.`);
+  return cell("ok", String(plan.totalSends), `${summary} Needs ${plan.required} new, ${plan.available} available${heldText}.`);
 }
 
 export type VerifyNumbers = {
@@ -279,10 +327,20 @@ export function verifyCell(n: VerifyNumbers): Cell {
   const target = Math.min(n.required, n.available);
   const line = `${n.verified} of ${n.required} verified, ${n.swapped} swapped, ${n.failed} failed, ${n.unchecked} unchecked.`;
   if (n.required === 0) return cell("na", "None needed", "The week needs no new investors beyond those already in Instantly.");
-  if (target === 0) return cell("watch", "None waiting", `The week needs ${plural(n.required, "new investor")} and none is approved and waiting.`);
-  if (n.verified >= target) return cell("ok", `${n.verified} / ${n.required}`, `${line}${target < n.required ? " Every investor waiting is verified; the plan shows the shortfall." : ""}`);
-  const why = n.outOfTime ? " The check ran out of time: Run check continues it." : n.errors.length ? ` ${n.errors[0]}` : "";
-  return cell("watch", `${n.verified} / ${target}`, `${line}${why}`);
+  if (n.verified < target) {
+    const why = n.outOfTime ? " The check ran out of time: Run check continues it." : n.errors.length ? ` ${n.errors[0]}` : "";
+    return cell("watch", `${n.verified} / ${target}`, `${line}${why}`);
+  }
+  // Every contact the queue can give is verified, but there aren't enough of them: the week is short.
+  if (n.available < n.required) {
+    const short = n.required - n.available;
+    return cell(
+      "watch",
+      `${short} short`,
+      `${line} The queue has only ${n.available} ${n.available === 1 ? "contact" : "contacts"} available for the week (second contacts held by the delay and repeated addresses don't count): ${short} short of the ${n.required} needed. Approve more investors, or accept a short week.`,
+    );
+  }
+  return cell("ok", `${n.verified} / ${n.required}`, line);
 }
 
 export type LeadCounts = {
@@ -430,7 +488,8 @@ export function copyStepCell(input: {
   if (input.confirmed.state !== "ok" && input.confirmed.state !== "na") return input.confirmed;
   const matched = input.campaigns.filter((c) => c.words.state === "match");
   const naNote = na.length ? ` Words not compared for ${na.map((c) => `${c.label}${c.words.note ? ` (${c.words.note})` : ""}`).join(", ")}.` : "";
-  if (matched.length === 0 && na.length) return cell(input.confirmed.state === "ok" ? "ok" : "na", input.confirmed.value, `${input.confirmed.detail}${naNote}`);
+  // Nothing was compared: not "all good", only nothing to judge.
+  if (matched.length === 0) return cell("na", input.confirmed.value, `${input.confirmed.detail}${naNote || " No Instantly campaign to compare the words with."}`);
   return cell("ok", input.confirmed.value, `${input.confirmed.detail} Instantly's words match Rupert's in ${plural(matched.length, "campaign")}.${naNote}`);
 }
 
@@ -446,12 +505,7 @@ const BULLETS = /[•◦▪▫‣⁃●○■□·]/g;
  * "*" bullet at the start of a line) out, every whitespace difference out. Case is kept.
  */
 export function copyWords(text: string) {
-  const decoded = text
-    .replace(BLOCK, "\n")
-    .replace(/<[^>]*>/g, "")
-    .replace(/&#x([0-9a-f]+);/gi, (_, hex: string) => String.fromCodePoint(parseInt(hex, 16)))
-    .replace(/&#(\d+);/g, (_, dec: string) => String.fromCodePoint(Number(dec)))
-    .replace(/&([a-z]+);/gi, (match, name: string) => ENTITIES[name.toLowerCase()] ?? match);
+  const decoded = decodeEntities(text.replace(BLOCK, "\n").replace(/<[^>]*>/g, ""));
   return decoded
     .split(/\r?\n/)
     .map((line) => line.replace(/^\s*[-*]\s+/, ""))
@@ -460,10 +514,31 @@ export function copyWords(text: string) {
     .replace(/[\s​‌‍﻿]+/g, "");
 }
 
+const decodeEntities = (text: string) =>
+  text
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex: string) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, dec: string) => String.fromCodePoint(Number(dec)))
+    .replace(/&([a-z]+);/gi, (match, name: string) => ENTITIES[name.toLowerCase()] ?? match);
+
+const normLink = (url: string) => url.trim().replace(/[.,;:!?)\]]+$/, "").replace(/\/+$/, "");
+
+/**
+ * The web links in a copy text, sorted and unique: every http(s) link target (an <a href>) and every
+ * address written out in the text. A link whose text stayed the same but whose target changed differs.
+ */
+export function copyLinks(text: string) {
+  const hrefs = Array.from(text.matchAll(/<a\b[^>]*?\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)).map((m) => decodeEntities(m[1] ?? m[2] ?? ""));
+  const visible = decodeEntities(text.replace(BLOCK, "\n").replace(/<[^>]*>/g, " "));
+  const written = visible.match(/https?:\/\/[^\s<>"']+/gi) ?? [];
+  return Array.from(new Set([...hrefs, ...written].filter((u) => /^https?:\/\//i.test(u.trim())).map(normLink))).sort();
+}
+
+const sameLinks = (a: string, b: string) => copyLinks(a).join("\n") === copyLinks(b).join("\n");
+
 export type CopyStep = { subject: string; body: string };
 
 /**
- * Which emails (1-based) differ in words between Rupert's sequence and Instantly's. A step missing
+ * Which emails (1-based) differ in words, or in link targets, between Rupert's sequence and Instantly's. A step missing
  * on either side differs. Every active variant of an Instantly step is compared.
  */
 export function compareCopy(rupert: CopyStep[], instantly: { variants: CopyStep[] }[]): number[] {
@@ -475,7 +550,9 @@ export function compareCopy(rupert: CopyStep[], instantly: { variants: CopyStep[
       differ.push(i + 1);
       continue;
     }
-    const same = theirs.variants.every((v) => copyWords(v.subject) === copyWords(mine.subject) && copyWords(v.body) === copyWords(mine.body));
+    const same = theirs.variants.every(
+      (v) => copyWords(v.subject) === copyWords(mine.subject) && copyWords(v.body) === copyWords(mine.body) && sameLinks(v.body, mine.body),
+    );
     if (!same) differ.push(i + 1);
   }
   return differ;
