@@ -1,7 +1,7 @@
 # STATUS — hey-rupert
 
 Maintained by Claude at the end of every working session. Framework: "Operating Framework" doc in the Night Ventures Claude project.
-Last updated: 2026-12-03 (Live Campaign page: one page with a toggle; Newsletter: first live draft and its fixes).
+Last updated: 2026-12-03 (Weekly Readiness, Stage 1, on branch `weekly-readiness`; Live Campaign page: one page with a toggle; Newsletter: first live draft and its fixes).
 
 ## What this is
 - **`site/`**: public marketing site for Rupert (heyrupert.com), an expert-managed investor-outreach service for founders. It is not SaaS and not a CRM. Positioning is in `New Build Site.md`, brand in `Design Guide.md`, all copy in `site_copy.md`.
@@ -29,7 +29,7 @@ There are no site lint, typecheck or test scripts, and no CI build workflow.
 ## Deploy
 - Merging to `main` deploys to production on Vercel.
 - `site/vercel.json` has ~60 permanent redirects (old slugs, `/blog`, `/team`). It also has rewrites that proxy `/admin`, `/portal`, `/auth`, `/api`, `/_next` and `/login` to the portal host, which is hardcoded.
-- `portal/vercel.json` has 8 crons (reminders, site-check, outreach, daily-summary, prospects, holidays, presend twice a day), authenticated with `CRON_SECRET`.
+- `portal/vercel.json` has 10 crons (reminders, site-check, daily-summary, prospects, holidays, presend, inbox-check, newsletter-reminder, readiness on Saturdays, readiness-preflight on Mondays), authenticated with `CRON_SECRET`.
 - `.github/workflows/indexnow.yml` submits changed URLs to IndexNow after each successful site production deploy, or by hand.
 
 ## Data
@@ -93,6 +93,20 @@ There are no site lint, typecheck or test scripts, and no CI build workflow.
 - Loads every live client's contact rows on each page view: fine for a handful of clients; at a few dozen it needs a stored snapshot (open work).
 - Not yet checked signed in on production by Claude: the built-in browser had no portal session on 2026-12-03.
 
+## Weekly Readiness (Stage 1, branch `weekly-readiness`, 2026-12-03; not merged, SQL not applied)
+- **What it is:** per live client, whether next week's (Mon–Fri) campaign is ready. Checks only: how and when leads are pushed is unchanged (the nightly presend check and push still run every evening).
+- **Page:** `/admin/readiness` (linked from the War Room header; not in the admin nav yet, see open work). A row per client, worst first. Columns: Sending days, Pace, Total sends, Follow-ups, New, Required, Waiting, Shortfall, Verified, Swapped, In Instantly, Inbox, Campaign, Copy, Bounce, Overall. Click a row for the per-day breakdown and each step's detail with a Re-do button. "Run check" (recheck) and "Re-do all steps" start the run in its own request (`lib/outreach/readiness-kick.ts`, the kickPresend pattern); the page refreshes every 5 s for 6 minutes.
+- **Steps** (`lib/outreach/readiness.ts`, pure and tested): plan, verify, instantly, inbox, campaign, copy, bounce; each a War Room cell plus `ranAt` and `data`. Overall: Blocked (any problem), Needs you (any watch), Ready (all ran, ok or n/a), Not checked (a step not run yet).
+  - plan: `weekPlan`, a wrapper on the War Room's `weekAhead` started the Sunday before. Required = new investors the week needs not yet in Instantly; Waiting = the War Room's waiting count; Shortfall = max(0, Required − Waiting).
+  - verify: the nightly Web & Hunter Check (`checkPresendAhead` in `presend-server.ts`) over the first Required + `spareFor` contacts in line as of the week's last push. Same verdicts and Swaps as the nightly run, also its address corrections and pending-bounce handling. Never pushes.
+  - instantly: leads per campaign (`POST /leads/list`, paged) vs Rupert's pushed record (plus one old lead left behind per corrected address), and not-yet-contacted vs pushed-not-sent.
+  - campaign: War Room running cell + `GET /campaigns/{id}`: Mon–Fri schedule, timezone and window equal to the client's settings, daily limit ≥ the week's first sending day's cap (the evening push raises it as the ramp steps up).
+  - copy: War Room copy cell + words compare (`copyWords`/`compareCopy`) of `expectedGroupSequences` (live-server.ts) against Instantly's steps. Instantly's raw step HTML is stored in the step's data (fixtures for the formatting fix). A single per-lead-variable campaign is n/a.
+  - inbox, bounce: the War Room cells (`loadWarRoom`, once per run).
+- **Runs:** cron `/api/cron/readiness` Saturdays `0 20 * * 6` (recheck for the next week, then the summary email to `ADMIN_NOTIFY_EMAIL`); cron `/api/cron/readiness-preflight` Mondays `0 11 * * 1` (inbox and campaign for this week; emails only what turned not-ok since Saturday, no email if nothing did). Button runs go to `/api/cron/readiness?mode=&week=&client=&step=`, no email. Logged in `cron_runs` as `readiness`, `readiness-preflight`, `readiness-run`. Steps run column by column, verify last; each result is upserted at once; no step starts within its reserve of the 800 s limit.
+- **Table:** `weekly_readiness` (`supabase/weekly_readiness.sql`, additive, **not applied yet**): `(week_start, client_id)` key, `steps` jsonb, `overall`, `updated_at`. Service role only.
+- **Instantly endpoints assumed** (from the public v2 docs, not yet run against the live API): `GET /api/v2/campaigns/{id}` (status, daily_limit, campaign_schedule.schedules[].timing/days/timezone, sequences[0].steps[].variants[].subject/body); `POST /api/v2/leads/list` with `{ campaign, limit: 100, starting_after }` → `{ items[], next_starting_after }`; not contacted = lead status 1 with no `timestamp_last_contact` and no `status_summary.lastStep.timestamp_executed`. Unknown shapes are a watch, never ok.
+
 ## Newsletter (since #239, 2026-12-03)
 - **What it is:** a weekly newsletter tool in the admin. Each issue will be an Article on the site (a "Newsletter" series) plus a Friday email with a link to it. The full plan and the CEO's choices are in `DECISIONS.md` (2026-12-03).
 - **Live now:** `/admin/newsletter` (nav group Newsletter): Issues, Idea Bank, Sources, Settings (default audience, voice, standard ending). An issue page (`/admin/newsletter/issues/[id]`, since #242): sources (links, pasted text, PDFs) and audience → Suggest Angles → an angle → Write the Draft → the editable article (The Short Answer, FAQs, keywords, links), email version and two LinkedIn drafts. Nothing is published or emailed yet.
@@ -118,6 +132,8 @@ There are no site lint, typecheck or test scripts, and no CI build workflow.
 - **Lessons from the first live draft, now in the code:** today's date goes with each AI request and "this week" about an older source is ruled out; the target keyword must not be the topic of an existing site article (`keywordOverlap` adds a note when it is); LinkedIn posts are short paragraphs; a page's `<article>` or `<main>` is read without the menus around it; a link that gave fewer than 1,200 words gets a note with the count.
 
 ## Open work
+- Weekly Readiness: apply `supabase/weekly_readiness.sql`; run once signed in and check the Instantly reads against the live API (endpoints above). Add "Weekly Readiness" to the admin nav (Activity, next to War Room): `lib/nav.test.ts` counts 4 Activity items, so that test expectation changes to 5 with it. Add the two readiness jobs to the War Room's Machinery list. Stage 2 (weekly push with a manual Push button, per-client switch) and the formatting fix (from the captured Instantly HTML) wait.
+- Weekly Readiness, known limits: a run started on a weekday for next week doesn't count the contacts Thursday's and Friday's pushes will take (Waiting is overstated; the Saturday run has none); a new investor added in the week gets no follow-up inside the same week (true while follow-up 1 waits ≥5 days); a button run and the nightly presend at the same minute could check the same contact twice (the Swap itself is guarded, as with Check Next Batch).
 - Newsletter: the draft has no check against the existing articles' real target keywords (only their titles and addresses, from the RSS feed). TNV's publish step has a proper overlap check.
 - Newsletter, known gap: Suggest Angles and Write the Draft write back the sources they loaded, so sources saved in another tab during a run are overwritten.
 - Newsletter scan, known gaps: two scans at once (two tabs) can save the same ideas twice; undated posts always count as recent; used and dismissed idea titles are not sent to the AI, so it can propose them again from a new link.

@@ -501,11 +501,13 @@ async function checkCampaign(
   prompt: ActivePrompt | null,
   started: number,
   now: number,
+  /** Weekly Readiness only (checkPresendAhead): check the first `room` contacts in line (plus spares) as of `day`'s push, instead of the next send day's room. Absent: the nightly behaviour, unchanged. */
+  ahead?: { day: string; room: number },
 ): Promise<CampaignOutcome> {
   const clientId = String(row.client_id);
   const settings = asLiveSettings(row.settings);
   const tz = settings.timezone;
-  const day = targetSendDay(now, tz);
+  const day = ahead ? ahead.day : targetSendDay(now, tz);
   const { data: client } = await supabase.from("clients").select("company_name").eq("id", clientId).maybeSingle();
   const outcome: CampaignOutcome = {
     clientId,
@@ -541,7 +543,7 @@ async function checkCampaign(
     }
     const messages = loaded.value;
     const week = row.live_at ? campaignWeek(localDate(String(row.live_at), tz), day) : 1;
-    const room = newInvestorRoom(messages, day, settings, capForWeek(settings, week), emailsPerContact(messages) - 1, row.send_start_day ? String(row.send_start_day) : null);
+    const room = ahead ? Math.max(0, ahead.room) : newInvestorRoom(messages, day, settings, capForWeek(settings, week), emailsPerContact(messages) - 1, row.send_start_day ? String(row.send_start_day) : null);
     const pushed = messages.filter((m) => m.pushed_at).length;
     const redirect = settings.redirect_to_test_inbox;
     outcome.room = redirect && settings.contact_limit > 0 ? Math.max(0, Math.min(room, settings.contact_limit - pushed)) : room;
@@ -741,6 +743,35 @@ export async function checkPresend(
   for (const row of rows) campaigns.push(await checkCampaign(supabase, row, prompt, started, now));
 
   return { campaigns, delivered: delivered.marked, error: delivered.error };
+}
+
+/**
+ * Weekly Readiness (readiness-server.ts): the same Web & Hunter Check as the nightly run (address
+ * corrections, pending bounces, Swaps, the same verdicts saved on each contact), over the first
+ * `room` contacts in line as of `day`'s evening push plus spares (spareFor), for one client. It
+ * only checks: nothing is pushed to Instantly and no email is sent.
+ */
+export async function checkPresendAhead(
+  supabase: ServiceClient,
+  clientId: string,
+  options: { day: string; room: number; now?: number },
+): Promise<{ ok: true; value: CampaignOutcome } | { ok: false; error: string }> {
+  const { data, error } = await supabase
+    .from("outreach_campaigns")
+    .select("client_id, live_at, leads_added_at, launch_requested_at, settings, paused_at, wave2_pushed_at, instantly_campaign_id, send_start_day")
+    .eq("client_id", clientId)
+    .maybeSingle();
+  if (error) return { ok: false, error: error.message };
+  if (!data) return { ok: false, error: "No campaign for this client." };
+  if (await isTestPilot(supabase, clientId)) return { ok: false, error: "Test Pilot clients aren't checked." };
+  let prompt: ActivePrompt | null = null;
+  if (isClaudeConfigured()) {
+    const loaded = await loadPrompt(supabase, "verify_presend_check", { purpose: "Pre-send email check" });
+    if (loaded.ok) prompt = loaded.value;
+  }
+  const started = Date.now();
+  const outcome = await checkCampaign(supabase, data as Record<string, unknown>, prompt, started, options.now ?? started, { day: options.day, room: options.room });
+  return { ok: true, value: outcome };
 }
 
 // ---------------------------------------------------------------------------

@@ -1059,6 +1059,45 @@ export async function ensureAllGroupCampaigns(supabase: ServiceClient, clientId:
   return { ok: true, value: { created, updated } };
 }
 
+/**
+ * Read-only, for Weekly Readiness: each copy group's sequence exactly as Rupert writes it to its
+ * Instantly campaign (the same campaignBody and groupSequenceSteps as ensureAllGroupCampaigns,
+ * footer included), with the campaign it belongs to. Changes nothing, here or in Instantly.
+ */
+export async function expectedGroupSequences(
+  supabase: ServiceClient,
+  clientId: string,
+): Promise<Result<{ bucket: SourceBucket; label: string; campaignId: string | null; steps: { subject: string; body: string }[] }[]>> {
+  const [row, messages, testMode, groups] = await Promise.all([
+    loadLiveRow(supabase, clientId),
+    loadOutreachMessages(supabase, clientId),
+    isTestPilot(supabase, clientId),
+    loadGroupCopy(supabase, clientId),
+  ]);
+  if (!row.ok) return row;
+  if (!messages.ok) return messages;
+  const [optOut, postalAddress] = await Promise.all([optOutLine(supabase, clientId), postalAddressOf(supabase, clientId)]);
+  const out: { bucket: SourceBucket; label: string; campaignId: string | null; steps: { subject: string; body: string }[] }[] = [];
+  for (const bucket of SOURCE_BUCKETS) {
+    const group = groups.get(bucket);
+    if (!group || groupEmails(group).length === 0) continue;
+    const body = campaignBody("", row.value.inbox_email ?? "", row.value.settings, {
+      testMode,
+      redirected: Boolean(row.value.settings.redirect_to_test_inbox),
+      steps: emailsPerContact(messages.value),
+      sequence: (delays, delayUnit) => groupSequenceSteps(group, { optOutLine: optOut, postalAddress, delays, delayUnit }),
+    });
+    const steps = (body.sequences[0]?.steps ?? []) as { variants?: { subject?: string; body?: string }[] }[];
+    out.push({
+      bucket,
+      label: BUCKET_LABEL[bucket],
+      campaignId: row.value.group_campaigns[bucket]?.id ?? null,
+      steps: steps.map((s) => ({ subject: s.variants?.[0]?.subject ?? "", body: s.variants?.[0]?.body ?? "" })),
+    });
+  }
+  return { ok: true, value: out };
+}
+
 async function companyName(supabase: ServiceClient, clientId: string) {
   const { data } = await supabase.from("clients").select("company_name").eq("id", clientId).maybeSingle();
   return String(data?.company_name ?? "Client").trim() || "Client";

@@ -190,3 +190,19 @@ export function getCampaignsAnalytics(ids: string[]) {
   const query = ids.map((id) => `ids=${encodeURIComponent(id)}`).join("&");
   return call<CampaignAnalytics[]>("GET", `/campaigns/analytics?${query}&exclude_total_leads_count=true`);
 }
+
+// ---------------------------------------------------------------------------
+// Read-only reads for Weekly Readiness (scopes: campaigns and leads read). Nothing here changes
+// anything in Instantly. The answers are returned raw (unknown) and read defensively by
+// lib/outreach/readiness.ts (readCampaign, readLeadsPage): a shape it doesn't expect is a
+// "couldn't read" watch, never "all good".
+
+/** One campaign with its sequences, schedule, daily limit and status: GET /campaigns/{id}. */
+export function getCampaign(id: string) {
+  return call<unknown>("GET", `/campaigns/${encodeURIComponent(id)}`);
+}
+
+/** One page of a campaign's leads (at most 100): POST /leads/list with { campaign, limit, starting_after }. */
+export function listCampaignLeads(campaignId: string, startingAfter?: string | null) {
+  return call<unknown>("POST", "/leads/list", { campaign: campaignId, limit: 100, ...(startingAfter ? { starting_after: startingAfter } : {}) });
+}
