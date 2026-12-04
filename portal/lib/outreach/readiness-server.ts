@@ -444,6 +444,8 @@ export async function runReadiness(
       }
       if (budget !== undefined && budget <= 0) {
         skipped.push(`${client.company}: ${id}`);
+        // A verify an earlier run of this week finished stands: out of time now doesn't make it worse.
+        if (steps.get(client.id)?.verify) continue;
         res = result({ state: "watch", value: "Out of time", detail: "This run ran out of time before this client's Web & Hunter Check: click Run check to verify." });
       } else {
         try {

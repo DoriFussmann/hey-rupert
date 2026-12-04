@@ -574,13 +574,14 @@ async function checkCampaign(
         }
       }
     }
-    const toCheck = [...walk.toCheck, ...walk.passed.filter((m) => heldFails.has(m.id))];
+    // Held passes that now fail go first and are never dropped for time: left as a pass they would be pushed.
+    const heldToFail = walk.passed.filter((m) => heldFails.has(m.id));
     outcome.ready = Math.min(outcome.room, queue.filter((m) => m.send_check === "pass" && !heldFails.has(m.id)).length);
-    if (toCheck.length === 0) break;
-    if (Date.now() - started > budget) {
-      outcome.outOfTime = true;
-      break;
-    }
+    if (walk.toCheck.length + heldToFail.length === 0) break;
+    const late = Date.now() - started > budget;
+    if (late) outcome.outOfTime = true;
+    if (late && heldToFail.length === 0) break;
+    const toCheck = late ? heldToFail : [...heldToFail, ...walk.toCheck];
 
     const firmIds = Array.from(new Set(messages.map((m) => m.firm_id)));
     const [checks, delivery] = await Promise.all([loadChecks(supabase, firmIds), loadDelivery(supabase, messages.map((m) => m.person.email))]);
@@ -592,11 +593,11 @@ async function checkCampaign(
     const check = async (m: OutreachMessageView) => blockedCheck(m, messages) ?? settle(supabase, m, ctx);
 
     await mapLimit(toCheck, CONCURRENCY, async (m) => {
-      if (Date.now() - started > budget) {
+      const held = heldFails.get(m.id);
+      if (!held && Date.now() - started > budget) {
         outcome.outOfTime = true;
         return;
       }
-      const held = heldFails.get(m.id);
       const result: Checked = held ? { pass: false, reason: held, how: "reused", cost: {} } : await check(m);
       costs.push(result.cost);
       if (result.error) outcome.errors.push(`${m.person.email}: ${result.error}`);
