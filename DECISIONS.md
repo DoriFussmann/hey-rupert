@@ -123,3 +123,7 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
   - Copy compare also compares link targets; nothing compared is n/a, not ok.
   - "Re-do all steps" was removed: re-verifying a pass would need clearing its verdict and bypassing the 180-day check reuse, which changes the check functions. Run check re-runs everything that can be re-run.
 - **Rejected:** a separate verify implementation (would drift from the nightly verdicts); writing anything to Instantly in Stage 1.
+
+## 2026-12-04 · Weekly Readiness Stage 1 merged (#253)
+- **Decided (CEO):** merge with the two changes to live code the review asked for: the nightly check re-checks held passes (bounced since, or removed) before they are pushed; the client's Day Summary dates a check by the day its email goes out.
+- **Decided (Claude):** held passes that now fail go first and are exempt from the run's time budget; a verify finished earlier in the week stands when a later run is out of time. Merged without a signed-in browser check (no browser session); the table was added first.
