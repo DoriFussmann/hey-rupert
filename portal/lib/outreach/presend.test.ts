@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { batchComplete, firstSendText, firstSendWindow, launchProgressText, presendVerdict, spareFor, stepsVerdict, targetSendDay } from "./presend.ts";
+import { batchComplete, firstSendText, firstSendWindow, heldPassFailure, launchProgressText, presendVerdict, spareFor, stepsVerdict, targetSendDay, walkQueue } from "./presend.ts";
 
 const NOW = Date.parse("2026-11-24T04:00:00Z");
 const daysAgo = (n: number) => new Date(NOW - n * 86_400_000).toISOString();
@@ -143,4 +143,31 @@ test("Web & Hunter Check: Hunter valid but the firm's format differs is not a pa
   assert.equal(stepsVerdict({ ...differs, pattern: p("unknown") })?.pass, true);
   assert.equal(stepsVerdict({ ...differs, public: found })?.pass, true, "a page with the exact address still passes");
   assert.deepEqual(v({ check: check(differs) }), { kind: "lookup" });
+});
+
+test("nightly walk: a held pass whose address bounced since is failed; one with no new proof stands and costs no check", () => {
+  const now = Date.parse("2026-12-09T01:00:00Z");
+  // Passed on Saturday (Weekly Readiness), not pushed; then unchecked contacts behind it.
+  const queue = [
+    { id: "held-bounced", send_check: "pass" as const },
+    { id: "held-fine", send_check: "pass" as const },
+    { id: "failed", send_check: "fail" as const },
+    { id: "new-1", send_check: null },
+    { id: "new-2", send_check: null },
+  ];
+  const walk = walkQueue(queue, 3, new Set());
+  assert.deepEqual(walk.window.map((m) => m.id), ["held-bounced", "held-fine", "new-1"]);
+  assert.deepEqual(walk.toCheck.map((m) => m.id), ["new-1"], "only unchecked contacts get the Web & Hunter Check");
+  assert.deepEqual(walk.passed.map((m) => m.id), ["held-bounced", "held-fine"]);
+  // (a) The address bounced at another client on Monday: the pass no longer stands.
+  const bounced = { last_sent_at: "2026-12-07T15:00:00Z", delivered_at: null, replied_at: null, bounced_at: "2026-12-07T15:02:00Z" };
+  assert.equal(heldPassFailure({ delivery: bounced, decision: null, now }), "An earlier email to this address bounced.");
+  // Rupert removed it for this client.
+  assert.equal(heldPassFailure({ delivery: null, decision: "remove", now }), "Removed by Rupert.");
+  // (b) No new proof: the pass stands (no search, nothing to check).
+  assert.equal(heldPassFailure({ delivery: null, decision: null, now }), null);
+  assert.equal(heldPassFailure({ delivery: { last_sent_at: "2026-11-01T15:00:00Z", delivered_at: "2026-11-01T15:00:00Z", replied_at: null, bounced_at: null }, decision: null, now }), null);
+  assert.equal(heldPassFailure({ delivery: null, decision: "keep", now }), null);
+  // A skipped contact doesn't count toward the window.
+  assert.deepEqual(walkQueue(queue, 2, new Set(["held-bounced"])).window.map((m) => m.id), ["held-fine", "new-1"]);
 });

@@ -53,9 +53,14 @@ export default async function WarRoomPage() {
           </p>
           <h1 className="mt-xs text-h1 font-light">{verdict(room)}</h1>
         </div>
-        <Link href="/admin/war-room" prefetch={false} className="text-body-sm text-primary hover:text-primary-hover">
-          Refresh
-        </Link>
+        <div className="flex gap-md">
+          <Link href="/admin/readiness" prefetch={false} className="text-body-sm text-primary hover:text-primary-hover">
+            Weekly Readiness
+          </Link>
+          <Link href="/admin/war-room" prefetch={false} className="text-body-sm text-primary hover:text-primary-hover">
+            Refresh
+          </Link>
+        </div>
       </header>
 
       {room.instantlyNote ? (

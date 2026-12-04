@@ -37,6 +37,8 @@ import {
   spareFor,
   stepsVerdict,
   targetSendDay,
+  heldPassFailure,
+  walkQueue,
   type DeliveryProof,
   type StoredCheck,
 } from "@/lib/outreach/presend";
@@ -501,11 +503,15 @@ async function checkCampaign(
   prompt: ActivePrompt | null,
   started: number,
   now: number,
+  /** Weekly Readiness only (checkPresendAhead): check the first `room` contacts in line (plus spares) as of `day`'s push, instead of the next send day's room. Absent: the nightly behaviour, unchanged. */
+  ahead?: { day: string; room: number; budgetMs?: number },
 ): Promise<CampaignOutcome> {
+  // How long new checks may start for: the nightly budget, or less when Weekly Readiness has less time left.
+  const budget = Math.min(TIME_BUDGET_MS, ahead?.budgetMs ?? TIME_BUDGET_MS);
   const clientId = String(row.client_id);
   const settings = asLiveSettings(row.settings);
   const tz = settings.timezone;
-  const day = targetSendDay(now, tz);
+  const day = ahead ? ahead.day : targetSendDay(now, tz);
   const { data: client } = await supabase.from("clients").select("company_name").eq("id", clientId).maybeSingle();
   const outcome: CampaignOutcome = {
     clientId,
@@ -541,7 +547,7 @@ async function checkCampaign(
     }
     const messages = loaded.value;
     const week = row.live_at ? campaignWeek(localDate(String(row.live_at), tz), day) : 1;
-    const room = newInvestorRoom(messages, day, settings, capForWeek(settings, week), emailsPerContact(messages) - 1, row.send_start_day ? String(row.send_start_day) : null);
+    const room = ahead ? Math.max(0, ahead.room) : newInvestorRoom(messages, day, settings, capForWeek(settings, week), emailsPerContact(messages) - 1, row.send_start_day ? String(row.send_start_day) : null);
     const pushed = messages.filter((m) => m.pushed_at).length;
     const redirect = settings.redirect_to_test_inbox;
     outcome.room = redirect && settings.contact_limit > 0 ? Math.max(0, Math.min(room, settings.contact_limit - pushed)) : room;
@@ -553,23 +559,29 @@ async function checkCampaign(
     });
     const want = outcome.room + spareFor(outcome.room);
     // Walk the queue in order: passed ones count; unchecked ones are checked, up to what the day needs plus spares.
-    const toCheck: OutreachMessageView[] = [];
-    let counted = 0;
-    for (const m of queue) {
-      if (counted >= want) break;
-      if (skipped.has(m.id)) continue;
-      if (m.send_check === "pass" || !m.send_check) {
-        counted += 1;
-        if (m.send_check !== "pass") toCheck.push(m);
+    const walk = walkQueue(queue, want, skipped);
+    // Passed ones not pushed yet get only the cheap re-check (a pass can be days old): the address
+    // bounced since (shared proof, any client) or Rupert removed it. Those fail and are Swapped like
+    // a fresh fail; the rest stand, with no new search.
+    const heldFails = new Map<string, string>();
+    if (walk.passed.length > 0) {
+      const proof = await loadDelivery(supabase, walk.passed.map((m) => m.person.email));
+      if (!proof.ok) outcome.errors.push(proof.error);
+      else {
+        for (const m of walk.passed) {
+          const reason = heldPassFailure({ delivery: proof.value.get(emailKey(m.person.email)) ?? null, decision: decisionMap.get(m.person_key)?.decision ?? null, now });
+          if (reason) heldFails.set(m.id, reason);
+        }
       }
     }
-    // Already-passed ones are re-read from the shared proof (a bounce at another client counts); no new search.
-    outcome.ready = Math.min(outcome.room, queue.filter((m) => m.send_check === "pass").length);
-    if (toCheck.length === 0) break;
-    if (Date.now() - started > TIME_BUDGET_MS) {
-      outcome.outOfTime = true;
-      break;
-    }
+    // Held passes that now fail go first and are never dropped for time: left as a pass they would be pushed.
+    const heldToFail = walk.passed.filter((m) => heldFails.has(m.id));
+    outcome.ready = Math.min(outcome.room, queue.filter((m) => m.send_check === "pass" && !heldFails.has(m.id)).length);
+    if (walk.toCheck.length + heldToFail.length === 0) break;
+    const late = Date.now() - started > budget;
+    if (late) outcome.outOfTime = true;
+    if (late && heldToFail.length === 0) break;
+    const toCheck = late ? heldToFail : [...heldToFail, ...walk.toCheck];
 
     const firmIds = Array.from(new Set(messages.map((m) => m.firm_id)));
     const [checks, delivery] = await Promise.all([loadChecks(supabase, firmIds), loadDelivery(supabase, messages.map((m) => m.person.email))]);
@@ -581,11 +593,12 @@ async function checkCampaign(
     const check = async (m: OutreachMessageView) => blockedCheck(m, messages) ?? settle(supabase, m, ctx);
 
     await mapLimit(toCheck, CONCURRENCY, async (m) => {
-      if (Date.now() - started > TIME_BUDGET_MS) {
+      const held = heldFails.get(m.id);
+      if (!held && Date.now() - started > budget) {
         outcome.outOfTime = true;
         return;
       }
-      const result = await check(m);
+      const result: Checked = held ? { pass: false, reason: held, how: "reused", cost: {} } : await check(m);
       costs.push(result.cost);
       if (result.error) outcome.errors.push(`${m.person.email}: ${result.error}`);
       // A check that couldn't run is left unchecked, so the next run tries again; nothing is sent meanwhile.
@@ -741,6 +754,35 @@ export async function checkPresend(
   for (const row of rows) campaigns.push(await checkCampaign(supabase, row, prompt, started, now));
 
   return { campaigns, delivered: delivered.marked, error: delivered.error };
+}
+
+/**
+ * Weekly Readiness (readiness-server.ts): the same Web & Hunter Check as the nightly run (address
+ * corrections, pending bounces, Swaps, the same verdicts saved on each contact), over the first
+ * `room` contacts in line as of `day`'s evening push plus spares (spareFor), for one client. It
+ * only checks: nothing is pushed to Instantly and no email is sent.
+ */
+export async function checkPresendAhead(
+  supabase: ServiceClient,
+  clientId: string,
+  options: { day: string; room: number; now?: number; /** At most this long starting new checks (default and cap: the nightly 230 s). */ budgetMs?: number },
+): Promise<{ ok: true; value: CampaignOutcome } | { ok: false; error: string }> {
+  const { data, error } = await supabase
+    .from("outreach_campaigns")
+    .select("client_id, live_at, leads_added_at, launch_requested_at, settings, paused_at, wave2_pushed_at, instantly_campaign_id, send_start_day")
+    .eq("client_id", clientId)
+    .maybeSingle();
+  if (error) return { ok: false, error: error.message };
+  if (!data) return { ok: false, error: "No campaign for this client." };
+  if (await isTestPilot(supabase, clientId)) return { ok: false, error: "Test Pilot clients aren't checked." };
+  let prompt: ActivePrompt | null = null;
+  if (isClaudeConfigured()) {
+    const loaded = await loadPrompt(supabase, "verify_presend_check", { purpose: "Pre-send email check" });
+    if (loaded.ok) prompt = loaded.value;
+  }
+  const started = Date.now();
+  const outcome = await checkCampaign(supabase, data as Record<string, unknown>, prompt, started, options.now ?? started, { day: options.day, room: options.room, budgetMs: options.budgetMs });
+  return { ok: true, value: outcome };
 }
 
 // ---------------------------------------------------------------------------

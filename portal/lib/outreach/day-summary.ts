@@ -136,7 +136,9 @@ export function daySummary(input: {
   const bounces = { total: 0, swapped: 0, corrected: 0, inHand: 0, funds: [] as string[] };
   const swapped = new Set<string>();
   for (const m of input.messages) {
-    if (checkedFor(m.send_check_at)) {
+    // A pass counts on the day its first email goes out once pushed (a check made days ahead, e.g.
+    // Weekly Readiness on Saturday, doesn't land on the next sending day); unpushed, by when it was checked.
+    if (m.send_check === "pass" ? checkedFor(m.pushed_at ?? m.send_check_at) : checkedFor(m.send_check_at)) {
       if (m.send_check === "pass") {
         const kind = passKind(m.send_check_note);
         if (kind === "web") checks.passedWeb += 1;

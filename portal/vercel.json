@@ -32,6 +32,14 @@
     {
       "path": "/api/cron/newsletter-reminder",
       "schedule": "0 16 * * 3"
+    },
+    {
+      "path": "/api/cron/readiness",
+      "schedule": "0 20 * * 6"
+    },
+    {
+      "path": "/api/cron/readiness-preflight",
+      "schedule": "0 11 * * 1"
     }
   ]
 }
