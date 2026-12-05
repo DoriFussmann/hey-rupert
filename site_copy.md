@@ -71,8 +71,8 @@ Used on Home and About. Roles expand individually, or all at once.
 
 ### Hero
 
-- Heading: Investor Matchmaking. Without the [rotating phrase]
-- Visually hidden heading: Investor Matchmaking. Without the AI Slop
+- Heading: From Investor List to Investor Meetings. Without the [rotating phrase]
+- Visually hidden heading: From Investor List to Investor Meetings. Without the AI Slop
 - Rotating phrases: AI Slop · AI Bullshit · AI Laziness · AI Hallucinations · AI Noise · AI Spam · AI Fluff · AI Hype · AI Garbage
 - Body: Rupert builds a tailor-made investor universe around your company and your raise — researched and selected with human judgment to find the investors who actually make sense.
 - CTA button: **Request a Discovery Call**
