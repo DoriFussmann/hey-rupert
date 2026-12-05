@@ -62,6 +62,7 @@ import {
   newInvestorRoom,
   nextWeekday,
   firstEmailDay,
+  pushChunking,
   SAME_DAY_SWAP_OVER_CAP,
   sameDaySwapOpen,
   sendingPlan,
@@ -892,7 +893,17 @@ async function ensureGroupCampaign(
 async function pushBatchDetailed(
   supabase: ServiceClient,
   clientId: string,
-  options: { start: boolean; freeBouncedFirsts?: boolean; only?: (m: OutreachMessageView) => boolean; skipIfInCampaign?: boolean },
+  options: {
+    start: boolean;
+    freeBouncedFirsts?: boolean;
+    only?: (m: OutreachMessageView) => boolean;
+    skipIfInCampaign?: boolean;
+    /**
+     * The weekly push (Weekly Readiness step 17): only these contacts, up to `limit` instead of the
+     * next day's room, and the i-th contact added gets planned_send_day = days[i]. Absent: today's push.
+     */
+    explicit?: { ids: ReadonlySet<string>; limit: number; days: readonly string[] };
+  },
 ): Promise<PushOutcome & { held?: string[] }> {
   const fail = (error: string, pushed = 0, touched = false): PushOutcome => ({ ok: false, error, pushed, touched });
   const backfilled = await ensureContactGroups(supabase, clientId);
@@ -918,7 +929,8 @@ async function pushBatchDetailed(
   // A test run's contact limit (test runs only): never more than that many contacts in Instantly.
   const redirect = testMode || settings.redirect_to_test_inbox;
   const pushedSoFar = messages.value.filter((m) => m.pushed_at).length;
-  const limit = redirect && settings.contact_limit > 0 ? Math.min(room, settings.contact_limit - pushedSoFar) : room;
+  const want = options.explicit ? options.explicit.limit : room;
+  const limit = redirect && settings.contact_limit > 0 ? Math.min(want, settings.contact_limit - pushedSoFar) : want;
   if (limit <= 0) return { ok: true, pushed: 0 };
   const recipient = redirect ? testRecipientOf(settings) : "";
   if (redirect && !recipient) return fail("Test mode needs a test inbox: set it in the Go Live panel.");
@@ -931,7 +943,7 @@ async function pushBatchDetailed(
   });
   const held: string[] = [];
   const routed: { message: OutreachMessageView; bucket: SourceBucket }[] = [];
-  for (const m of (testMode ? queue : queue.filter((x) => x.send_check === "pass")).filter((x) => !options.only || options.only(x))) {
+  for (const m of (testMode ? queue : queue.filter((x) => x.send_check === "pass")).filter((x) => (!options.only || options.only(x)) && (!options.explicit || options.explicit.ids.has(x.id)))) {
     if (routed.length >= limit) break;
     const bucket = asSourceBucket(m.bucket);
     const group = bucket ? groups.get(bucket) : undefined;
@@ -946,6 +958,8 @@ async function pushBatchDetailed(
     routed.push({ message: m, bucket });
   }
   if (routed.length === 0) return held.length ? fail(`Nothing added. Held back: ${held.slice(0, 5).join("; ")}.`) : { ok: true, pushed: 0 };
+  // The weekly push's planned day per contact, in the order they were picked.
+  const plannedDay = new Map(options.explicit ? routed.map((r, i) => [r.message.id, options.explicit!.days[i] ?? options.explicit!.days[options.explicit!.days.length - 1] ?? null] as const) : []);
   const [optOut, postalAddress] = await Promise.all([optOutLine(supabase, clientId), postalAddressOf(supabase, clientId)]);
   const ctx = {
     row: row.value,
@@ -970,12 +984,15 @@ async function pushBatchDetailed(
     if (leads.length === 0) continue;
     const campaign = await ensureGroupCampaign(supabase, clientId, bucket, { ...ctx, group: groups.get(bucket)! });
     if (!campaign.ok) return fail(`${campaign.error}${pushed ? ` ${pushed} contacts were added before this.` : ""}`, pushed, pushed > 0);
-    for (let i = 0; i < leads.length; i += 1000) {
-      const chunk = leads.slice(i, i + 1000);
+    // The weekly push goes in small chunks, each recorded as it is accepted, and Instantly skips an
+    // address already in the campaign: a retry after a timeout never adds anyone twice (pushChunking).
+    const chunking = pushChunking({ weekly: Boolean(options.explicit), skipIfInCampaign: options.skipIfInCampaign });
+    for (let i = 0; i < leads.length; i += chunking.size) {
+      const chunk = leads.slice(i, i + chunking.size);
       const added = await addLeads(
         campaign.value,
         chunk.map((m) => groupLeadFor(m, bucket, redirect ? testAddress(recipient, m) : undefined)),
-        { skipIfInCampaign: options.skipIfInCampaign },
+        { skipIfInCampaign: chunking.skipIfInCampaign },
       );
       // A failed request may still have added some leads in Instantly: from here on, "touched".
       if (!added.ok) return fail(`${added.error} ${pushed} contacts were added before this.`, pushed, true);
@@ -984,7 +1001,7 @@ async function pushBatchDetailed(
       for (let index = 0; index < chunk.length; index += 1) {
         const { error } = await supabase
           .from("outreach_messages")
-          .update({ pushed_at: now, instantly_lead_id: ids.get(index) ?? null })
+          .update({ pushed_at: now, instantly_lead_id: ids.get(index) ?? null, ...(plannedDay.get(chunk[index].id) ? { planned_send_day: plannedDay.get(chunk[index].id) } : {}) })
           .eq("id", chunk[index].id);
         if (error) return fail(tableError(error.message, error.code), pushed + index, true);
       }
@@ -1561,6 +1578,15 @@ export async function runDueWaves(supabase: ServiceClient) {
     }
   }
   return { started, added, errors };
+}
+
+/**
+ * Weekly Readiness step 17: adds this client's week (`ids`, picked and planned by readiness-server.ts)
+ * through the same push as every other (pushBatchDetailed), with each contact's planned day. Only
+ * contacts that passed the check and aren't in Instantly yet go; nothing is added twice.
+ */
+export async function pushWeek(supabase: ServiceClient, clientId: string, input: { ids: ReadonlySet<string>; limit: number; days: readonly string[]; start: boolean }) {
+  return pushBatchDetailed(supabase, clientId, { start: input.start, explicit: { ids: input.ids, limit: input.limit, days: input.days } });
 }
 
 /**

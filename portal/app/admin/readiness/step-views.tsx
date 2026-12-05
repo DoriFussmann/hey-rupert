@@ -521,11 +521,122 @@ export function StepView({ n, view }: { n: number; view: GuidedView }) {
           />
         </Frame>
       );
-    case 17:
+    case 17: {
+      const ran = Boolean(view.flow.ran[17]);
+      return (
+        <Frame
+          n={17}
+          view={view}
+          note="The week's verified leads go to Instantly through the usual push, each with a planned day from the plan. The days are planned, not scheduled: Instantly decides the real day within its daily limit. The nightly job keeps running: with the week's days full it adds only what fills a gap (a failed group, a Swap, a second contact released later)."
+        >
+          {ran ? (
+            <ClientCells
+              n={17}
+              view={view}
+              extra={(c) => {
+                const d = dataOf<{ perCampaign?: Record<string, number>; byDay?: string; weekPushed?: number }>(view, c.id, 17);
+                if (!d) return null;
+                return (
+                  <p className="mt-xs text-[12px] text-secondary">
+                    In Instantly for the week: <span className="font-mono text-heading">{d.weekPushed ?? 0}</span>
+                    {d.byDay ? ` (planned ${d.byDay})` : ""}
+                    {d.perCampaign && Object.keys(d.perCampaign).length ? ` · this run: ${Object.entries(d.perCampaign).map(([k, v]) => `${k} ${v}`).join(", ")}` : ""}
+                  </p>
+                );
+              }}
+            />
+          ) : Object.keys(view.pushPreview).length === 0 ? (
+            <NotRun />
+          ) : (
+            view.clients
+              .filter((c) => !c.held)
+              .map((c) => {
+                const p = view.pushPreview[c.id];
+                if (!p) return null;
+                const byCampaign = new Map<string, number>();
+                for (const l of p.leads) byCampaign.set(l.campaign, (byCampaign.get(l.campaign) ?? 0) + 1);
+                return (
+                  <div key={c.id} className="mb-md">
+                    <div className="flex flex-wrap items-baseline gap-sm">
+                      <h3 className="font-medium text-heading">{c.company}</h3>
+                      <span className="text-[12px] text-secondary">
+                        Will push <span className="font-mono text-heading">{p.leads.length}</span> of <span className="font-mono">{p.limit}</span> slots
+                        {byCampaign.size ? ` · ${Array.from(byCampaign.entries()).map(([k, v]) => `${k} ${v}`).join(", ")}` : ""}
+                        {p.already ? ` · ${p.already} already in Instantly` : ""}
+                      </span>
+                    </div>
+                    {p.error ? <p className="text-[13px] text-error">{p.error}</p> : null}
+                    {p.failedRecheck?.length ? (
+                      <p className="text-[13px] text-error">
+                        Won&apos;t be pushed, failed the re-check (re-do step 10 to Swap them): {p.failedRecheck.join("; ")}
+                      </p>
+                    ) : null}
+                    {p.leads.length ? (
+                      <table className="mt-xs w-full border-collapse text-[13px]">
+                        <thead>
+                          <tr>
+                            {["Person", "Fund", "Campaign", "Planned day"].map((h) => (
+                              <th key={h} className={th}>
+                                {h}
+                              </th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {p.leads.map((l) => (
+                            <tr key={l.id}>
+                              <td className={td}>{l.person}</td>
+                              <td className={td}>{l.fund}</td>
+                              <td className={td}>{l.campaign}</td>
+                              <td className={`${td} font-mono text-[12px]`}>
+                                {dayShort(l.plannedDay)} {l.plannedDay.slice(5)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    ) : null}
+                  </div>
+                );
+              })
+          )}
+        </Frame>
+      );
+    }
     case 18:
       return (
-        <Frame n={n} view={view}>
-          <p className="text-body-sm text-secondary">Not available yet. The push to Instantly comes in a later release; nothing in this flow writes to Instantly, and the nightly push adds each day&apos;s leads as before.</p>
+        <Frame n={18} view={view} note="Instantly's lead count per campaign, against what it had at step 5 plus everything pushed since.">
+          <ClientCells
+            n={18}
+            view={view}
+            extra={(c) => {
+              const d = dataOf<{ campaigns?: { label: string; expected: number; actual: number | null; pushedByStep17: number }[] }>(view, c.id, 18);
+              if (!d?.campaigns?.length) return null;
+              return (
+                <table className="mt-xs w-full border-collapse text-[12px]">
+                  <thead>
+                    <tr>
+                      {["Campaign", "Expected", "In Instantly", "From this push"].map((h) => (
+                        <th key={h} className={th}>
+                          {h}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {d.campaigns.map((x) => (
+                      <tr key={x.label}>
+                        <td className={td}>{x.label}</td>
+                        <td className={num}>{x.expected}</td>
+                        <td className={num}>{x.actual ?? "?"}</td>
+                        <td className={num}>{x.pushedByStep17}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              );
+            }}
+          />
         </Frame>
       );
     case 19: {
