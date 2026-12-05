@@ -6,11 +6,14 @@ import { kickDaySummary, kickPresend } from "@/lib/outreach/presend-kick";
 import { campaignIdsOf } from "@/lib/outreach/live-server";
 import type { createServiceClient } from "@/lib/supabase/admin";
 import { sendAdminEmail } from "@/lib/email";
+import { getEmail, isInstantlyConfigured } from "@/lib/instantly";
 import { selectAll } from "@/lib/match/db-server";
 import { loadOutreachMessages } from "@/lib/outreach/core-server";
 import {
   testAddressId,
   asReplyLabel,
+  isReactionEmail,
+  replyFromElsewhere,
   clientTotals,
   deliveryPatch,
   fundStage,
@@ -72,12 +75,30 @@ export async function handleInstantlyEvent(supabase: ServiceClient, payload: Rec
     (aliasId ? messages.value.find((m) => m.id.replace(/-/g, "").startsWith(aliasId)) : undefined) ??
     null;
 
+  // An email in the investor's thread that the investor didn't send (Instantly files by thread, and the
+  // webhook names only the lead): an emoji reaction, or a mail from another domain after the founder
+  // forwarded the thread. It is not the investor replying: the contact isn't marked replied.
+  const isReply = eventType === "reply_received";
+  const emailId = str(payload.email_id, 200) || null;
+  const body = isReply || eventType === "auto_reply_received" ? replyText(str(payload.reply_text), str(payload.reply_html)) : "";
+  const reaction = isReply && isReactionEmail(body || str(payload.reply_text_snippet, 600));
+  let otherSender = "";
+  if (isReply && !reaction && emailId && isInstantlyConfigured()) {
+    // Best effort: when the lookup fails the reply is treated as the investor's, as before.
+    const email = await getEmail(emailId);
+    const from = email.ok ? str(email.value?.from_address_email, 320).trim().toLowerCase() : "";
+    if (replyFromElsewhere(leadEmail, from)) otherSender = from;
+  }
+  const stray = reaction || Boolean(otherSender);
+  // A reaction is only logged (above).
+  if (reaction) return "ok";
+
   // Proof from a real send, per address (never a test run's redirected address).
-  if (message && !aliasId && message.person.email.trim().toLowerCase() === leadEmail) {
+  if (message && !aliasId && !stray && message.person.email.trim().toLowerCase() === leadEmail) {
     await recordDeliveryEvent(supabase, { email: leadEmail, firmId: message.firm_id, eventType, at });
   }
 
-  const patch = deliveryPatch(eventType, at, step);
+  const patch = stray ? null : deliveryPatch(eventType, at, step);
   if (message && patch) {
     // First time only for opened/replied/bounced/meeting; sent keeps the latest step.
     const current = message as unknown as Record<string, unknown>;
@@ -107,8 +128,6 @@ export async function handleInstantlyEvent(supabase: ServiceClient, payload: Rec
 
   if (eventType === "reply_received" || eventType === "auto_reply_received") {
     const auto = eventType === "auto_reply_received";
-    const emailId = str(payload.email_id, 200) || null;
-    const body = replyText(str(payload.reply_text), str(payload.reply_html));
     const { error } = await supabase.from("outreach_replies").insert({
       client_id: clientId,
       message_id: message?.id ?? null,
@@ -123,14 +142,16 @@ export async function handleInstantlyEvent(supabase: ServiceClient, payload: Rec
       instantly_email_id: emailId,
       unibox_url: str(payload.unibox_url, 1000) || null,
       ...(auto ? { label: "out_of_office", summary: "Automatic reply.", labelled_at: new Date().toISOString() } : {}),
+      ...(otherSender ? { summary: `Sent by ${otherSender}, not the investor.` } : {}),
     });
     // A retried delivery hits the unique email id: already saved.
     if (error && error.code !== "23505") return "error";
     if (!error && !auto) {
+      const who = `${message?.person.name || leadEmail}${message?.fund_name ? ` (${message.fund_name})` : ""}`;
       await sendAdminEmail(
-        `Investor reply: ${message?.fund_name || leadEmail}`,
+        otherSender ? `Not the investor: an email in ${message?.fund_name || leadEmail}'s thread` : `Investor reply: ${message?.fund_name || leadEmail}`,
         [
-          `${message?.person.name || leadEmail}${message?.fund_name ? ` (${message.fund_name})` : ""} replied.`,
+          otherSender ? `${otherSender} wrote in the thread with ${who}. It is not from the investor, so the contact is not marked as replied.` : `${who} replied.`,
           body.slice(0, 600),
           `Review and release it: ${PORTAL_URL}/admin/replies`,
         ].join("\n\n"),

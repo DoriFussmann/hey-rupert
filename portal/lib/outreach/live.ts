@@ -685,6 +685,24 @@ export function suggestsRelease(label: string | null | undefined) {
   return REPLY_LABELS.find((item) => item.value === label)?.release ?? false;
 }
 
+/** An emoji reaction email (Gmail sends each reaction as an email on the thread): not a reply. */
+export function isReactionEmail(text: string | null | undefined) {
+  return /\breacted via Gmail\b/i.test(String(text ?? "").slice(0, 600));
+}
+
+const domainOfAddress = (email: string) => email.trim().toLowerCase().split("@")[1] ?? "";
+
+/**
+ * The email in the investor's thread came from somewhere else: its sender is known and is at a
+ * different domain from the investor's (the founder forwarded the thread and a colleague answered).
+ * A colleague at the investor's own fund still counts as the fund replying. Unknown sender: false.
+ */
+export function replyFromElsewhere(leadEmail: string, from: string | null | undefined) {
+  const sender = domainOfAddress(String(from ?? ""));
+  const lead = domainOfAddress(leadEmail);
+  return Boolean(sender && lead && sender !== lead);
+}
+
 /** Plain text of an email reply: HTML stripped, quoted history dropped. */
 export function replyText(text: string | null | undefined, html: string | null | undefined) {
   const source =

@@ -398,3 +398,21 @@ test("newInvestorRoom: a bounce sent back in line with a new address still used 
   assert.equal(newInvestorRoom(contacts, "2026-12-02", s, 2), 0);
   assert.equal(newInvestorRoom(contacts, "2026-12-03", s, 2), 2);
 });
+
+import { isReactionEmail, replyFromElsewhere } from "./live.ts";
+
+test("an emoji reaction email is not a reply", () => {
+  assert.equal(isReactionEmail("😞\n\nPrathna Ramesh reacted via Gmail\n<https://www.google.com/gmail/about/>"), true);
+  assert.equal(isReactionEmail("Sounds good, Thursday?"), false);
+  assert.equal(isReactionEmail(""), false);
+});
+
+test("a reply counts as the investor's unless its known sender is at another domain", () => {
+  assert.equal(replyFromElsewhere("ma@a16z.com", "prathna@futuresightventures.com"), true);
+  assert.equal(replyFromElsewhere("ma@a16z.com", "MA@a16z.com"), false);
+  // A colleague or assistant at the fund is the fund replying.
+  assert.equal(replyFromElsewhere("ma@a16z.com", "arsho@a16z.com"), false);
+  // Sender unknown (lookup failed): treated as the investor, as before.
+  assert.equal(replyFromElsewhere("ma@a16z.com", ""), false);
+  assert.equal(replyFromElsewhere("ma@a16z.com", null), false);
+});

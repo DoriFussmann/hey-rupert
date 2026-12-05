@@ -81,6 +81,9 @@ There are no site lint, typecheck or test scripts, and no CI build workflow.
 
 ## Day done email (since 2026-12-02)
 - One email per live client per day: "Day done · <client> · X of Y delivered · All well / Needs a look".
+- **Service-role reads are never cached (#256, 2026-12-05):** `createServiceClient` sends every request with `cache: "no-store"`. Before, the Day done email replayed its first run's `outreach_events` and `outreach_replies` from Next's fetch cache ("0 sent today", "15 sent so far" for three days). Cause inferred from the data, not reproduced.
+- **Not the investor (#256):** an emoji reaction email ("reacted via Gmail") in an investor's thread is logged in `outreach_events` only: no reply row, no alert, contact not marked replied. For any other reply the webhook asks Instantly who sent it (`getEmail`, `from_address_email`, field name from the public docs, not yet seen live); a sender at another domain than the investor's is saved for triage with "Sent by …, not the investor", alerts as "Not the investor", and doesn't mark the contact replied. Lookup failure: treated as the investor, as before. Instantly's own stop-on-reply still fires.
+- **Swap reuse (#256):** `swapIn` no longer reuses a replacement that has itself bounced (Accel, Dec 3: "Ping Li: Swapped: Casey Aylward" when no Swap happened).
   - Y is the day's scheduled emails; a same-day Swap fills its bounce's place.
   - Each send or bounce webhook kicks `/api/cron/daily-summary?client=`. That request checks whether the day is finished (delivered ≥ planned, no Swap pending), waits 90s and sends.
   - The weekday 5pm ET cron sends any not yet sent, short days included. This replaces the old combined daily email.
