@@ -9,9 +9,10 @@ import { loadIssue } from "@/lib/newsletter/write-server";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { IssueEditor } from "./issue-editor";
 
-// Suggest Angles and Write the Draft read web pages and call the AI in server
-// actions on this page; Send Now sends about two emails a second. Each stops
-// in time for the 300 seconds.
+// Study the Sources, Suggest Angles, Look for a Database Angle and Write the
+// Draft read web pages, the fund database or call the AI in server actions on
+// this page; Send Now sends about two emails a second. Each stops in time for
+// the 300 seconds.
 export const maxDuration = 300;
 export const dynamic = "force-dynamic";
 
@@ -35,7 +36,7 @@ export default async function IssuePage({ params }: { params: { id: string } }) 
   }
   const issue = loaded.issue;
 
-  // From an idea: its title and notes start the note for the angles.
+  // From an idea: its title and notes start the view in step 2, for the admin to rewrite.
   let ideaNote = "";
   if (issue.idea_id) {
     const idea = await supabase.from("newsletter_ideas").select("title, notes").eq("id", issue.idea_id).maybeSingle();
@@ -46,7 +47,7 @@ export default async function IssuePage({ params }: { params: { id: string } }) 
   return (
     <>
       <BackLink href="/admin/newsletter#issues" label="← Newsletter" />
-      <PageHeader title={title} description={`For ${issue.audience} · ${STATUS_LABEL[issue.status]}. Write the draft, then send the email in step 4. Publishing the article to the site comes in a later step.`} />
+      <PageHeader title={title} description={`For ${issue.audience} · ${STATUS_LABEL[issue.status]}. Study the sources, add your view, write the draft, then send the email. Publishing the article to the site comes in a later step.`} />
       <IssueEditor
         initial={issue}
         defaultAudience={newsletter.settings.audience}

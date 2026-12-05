@@ -12,10 +12,10 @@ const read = (path: string) => readFileSync(join(portal, path), "utf8").replace(
 const row = (slug: string, content: string | null, version: number | null): PromptRow => ({ slug, content, active_version: version });
 const slug = (key: Parameters<typeof promptDefinition>[0]) => promptDefinition(key).slug;
 
-test("the registry: 48 prompts, each stored once, each starting text usable", () => {
-  assert.equal(PROMPTS.length, 48);
-  assert.equal(new Set(PROMPTS.map((p) => p.key)).size, 48);
-  assert.equal(new Set(PROMPTS.map((p) => p.slug)).size, 48);
+test("the registry: 50 prompts, each stored once, each starting text usable", () => {
+  assert.equal(PROMPTS.length, 50);
+  assert.equal(new Set(PROMPTS.map((p) => p.key)).size, 50);
+  assert.equal(new Set(PROMPTS.map((p) => p.slug)).size, 50);
   for (const prompt of PROMPTS) {
     // The database only accepts these slugs as prompts.
     assert.ok(prompt.slug === "intake_prompt" || prompt.slug.startsWith("agent_prompt:"), prompt.slug);
@@ -206,4 +206,27 @@ test("the live migration starts the reply triage prompt from exactly the registr
   const prompt = PROMPTS.find((item) => item.key === "reply_triage")!;
   assert.ok(sql.includes(`'${prompt.slug}'`), prompt.slug);
   assert.ok(sql.includes(`$rupert_prompt$${prompt.defaultText}$rupert_prompt$`), "text differs from the registry");
+});
+
+test("the newsletter flow migration seeds the two new prompts and moves the changed ones only from their old default", () => {
+  const sql = read("supabase/newsletter_flow.sql");
+  const issues = read("supabase/newsletter_issues.sql");
+  const tag = "$rupert_prompt$";
+  for (const key of ["newsletter_points", "newsletter_data", "newsletter_angles", "newsletter_draft"] as const) {
+    const prompt = promptDefinition(key);
+    assert.ok(sql.includes(`'${prompt.slug}'`), prompt.slug);
+    assert.ok(sql.includes(`${tag}${prompt.defaultText}${tag}`), `${key}: text differs from the registry`);
+  }
+  // The old default each changed prompt moves from is exactly the text newsletter_issues.sql started it with.
+  for (const slug of ["agent_prompt:newsletter_angles", "agent_prompt:newsletter_draft"]) {
+    const at = sql.indexOf(`slug = '${slug}'`);
+    const block = sql.slice(0, at);
+    const old = block.slice(block.lastIndexOf(`v_old text := ${tag}`) + `v_old text := ${tag}`.length, block.lastIndexOf(`${tag};\n  v_new`));
+    assert.ok(old.length > 500 && issues.includes(`${tag}${old}${tag}`), `${slug}: the old default is not the starting text`);
+  }
+  // An edited prompt is never replaced.
+  assert.equal(sql.match(/if btrim\(v_active\) <> btrim\(v_old\) then/g)?.length, 2);
+  assert.match(sql, /add column if not exists points jsonb not null default '\[\]'::jsonb/);
+  assert.match(sql, /add column if not exists step int not null default 1/);
+  assert.match(sql, /-- Rollback:/);
 });

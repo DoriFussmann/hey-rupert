@@ -7,15 +7,12 @@ import {
   NEWSLETTER_DRAFT_PROMPT,
   NEWSLETTER_PDF_TEXT_PROMPT,
   anglesFixed,
-  anglesUser,
   asAngle,
   asArticle,
   asIssueInputs,
   budgetSources,
-  customAngleProblems,
   demoteH1,
   draftFixed,
-  draftUser,
   hasH1,
   houseStyle,
   issueProblems,
@@ -31,7 +28,6 @@ import {
   slugify,
   sourcesBlock,
   trimTo,
-  type Angle,
   type IssueInput,
 } from "./write.ts";
 
@@ -195,32 +191,26 @@ test("parseAngles keeps good angles and reads source refs", () => {
   assert.equal(parseAngles({ angles: [{ title: "x" }] }, 1).ok, false);
 });
 
-test("custom angles: problems and cleaning", () => {
-  assert.equal(customAngleProblems({ title: "", angle: "" }).length, 2);
-  assert.deepEqual(customAngleProblems({ title: "Mine", angle: "My view." }), []);
+test("an angle from storage is cleaned", () => {
   assert.deepEqual(asAngle({ title: "Mine", angle: "My view." }), { title: "Mine", angle: "My view.", why_now: "", points: [], source_refs: [] });
+  assert.equal(asAngle({ title: "", angle: "x" }), null);
 });
 
-test("the angles request carries the audience, voice, note, sources and hard rules", () => {
-  const { sources } = budgetSources([{ kind: "link", url: "https://yc.com/batch", title: "YC W27", text: "The batch.", status: "read" }]);
+test("the angles prompt and its fixed part carry the voice and the hard rules", () => {
   const fixed = anglesFixed("VOICE TEXT");
-  const user = anglesUser({ audience: "Founders Looking to Raise Capital", note: "Focus on seed.", sources });
   assert.match(NEWSLETTER_ANGLES_PROMPT, /never a summary/i);
+  assert.match(NEWSLETTER_ANGLES_PROMPT, /checked the points/);
   assert.match(NEWSLETTER_ANGLES_PROMPT, /what VCs want to fund right now/);
   assert.match(fixed, /VOICE TEXT/);
   assert.match(fixed, /No em dashes/);
   assert.match(fixed, /broker or a placement agent/);
   assert.match(fixed, /save_newsletter_angles/);
-  assert.match(user, /## Audience\nFounders Looking to Raise Capital/);
-  assert.match(user, /Focus on seed\./);
-  assert.match(user, /<source id="S1" kind="link" title="YC W27" url="https:\/\/yc\.com\/batch">/);
   for (const text of [NEWSLETTER_ANGLES_PROMPT, NEWSLETTER_DRAFT_PROMPT, NEWSLETTER_PDF_TEXT_PROMPT, fixed, draftFixed("V")]) {
     assert.ok(!text.includes("—"), "the prompts themselves use no em dash");
     assert.ok(!text.includes("$rupert_prompt$"), "safe to seed in SQL later");
   }
 });
 
-const ANGLE: Angle = { title: "What the Batch Says", angle: "A view.", why_now: "Now.", points: ["One"], source_refs: [1] };
 const SITE = siteArticlesFromFeed(
   parseFeedItems(`<rss><channel>
 <item><title>How to Find Investors</title><link>https://www.heyrupert.com/articles/how-to-find-investors/</link></item>
@@ -237,19 +227,16 @@ test("siteArticlesFromFeed keeps only heyrupert.com articles", () => {
   );
 });
 
-test("the draft request lists site articles, the ending and the rules; says so when the list is missing", () => {
-  const user = draftUser({ audience: "Seed founders", ending: "That's it for this week.", angle: ANGLE, sources: [], siteArticles: SITE });
+test("the draft's fixed part: answer contract, thesis rules, house rules and voice", () => {
   const fixed = draftFixed("VOICE TEXT");
-  assert.match(user, /- How to Find Investors: https:\/\/www\.heyrupert\.com\/articles\/how-to-find-investors\//);
-  assert.match(user, /That's it for this week\./);
-  assert.match(user, /Title: What the Batch Says/);
   assert.match(fixed, /\{\{article_url\}\}/);
   assert.match(fixed, /broker or a placement agent/);
   assert.match(fixed, /never a single #/);
   assert.match(fixed, /VOICE TEXT/);
+  assert.match(fixed, /"Dori's view" is the thesis/);
+  assert.match(fixed, /at most one figure/);
   assert.match(NEWSLETTER_DRAFT_PROMPT, /The Short Answer/);
-  const none = draftUser({ audience: "A", ending: "E", angle: ANGLE, sources: [], siteArticles: [] });
-  assert.match(none, /could not be loaded this time\. Leave internal_links empty/);
+  assert.match(NEWSLETTER_DRAFT_PROMPT, /Rupert's database/);
 });
 
 const BODY = `# The Real Question\n\n${"Investors in the batch backed fewer ideas and more teams. ".repeat(60)}\n\nSee [YC](https://www.ycombinator.com/blog/batch/) and [a rumor](https://rumors.example.com/x) and [our guide](https://heyrupert.com/articles/how-to-find-investors/) and [relative](/articles/pre-seed-funding/).`;

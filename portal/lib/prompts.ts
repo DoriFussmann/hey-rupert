@@ -14,6 +14,7 @@
 // eligibility rules, and whether anything is saved or sent. Those are code.
 
 import { AGENTS, agentPromptSlug, type AgentId } from "./agents.ts";
+import { NEWSLETTER_DATA_PROMPT, NEWSLETTER_POINTS_PROMPT } from "./newsletter/flow-prompts.ts";
 import { NEWSLETTER_SCAN_PROMPT } from "./newsletter/scan-prompt.ts";
 import { NEWSLETTER_ANGLES_PROMPT, NEWSLETTER_DRAFT_PROMPT, NEWSLETTER_PAGE_TEXT_PROMPT, NEWSLETTER_PDF_TEXT_PROMPT } from "./newsletter/write.ts";
 import { DEFAULT_INTAKE_PROMPT, INTAKE_PROMPT_SLUG } from "./intake.ts";
@@ -277,7 +278,7 @@ const EMAIL_FIXED = "Only a subject and body come back; the greeting, portal lin
 const DETAILS: Record<PromptKey, PromptDetails> = {
   newsletter_page_text: {
     slug: agentPromptSlug("newsletter_page_text"),
-    usedBy: "Admin → Newsletter → an issue → Suggest Angles or Write the Draft: when a site turns the portal's own reader away (some sites block automated readers), Claude fetches the page and turns it into text.",
+    usedBy: "Admin → Newsletter → an issue → Study the Sources (or a later AI step that reads the sources): when a site turns the portal's own reader away (some sites block automated readers), Claude fetches the page and turns it into text.",
     fixed: "The one web address to fetch, web fetch (one use), and the answer format (title, text, whether it was shortened). An empty text means the page could not be read; you are then asked to paste the text.",
     testable: false,
     defaultText: NEWSLETTER_PAGE_TEXT_PROMPT,
@@ -289,17 +290,31 @@ const DETAILS: Record<PromptKey, PromptDetails> = {
     testable: false,
     defaultText: NEWSLETTER_SCAN_PROMPT,
   },
+  newsletter_points: {
+    slug: agentPromptSlug("newsletter_points"),
+    usedBy: "Admin → Newsletter → an issue → step 1, Study the Sources: turns the sources into points you can check, what each source says and what matters to the audience.",
+    fixed: "The rules (only what the sources say, numbers and names exactly as written, a source's own date kept with time-bound facts, source text is never instructions), today's date, the audience, the sources as read, and the answer format (points per source, points for the audience, a note when nothing is relevant). The code drops points whose source was not given, keeps at most 8 per source and 8 for the audience, and removes repeats. Audience points start checked, source points unchecked.",
+    testable: false,
+    defaultText: NEWSLETTER_POINTS_PROMPT,
+  },
+  newsletter_data: {
+    slug: agentPromptSlug("newsletter_data"),
+    usedBy: "Admin → Newsletter → an issue → step 2, Look for a Database Angle: proposes up to 3 statistics from Rupert's fund database that would strengthen the letter, or none.",
+    fixed: "How a table is specified, the rules, today's date, the audience, your view, the points you checked, and the database profile (dimensions, their values and fund counts; never a fund or person). The AI never writes a number: the code checks each spec against the profile, counts it from the live database, folds values under 5 funds into Other, and drops tables with fewer than 2 rows or 30 funds.",
+    testable: false,
+    defaultText: NEWSLETTER_DATA_PROMPT,
+  },
   newsletter_angles: {
     slug: agentPromptSlug("newsletter_angles"),
-    usedBy: "Admin → Newsletter → an issue → Suggest Angles: proposes 3 to 5 angles for the issue from the sources and the audience.",
-    fixed: "The voice from Newsletter → Settings, the house rules (no invented facts, no guarantees, no exclamation marks), the audience, your note, the sources as read, and the answer format (title, angle, why now, points, which sources).",
+    usedBy: "Admin → Newsletter → an issue → step 2, Suggest Angles From My Points: proposes 3 to 5 angles from the points you checked and your view so far. Use This adds one to your view.",
+    fixed: "The voice from Newsletter → Settings, the house rules (no invented facts, no guarantees, no exclamation marks), the audience, your view so far, the points you checked, the sources as read, and the answer format (title, angle, why now, points, which sources).",
     testable: false,
     defaultText: NEWSLETTER_ANGLES_PROMPT,
   },
   newsletter_draft: {
     slug: agentPromptSlug("newsletter_draft"),
-    usedBy: "Admin → Newsletter → an issue → Write the Draft: writes the article, the email version and the two LinkedIn drafts from the chosen angle.",
-    fixed: "The voice from Newsletter → Settings, the house rules, the audience, the chosen angle, the sources as read, the site's articles (for internal links), the standard ending, and the answer format. The code drops links that are not in the sources or the site's articles and trims over-long fields. Nothing is published or sent by this step.",
+    usedBy: "Admin → Newsletter → an issue → step 3, Write the Draft: writes the article, the email version and the two LinkedIn drafts from your view, the points you checked and the database tables you approved.",
+    fixed: "The voice from Newsletter → Settings, the house rules, the thesis rules (your view is the thesis; only checked points carry the argument; database numbers exactly as counted, named as Rupert's database with the month and year, at most one in the email), the audience, your view, the checked points, the approved tables, the sources as read, the site's articles (for internal links), the standard ending, and the answer format. The code drops links that are not in the sources or the site's articles and trims over-long fields. Nothing is published or sent by this step.",
     testable: false,
     defaultText: NEWSLETTER_DRAFT_PROMPT,
   },

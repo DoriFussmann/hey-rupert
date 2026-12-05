@@ -3,15 +3,12 @@
 import { revalidatePath } from "next/cache";
 import { getAuthContext } from "@/lib/auth";
 import { isServiceRoleConfigured } from "@/lib/env";
-import { asIdeaSources, ideaProblems } from "@/lib/newsletter/core";
+import { asIdeaSources } from "@/lib/newsletter/core";
 import { loadNewsletter } from "@/lib/newsletter/server";
 import {
-  MAX_ISSUE_NOTE,
   MAX_ISSUE_SOURCES,
   PDF_MAX_BYTES,
   PDF_MAX_FILES,
-  asAngle,
-  customAngleProblems,
   issueAudience,
   issueProblems,
   issueSourceProblems,
@@ -24,10 +21,12 @@ import {
   type NewsletterIssue,
   type SubmittedSource,
 } from "@/lib/newsletter/write";
-import { issueErrorMessage, loadIssue, readPdf, readingNotes, suggestAngles, updateIssue, writeDraft } from "@/lib/newsletter/write-server";
+import { applyDataChecks, asPoints, asStep, canOpenStep, pointsProblems, remapPoints, stepsDone, viewProblems, VIEW_MAX } from "@/lib/newsletter/flow";
+import { findDataIdeas, issueErrorMessage, loadIssue, readPdf, readingNotes, studySources, suggestAngles, updateIssue, writeDraft } from "@/lib/newsletter/write-server";
 import { createServiceClient } from "@/lib/supabase/admin";
 
-// Server actions for the newsletter's Write step. Admin only, like every
+// Server actions for a newsletter issue: 1 Sources, 2 Your View, 3 Draft
+// (step 4, Send, is in newsletter-send-actions.ts). Admin only, like every
 // action in newsletter-actions.ts. The AI work runs on the issue page, which
 // allows 300 seconds.
 
@@ -102,7 +101,7 @@ async function readPdfs(supabase: ReturnType<typeof createServiceClient>, pdfs: 
  * Starts an issue. From an idea (`ideaId`), the idea's sources and audience
  * are used unless others are given, and the idea is marked Used. Send
  * FormData when PDFs are attached (field `pdf`, sources as JSON in
- * `sources`). Links are read later, when angles are suggested.
+ * `sources`). Links are read later, when the sources are studied.
  */
 export async function createNewsletterIssue(input: FormData | SourcesInput): Promise<Result<{ id: string }>> {
   const g = await guard();
@@ -162,71 +161,122 @@ export async function updateIssueSources(issueId: string, input: FormData | Sour
   const settings = (await loadNewsletter(g.supabase)).settings;
   const added = await readPdfs(g.supabase, pdfs);
   const inputs = [...mergeSources((fields.sources as SubmittedSource[] | undefined) ?? [], loaded.issue.inputs), ...added].slice(0, MAX_ISSUE_SOURCES);
-  const saved = await updateIssue(g.supabase, issueId, { inputs, audience: fields.audience === undefined ? loaded.issue.audience : issueAudience(fields.audience, settings.audience) });
+  // Points follow their source to its new place; a removed source takes its points with it.
+  const points = remapPoints(loaded.issue.points, loaded.issue.inputs, inputs);
+  const saved = await updateIssue(g.supabase, issueId, {
+    inputs,
+    points,
+    audience: fields.audience === undefined ? loaded.issue.audience : issueAudience(fields.audience, settings.audience),
+  });
   if (!saved.ok) return saved;
   refresh(issueId);
   return { ok: true, issue: saved.issue, notes: readingNotes(added) };
 }
 
-/** Reads any unread links, then asks the AI for 3 to 5 angles. Replaces earlier suggestions (a chosen angle is kept). */
-export async function suggestIssueAngles(issueId: string, note?: string): Promise<Result<{ issue: NewsletterIssue; notes: string[] }>> {
+/** Step 1: reads any unread links and studies the sources into points. The AI's earlier points are replaced; your own are kept. */
+export async function studyIssueSources(issueId: string): Promise<Result<{ issue: NewsletterIssue; notes: string[]; audienceNote: string }>> {
   const g = await guard();
   if (!g.ok) return g;
   if (!ID.test(String(issueId))) return { ok: false, error: "Unknown issue." };
-  const cleanNote = text(note);
-  if (cleanNote.length > MAX_ISSUE_NOTE) return { ok: false, error: `Keep the note to ${MAX_ISSUE_NOTE.toLocaleString("en-US")} characters.` };
-  const result = await suggestAngles(g.supabase, issueId, cleanNote);
+  const result = await studySources(g.supabase, issueId);
   if (result.ok) refresh(issueId);
   return result;
 }
 
-/** Keeps a suggested angle in the Idea Bank, with the issue's links as its sources. */
-export async function saveAngleToIdeaBank(issueId: string, angleIndex: number): Promise<Result> {
+/** Step 1: saves the points as edited: checks, text, your own points. */
+export async function saveIssuePoints(issueId: string, points: unknown): Promise<Result<{ issue: NewsletterIssue }>> {
   const g = await guard();
   if (!g.ok) return g;
   if (!ID.test(String(issueId))) return { ok: false, error: "Unknown issue." };
+  const problems = pointsProblems(points);
+  if (problems.length > 0) return { ok: false, error: problems.join(" ") };
   const loaded = await loadIssue(g.supabase, issueId);
   if (!loaded.ok) return loaded;
-  const angle = loaded.issue.angles[angleIndex];
-  if (!Number.isInteger(angleIndex) || !angle) return { ok: false, error: "That angle is no longer there. Reload the page." };
-  const notes = [angle.angle, angle.why_now ? `Why now: ${angle.why_now}` : "", angle.points.length ? angle.points.map((p) => `- ${p}`).join("\n") : ""].filter(Boolean).join("\n\n");
-  const sources = asIdeaSources(loaded.issue.inputs.filter((input) => input.kind === "link").map((input) => ({ kind: "link", url: input.url, title: input.title })));
-  const row = { title: angle.title, notes, audience: loaded.issue.audience || null, sources, origin: "suggested", status: "open" };
-  const problems = ideaProblems(row);
-  if (problems.length > 0) return { ok: false, error: problems.join(" ") };
-  const { error } = await g.supabase.from("newsletter_ideas").insert(row);
-  if (error) return { ok: false, error: issueErrorMessage(error) };
-  refresh(issueId);
-  return { ok: true };
-}
-
-/** Chooses the angle the draft is written from: a suggested one by its place, or your own. */
-export async function chooseIssueAngle(
-  issueId: string,
-  choice: number | { title: string; angle: string; why_now?: string; points?: string[] },
-): Promise<Result<{ issue: NewsletterIssue }>> {
-  const g = await guard();
-  if (!g.ok) return g;
-  if (!ID.test(String(issueId))) return { ok: false, error: "Unknown issue." };
-  let angle;
-  if (typeof choice === "number") {
-    const loaded = await loadIssue(g.supabase, issueId);
-    if (!loaded.ok) return loaded;
-    angle = Number.isInteger(choice) ? loaded.issue.angles[choice] : undefined;
-    if (!angle) return { ok: false, error: "That angle is no longer there. Reload the page." };
-  } else {
-    const problems = customAngleProblems(choice);
-    if (problems.length > 0) return { ok: false, error: problems.join(" ") };
-    angle = asAngle({ ...choice, source_refs: [] });
-    if (!angle) return { ok: false, error: "Give your angle a title and say what it is." };
-  }
-  const saved = await updateIssue(g.supabase, issueId, { chosen_angle: angle });
+  const saved = await updateIssue(g.supabase, issueId, { points: asPoints(points, loaded.issue.inputs.length) });
   if (!saved.ok) return saved;
   refresh(issueId);
   return saved;
 }
 
-/** Writes the draft from the chosen angle. Replaces the article, email and LinkedIn drafts. */
+/**
+ * Step 2: saves your view. `angleIndex` is the suggested angle you used in
+ * it (Use This), if any: it is kept as the issue's chosen angle.
+ */
+export async function saveIssueView(issueId: string, view: string, angleIndex?: number | null): Promise<Result<{ issue: NewsletterIssue }>> {
+  const g = await guard();
+  if (!g.ok) return g;
+  if (!ID.test(String(issueId))) return { ok: false, error: "Unknown issue." };
+  const clean = text(view);
+  if (clean.length > VIEW_MAX) return { ok: false, error: `Keep your view to ${VIEW_MAX.toLocaleString("en-US")} characters.` };
+  const patch: Record<string, unknown> = { view: clean };
+  if (typeof angleIndex === "number") {
+    const loaded = await loadIssue(g.supabase, issueId);
+    if (!loaded.ok) return loaded;
+    const angle = Number.isInteger(angleIndex) ? loaded.issue.angles[angleIndex] : undefined;
+    if (angle) patch.chosen_angle = angle;
+  }
+  const saved = await updateIssue(g.supabase, issueId, patch);
+  if (!saved.ok) return saved;
+  refresh(issueId);
+  return saved;
+}
+
+/** Step 2 helper: 3 to 5 angles from the checked points and the saved view. Replaces earlier suggestions. */
+export async function suggestIssueAngles(issueId: string): Promise<Result<{ issue: NewsletterIssue; notes: string[] }>> {
+  const g = await guard();
+  if (!g.ok) return g;
+  if (!ID.test(String(issueId))) return { ok: false, error: "Unknown issue." };
+  const result = await suggestAngles(g.supabase, issueId);
+  if (result.ok) refresh(issueId);
+  return result;
+}
+
+/** Step 2: up to 3 statistics from Rupert's fund database for this letter, counted by the code. Replaces earlier ones; all start unchecked. */
+export async function findIssueDataIdeas(issueId: string): Promise<Result<{ issue: NewsletterIssue; notes: string[]; emptyNote: string }>> {
+  const g = await guard();
+  if (!g.ok) return g;
+  if (!ID.test(String(issueId))) return { ok: false, error: "Unknown issue." };
+  const result = await findDataIdeas(g.supabase, issueId);
+  if (result.ok) refresh(issueId);
+  return result;
+}
+
+/** Step 2: which database tables go into the letter. `checks` is [{ id, checked }]; only the checks change. */
+export async function saveIssueDataChecks(issueId: string, checks: unknown): Promise<Result<{ issue: NewsletterIssue }>> {
+  const g = await guard();
+  if (!g.ok) return g;
+  if (!ID.test(String(issueId))) return { ok: false, error: "Unknown issue." };
+  if (!Array.isArray(checks) || checks.length > 10) return { ok: false, error: "The checks could not be read. Reload the page and try again." };
+  const loaded = await loadIssue(g.supabase, issueId);
+  if (!loaded.ok) return loaded;
+  const saved = await updateIssue(g.supabase, issueId, { data_ideas: applyDataChecks(loaded.issue.data_ideas, checks) });
+  if (!saved.ok) return saved;
+  refresh(issueId);
+  return saved;
+}
+
+/** Opens a step and saves it, so a reload returns there. Every step before it must be done. */
+export async function setIssueStep(issueId: string, step: number): Promise<Result<{ issue: NewsletterIssue }>> {
+  const g = await guard();
+  if (!g.ok) return g;
+  if (!ID.test(String(issueId))) return { ok: false, error: "Unknown issue." };
+  const target = asStep(step);
+  if (target !== step) return { ok: false, error: "Unknown step." };
+  const loaded = await loadIssue(g.supabase, issueId);
+  if (!loaded.ok) return loaded;
+  const done = stepsDone(loaded.issue);
+  if (!canOpenStep(done, target)) {
+    const reason = !done[1] ? "Check at least one point first." : !done[2] ? viewProblems(loaded.issue.view)[0] ?? "Write your view first." : "Write the draft first.";
+    return { ok: false, error: reason };
+  }
+  if (loaded.issue.step === target) return loaded;
+  const saved = await updateIssue(g.supabase, issueId, { step: target });
+  if (!saved.ok) return saved;
+  refresh(issueId);
+  return saved;
+}
+
+/** Step 3: writes the draft from the view, the checked points and the checked tables. Replaces the article, email and LinkedIn drafts. */
 export async function writeIssueDraft(issueId: string): Promise<Result<{ issue: NewsletterIssue; notes: string[] }>> {
   const g = await guard();
   if (!g.ok) return g;
