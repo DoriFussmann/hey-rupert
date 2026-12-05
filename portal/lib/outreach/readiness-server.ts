@@ -7,7 +7,9 @@ import { isApproved } from "@/lib/outreach/core";
 import { loadOutreachMessages, type OutreachMessageView } from "@/lib/outreach/core-server";
 import { addDays, dripQueue } from "@/lib/outreach/live";
 import { activeCampaignIdsOf, expectedGroupSequences, pushWeek } from "@/lib/outreach/live-server";
-import { pushInstant, spareFor, targetSendDay } from "@/lib/outreach/presend";
+import { heldPassFailure, pushInstant, spareFor, targetSendDay, type DeliveryProof } from "@/lib/outreach/presend";
+import { loadDecisions } from "@/lib/match/corrections-server";
+import { emailKey } from "@/lib/match/verify";
 import { classifyLeads, runCheckStage, type StageLead, type StageResult } from "@/lib/outreach/presend-server";
 import { PORTAL_URL } from "@/lib/portal-url";
 import { asSourceBucket, BUCKET_LABEL, SOURCE_BUCKETS, type SourceBucket } from "@/lib/outreach/source-copy";
@@ -72,6 +74,7 @@ import {
   type Stage,
   type SummaryClient,
   byDayText,
+  selectWeekLeads,
   landedCell,
   plannedDays,
   pushCell,
@@ -912,15 +915,39 @@ async function weekSelection(supabase: ServiceClient, ctx: Context, stored: Reco
   const limit = Math.min(days.length, typeof required === "number" ? required : days.length);
   const { leads } = await loadLeads(supabase, ctx.weekStart);
   const listed = new Set(leads.filter((l) => l.clientId === ctx.client.id).map((l) => l.messageId));
-  const already = messages.filter((m) => listed.has(m.id) && m.pushed_at).length;
+  const already = messages.filter((m) => m.pushed_at && (listed.has(m.id) || (m.replaces_message_id && listed.has(m.replaces_message_id)))).length;
   const queue = dripQueue(messages, { delayDays: d.settings.wave2_delay_days, releasedEarly: Boolean(ctx.client.campaign.wave2_pushed_at), limit: 0 });
-  const ready = queue.filter((m) => m.send_check === "pass" && listed.has(m.id));
+  // The cheap re-check the nightly walk gives held passes (bounced since, or removed), with the same data.
+  const [proof, decisions] = await Promise.all([deliveryProof(supabase, queue.map((m) => m.person.email)), loadDecisions(supabase, ctx.client.id)]);
+  const decisionMap = decisions.ok ? decisions.value : new Map<string, { decision: "keep" | "remove" }>();
+  const now = Date.now();
+  const pick = selectWeekLeads({
+    queue,
+    listed,
+    limit,
+    recheck: (m) => heldPassFailure({ delivery: proof.get(emailKey(m.person.email)) ?? null, decision: decisionMap.get(m.person_key)?.decision ?? null, now }),
+  });
   const label = (m: OutreachMessageView) => {
     const bucket = asSourceBucket(m.bucket);
     return bucket && ctx.buckets.size ? BUCKET_LABEL[bucket] : "Campaign";
   };
-  const preview: PushPreviewLead[] = ready.slice(0, limit).map((m, i) => ({ id: m.id, person: m.person.name, fund: m.fund_name, campaign: label(m), plannedDay: days[i] ?? days[days.length - 1] ?? ctx.weekStart }));
-  return { limit, days: days.slice(0, limit), ready, already, preview, label };
+  const preview: PushPreviewLead[] = pick.push.map((m, i) => ({ id: m.id, person: m.person.name, fund: m.fund_name, campaign: label(m), plannedDay: days[i] ?? days[days.length - 1] ?? ctx.weekStart }));
+  const failedRecheck = pick.failed.map((f) => `${f.lead.person.name} (${f.lead.fund_name}): ${f.reason}`);
+  return { limit, days: days.slice(0, limit), ready: pick.push, already, preview, label, failedRecheck };
+}
+
+/** Shared delivery proof per address (contact_delivery: the table the nightly check reads), for the re-check. */
+async function deliveryProof(supabase: ServiceClient, emails: string[]): Promise<Map<string, DeliveryProof>> {
+  const out = new Map<string, DeliveryProof>();
+  const keys = Array.from(new Set(emails.map(emailKey).filter(Boolean)));
+  for (let i = 0; i < keys.length; i += 200) {
+    const { data, error } = await supabase.from("contact_delivery").select("email_key, last_sent_at, delivered_at, replied_at, bounced_at").in("email_key", keys.slice(i, i + 200));
+    if (error) throw new Error(`Delivery proof couldn't be read: ${error.message}`);
+    for (const row of (data ?? []) as Row[]) {
+      out.set(String(row.email_key), { last_sent_at: s(row.last_sent_at), delivered_at: s(row.delivered_at), replied_at: s(row.replied_at), bounced_at: s(row.bounced_at) });
+    }
+  }
+  return out;
 }
 
 /**
@@ -963,6 +990,7 @@ async function pushStep(supabase: ServiceClient, ctx: Context, stored: Record<st
       pushed: pushedNow,
       already: pick.already,
       held: (outcome as { held?: string[] }).held ?? [],
+      failedRecheck: pick.failedRecheck,
       error: outcome.ok ? null : outcome.error,
     };
     const first = claim[0]?.first_pushed_at ?? (planned.length ? now : null);
@@ -1049,12 +1077,12 @@ export async function loadGuidedView(supabase: ServiceClient, weekStart: string)
     states[n] = worstState(clientStates[n], flow.held);
   }
   // Step 17's preview (what would be pushed, per client), while it can run and hasn't.
-  const pushPreview: Record<string, { limit: number; already: number; leads: PushPreviewLead[]; error?: string }> = {};
+  const pushPreview: Record<string, { limit: number; already: number; leads: PushPreviewLead[]; failedRecheck?: string[]; error?: string }> = {};
   if (canRun(flow, 17).ok && !flow.ran[17]) {
     for (const client of scope.clients.filter((c) => !flow.held.includes(c.id))) {
       try {
         const pick = await weekSelection(supabase, contextFor(supabase, client, weekStart, Date.now()), results.get(client.id) ?? {});
-        pushPreview[client.id] = { limit: pick.limit, already: pick.already, leads: pick.preview };
+        pushPreview[client.id] = { limit: pick.limit, already: pick.already, leads: pick.preview, failedRecheck: pick.failedRecheck };
       } catch (err) {
         pushPreview[client.id] = { limit: 0, already: 0, leads: [], error: err instanceof Error ? err.message : String(err) };
       }

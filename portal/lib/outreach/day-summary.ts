@@ -5,7 +5,7 @@
 // Hunter Check at work: addresses checked, caught before sending (and Swapped), and the few that
 // bounced anyway, each one handled.
 
-import { addDays, firstEmailDay, isWeekendDay, localDate } from "./live.ts";
+import { addDays, firstDayOf, firstEmailDay, isWeekendDay, localDate } from "./live.ts";
 import { inPeriod, type AnalyticsEvent, type AnalyticsReply, type Period } from "./analytics.ts";
 
 export type RangePreset = "day" | "7d" | "30d" | "wtd" | "mtd";
@@ -115,8 +115,11 @@ export function daySummary(input: {
   const { timeZone, period } = input;
   const inP = (at: string | null | undefined) => Boolean(at) && inPeriod(localDate(at as string, timeZone), period);
   const checkedFor = (at: string | null | undefined) => Boolean(at) && inPeriod(firstEmailDay(at as string, { timezone: timeZone, to: input.windowTo ?? "17:00" }), period);
-  // A contact the weekly push planned for a day counts on that day; otherwise as before (from when it was pushed).
-  const startsIn = (m: SummaryMessage) => (m.planned_send_day ? inPeriod(m.planned_send_day, period) : checkedFor(m.pushed_at));
+  // A pushed contact counts on its first day (live.ts firstDayOf: the weekly push's planned day, or from when it was pushed).
+  const startsIn = (m: SummaryMessage) => {
+    const day = firstDayOf(m, { timezone: timeZone, to: input.windowTo ?? "17:00" });
+    return Boolean(day) && inPeriod(day as string, period);
+  };
   const byEmail = new Map<string, SummaryMessage>();
   for (const m of input.messages) {
     byEmail.set(m.email.trim().toLowerCase(), m);

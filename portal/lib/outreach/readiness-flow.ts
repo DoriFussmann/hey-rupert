@@ -498,6 +498,8 @@ export type PushNumbers = {
   already: number;
   /** Held back by the push (no copy group, or copy that differs from the group's). */
   held: string[];
+  /** Not pushed: failed the re-check just before the push (bounced since, or removed), left for a Swap. */
+  failedRecheck?: string[];
   error: string | null;
 };
 
@@ -506,6 +508,7 @@ export function pushCell(n: PushNumbers): Cell {
   const line = `${n.pushed} pushed now, ${n.already} already in Instantly, ${n.limit} slots this week. Each lead has a planned day; Instantly decides the real day within its daily limit.`;
   if (n.error) return cell("problem", "Failed", `${n.error} ${line} Re-do pushes only what isn't in Instantly yet.`);
   if (n.held.length) return cell("problem", `${n.held.length} held`, `Held back: ${n.held.slice(0, 3).join("; ")}. ${line}`);
+  if (n.failedRecheck?.length) return cell("problem", `${n.failedRecheck.length} failed`, `Not pushed, failed the re-check: ${n.failedRecheck.slice(0, 3).join("; ")}. Re-do step 10 to Swap them (or the nightly run will). ${line}`);
   if (n.limit === 0 && n.pushed === 0) return cell("na", "None", `No slots left for new leads this week. ${line}`);
   if (n.pushed < Math.min(n.limit, n.ready)) return cell("problem", `${n.pushed} / ${Math.min(n.limit, n.ready)}`, `Not every lead went. ${line}`);
   if (n.pushed < n.limit) return cell("watch", `${n.pushed} / ${n.limit}`, `Fewer verified leads than slots: the week is short by ${n.limit - n.pushed}. ${line}`);
@@ -524,3 +527,29 @@ export function landedCell(campaigns: LandedCampaign[]): Cell {
   return cell("ok", "Landed", `Every campaign has the leads expected: ${campaigns.map((c) => `${c.label} ${c.actual}`).join(", ")}.`);
 }
 
+
+/**
+ * Step 17's pick for one client, in the push's queue order: verified (a pass), not in Instantly,
+ * and on the week's list or a step-10 Swap replacement for a listed lead (its replaces_message_id
+ * points to one). Each goes through `recheck` first (the cheap held-pass re-check: bounced since,
+ * or removed): one that now fails is not pushed, is reported with its reason, and doesn't take a
+ * place. At most `limit` are pushed.
+ */
+export function selectWeekLeads<T extends { id: string; send_check: "pass" | "fail" | null; pushed_at?: string | null; replaces_message_id?: string | null }>(input: {
+  queue: T[];
+  listed: ReadonlySet<string>;
+  limit: number;
+  recheck: (m: T) => string | null;
+}): { push: T[]; failed: { lead: T; reason: string }[] } {
+  const push: T[] = [];
+  const failed: { lead: T; reason: string }[] = [];
+  for (const m of input.queue) {
+    if (push.length >= input.limit) break;
+    if (m.send_check !== "pass" || m.pushed_at) continue;
+    if (!input.listed.has(m.id) && !(m.replaces_message_id && input.listed.has(m.replaces_message_id))) continue;
+    const reason = input.recheck(m);
+    if (reason) failed.push({ lead: m, reason });
+    else push.push(m);
+  }
+  return { push, failed };
+}

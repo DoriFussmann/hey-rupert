@@ -51,7 +51,6 @@ import { isTestPilot } from "@/lib/outreach/live-server";
 import { applyAddressCorrections, hunterAddress, recoverBounce, saveAddressCorrection } from "@/lib/outreach/bounce-server";
 import { domainOf, domainRejectsInbox, needsRecovery, validButFormatDiffers } from "@/lib/outreach/bounce";
 import { PORTAL_URL } from "@/lib/portal-url";
-import { weeklyPushFor, type WeeklyPush } from "@/lib/outreach/weekly-push-server";
 import type { createServiceClient } from "@/lib/supabase/admin";
 
 // The nightly pre-send check (rules in presend.ts). For each campaign with
@@ -91,8 +90,6 @@ export type CampaignOutcome = {
   cost: CheckCost;
   errors: string[];
   outOfTime: boolean;
-  /** Weekly mode: the week was pushed by Weekly Readiness; nothing new was checked or added tonight. */
-  weekly?: WeeklyPush;
 };
 
 // ---------------------------------------------------------------------------
@@ -759,13 +756,7 @@ export async function checkPresend(
   }
 
   const campaigns: CampaignOutcome[] = [];
-  for (const row of rows) {
-    // Weekly mode (the client's next send day is in a week Weekly Readiness pushed): room 0, so no new
-    // contact is checked; corrections and bounce recovery still run. Otherwise exactly as before.
-    const weekly = await weeklyPushFor(supabase, String(row.client_id), targetSendDay(now, asLiveSettings(row.settings).timezone));
-    if (!weekly) campaigns.push(await checkCampaign(supabase, row, prompt, started, now));
-    else campaigns.push({ ...(await checkCampaign(supabase, row, prompt, started, now, { day: weekly.day, room: 0 })), weekly });
-  }
+  for (const row of rows) campaigns.push(await checkCampaign(supabase, row, prompt, started, now));
 
   return { campaigns, delivered: delivered.marked, error: delivered.error };
 }
@@ -824,9 +815,7 @@ export function summaryText(campaigns: CampaignOutcome[], delivered: number) {
     const failed = c.outcomes.filter((o) => !o.pass);
     const lines = [
       `${c.company}: ${dayText(c.day)}`,
-      c.weekly
-        ? `Pushed for the week on ${c.weekly.pushedOn ? dayText(c.weekly.pushedOn.slice(0, 10)) : "?"}, ${c.weekly.loaded} loaded (Weekly Readiness). No new contacts tonight; only Swaps.`
-        : `${c.ready} of ${c.room} contacts ready to add.${c.ready < c.room ? " The day is short: the rest of the queue didn't pass or wasn't checked." : ""}`,
+      `${c.ready} of ${c.room} contacts ready to add.${c.ready < c.room ? " The day is short: the rest of the queue didn't pass or wasn't checked." : ""}`,
       `Web & Hunter Check tonight: ${checkedNew.length} (${byWeb} passed on Web, ${byHunter} on Hunter). Reused earlier proof: ${reused.length}.`,
       `Cost: $${c.cost.usd.toFixed(2)}, ${plural(c.cost.searches, "search")}, ${plural(c.cost.hunter, "Hunter credit")}.`,
     ];

@@ -1,16 +1,17 @@
 -- Rollback: drop table if exists public.readiness_pushes; alter table public.outreach_messages drop column if exists planned_send_day;
 --
--- Weekly Readiness, Part B: the weekly push (step 17) and the nightly job standing down for a
--- client whose week was pushed. Needs readiness_guided.sql (applied 2026-12-05).
+-- Weekly Readiness, Part B: the weekly push (step 17). Needs readiness_guided.sql (applied 2026-12-05).
+-- The nightly job is not stood down: it reads planned_send_day (live.ts firstDayOf), so a pushed
+-- week's days are full and it only fills gaps.
 --
 -- outreach_messages.planned_send_day  the day the weekly push planned this contact's first email
 --                    for (campaign timezone). A plan: Instantly decides the real day within its daily
 --                    limit. Null for every contact pushed any other way (the nightly push, a Swap):
---                    their day is still worked out from pushed_at (live.ts firstEmailDay).
+--                    their day is still worked out from pushed_at (live.ts firstEmailDay). When both
+--                    exist the later wins, and an unpushed contact is never counted, whatever it holds.
 -- readiness_pushes   one row per target week and client: the push claim (running_since, set only
 --                    while null or stale, so a double click, two tabs or a retry can't push twice) and
---                    what went (pushed_count, result). pushed_count > 0 is the "weekly mode" the
---                    nightly job reads: it adds no new contacts for that client in that week.
+--                    what went (pushed_count, result), for steps 17 to 19 and the page.
 --
 -- Additive. Safe to re-run. No policies on purpose: only the service role (server code) reads or writes.
 

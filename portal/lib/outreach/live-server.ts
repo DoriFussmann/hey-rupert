@@ -62,6 +62,7 @@ import {
   newInvestorRoom,
   nextWeekday,
   firstEmailDay,
+  pushChunking,
   SAME_DAY_SWAP_OVER_CAP,
   sameDaySwapOpen,
   sendingPlan,
@@ -69,7 +70,6 @@ import {
   type PlanWeek,
 } from "@/lib/outreach/live";
 import { PORTAL_URL } from "@/lib/portal-url";
-import { weeklyPushFor, type WeeklyPush } from "@/lib/outreach/weekly-push-server";
 import { isStripeInvoiceLink, monthlyFeeOf, STRIPE_INVOICE_LINK_ERROR } from "@/lib/service-order";
 import {
   DEFAULT_LAUNCH_CONFIRMATION,
@@ -984,12 +984,15 @@ async function pushBatchDetailed(
     if (leads.length === 0) continue;
     const campaign = await ensureGroupCampaign(supabase, clientId, bucket, { ...ctx, group: groups.get(bucket)! });
     if (!campaign.ok) return fail(`${campaign.error}${pushed ? ` ${pushed} contacts were added before this.` : ""}`, pushed, pushed > 0);
-    for (let i = 0; i < leads.length; i += 1000) {
-      const chunk = leads.slice(i, i + 1000);
+    // The weekly push goes in small chunks, each recorded as it is accepted, and Instantly skips an
+    // address already in the campaign: a retry after a timeout never adds anyone twice (pushChunking).
+    const chunking = pushChunking({ weekly: Boolean(options.explicit), skipIfInCampaign: options.skipIfInCampaign });
+    for (let i = 0; i < leads.length; i += chunking.size) {
+      const chunk = leads.slice(i, i + chunking.size);
       const added = await addLeads(
         campaign.value,
         chunk.map((m) => groupLeadFor(m, bucket, redirect ? testAddress(recipient, m) : undefined)),
-        { skipIfInCampaign: options.skipIfInCampaign },
+        { skipIfInCampaign: chunking.skipIfInCampaign },
       );
       // A failed request may still have added some leads in Instantly: from here on, "touched".
       if (!added.ok) return fail(`${added.error} ${pushed} contacts were added before this.`, pushed, true);
@@ -1548,7 +1551,6 @@ export async function runDueWaves(supabase: ServiceClient) {
   let started = 0;
   let added = 0;
   const errors: string[] = [];
-  const weeklyClients: ({ clientId: string } & WeeklyPush)[] = [];
   for (const row of data ?? []) {
     if (row.paused_at || activeCampaignIdsOf(row).length === 0) continue;
     const settings = asLiveSettings(row.settings);
@@ -1568,22 +1570,14 @@ export async function runDueWaves(supabase: ServiceClient) {
       const capped = await updateAccount(String(row.inbox_email), { daily_limit: Math.min(MAX_DAILY_EMAILS, cap) });
       if (!capped.ok) errors.push(`${row.client_id}: inbox daily limit not updated: ${capped.error}`);
     }
-    // Weekly mode: this client's week was pushed by Weekly Readiness, so no new contacts tonight;
-    // only Swaps and corrected addresses (owed for bounces) still go, as in pushSwapToday.
-    const weekly = await weeklyPushFor(supabase, String(row.client_id), day);
-    const result = weekly
-      ? await pushBatchDetailed(supabase, String(row.client_id), { start: true, only: (m) => Boolean(m.replaces_message_id) || m.bounce?.action === "new_address" }).then(
-          (o): Result<number> => (o.ok ? { ok: true, value: o.pushed } : { ok: false, error: o.error }),
-        )
-      : await pushBatch(supabase, String(row.client_id), { start: true });
-    if (weekly) weeklyClients.push({ clientId: String(row.client_id), ...weekly });
+    const result = await pushBatch(supabase, String(row.client_id), { start: true });
     if (!result.ok) errors.push(`${row.client_id}: ${result.error}`);
     else if (result.value > 0) {
       started += 1;
       added += result.value;
     }
   }
-  return { started, added, errors, weekly: weeklyClients };
+  return { started, added, errors };
 }
 
 /**

@@ -527,7 +527,7 @@ export function StepView({ n, view }: { n: number; view: GuidedView }) {
         <Frame
           n={17}
           view={view}
-          note="The week's verified leads go to Instantly through the usual push, each with a planned day from the plan. The days are planned, not scheduled: Instantly decides the real day within its daily limit. From then on the nightly job adds no new leads for these clients this week (only Swaps)."
+          note="The week's verified leads go to Instantly through the usual push, each with a planned day from the plan. The days are planned, not scheduled: Instantly decides the real day within its daily limit. The nightly job keeps running: with the week's days full it adds only what fills a gap (a failed group, a Swap, a second contact released later)."
         >
           {ran ? (
             <ClientCells
@@ -566,6 +566,11 @@ export function StepView({ n, view }: { n: number; view: GuidedView }) {
                       </span>
                     </div>
                     {p.error ? <p className="text-[13px] text-error">{p.error}</p> : null}
+                    {p.failedRecheck?.length ? (
+                      <p className="text-[13px] text-error">
+                        Won&apos;t be pushed, failed the re-check (re-do step 10 to Swap them): {p.failedRecheck.join("; ")}
+                      </p>
+                    ) : null}
                     {p.leads.length ? (
                       <table className="mt-xs w-full border-collapse text-[13px]">
                         <thead>

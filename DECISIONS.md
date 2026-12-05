@@ -154,8 +154,14 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
 - **Decided (CEO):** build and merge the weekly push: step 17 pushes the week's verified leads to Instantly, step 18 checks they landed; the nightly job stands down per pushed client-week (no new leads, still housekeeping); the planned day is a plan, Instantly decides the real day.
 - **Decided (Claude):**
   - The push reuses `pushBatchDetailed` through a new optional `explicit` list (ids, limit, planned days); without it the push is unchanged.
-  - Weekly mode is recorded in `readiness_pushes` (also the per-client push claim). The nightly check stands down through `checkCampaign`'s existing `ahead` option with room 0, so only `checkPresend` changed among the pinned functions (pin updated); `runDueWaves` (not pinned) adds only Swaps and corrected addresses for a weekly client and still sets the daily limits.
+  - `readiness_pushes` records each client's push for the week (and is its claim).
   - One helper, `firstDayOf`, for every first-day rule; with no planned day it returns `firstEmailDay(pushed_at)`.
   - A second contact not due yet at push time isn't pushed early: the wave-2 delay is kept, a spare goes instead.
   - The page asks before every push, shows the step's panel at the top of the left column (sticky), and moves to the next step after Confirm.
+
+## 2026-12-05 · Weekly push: fixes from the review
+- **Decided (Claude, after review):** the weekly push carries the week, and the nightly job is NOT stood down: it fills only gaps. A stand-down would strand, for the whole week, a copy group that failed at step 17, step-10 Swaps, second contacts released mid-week and leads that fail a later re-check. Because the pacing rules read planned days, a pushed week's days are already full for the nightly run. `checkPresend` and `runDueWaves` are back to main.
+- **Decided (Claude):** the weekly push goes in chunks of 50 with skip-if-in-campaign, recorded per chunk, so a retry never adds anyone twice; leads are re-checked (bounced since, removed) just before the push; step-10 Swap replacements go with the week; `firstDayOf` takes the later of the planned day and the push day, and an unpushed contact is never counted.
+- **Not done:** pre-reading Instantly's leads at push time to mark ones already there (skip-if-in-campaign already prevents the double).
+- **Open:** forecast drift between the planned day and the day Instantly really sends.
 
