@@ -131,3 +131,13 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
 ## 2026-12-04 · Weekly Readiness scheduled runs cancelled
 - **Decided (CEO):** cancel the automation. Both scheduled jobs (Saturday run, Monday pre-flight) removed from `vercel.json` before either ever fired. The page and its buttons stay.
 - **Why both (Claude):** the pre-flight compares against Saturday's stored state; without it every watch would be emailed as a change.
+
+## 2026-12-05 · Weekly Readiness becomes a guided flow (Part A)
+- **Decided (CEO):** replace the all-at-once page with a guided flow walked by hand: every step runs only when clicked and the next opens after Confirm; one Confirm per step for all clients; a red result on any client blocks that step's Confirm until fixed and re-done; split-screen layout (steps on the left third, the selected step's result on the right); manual only (no scheduled runs; the only email is the summary, sent on Confirm to the admin address). Part B, the push to Instantly (steps 17 and 18), is pending: listed and locked.
+- **Decided (Claude):**
+  - Per-client "Hold this client out of this week" is kept as the escape hatch, so one broken client can't block the others; bringing a client back un-confirms every step after Clients in scope, since none of them covered it.
+  - The check is split into three stages by new code that reuses the nightly pieces (web search, Hunter, lookup, verdict save, `replace`), not by an option on `checkCampaign`/`settle`: the nightly functions stay byte-for-byte as on main (71ff102) and a test pins them. Fails are held in `readiness_leads` until the Swap stage saves them, so a fail is never left un-Swapped.
+  - Every lead enters the web stage so a reused pass is saved on the contact (the nightly push reads `send_check`); a lead already verified gets no search.
+  - Inbox health: a watch under 70 or under 90% landing, never a problem; no score (warm-up off) is n/a.
+  - Removed the all-at-once grid, its Run check, the Saturday and pre-flight emails and the pre-flight route. `checkPresendAhead` stays (unused) so the nightly function isn't edited here.
+
