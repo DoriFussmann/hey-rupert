@@ -302,7 +302,8 @@ export function upcomingDays<T extends QueueMessage & PacedContact>(
     const fundsToday: string[] = [];
     for (const c of sim) {
       if (c.slot !== "active" || !c.pushed_at) continue;
-      const first = localDate(c.pushed_at, settings.timezone);
+      // The weekly push's planned day when set; otherwise the day it was added, as before.
+      const first = c.planned_send_day ?? localDate(c.pushed_at, settings.timezone);
       if (first === day) {
         firsts += 1;
         fundsToday.push(c.fund_name);

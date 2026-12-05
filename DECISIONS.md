@@ -150,3 +150,12 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
   - A stalled stage (a chunk that changed no lead) stops auto-continuing and says so, instead of starting chunks for ever.
 - **Left for later (STATUS open work):** applying pending corrections and bounce recovery first; removing `checkPresendAhead`; the pin's callees; tests for the server paths.
 
+## 2026-12-05 · Weekly Readiness Part B: the weekly push
+- **Decided (CEO):** build and merge the weekly push: step 17 pushes the week's verified leads to Instantly, step 18 checks they landed; the nightly job stands down per pushed client-week (no new leads, still housekeeping); the planned day is a plan, Instantly decides the real day.
+- **Decided (Claude):**
+  - The push reuses `pushBatchDetailed` through a new optional `explicit` list (ids, limit, planned days); without it the push is unchanged.
+  - Weekly mode is recorded in `readiness_pushes` (also the per-client push claim). The nightly check stands down through `checkCampaign`'s existing `ahead` option with room 0, so only `checkPresend` changed among the pinned functions (pin updated); `runDueWaves` (not pinned) adds only Swaps and corrected addresses for a weekly client and still sets the daily limits.
+  - One helper, `firstDayOf`, for every first-day rule; with no planned day it returns `firstEmailDay(pushed_at)`.
+  - A second contact not due yet at push time isn't pushed early: the wave-2 delay is kept, a spare goes instead.
+  - The page asks before every push, shows the step's panel at the top of the left column (sticky), and moves to the next step after Confirm.
+

@@ -4,7 +4,7 @@
 // n/a doesn't. "Hold this client out of this week" takes a client out of every later step. Pure
 // module: the step list, the gating, the week, the per-client rules of the new steps, the lead
 // stages' progress and the summary email. Loading and running: readiness-server.ts.
-// Steps 17 and 18 (the push to Instantly) are Part B: listed, never available here.
+// Step 17 pushes the week to Instantly (the only step that writes there); 18 checks it landed.
 
 import { addDays } from "./live.ts";
 import { federalHolidayOn } from "./holidays.ts";
@@ -40,8 +40,8 @@ export const GROUPS: Record<string, string> = { A: "Set up the week", B: "How ma
 
 export type StepNo = (typeof GUIDED_STEPS)[number]["n"];
 
-/** Part B: the push. Listed and locked: nothing in this flow writes to Instantly. */
-export const UNAVAILABLE_STEPS: readonly number[] = [17, 18];
+/** Steps listed but not available. None since Part B (the push, 2026-12-05). */
+export const UNAVAILABLE_STEPS: readonly number[] = [];
 /** The lead stages: they run in chunks until every lead in them is done. */
 export const STAGE_STEPS = { 8: "web", 9: "hunter", 10: "swap" } as const;
 export type Stage = (typeof STAGE_STEPS)[keyof typeof STAGE_STEPS];
@@ -375,6 +375,9 @@ export type SummaryClient = {
   swapped: number | null;
   /** Steps confirmed with a watch on this client: "Copy: words differ in Market Fit". */
   watches: string[];
+  /** Step 17: leads pushed for the week, and per planned day ("Mon 30, Tue 30"). Null: not pushed. */
+  pushed?: number | null;
+  pushedByDay?: string | null;
 };
 
 export function summaryEmail(input: { weekStart: string; clients: SummaryClient[]; portalUrl: string; pushAvailable: boolean; /** An earlier summary for this week was sent: this one replaces it. */ updated?: boolean }) {
@@ -386,6 +389,7 @@ export function summaryEmail(input: { weekStart: string; clients: SummaryClient[
   const num = (n: number | null) => (n == null ? "–" : String(n));
   for (const c of active) {
     const lines = [`${c.company}`, `- Sending days: ${c.sendingDays}`, `- Required ${num(c.required)} · verified ${num(c.verified)} · swapped ${num(c.swapped)}`];
+    if (input.pushAvailable) lines.push(c.pushed == null ? "- Not pushed this week" : `- Pushed to Instantly: ${c.pushed}${c.pushedByDay ? ` (planned ${c.pushedByDay}; Instantly decides the real day)` : ""}`);
     for (const w of c.watches) lines.push(`- Watch: ${w}`);
     parts.push(lines.join("\n"));
   }
@@ -435,8 +439,8 @@ export function nightlyBlock(input: { now: number; presendRunning: boolean }): {
   return null;
 }
 
-/** The steps that read or change the lead list, and so wait for the nightly check. */
-export const LEAD_STEPS: readonly number[] = [7, 8, 9, 10, 11];
+/** The steps that read or change the lead list (or push it), and so wait for the nightly check. */
+export const LEAD_STEPS: readonly number[] = [7, 8, 9, 10, 11, 17];
 
 /**
  * Whether the page starts the next chunk of a running lead stage. Not while a chunk holds the
@@ -459,5 +463,64 @@ export function finalVerified(input: { required: number; pushedSinceList: number
   const pushed = Math.min(input.required, input.pushedSinceList);
   const fromQueue = input.queue.slice(0, Math.max(0, input.required - pushed)).filter((m) => m.send_check === "pass").length;
   return pushed + fromQueue;
+}
+
+// ---------------------------------------------------------------------------
+// Steps 17 and 18: the weekly push
+
+/**
+ * The planned first-email day for each new lead of the week, in order: every sending day's slots
+ * for new leads (the plan's `needed`, which already leaves out what is loaded), day by day. The
+ * i-th lead pushed gets the i-th day, so the plan's numbers and the stored planned days agree.
+ */
+export function plannedDays(plan: Pick<WeekPlan, "days">): string[] {
+  return plan.days.filter((d) => d.sending).flatMap((d) => Array.from({ length: Math.max(0, d.needed) }, () => d.day));
+}
+
+/** "Mon 30, Tue 28": the planned days of a list, counted. */
+export function byDayText(days: readonly string[]) {
+  const counts = new Map<string, number>();
+  for (const d of days) counts.set(d, (counts.get(d) ?? 0) + 1);
+  return Array.from(counts.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([d, n]) => `${new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone: "UTC" }).format(new Date(`${d}T12:00:00Z`))} ${n}`)
+    .join(", ");
+}
+
+export type PushNumbers = {
+  /** New leads the week can still take (the plan's slots left). */
+  limit: number;
+  /** Verified, unpushed leads of the week's list in line to go. */
+  ready: number;
+  /** Added to Instantly by this run. */
+  pushed: number;
+  /** Already in Instantly before this run (an earlier run of the step, or the nightly push). */
+  already: number;
+  /** Held back by the push (no copy group, or copy that differs from the group's). */
+  held: string[];
+  error: string | null;
+};
+
+/** Step 17's cell for one client: a failure or a held-back lead is a problem; a short week a watch. */
+export function pushCell(n: PushNumbers): Cell {
+  const line = `${n.pushed} pushed now, ${n.already} already in Instantly, ${n.limit} slots this week. Each lead has a planned day; Instantly decides the real day within its daily limit.`;
+  if (n.error) return cell("problem", "Failed", `${n.error} ${line} Re-do pushes only what isn't in Instantly yet.`);
+  if (n.held.length) return cell("problem", `${n.held.length} held`, `Held back: ${n.held.slice(0, 3).join("; ")}. ${line}`);
+  if (n.limit === 0 && n.pushed === 0) return cell("na", "None", `No slots left for new leads this week. ${line}`);
+  if (n.pushed < Math.min(n.limit, n.ready)) return cell("problem", `${n.pushed} / ${Math.min(n.limit, n.ready)}`, `Not every lead went. ${line}`);
+  if (n.pushed < n.limit) return cell("watch", `${n.pushed} / ${n.limit}`, `Fewer verified leads than slots: the week is short by ${n.limit - n.pushed}. ${line}`);
+  return cell("ok", String(n.pushed), line);
+}
+
+export type LandedCampaign = { label: string; expected: number; actual: number | null; error?: string | null; pushedByStep17: number };
+
+/** Step 18: Instantly's lead count per campaign against what was there at step 5 plus what went since. */
+export function landedCell(campaigns: LandedCampaign[]): Cell {
+  if (campaigns.length === 0) return cell("na", "None", "No Instantly campaign to check.");
+  const unread = campaigns.filter((c) => c.actual == null);
+  const off = campaigns.filter((c) => c.actual != null && c.actual !== c.expected);
+  if (off.length) return cell("problem", "Mismatch", off.map((c) => `${c.label}: ${c.actual} leads in Instantly, ${c.expected} expected (step 5's count plus ${c.pushedByStep17} from this push and anything pushed since)`).join(". ") + ".");
+  if (unread.length) return cell("watch", "Unreadable", `Instantly's leads couldn't be read for ${unread.map((c) => c.label).join(", ")}${unread[0].error ? `: ${unread[0].error}` : "."}`);
+  return cell("ok", "Landed", `Every campaign has the leads expected: ${campaigns.map((c) => `${c.label} ${c.actual}`).join(", ")}.`);
 }
 

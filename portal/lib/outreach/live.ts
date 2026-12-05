@@ -408,6 +408,8 @@ export type PacedContact = {
   sequence_stopped_at?: string | null;
   /** After a bounce: a new address goes back in line (pushed_at cleared), but the email that bounced still used its day's place. */
   bounce?: { action: string; at: string } | null;
+  /** The weekly push's planned first-email day (Weekly Readiness step 17). Null: worked out from pushed_at. */
+  planned_send_day?: string | null;
 };
 
 /** HH:MM on the clock of `timeZone`. */
@@ -430,6 +432,16 @@ export function firstEmailDay(pushedAt: string, settings: { timezone: string; to
   if (isWeekendDay(day)) return nextWeekday(day);
   if (settings.to && clockIn(pushedAt, settings.timezone) >= settings.to) return nextWeekday(addDays(day, 1));
   return day;
+}
+
+/**
+ * The day a pushed contact's first email is planned for: the weekly push's planned day when it set
+ * one, else firstEmailDay(pushed_at). With no planned day (every contact the nightly push or a Swap
+ * added) it is exactly firstEmailDay. Every pacing rule reads a contact's first day through this.
+ */
+export function firstDayOf(c: { pushed_at?: string | null; planned_send_day?: string | null }, settings: { timezone: string; to?: string }): string | null {
+  if (c.planned_send_day) return c.planned_send_day;
+  return c.pushed_at ? firstEmailDay(c.pushed_at, settings) : null;
 }
 
 /**
@@ -456,7 +468,7 @@ export function newInvestorRoom(
       continue;
     }
     if (c.slot !== "active" || !c.pushed_at) continue;
-    const added = firstEmailDay(c.pushed_at, settings);
+    const added = firstDayOf(c, settings)!;
     const first = startDay && startDay > added ? startDay : added;
     if (first === day) {
       if (freeBouncedFirsts && c.bounced_at && localDate(c.bounced_at, settings.timezone) === day) continue;

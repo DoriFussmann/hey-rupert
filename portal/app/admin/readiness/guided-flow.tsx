@@ -12,6 +12,7 @@ import {
   GUIDED_STEPS,
   canConfirm,
   chunkDecision,
+  isAvailable,
   redoLoses,
   stageComplete,
   stageOf,
@@ -95,7 +96,7 @@ export function GuidedFlow({ view, choices, initialStep }: { view: GuidedView; c
     });
   }, [decision, runningStage, view, weekStart]);
 
-  async function act(key: string, fn: () => Promise<{ ok: true } | { ok: false; error: string }>, done?: string) {
+  async function act(key: string, fn: () => Promise<{ ok: true } | { ok: false; error: string }>, done?: string, onOk?: () => void) {
     setBusy(key);
     setMessage(null);
     setWarning(null);
@@ -103,6 +104,7 @@ export function GuidedFlow({ view, choices, initialStep }: { view: GuidedView; c
       const res = await fn();
       if (res.ok) {
         if (done) setMessage({ kind: "ok", text: done });
+        onOk?.();
         router.refresh();
       } else setMessage({ kind: "error", text: res.error });
     } catch (err) {
@@ -119,7 +121,8 @@ export function GuidedFlow({ view, choices, initialStep }: { view: GuidedView; c
   const askRun = (n: number) => {
     const loses = redoLoses(flow, n);
     const laterRan = Object.keys(flow.ran).map(Number).filter((k) => k > n);
-    if (loses.length || laterRan.length || flow.ran[n]) setWarning({ kind: "redo", n, loses: Array.from(new Set([...loses, ...laterRan, n])).sort((a, b) => a - b) });
+    // Step 17 writes to Instantly: always asked first.
+    if (n === 17 || loses.length || laterRan.length || flow.ran[n]) setWarning({ kind: "redo", n, loses: Array.from(new Set([...loses, ...laterRan, n])).sort((a, b) => a - b) });
     else void run(n);
   };
 
@@ -155,6 +158,76 @@ export function GuidedFlow({ view, choices, initialStep }: { view: GuidedView; c
           </p>
         ) : null}
 
+        <section aria-label="This step" className="mt-md rounded-card border border-border bg-surface p-md shadow-sm lg:sticky lg:top-md lg:z-10">
+          <h2 className="text-h4">
+            <span className="font-mono text-secondary">{selected}</span> {stepTitle(selected)}
+          </h2>
+          <p className="mt-xs text-[13px] text-secondary">
+            {STATUS_TEXT[status]}
+            {flow.ran[selected] ? ` · run ${when(flow.ran[selected].at)}${flow.ran[selected].by ? ` by ${flow.ran[selected].by}` : ""}` : ""}
+            {flow.confirmed[selected] ? ` · confirmed ${when(flow.confirmed[selected].at)}${flow.confirmed[selected].by ? ` by ${flow.confirmed[selected].by}` : ""}` : ""}
+          </p>
+          {status === "unavailable" ? (
+            <p className="mt-sm text-body-sm text-secondary">Not available.</p>
+          ) : status === "locked" ? (
+            <p className="mt-sm text-body-sm text-secondary">Confirm the steps before this one first.</p>
+          ) : (
+            <div className="mt-sm flex flex-wrap items-center gap-sm">
+              <button type="button" className={flow.ran[selected] ? button : primary} disabled={locked || !canRunNow} onClick={() => askRun(selected)}>
+                {busy === `run-${selected}` ? (selected === 17 ? "Pushing…" : "Running…") : flow.ran[selected] ? "Re-do" : selected === 19 ? "Build preview" : selected === 17 ? "Push" : "Run"}
+              </button>
+              <button
+                type="button"
+                className={primary}
+                disabled={locked || !gate.ok || status === "confirmed"}
+                onClick={() =>
+                  act(`confirm-${selected}`, () => confirmStepAction(weekStart, selected), selected === 19 ? "Sent to the admin address." : undefined, () => {
+                    // Confirmed: on to the next step.
+                    const next = GUIDED_STEPS.find((st) => st.n > selected && isAvailable(st.n));
+                    if (next) setSelected(next.n);
+                  })
+                }
+              >
+                {busy === `confirm-${selected}` ? "Confirming…" : selected === 19 ? "Confirm and send" : "Confirm"}
+              </button>
+            </div>
+          )}
+          {status !== "unavailable" && status !== "locked" && status !== "confirmed" && !gate.ok && flow.ran[selected] ? <p className="mt-sm text-[13px] text-[#7A4E10]">{gate.reason}</p> : null}
+          {view.lock ? <p className="mt-sm text-[13px] text-secondary">A check is running (started {when(view.lock.startedAt ?? new Date().toISOString())}). The page follows it.</p> : null}
+          {decision === "stalled" && runningStage === selected ? (
+            <p role="alert" className="mt-sm text-[13px] text-error">
+              No progress: the last chunk changed no lead. Click Re-do or check the errors.
+              {(view.weekResults[`chunk${selected}`] as { errors?: string[] } | undefined)?.errors?.length ? ` ${(view.weekResults[`chunk${selected}`] as { errors: string[] }).errors[0]}` : ""}
+            </p>
+          ) : null}
+          {view.nightly && [7, 8, 9, 10, 11].includes(selected) ? <p className="mt-sm text-[13px] text-[#7A4E10]">{view.nightly.reason} The page picks up again on its own.</p> : null}
+          {warning?.kind === "redo" ? (
+            <div role="alertdialog" aria-label="Re-do this step" className="mt-sm rounded-md border border-warning/40 bg-background p-sm text-[13px]">
+              <p className="text-heading">
+                {warning.n === 17 && !flow.ran[17]
+                  ? "This pushes the week's verified leads to Instantly, for every client not held out. A push can't be undone."
+                  : `Re-doing step ${warning.n} clears its result${warning.loses.filter((k) => k !== warning.n).length ? ` and steps ${warning.loses.filter((k) => k !== warning.n).join(", ")}` : ""}: they need to run and be confirmed again.`}
+                {stageOf(warning.n) ? " Leads that already passed are not checked again." : ""}
+                {warning.n === 17 && flow.ran[17] ? " Only leads not in Instantly yet are pushed; nothing goes twice." : ""}
+                {warning.n < 17 && flow.ran[17] ? " Leads already pushed stay in Instantly: a push can't be undone. Running step 17 again pushes only what isn't in yet." : ""}
+              </p>
+              <div className="mt-sm flex gap-sm">
+                <button type="button" className={primary} onClick={() => run(warning.n)}>
+                  {warning.n === 17 && !flow.ran[17] ? "Push to Instantly" : `Re-do step ${warning.n}`}
+                </button>
+                <button type="button" className={button} onClick={() => setWarning(null)}>
+                  Cancel
+                </button>
+              </div>
+            </div>
+          ) : null}
+          {message ? (
+            <p role={message.kind === "error" ? "alert" : "status"} className={`mt-sm text-[13px] ${message.kind === "error" ? "text-error" : "text-secondary"}`}>
+              {message.text}
+            </p>
+          ) : null}
+        </section>
+
         <ol className="mt-md rounded-card border border-border bg-surface py-xs">
           {Object.keys(GROUPS).map((g) => (
             <li key={g}>
@@ -187,66 +260,6 @@ export function GuidedFlow({ view, choices, initialStep }: { view: GuidedView; c
             </li>
           ))}
         </ol>
-
-        <section aria-label="This step" className="mt-md rounded-card border border-border bg-surface p-md">
-          <h2 className="text-h4">
-            <span className="font-mono text-secondary">{selected}</span> {stepTitle(selected)}
-          </h2>
-          <p className="mt-xs text-[13px] text-secondary">
-            {STATUS_TEXT[status]}
-            {flow.ran[selected] ? ` · run ${when(flow.ran[selected].at)}${flow.ran[selected].by ? ` by ${flow.ran[selected].by}` : ""}` : ""}
-            {flow.confirmed[selected] ? ` · confirmed ${when(flow.confirmed[selected].at)}${flow.confirmed[selected].by ? ` by ${flow.confirmed[selected].by}` : ""}` : ""}
-          </p>
-          {status === "unavailable" ? (
-            <p className="mt-sm text-body-sm text-secondary">The push to Instantly comes in a later release. Nothing in this flow writes to Instantly.</p>
-          ) : status === "locked" ? (
-            <p className="mt-sm text-body-sm text-secondary">Confirm the steps before this one first.</p>
-          ) : (
-            <div className="mt-sm flex flex-wrap items-center gap-sm">
-              <button type="button" className={flow.ran[selected] ? button : primary} disabled={locked || !canRunNow} onClick={() => askRun(selected)}>
-                {busy === `run-${selected}` ? "Running…" : flow.ran[selected] ? "Re-do" : selected === 19 ? "Build preview" : "Run"}
-              </button>
-              <button
-                type="button"
-                className={primary}
-                disabled={locked || !gate.ok || status === "confirmed"}
-                onClick={() => act(`confirm-${selected}`, () => confirmStepAction(weekStart, selected), selected === 19 ? "Sent to the admin address." : undefined)}
-              >
-                {busy === `confirm-${selected}` ? "Confirming…" : selected === 19 ? "Confirm and send" : "Confirm"}
-              </button>
-            </div>
-          )}
-          {status !== "unavailable" && status !== "locked" && status !== "confirmed" && !gate.ok && flow.ran[selected] ? <p className="mt-sm text-[13px] text-[#7A4E10]">{gate.reason}</p> : null}
-          {view.lock ? <p className="mt-sm text-[13px] text-secondary">A check is running (started {when(view.lock.startedAt ?? new Date().toISOString())}). The page follows it.</p> : null}
-          {decision === "stalled" && runningStage === selected ? (
-            <p role="alert" className="mt-sm text-[13px] text-error">
-              No progress: the last chunk changed no lead. Click Re-do or check the errors.
-              {(view.weekResults[`chunk${selected}`] as { errors?: string[] } | undefined)?.errors?.length ? ` ${(view.weekResults[`chunk${selected}`] as { errors: string[] }).errors[0]}` : ""}
-            </p>
-          ) : null}
-          {view.nightly && [7, 8, 9, 10, 11].includes(selected) ? <p className="mt-sm text-[13px] text-[#7A4E10]">{view.nightly.reason} The page picks up again on its own.</p> : null}
-          {warning?.kind === "redo" ? (
-            <div role="alertdialog" aria-label="Re-do this step" className="mt-sm rounded-md border border-warning/40 bg-background p-sm text-[13px]">
-              <p className="text-heading">
-                Re-doing step {warning.n} clears its result{warning.loses.filter((k) => k !== warning.n).length ? ` and steps ${warning.loses.filter((k) => k !== warning.n).join(", ")}` : ""}: they need to run and be confirmed again.
-                {stageOf(warning.n) ? " Leads that already passed are not checked again." : ""}
-              </p>
-              <div className="mt-sm flex gap-sm">
-                <button type="button" className={primary} onClick={() => run(warning.n)}>
-                  Re-do step {warning.n}
-                </button>
-                <button type="button" className={button} onClick={() => setWarning(null)}>
-                  Cancel
-                </button>
-              </div>
-            </div>
-          ) : null}
-          {message ? (
-            <p role={message.kind === "error" ? "alert" : "status"} className={`mt-sm text-[13px] ${message.kind === "error" ? "text-error" : "text-secondary"}`}>
-              {message.text}
-            </p>
-          ) : null}
-        </section>
 
         <section aria-label="Hold clients out" className="mt-md rounded-card border border-border bg-surface p-md">
           <h2 className="text-h4">Clients This Week</h2>

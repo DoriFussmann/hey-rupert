@@ -9,7 +9,7 @@ import {
   addDays,
   campaignWeek,
   inboxHealthy,
-  firstEmailDay,
+  firstDayOf,
   SAME_DAY_SWAP_OVER_CAP,
   sameDaySwapOpen,
   capForWeek,
@@ -59,11 +59,11 @@ function summarize(data: CampaignData, company: string, test: boolean, inbox: st
   const pending = data.replies.filter((r) => r.visibility === "pending" && !r.auto);
   const bouncedToday = data.messages.filter((m) => sameDay(m.bounced_at));
   // Investors whose first email went out today: added the evening before (or earlier, held for the campaign's start day).
-  const firstDayOf = (pushedAt: string) => {
-    const added = firstEmailDay(pushedAt, data.settings);
+  const startedOn = (m: { pushed_at: string | null; planned_send_day?: string | null }) => {
+    const added = firstDayOf(m, data.settings)!;
     return data.sendStartDay && data.sendStartDay > added ? data.sendStartDay : added;
   };
-  const startedToday = data.messages.filter((m) => m.slot === "active" && m.pushed_at && firstDayOf(m.pushed_at) === today);
+  const startedToday = data.messages.filter((m) => m.slot === "active" && m.pushed_at && startedOn(m) === today);
   const byTier = [1, 2, 3, 4]
     .map((t) => [TIER_LABEL[t], startedToday.filter((m) => m.tier === t).length] as const)
     .filter(([, n]) => n > 0)
@@ -114,7 +114,7 @@ function summarize(data: CampaignData, company: string, test: boolean, inbox: st
   // same-day Swap took over (the Swap fills the bounce's place, it doesn't add one).
   const bouncedIds = new Set(bouncedToday.map((m) => m.id));
   const swapsAddedToday = data.messages.filter(
-    (m) => m.replaces_message_id && bouncedIds.has(m.replaces_message_id) && m.pushed_at && firstEmailDay(m.pushed_at, data.settings) === today,
+    (m) => m.replaces_message_id && bouncedIds.has(m.replaces_message_id) && m.pushed_at && firstDayOf(m, data.settings) === today,
   ).length;
   const planned = isWeekendDay(today) ? 0 : todayCap - newInvestorRoom(data.messages, today, data.settings, todayCap, data.followups, data.sendStartDay) - swapsAddedToday;
   // Swaps for today's bounces not added yet, while they can still go out today.

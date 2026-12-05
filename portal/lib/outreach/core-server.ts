@@ -116,6 +116,8 @@ function asView(row: Record<string, unknown>): CoreMessageView {
 export type Delivery = {
   instantly_lead_id: string | null;
   pushed_at: string | null;
+  /** The weekly push's planned first-email day (planned_send_day); null for every other push. */
+  planned_send_day: string | null;
   sent_at: string | null;
   last_step: number | null;
   opened_at: string | null;
@@ -148,6 +150,7 @@ function deliveryOf(row: Record<string, unknown>): Delivery {
   return {
     instantly_lead_id: at(row.instantly_lead_id),
     pushed_at: at(row.pushed_at),
+    planned_send_day: row.planned_send_day ? String(row.planned_send_day).slice(0, 10) : null,
     sent_at: at(row.sent_at),
     last_step: row.last_step == null ? null : Number(row.last_step),
     opened_at: at(row.opened_at),

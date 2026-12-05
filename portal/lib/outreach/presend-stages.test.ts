@@ -66,7 +66,7 @@ test("the nightly run's functions are unchanged (the staged check only adds code
     lookupInFirmFormat: "5df2e69879e7dae455363a1a43e70a0006eb74e86e6c8e96217e83957002087e",
     replace: "debf17808a9746c2c287d7f869e25edaf71ab3528806e0fb08c6ee714a402a13",
     checkCampaign: "c3504656bba84a55801eb513bd4110ecdac3e515457493b10de6b9cb7a9269b9",
-    checkPresend: "7373b9c737b1c8f31de749eff0663a0e0ea62fdb4911a4f0777e00a97ff005f0",
+    checkPresend: "1e147fb392c9d824fadaa91482ea2b2f2c5d2aea32f74d8e4ac87ee3c3afebb3",
     saveVerdict: "806d3579009e8444527c97f10f8c9000432155b28ec59c68f5be14dc954a93e3",
     blockedCheck: "a5bf1f7403d8e75ae81a9710e1a3ce62dbfe94207dc1318fd03f321139db45aa",
     webStep: "4af3d3ca5f229455ca745e3e0c223f2c1da69388ed9262c872a6e674318b6e93",

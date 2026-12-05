@@ -69,6 +69,7 @@ import {
   type PlanWeek,
 } from "@/lib/outreach/live";
 import { PORTAL_URL } from "@/lib/portal-url";
+import { weeklyPushFor, type WeeklyPush } from "@/lib/outreach/weekly-push-server";
 import { isStripeInvoiceLink, monthlyFeeOf, STRIPE_INVOICE_LINK_ERROR } from "@/lib/service-order";
 import {
   DEFAULT_LAUNCH_CONFIRMATION,
@@ -892,7 +893,17 @@ async function ensureGroupCampaign(
 async function pushBatchDetailed(
   supabase: ServiceClient,
   clientId: string,
-  options: { start: boolean; freeBouncedFirsts?: boolean; only?: (m: OutreachMessageView) => boolean; skipIfInCampaign?: boolean },
+  options: {
+    start: boolean;
+    freeBouncedFirsts?: boolean;
+    only?: (m: OutreachMessageView) => boolean;
+    skipIfInCampaign?: boolean;
+    /**
+     * The weekly push (Weekly Readiness step 17): only these contacts, up to `limit` instead of the
+     * next day's room, and the i-th contact added gets planned_send_day = days[i]. Absent: today's push.
+     */
+    explicit?: { ids: ReadonlySet<string>; limit: number; days: readonly string[] };
+  },
 ): Promise<PushOutcome & { held?: string[] }> {
   const fail = (error: string, pushed = 0, touched = false): PushOutcome => ({ ok: false, error, pushed, touched });
   const backfilled = await ensureContactGroups(supabase, clientId);
@@ -918,7 +929,8 @@ async function pushBatchDetailed(
   // A test run's contact limit (test runs only): never more than that many contacts in Instantly.
   const redirect = testMode || settings.redirect_to_test_inbox;
   const pushedSoFar = messages.value.filter((m) => m.pushed_at).length;
-  const limit = redirect && settings.contact_limit > 0 ? Math.min(room, settings.contact_limit - pushedSoFar) : room;
+  const want = options.explicit ? options.explicit.limit : room;
+  const limit = redirect && settings.contact_limit > 0 ? Math.min(want, settings.contact_limit - pushedSoFar) : want;
   if (limit <= 0) return { ok: true, pushed: 0 };
   const recipient = redirect ? testRecipientOf(settings) : "";
   if (redirect && !recipient) return fail("Test mode needs a test inbox: set it in the Go Live panel.");
@@ -931,7 +943,7 @@ async function pushBatchDetailed(
   });
   const held: string[] = [];
   const routed: { message: OutreachMessageView; bucket: SourceBucket }[] = [];
-  for (const m of (testMode ? queue : queue.filter((x) => x.send_check === "pass")).filter((x) => !options.only || options.only(x))) {
+  for (const m of (testMode ? queue : queue.filter((x) => x.send_check === "pass")).filter((x) => (!options.only || options.only(x)) && (!options.explicit || options.explicit.ids.has(x.id)))) {
     if (routed.length >= limit) break;
     const bucket = asSourceBucket(m.bucket);
     const group = bucket ? groups.get(bucket) : undefined;
@@ -946,6 +958,8 @@ async function pushBatchDetailed(
     routed.push({ message: m, bucket });
   }
   if (routed.length === 0) return held.length ? fail(`Nothing added. Held back: ${held.slice(0, 5).join("; ")}.`) : { ok: true, pushed: 0 };
+  // The weekly push's planned day per contact, in the order they were picked.
+  const plannedDay = new Map(options.explicit ? routed.map((r, i) => [r.message.id, options.explicit!.days[i] ?? options.explicit!.days[options.explicit!.days.length - 1] ?? null] as const) : []);
   const [optOut, postalAddress] = await Promise.all([optOutLine(supabase, clientId), postalAddressOf(supabase, clientId)]);
   const ctx = {
     row: row.value,
@@ -984,7 +998,7 @@ async function pushBatchDetailed(
       for (let index = 0; index < chunk.length; index += 1) {
         const { error } = await supabase
           .from("outreach_messages")
-          .update({ pushed_at: now, instantly_lead_id: ids.get(index) ?? null })
+          .update({ pushed_at: now, instantly_lead_id: ids.get(index) ?? null, ...(plannedDay.get(chunk[index].id) ? { planned_send_day: plannedDay.get(chunk[index].id) } : {}) })
           .eq("id", chunk[index].id);
         if (error) return fail(tableError(error.message, error.code), pushed + index, true);
       }
@@ -1534,6 +1548,7 @@ export async function runDueWaves(supabase: ServiceClient) {
   let started = 0;
   let added = 0;
   const errors: string[] = [];
+  const weeklyClients: ({ clientId: string } & WeeklyPush)[] = [];
   for (const row of data ?? []) {
     if (row.paused_at || activeCampaignIdsOf(row).length === 0) continue;
     const settings = asLiveSettings(row.settings);
@@ -1553,14 +1568,31 @@ export async function runDueWaves(supabase: ServiceClient) {
       const capped = await updateAccount(String(row.inbox_email), { daily_limit: Math.min(MAX_DAILY_EMAILS, cap) });
       if (!capped.ok) errors.push(`${row.client_id}: inbox daily limit not updated: ${capped.error}`);
     }
-    const result = await pushBatch(supabase, String(row.client_id), { start: true });
+    // Weekly mode: this client's week was pushed by Weekly Readiness, so no new contacts tonight;
+    // only Swaps and corrected addresses (owed for bounces) still go, as in pushSwapToday.
+    const weekly = await weeklyPushFor(supabase, String(row.client_id), day);
+    const result = weekly
+      ? await pushBatchDetailed(supabase, String(row.client_id), { start: true, only: (m) => Boolean(m.replaces_message_id) || m.bounce?.action === "new_address" }).then(
+          (o): Result<number> => (o.ok ? { ok: true, value: o.pushed } : { ok: false, error: o.error }),
+        )
+      : await pushBatch(supabase, String(row.client_id), { start: true });
+    if (weekly) weeklyClients.push({ clientId: String(row.client_id), ...weekly });
     if (!result.ok) errors.push(`${row.client_id}: ${result.error}`);
     else if (result.value > 0) {
       started += 1;
       added += result.value;
     }
   }
-  return { started, added, errors };
+  return { started, added, errors, weekly: weeklyClients };
+}
+
+/**
+ * Weekly Readiness step 17: adds this client's week (`ids`, picked and planned by readiness-server.ts)
+ * through the same push as every other (pushBatchDetailed), with each contact's planned day. Only
+ * contacts that passed the check and aren't in Instantly yet go; nothing is added twice.
+ */
+export async function pushWeek(supabase: ServiceClient, clientId: string, input: { ids: ReadonlySet<string>; limit: number; days: readonly string[]; start: boolean }) {
+  return pushBatchDetailed(supabase, clientId, { start: input.start, explicit: { ids: input.ids, limit: input.limit, days: input.days } });
 }
 
 /**
