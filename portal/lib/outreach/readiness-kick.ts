@@ -1,19 +1,15 @@
 import "server-only";
 import { PORTAL_URL } from "@/lib/portal-url";
-import type { RunMode, StepId } from "@/lib/outreach/readiness";
 
 /**
- * Starts a Weekly Readiness run in its own request (it can take minutes: the verify step runs the
- * Web & Hunter Check), without waiting for it: the same pattern as kickPresend. The page refreshes
- * to show the steps as they are saved. Best effort: if it doesn't start, the button can be pressed
- * again, and the Saturday run covers the week anyway.
+ * Starts one chunk of a Weekly Readiness lead stage (step 8, 9 or 10) in its own request, without
+ * waiting for it (the kickPresend pattern): a chunk can take minutes. The page polls and starts the
+ * next chunk while the stage is incomplete. False: CRON_SECRET isn't set.
  */
-export async function kickReadiness(options: { mode: Exclude<RunMode, "preflight" | "all">; clientId?: string | null; step?: StepId | null; weekStart: string }): Promise<boolean> {
+export async function kickReadinessStage(options: { weekStart: string; step: number }): Promise<boolean> {
   const secret = process.env.CRON_SECRET;
   if (!secret) return false;
-  const params = new URLSearchParams({ mode: options.mode, week: options.weekStart });
-  if (options.clientId) params.set("client", options.clientId);
-  if (options.step) params.set("step", options.step);
+  const params = new URLSearchParams({ week: options.weekStart, step: String(options.step) });
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 3000);
   try {
@@ -23,7 +19,7 @@ export async function kickReadiness(options: { mode: Exclude<RunMode, "preflight
       cache: "no-store",
     });
   } catch {
-    // Aborted after the request went out (the run keeps going there), or it didn't start.
+    // Aborted after the request went out (the chunk keeps going there), or it didn't start.
   } finally {
     clearTimeout(timer);
   }

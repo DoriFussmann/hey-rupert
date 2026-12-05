@@ -343,3 +343,90 @@ export function heldPassFailure(input: { delivery: DeliveryProof | null; decisio
   const verdict = presendVerdict({ delivery: input.delivery, check: null, decision: input.decision, now: input.now });
   return verdict.kind === "fail" ? verdict.reason : null;
 }
+
+// ---------------------------------------------------------------------------
+// The Web & Hunter Check in three stages (Weekly Readiness steps 8, 9, 10). The nightly run keeps
+// its single chain (presend-server.ts settle); these say, for the guided flow, what each stage
+// decides for one contact, with the same verdicts settle reaches. A contact's pass is saved when it
+// is final; a fail is only held (readiness_leads) until the Swap stage saves it and Swaps.
+
+export type WebStageDecision =
+  | { kind: "pass"; reason: string; how: "verified" | "reused" }
+  /** Final fail without a search: held for the Swap stage. */
+  | { kind: "swap"; reason: string }
+  /** Hunter rated it valid but the firm's format differs: Hunter's lookup, in the Hunter stage. */
+  | { kind: "lookup" }
+  /** Run the web search; `reuseMailbox`: a fresh Hunter result the Hunter stage may reuse. */
+  | { kind: "search"; reuseMailbox: boolean };
+
+/**
+ * The web stage's first look at a contact, before any search: one that already passed keeps its
+ * pass unless the cheap re-check fails it (heldPassFailure); a blocked domain fails; otherwise
+ * presendVerdict decides, as it does at the top of settle.
+ */
+export function webStageDecision(input: { sendCheck: "pass" | "fail" | null; heldFail: string | null; blocked: string | null; verdict: Verdict }): WebStageDecision {
+  if (input.sendCheck === "pass") return input.heldFail ? { kind: "swap", reason: input.heldFail } : { kind: "pass", reason: "Already verified.", how: "verified" };
+  if (input.blocked) return { kind: "swap", reason: input.blocked };
+  const v = input.verdict;
+  if (v.kind === "pass") return { kind: "pass", reason: v.reason, how: "reused" };
+  if (v.kind === "fail") return { kind: "swap", reason: v.reason };
+  if (v.kind === "lookup") return { kind: "lookup" };
+  return { kind: "search", reuseMailbox: v.reuseMailbox };
+}
+
+export type AfterWeb = { kind: "pass"; reason: string } | { kind: "swap"; reason: string } | { kind: "hunter" };
+
+/** After the web search: settled by it (a page shows the address, or the person left), or on to Hunter. */
+export function afterWebSearch(steps: CheckSteps): AfterWeb {
+  const settled = stepsVerdict(steps);
+  if (!settled) return { kind: "hunter" };
+  // validButFormatDiffers needs a mailbox result, which the web search never has.
+  return settled.pass ? { kind: "pass", reason: settled.reason } : { kind: "swap", reason: settled.reason };
+}
+
+export type AfterHunter = { kind: "pass"; reason: string } | { kind: "swap"; reason: string } | { kind: "lookup" };
+
+/**
+ * After Hunter's mailbox check (web steps plus the mailbox): the same outcome as the end of settle.
+ * Not settled is a fail ("Not confirmed"), which the nightly run Swaps too; valid with a different
+ * format gets Hunter's lookup.
+ */
+export function afterHunter(steps: CheckSteps, error?: string | null): AfterHunter {
+  const settled = stepsVerdict(steps);
+  if (!settled) return { kind: "swap", reason: error ? `Not confirmed: ${error}` : "Not confirmed." };
+  if (settled.pass) return { kind: "pass", reason: settled.reason };
+  if (validButFormatDiffers(steps)) return { kind: "lookup" };
+  return { kind: "swap", reason: settled.reason };
+}
+
+export type SwapStageDecision = { kind: "swap" } | { kind: "gone"; reason: string };
+
+/**
+ * The Swap stage's look at a contact's CURRENT row, just before it would save a fail and Swap:
+ * a later run may have sent, passed or Swapped it since the lead was held. Only a contact still
+ * active, unpushed and not passed (or whose pass the cheap re-check fails) is Swapped. A fail is
+ * never written on a pushed contact.
+ */
+export function swapStageDecision(current: { exists: boolean; pushed: boolean; slot: string | null; sendCheck: "pass" | "fail" | null; heldFail: string | null }): SwapStageDecision {
+  if (!current.exists) return { kind: "gone", reason: "No longer in the campaign." };
+  if (current.pushed) return { kind: "gone", reason: "Already sent." };
+  if (current.slot !== "active") return { kind: "gone", reason: "Already Swapped." };
+  if (current.sendCheck === "pass" && !current.heldFail) return { kind: "gone", reason: "Passed in another run." };
+  if (current.sendCheck === "fail") return { kind: "gone", reason: "Already failed and Swapped in another run." };
+  return { kind: "swap" };
+}
+
+export type HunterStageGate = { kind: "pass"; reason: string } | { kind: "readdress"; reason: string } | { kind: "check" };
+
+/**
+ * The Hunter stage's look at a contact before Hunter: passed in another run since, or its address
+ * changed since the web check (a correction or a bounce lookup), in which case the old web result
+ * mustn't be combined with the new address: it goes back to the web check.
+ */
+export function hunterStageGate(input: { checkedEmail: string; currentEmail: string; sendCheck: "pass" | "fail" | null }): HunterStageGate {
+  if (input.sendCheck === "pass") return { kind: "pass", reason: "Passed in another run." };
+  const a = input.checkedEmail.trim().toLowerCase();
+  const b = input.currentEmail.trim().toLowerCase();
+  if (a && b && a !== b) return { kind: "readdress", reason: `The address changed since the web check (now ${input.currentEmail.trim()}): re-do step 8 to check it.` };
+  return { kind: "check" };
+}

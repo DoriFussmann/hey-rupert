@@ -39,6 +39,11 @@ import {
   targetSendDay,
   heldPassFailure,
   walkQueue,
+  webStageDecision,
+  afterWebSearch,
+  afterHunter,
+  swapStageDecision,
+  hunterStageGate,
   type DeliveryProof,
   type StoredCheck,
 } from "@/lib/outreach/presend";
@@ -832,4 +837,266 @@ export function summaryText(campaigns: CampaignOutcome[], delivered: number) {
   }
   parts.push(`Addresses newly marked delivered (sent 72+ hours ago, no bounce): ${delivered}.`);
   return parts.join("\n\n---\n\n");
+}
+
+// ---------------------------------------------------------------------------
+// Weekly Readiness, guided flow: the Web & Hunter Check in three stages
+//
+// Additive: the nightly run (checkPresend, checkCampaign, settle, replace) is unchanged and still
+// runs the whole chain per contact. These run one stage over the leads they are given, reusing the
+// same pieces (webStep, mailboxStep, lookupInFirmFormat, saveVerdict, replace, blockedCheck), with
+// the decisions in presend.ts (webStageDecision, afterWebSearch, afterHunter) that mirror settle.
+// A pass is saved when final (after the web stage, or after Hunter); a fail is only returned, and
+// the caller holds it until the Swap stage, which saves it and Swaps exactly as the nightly run does.
+// Nothing here pushes to Instantly or sends email.
+
+export type StageLead = {
+  messageId: string;
+  /** Hunter stage: the web search's steps held from the web stage. */
+  webSteps?: CheckSteps | null;
+  reuseMailbox?: boolean;
+  /** Hunter stage: Hunter's lookup in the firm's format instead of the mailbox check. */
+  lookup?: boolean;
+  /** Swap stage: why the lead failed. */
+  reason?: string | null;
+  /** Hunter stage: the address the web check checked (readiness_leads.email). */
+  checkedEmail?: string | null;
+};
+
+export type StageResult = {
+  messageId: string;
+  /** pass: saved as a pass. hunter / lookup: on to the Hunter stage. swap: failed, held for the Swap stage. error: couldn't be checked (try again). gone: no longer in line. swapped / out: the Swap stage's outcome. readdress: the address changed since the web check; back to the web check. */
+  outcome: "pass" | "hunter" | "lookup" | "swap" | "error" | "gone" | "swapped" | "out" | "readdress";
+  /** The contact's address after this stage (a lookup can correct it). */
+  email?: string;
+  reason: string;
+  how: string;
+  webSteps?: CheckSteps;
+  reuseMailbox?: boolean;
+  cost: Partial<CheckCost>;
+  replacement?: { person: string; email: string; pass: boolean; reason: string; how: string } | null;
+};
+
+/** The same contact_checks row settle saves, for a check finished in stages. */
+async function saveStagedCheck(supabase: ServiceClient, message: OutreachMessageView, stored: CheckRow | null, steps: CheckSteps, cost: CheckCost, error?: string) {
+  const email = message.person.email.trim();
+  const { error: saveError } = await supabase.from("contact_checks").upsert(
+    {
+      firm_id: message.firm_id,
+      email_key: stored?.email_key ?? emailKey(email),
+      email,
+      status: finalStatus(steps),
+      steps,
+      suggestion: null,
+      cost: { ...cost, pipeline: 3 },
+      had_error: Boolean(error),
+      checked_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: "firm_id,email_key" },
+  );
+  if (saveError) console.error(`Pre-send check not saved for ${email}: ${saveError.message}`);
+}
+
+/**
+ * The week's leads, before any check: verified already (a pass, or a check under 180 days old
+ * that passes) or still to check. Read-only.
+ */
+export async function classifyLeads(supabase: ServiceClient, clientId: string, messages: OutreachMessageView[]): Promise<Result<Map<string, "verified" | "check">>> {
+  const [checks, delivery, decisions] = await Promise.all([
+    loadChecks(supabase, Array.from(new Set(messages.map((m) => m.firm_id)))),
+    loadDelivery(supabase, messages.map((m) => m.person.email)),
+    loadDecisions(supabase, clientId),
+  ]);
+  if (!checks.ok) return checks;
+  if (!delivery.ok) return delivery;
+  const decisionMap = decisions.ok ? decisions.value : new Map();
+  const now = Date.now();
+  const out = new Map<string, "verified" | "check">();
+  for (const m of messages) {
+    if (m.send_check === "pass") {
+      out.set(m.id, "verified");
+      continue;
+    }
+    const verdict = presendVerdict({
+      delivery: delivery.value.get(emailKey(m.person.email)) ?? null,
+      check: checks.value.get(`${m.firm_id}|${emailKey(m.person.email)}`) ?? null,
+      decision: decisionMap.get(m.person_key)?.decision ?? null,
+      now,
+    });
+    out.set(m.id, verdict.kind === "pass" ? "verified" : "check");
+  }
+  return { ok: true, value: out };
+}
+
+/**
+ * One stage of the Web & Hunter Check over `leads` of one client. Each lead's result is handed to
+ * `onResult` as soon as it is in (the caller stores it, so the page can show it live). New checks
+ * start only within `budgetMs`; leads not started are left for the next chunk.
+ */
+export async function runCheckStage(
+  supabase: ServiceClient,
+  clientId: string,
+  stage: "web" | "hunter" | "swap",
+  leads: StageLead[],
+  options: { budgetMs: number; onResult: (result: StageResult) => Promise<void> },
+): Promise<{ outOfTime: boolean; errors: string[] }> {
+  const started = Date.now();
+  const errors: string[] = [];
+  let outOfTime = false;
+  if (leads.length === 0) return { outOfTime, errors };
+  const loaded = await loadOutreachMessages(supabase, clientId);
+  if (!loaded.ok) return { outOfTime, errors: [loaded.error] };
+  const messages = loaded.value;
+  const byId = new Map(messages.map((m) => [m.id, m]));
+  const [checks, delivery, decisions] = await Promise.all([
+    loadChecks(supabase, Array.from(new Set(messages.map((m) => m.firm_id)))),
+    loadDelivery(supabase, messages.map((m) => m.person.email)),
+    loadDecisions(supabase, clientId),
+  ]);
+  if (!checks.ok || !delivery.ok) return { outOfTime, errors: [!checks.ok ? checks.error : (delivery as { error: string }).error] };
+  const decisionMap = decisions.ok ? decisions.value : new Map();
+  const now = Date.now();
+  let prompt: ActivePrompt | null = null;
+  if (stage !== "hunter" && isClaudeConfigured()) {
+    const p = await loadPrompt(supabase, "verify_presend_check", { purpose: "Pre-send email check" });
+    if (p.ok) prompt = p.value;
+  }
+  const ctx = { checks: checks.value, delivery: delivery.value, decisions: decisionMap, prompt, now, clientId };
+  // A Swap's replacement goes through the whole chain, as in the nightly run.
+  const fullCheck = async (m: OutreachMessageView) => blockedCheck(m, messages) ?? settle(supabase, m, ctx);
+  const fundLocks = new Map<string, Promise<unknown>>();
+  const taken = new Set<string>();
+
+  const one = async (lead: StageLead): Promise<StageResult> => {
+    const m = byId.get(lead.messageId);
+    const gone = (reason: string): StageResult => ({ messageId: lead.messageId, outcome: "gone", reason, how: "", cost: {} });
+    if (!m || m.pushed_at || m.slot !== "active") return gone(m?.pushed_at ? "Already in Instantly." : "No longer in the campaign (Swapped out or moved).");
+    if (stage !== "swap" && m.send_check === "fail") return gone(`Failed in another run: ${m.send_check_note ?? ""}`.trim());
+    const stored = ctx.checks.get(`${m.firm_id}|${emailKey(m.person.email)}`) ?? null;
+
+    if (stage === "web") {
+      const blocked = blockedCheck(m, messages);
+      const decision = webStageDecision({
+        sendCheck: m.send_check,
+        heldFail: m.send_check === "pass" ? heldPassFailure({ delivery: ctx.delivery.get(emailKey(m.person.email)) ?? null, decision: decisionMap.get(m.person_key)?.decision ?? null, now }) : null,
+        blocked: blocked?.reason ?? null,
+        verdict: presendVerdict({ delivery: ctx.delivery.get(emailKey(m.person.email)) ?? null, check: stored, decision: decisionMap.get(m.person_key)?.decision ?? null, now }),
+      });
+      if (decision.kind === "pass") {
+        if (m.send_check !== "pass") await saveVerdict(supabase, m.id, true, decision.reason);
+        return { messageId: m.id, outcome: "pass", reason: decision.reason, how: decision.how, cost: {} };
+      }
+      if (decision.kind === "swap") return { messageId: m.id, outcome: "swap", reason: decision.reason, how: "reused", cost: {} };
+      if (decision.kind === "lookup") return { messageId: m.id, outcome: "lookup", reason: "Hunter: valid, but not in the firm's format: Hunter's lookup next.", how: "reused", cost: {} };
+      if (!ctx.prompt) return { messageId: m.id, outcome: "error", reason: "Not checked: the web search isn't available.", how: "web", cost: {} };
+      const web = await webStep(m, ctx.prompt);
+      if (!web.ok) return { messageId: m.id, outcome: "error", reason: `Not checked: ${web.error}`, how: "web", cost: web.cost };
+      const cost = addCost({ ...ZERO_COST }, web.cost);
+      const after = afterWebSearch(web.steps);
+      if (after.kind === "hunter") return { messageId: m.id, outcome: "hunter", reason: "The web didn't settle it: Hunter next.", how: "web", webSteps: web.steps, reuseMailbox: decision.reuseMailbox, cost };
+      // Settled on the web: saved like settle saves it.
+      await saveStagedCheck(supabase, m, stored, { ...web.steps }, cost);
+      if (after.kind === "pass") {
+        await saveVerdict(supabase, m.id, true, after.reason);
+        return { messageId: m.id, outcome: "pass", reason: after.reason, how: "web", cost };
+      }
+      return { messageId: m.id, outcome: "swap", reason: after.reason, how: "web", cost };
+    }
+
+    if (stage === "hunter") {
+      const gate = hunterStageGate({ checkedEmail: lead.checkedEmail ?? "", currentEmail: m.person.email, sendCheck: m.send_check });
+      if (gate.kind === "pass") return { messageId: m.id, outcome: "pass", reason: gate.reason, how: "reused", cost: {} };
+      if (gate.kind === "readdress") return { messageId: m.id, outcome: "readdress", reason: gate.reason, how: "hunter", cost: {} };
+      if (lead.lookup) {
+        const looked = await lookupInFirmFormat(supabase, m, stored?.steps ?? {}, {}, clientId);
+        if (looked.pass) await saveVerdict(supabase, m.id, true, looked.reason);
+        return { messageId: m.id, outcome: looked.pass ? "pass" : "swap", reason: looked.reason, how: looked.how, cost: looked.cost };
+      }
+      if (!lead.webSteps) return { messageId: m.id, outcome: "error", reason: "Not checked: the web check's result is missing; re-do the web check.", how: "hunter", cost: {} };
+      const steps: CheckSteps = { ...lead.webSteps };
+      let cost: CheckCost = { ...ZERO_COST };
+      let error: string | undefined;
+      const reused = lead.reuseMailbox ? stored?.steps.mailbox : undefined;
+      if (reused) steps.mailbox = reused;
+      else {
+        const mailbox = await mailboxStep(m.person.email.trim());
+        if ("error" in mailbox) error = mailbox.error;
+        else {
+          steps.mailbox = mailbox.step;
+          cost = addCost(cost, { hunter: mailbox.hunter });
+        }
+      }
+      await saveStagedCheck(supabase, m, stored, steps, cost, error);
+      const after = afterHunter(steps, error);
+      if (after.kind === "pass") {
+        await saveVerdict(supabase, m.id, true, after.reason);
+        return { messageId: m.id, outcome: "pass", reason: after.reason, how: "hunter", cost };
+      }
+      if (after.kind === "lookup") {
+        const looked = await lookupInFirmFormat(supabase, m, steps, cost, clientId);
+        if (looked.pass) await saveVerdict(supabase, m.id, true, looked.reason);
+        return { messageId: m.id, outcome: looked.pass ? "pass" : "swap", reason: looked.reason, how: "hunter", cost: looked.cost };
+      }
+      return { messageId: m.id, outcome: "swap", reason: after.reason, how: "hunter", cost };
+    }
+
+    // Swap: the contact's current row is read again first: a later run may have sent, passed or
+    // Swapped it since it was held. Only then is the fail saved and the next contact at the fund
+    // Swapped in (replace, as nightly).
+    const { data: fresh, error: freshError } = await supabase.from("outreach_messages").select("pushed_at, slot, send_check, person").eq("id", m.id).maybeSingle();
+    if (freshError) return { messageId: m.id, outcome: "error", reason: `Not Swapped: ${freshError.message}`, how: "swap", cost: {} };
+    const freshEmail = String((fresh?.person as { email?: unknown } | null)?.email ?? m.person.email);
+    const freshCheck = fresh?.send_check === "pass" || fresh?.send_check === "fail" ? fresh.send_check : null;
+    const [freshProof, freshDecisions] = freshCheck === "pass" ? await Promise.all([loadDelivery(supabase, [freshEmail]), loadDecisions(supabase, clientId)]) : [null, null];
+    const swapGate = swapStageDecision({
+      exists: Boolean(fresh),
+      pushed: Boolean(fresh?.pushed_at),
+      slot: fresh ? String(fresh.slot ?? "") : null,
+      sendCheck: freshCheck,
+      heldFail:
+        freshCheck === "pass"
+          ? heldPassFailure({
+              delivery: freshProof?.ok ? freshProof.value.get(emailKey(freshEmail)) ?? null : null,
+              decision: (freshDecisions?.ok ? freshDecisions.value : decisionMap).get(m.person_key)?.decision ?? null,
+              now: Date.now(),
+            })
+          : null,
+    });
+    if (swapGate.kind === "gone") return { messageId: m.id, outcome: "gone", reason: swapGate.reason, how: "swap", cost: {} };
+    const reason = lead.reason || "Did not pass the Web & Hunter Check.";
+    await saveVerdict(supabase, m.id, false, reason);
+    const outcomes: ContactOutcome[] = [];
+    const costs: Partial<CheckCost>[] = [];
+    const turn = (fundLocks.get(m.firm_id) ?? Promise.resolve()).then(() => replace(supabase, m, messages.filter((r) => !taken.has(r.id)), fullCheck, outcomes, costs, taken));
+    fundLocks.set(m.firm_id, turn.catch(() => null));
+    const by = await turn;
+    const cost = costs.reduce<CheckCost>((sum, c) => addCost(sum, c), { ...ZERO_COST });
+    const last = [...outcomes].reverse().find((o) => o.replacement) ?? null;
+    return {
+      messageId: m.id,
+      outcome: by ? "swapped" : "out",
+      reason: by ? `${reason} Swapped: ${by}.` : `${reason} No one else at this fund to Swap in.`,
+      how: "swap",
+      cost,
+      replacement: last ? { person: last.person, email: last.email, pass: last.pass, reason: last.reason, how: last.how } : null,
+    };
+  };
+
+  await mapLimit(leads, CONCURRENCY, async (lead) => {
+    if (Date.now() - started > options.budgetMs) {
+      outOfTime = true;
+      return;
+    }
+    let result: StageResult;
+    try {
+      result = await one(lead);
+    } catch (err) {
+      result = { messageId: lead.messageId, outcome: "error", reason: `Not checked: ${err instanceof Error ? err.message : String(err)}`, how: stage, cost: {} };
+    }
+    const now2 = byId.get(lead.messageId);
+    if (now2 && !result.email) result = { ...result, email: now2.person.email.trim() };
+    await options.onResult(result).catch((err) => errors.push(err instanceof Error ? err.message : String(err)));
+  });
+  return { outOfTime, errors };
 }
