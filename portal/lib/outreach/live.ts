@@ -729,6 +729,17 @@ export function replyFromElsewhere(leadEmail: string, from: string | null | unde
   return Boolean(sender && lead && sender !== lead);
 }
 
+/**
+ * The reply arrived in an inbox that isn't the client's sending inbox (Instantly watches every inbox
+ * in the workspace and files mail by the addresses it finds): not a reply to this campaign.
+ * Either address unknown: false.
+ */
+export function replyInAnotherInbox(clientInbox: string | null | undefined, eventInbox: string | null | undefined) {
+  const own = String(clientInbox ?? "").trim().toLowerCase();
+  const got = String(eventInbox ?? "").trim().toLowerCase();
+  return Boolean(own && got && own !== got);
+}
+
 /** Plain text of an email reply: HTML stripped, quoted history dropped. */
 export function replyText(text: string | null | undefined, html: string | null | undefined) {
   const source =
