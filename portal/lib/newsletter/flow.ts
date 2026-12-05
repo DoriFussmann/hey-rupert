@@ -131,6 +131,12 @@ export function pointSourceLabel(point: Point, inputs: IssueInput[]): string {
   return input ? sourceLabel(input, point.source) : `Source ${point.source + 1}`;
 }
 
+/** The short form for a point in a list: "Source 2", without the source's title (the list's heading or "What Was Read" carries that). */
+export function pointSourceShort(point: Point): string {
+  if (point.own) return "Your own point";
+  return point.source === null ? "Across the sources" : `Source ${point.source + 1}`;
+}
+
 export const POINTS_TOOL = {
   name: "save_source_points",
   description: "Save the points studied from the sources: what each source says, and what matters to the audience.",
@@ -179,7 +185,7 @@ export const POINTS_RULES = `## Hard rules (always apply)
 export function pointsFixed(): string {
   return [
     POINTS_RULES,
-    `## Answer\nCall ${POINTS_TOOL.name}. Each source point names its source by id (S1, S2 ...). Each audience point names the source it rests on. With nothing relevant to the audience, audience_points is empty and audience_note says why.`,
+    `## Answer\nCall ${POINTS_TOOL.name}. Each source point names its source by id (S1, S2 ...). Each audience point names the source it rests on. Every source gets its own points in source_points, at least 2 each, and no more than 8 each: a second source is never left with none because its facts also appear among the audience points. With nothing relevant to the audience, audience_points is empty and audience_note says why.`,
   ].join("\n\n");
 }
 
@@ -240,6 +246,11 @@ export function parsePoints(
     points.push({ id: newId(), layer: "article", text, source, checked: false });
   }
   if (points.length === 0) return { ok: false, error: "No usable points came back from the sources. Try again." };
+  // A source that was read and got no point of its own: the admin should know, since its facts are then missing from the first list.
+  const without = sentSources.filter((source) => !perSource.has(source));
+  if (without.length > 0) {
+    notes.push(`No points came back for ${without.map((source) => `Source ${source + 1}`).join(" and ")}. Study the sources again, or add its points yourself.`);
+  }
 
   let audience = 0;
   for (const item of Array.isArray(v.audience_points) ? v.audience_points : []) {

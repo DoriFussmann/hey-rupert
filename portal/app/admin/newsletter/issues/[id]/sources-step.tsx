@@ -5,7 +5,7 @@ import { saveIssuePoints, studyIssueSources, updateIssueSources } from "@/app/ad
 import { fieldClass, labelClass, primaryButton, smallButton, type Message } from "@/app/admin/newsletter/styles";
 import { askConfirm } from "@/components/confirm-dialog";
 import { MAX_TITLE, MAX_URL } from "@/lib/newsletter/core";
-import { POINT_LIMITS, newId, pointSourceLabel, type Point, type PointLayer } from "@/lib/newsletter/flow";
+import { POINT_LIMITS, newId, pointSourceShort, type Point, type PointLayer } from "@/lib/newsletter/flow";
 import { MAX_ISSUE_SOURCES, PDF_MAX_BYTES, PDF_MAX_FILES, SOURCE_CHARS, sourceLabel, type IssueInput, type NewsletterIssue, type SubmittedSource } from "@/lib/newsletter/write";
 import { ContinueBar, Notes, Panel, Status, StepLayout } from "./flow-ui";
 
@@ -91,7 +91,7 @@ function PointItem({
           onChange={(event) => onChange({ text: event.target.value })}
         />
         <div className="mt-xs flex flex-wrap items-center justify-between gap-xs">
-          <span className="text-label uppercase tracking-label text-muted">{label}</span>
+          <span className="text-body-sm text-muted">{label}</span>
           {onRemove ? (
             <button type="button" className={smallButton} disabled={busy} onClick={onRemove}>
               Remove
@@ -131,7 +131,7 @@ function PointList({
   const remove = (id: string) => onPoints((all) => all.filter((p) => p.id !== id));
   const add = () => onPoints((all) => [...all, { id: newId(), layer, text: "", source: null, checked: true, own: true }]);
   const item = (p: Point) => (
-    <PointItem key={p.id} point={p} label={pointSourceLabel(p, inputs)} busy={busy} onChange={(patch) => change(p.id, patch)} onRemove={p.own ? () => remove(p.id) : undefined} />
+    <PointItem key={p.id} point={p} label={pointSourceShort(p)} busy={busy} onChange={(patch) => change(p.id, patch)} onRemove={p.own ? () => remove(p.id) : undefined} />
   );
 
   // From the sources: grouped under each source, the admin's own points last.
