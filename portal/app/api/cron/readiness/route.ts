@@ -3,14 +3,16 @@ import { isServiceRoleConfigured } from "@/lib/env";
 import { cronLogged } from "@/lib/cron-log";
 import { isMonday } from "@/lib/outreach/readiness";
 import { stageOf } from "@/lib/outreach/readiness-flow";
-import { readinessRunInProgress, runStageChunk } from "@/lib/outreach/readiness-server";
+import { nightlyGate, readinessRunInProgress, runStageChunk } from "@/lib/outreach/readiness-server";
 import { createServiceClient } from "@/lib/supabase/admin";
 
 // Weekly Readiness, guided flow: one chunk of a lead stage (step 8 web check, 9 Hunter check,
 // 10 Swaps) for ?week=<Monday>&step=<8|9|10>. Started by the admin page (readiness-kick.ts) while
 // the stage is incomplete and the page is open; the page starts the next chunk when this one ends.
 // Not scheduled (CEO, 2026-12-04: no scheduled runs). One chunk at a time (the run lock, logged in
-// cron_runs as readiness-run). Never emails, never pushes to Instantly.
+// cron_runs as readiness-run). No chunk starts from 00:30 to 01:30 UTC or while the nightly check
+// runs: a chunk lasts at most ~13 minutes, so one started before 00:30 ends before 00:45, well
+// ahead of the 01:00 UTC nightly run. Never emails, never pushes to Instantly.
 // Same CRON_SECRET check as the crons.
 export const dynamic = "force-dynamic";
 export const maxDuration = 800;
@@ -30,8 +32,12 @@ export async function GET(request: NextRequest) {
   const step = Number(request.nextUrl.searchParams.get("step"));
   if (!week || !isMonday(week)) return NextResponse.json({ error: "week must be a Monday (YYYY-MM-DD)." }, { status: 400 });
   if (!stageOf(step)) return NextResponse.json({ error: "step must be 8, 9 or 10." }, { status: 400 });
-  const busy = await readinessRunInProgress(createServiceClient());
+  const service = createServiceClient();
+  const busy = await readinessRunInProgress(service);
   if (busy) return NextResponse.json({ error: "A chunk is already running." }, { status: 409 });
+  // Not during the nightly check (00:30 to 01:30 UTC, or while it runs): checked before any cron_runs row is written.
+  const night = await nightlyGate(service);
+  if (night) return NextResponse.json({ error: night.reason, retryAt: night.retryAt }, { status: 409 });
   const result = await cronLogged("readiness-run", (supabase) => runStageChunk(supabase, { weekStart: week, n: step, deadline: started + maxDuration * 1000 - MARGIN_MS }));
   return NextResponse.json(result);
 }

@@ -23,7 +23,8 @@ export default async function ReadinessPage({ searchParams }: { searchParams: { 
   await requireAdmin();
   const today = localDate(Date.now(), EASTERN);
   const choices = weekChoices(today);
-  const weekStart = searchParams.week && isMonday(searchParams.week) ? searchParams.week : choices.default;
+  // Only the weeks offered (next week; this week on a weekday): any other ?week= falls back to the default.
+  const weekStart = searchParams.week && isMonday(searchParams.week) && choices.choices.some((c) => c.weekStart === searchParams.week) ? searchParams.week : choices.default;
   const view = await loadGuidedView(createServiceClient(), weekStart);
   const asked = Number(searchParams.step);
   const selected = isStepNo(asked) ? asked : currentStep(view.flow);

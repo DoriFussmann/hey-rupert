@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { afterHunter, afterWebSearch, presendVerdict, webStageDecision } from "./presend.ts";
+import { afterHunter, afterWebSearch, hunterStageGate, presendVerdict, swapStageDecision, webStageDecision } from "./presend.ts";
 
 // The Web & Hunter Check in three stages (Weekly Readiness steps 8 to 10), and a pin on the nightly
 // run's own functions, which the stages must leave exactly as they are.
@@ -82,4 +82,29 @@ test("the nightly run's functions are unchanged (the staged check only adds code
     const body = src.slice(start, src.indexOf("\n}\n", start) + 2);
     assert.equal(createHash("sha256").update(body).digest("hex"), hash, `${name} changed`);
   }
+});
+
+test("Swap stage: only a contact still active, unpushed and not passed is failed and Swapped; never a pushed one", () => {
+  const base = { exists: true, pushed: false, slot: "active", sendCheck: null, heldFail: null } as const;
+  assert.deepEqual(swapStageDecision(base), { kind: "swap" });
+  // The nightly push sent it since: never write a fail on it.
+  assert.deepEqual(swapStageDecision({ ...base, pushed: true, sendCheck: "pass" }), { kind: "gone", reason: "Already sent." });
+  assert.deepEqual(swapStageDecision({ ...base, pushed: true, sendCheck: null }), { kind: "gone", reason: "Already sent." });
+  // A later nightly run passed it, and nothing new fails it.
+  assert.deepEqual(swapStageDecision({ ...base, sendCheck: "pass" }), { kind: "gone", reason: "Passed in another run." });
+  // ... unless its address has bounced since (or Rupert removed it): then it is still Swapped.
+  assert.deepEqual(swapStageDecision({ ...base, sendCheck: "pass", heldFail: "An earlier email to this address bounced." }), { kind: "swap" });
+  // Already Swapped out (moved to reserve) or gone.
+  assert.deepEqual(swapStageDecision({ ...base, slot: "reserve", sendCheck: "fail" }), { kind: "gone", reason: "Already Swapped." });
+  assert.deepEqual(swapStageDecision({ ...base, sendCheck: "fail" }), { kind: "gone", reason: "Already failed and Swapped in another run." });
+  assert.deepEqual(swapStageDecision({ ...base, exists: false, slot: null }), { kind: "gone", reason: "No longer in the campaign." });
+});
+
+test("Hunter stage: a changed address goes back to the web check instead of mixing with the old web result", () => {
+  assert.deepEqual(hunterStageGate({ checkedEmail: "dana@fund.vc", currentEmail: "Dana@Fund.vc ", sendCheck: null }), { kind: "check" });
+  const moved = hunterStageGate({ checkedEmail: "dana@fund.vc", currentEmail: "d.lee@fund.vc", sendCheck: null });
+  assert.equal(moved.kind, "readdress");
+  assert.match((moved as { reason: string }).reason, /now d\.lee@fund\.vc.*re-do step 8/);
+  assert.deepEqual(hunterStageGate({ checkedEmail: "dana@fund.vc", currentEmail: "d.lee@fund.vc", sendCheck: "pass" }), { kind: "pass", reason: "Passed in another run." });
+  assert.deepEqual(hunterStageGate({ checkedEmail: "", currentEmail: "dana@fund.vc", sendCheck: null }), { kind: "check" });
 });

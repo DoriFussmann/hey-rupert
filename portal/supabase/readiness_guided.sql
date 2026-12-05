@@ -10,7 +10,10 @@
 --   ran            { "<step>": { "at", "by" } }: who last ran (or re-did) each step and when.
 --   held           [client id, …]: clients held out of this week.
 --   results        { "<step>": { … } }: week-level results (the calendar, the scope list, the
---                  email preview and when it was sent).
+--                  email preview), each lead stage's last chunk ("chunk<step>": when, how many
+--                  leads it changed) and running claims ("claims": { "<step>": at }).
+--   version        bumped on every change (optimistic concurrency).
+--   summary_sent_at, summary_sends: step 19's once-per-week send claim, and how many went.
 -- readiness_leads  one row per week and lead (outreach_messages.id): the week's lead list (step 7)
 --                  and where each lead is in the web, Hunter and Swap stages (steps 8 to 10), so the
 --                  page can show live progress and a run can stop and resume. A lead's final
@@ -25,6 +28,11 @@ create table if not exists public.readiness_weeks (
   ran jsonb not null default '{}'::jsonb,
   held jsonb not null default '[]'::jsonb,
   results jsonb not null default '{}'::jsonb,
+  -- Bumped on every change: a change is written only if nobody else wrote in between.
+  version int not null default 0,
+  -- Step 19: claimed (set while null) just before the email is sent, so it goes once; cleared when a re-do un-confirms 19.
+  summary_sent_at timestamptz,
+  summary_sends int not null default 0,
   updated_at timestamptz not null default now()
 );
 alter table public.readiness_weeks enable row level security;

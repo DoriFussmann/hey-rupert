@@ -8,6 +8,10 @@ import {
   asFlow,
   canConfirm,
   canRun,
+  chunkDecision,
+  finalVerified,
+  nightlyBlock,
+  summarySendGate,
   capacityOf,
   costOf,
   currentStep,
@@ -241,4 +245,73 @@ test("summary email preview: per client, held clients named, watches listed, and
   assert.match(email.text, /The push to Instantly \(steps 17 and 18\) isn't available yet/);
   assert.ok(email.text.trimEnd().endsWith("Open: https://portal.example/admin/readiness?week=2026-12-07"));
   assert.doesNotMatch(summaryEmail({ weekStart: "2026-12-07", portalUrl: "p", pushAvailable: true, clients: [] }).text, /isn't available yet/);
+});
+
+test("confirm: an active client with no result for the step blocks; held clients don't; a confirmed step can't be confirmed again", () => {
+  const flow = { ...upTo(5), ran: { ...upTo(5).ran, 6: AT } };
+  const missing = canConConfirm(flow, { a: "ok", b: undefined });
+  assert.equal(missing.ok, false);
+  assert.match((missing as { reason: string }).reason, /Not run for Beta: re-do the step/);
+  assert.ok(canConConfirm({ ...flow, held: ["b"] }, { a: "ok", b: undefined }).ok);
+  const done = afterConfirm(flow, 6, AT);
+  assert.equal(canConfirm(done, 6, { states: { a: "ok" }, complete: true }).ok, false);
+});
+function canConConfirm(flow: FlowState, states: Record<string, "ok" | undefined>) {
+  return canConfirm(flow, 6, { states, complete: true, names: { a: "Alpha", b: "Beta" } });
+}
+
+test("a stage doesn't stay running for a client no longer in scope", () => {
+  const rows = [lead({ clientId: "a", webState: "pass" }), lead({ clientId: "gone", webState: "pending" })];
+  assert.equal(stageComplete(rows, "web"), false);
+  assert.equal(stageComplete(rows, "web", [], ["a"]), true);
+  assert.deepEqual(stageProgress(rows, "web", [], ["a"]).total, { total: 1, done: 1, pct: 100 });
+});
+
+test("nightly window: no lead step or chunk from 00:30 to 01:30 UTC, or while the nightly check runs", () => {
+  const at = (hhmm: string) => Date.parse(`2026-12-06T${hhmm}:00Z`);
+  assert.equal(nightlyBlock({ now: at("00:29"), presendRunning: false }), null);
+  const blocked = nightlyBlock({ now: at("00:30"), presendRunning: false })!;
+  assert.equal(blocked.reason, "The nightly check is running. Try again after 8:30 pm ET.");
+  assert.equal(new Date(blocked.retryAt).toISOString(), "2026-12-06T01:30:00.000Z");
+  assert.ok(nightlyBlock({ now: at("01:00"), presendRunning: false }));
+  assert.ok(nightlyBlock({ now: at("01:29"), presendRunning: false }));
+  assert.equal(nightlyBlock({ now: at("01:30"), presendRunning: false }), null);
+  // The nightly run still going after the window (or the 5am-style rerun): wait a minute and ask again.
+  const running = nightlyBlock({ now: at("02:10"), presendRunning: true })!;
+  assert.equal(running.retryAt, at("02:10") + 60_000);
+  // A chunk started at 00:29 lasts at most the route's 800 s: done by 00:43, before the 01:00 UTC run.
+  assert.ok(at("00:29") + 800_000 < at("00:55"));
+});
+
+test("auto-continue: continue, wait (lock or nightly window), or stop on a chunk that changed nothing", () => {
+  const base = { running: true, locked: false, blockedUntil: null, now: 1_000, ranAt: "2026-12-05T20:00:00.000Z", lastChunk: null };
+  assert.equal(chunkDecision(base), "continue");
+  assert.equal(chunkDecision({ ...base, running: false }), "idle");
+  assert.equal(chunkDecision({ ...base, locked: true }), "wait");
+  assert.equal(chunkDecision({ ...base, blockedUntil: 5_000 }), "wait");
+  assert.equal(chunkDecision({ ...base, blockedUntil: 500 }), "continue");
+  assert.equal(chunkDecision({ ...base, lastChunk: { at: "2026-12-05T20:05:00.000Z", changed: 4 } }), "continue");
+  assert.equal(chunkDecision({ ...base, lastChunk: { at: "2026-12-05T20:05:00.000Z", changed: 0 } }), "stalled");
+  // A Re-do after the stalled chunk starts afresh.
+  assert.equal(chunkDecision({ ...base, ranAt: "2026-12-05T20:10:00.000Z", lastChunk: { at: "2026-12-05T20:05:00.000Z", changed: 0 } }), "continue");
+});
+
+test("summary email goes once: refused when confirmed or already claimed; a re-send says updated", () => {
+  assert.ok(summarySendGate({ confirmed: false, sentAt: null }).ok);
+  assert.equal(summarySendGate({ confirmed: true, sentAt: "2026-12-05T21:00:00Z" }).ok, false);
+  assert.equal(summarySendGate({ confirmed: false, sentAt: "2026-12-05T21:00:00Z" }).ok, false);
+  const again = summaryEmail({ weekStart: "2026-12-07", portalUrl: "p", pushAvailable: false, clients: [], updated: true });
+  assert.ok(again.subject.startsWith("Updated: Weekly Readiness · week of Dec 7"));
+  assert.match(again.text, /replaces the summary sent earlier/);
+});
+
+test("final list: leads from the list pushed since count as verified", () => {
+  const pass = { send_check: "pass" as const };
+  const none = { send_check: null };
+  // 10 required; the nightly push sent 4 of the list since; the queue now starts with 6 passes.
+  assert.equal(finalVerified({ required: 10, pushedSinceList: 4, queue: [pass, pass, pass, pass, pass, pass, none] }), 10);
+  // Without counting the pushed ones the head of the queue would read short.
+  assert.equal(finalVerified({ required: 10, pushedSinceList: 0, queue: [pass, pass, pass, pass, pass, pass, none] }), 6);
+  assert.equal(finalVerified({ required: 3, pushedSinceList: 5, queue: [] }), 3);
+  assert.equal(finalCell({ required: 10, verified: finalVerified({ required: 10, pushedSinceList: 4, queue: Array(6).fill(pass) }) }).state, "ok");
 });

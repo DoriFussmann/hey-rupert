@@ -141,3 +141,12 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
   - Inbox health: a watch under 70 or under 90% landing, never a problem; no score (warm-up off) is n/a.
   - Removed the all-at-once grid, its Run check, the Saturday and pre-flight emails and the pre-flight route. `checkPresendAhead` stays (unused) so the nightly function isn't edited here.
 
+## 2026-12-05 · Weekly Readiness guided flow: fixes from the review
+- **Decided (Claude):**
+  - The Swap stage re-reads the contact before failing it, so a later nightly pass or push is never overwritten; a fail is never written on a pushed contact.
+  - Nightly lock: the lead steps (7 to 11) and chunks refuse from 00:30 to 01:30 UTC and while a `presend` run is unfinished. Of the two options for a chunk running into the nightly run, refusing to start after 00:30 UTC was taken (simpler than shortening budgets): a chunk lasts at most 800 s, so it ends by 00:44. The steps use the same window (15 minutes earlier than the review asked) so there is one rule.
+  - Step 19 sends once per week, claimed on `readiness_weeks.summary_sent_at` before sending; a re-do that un-confirms 19 allows a new send marked "Updated".
+  - `readiness_weeks` writes are versioned (optimistic concurrency), and each non-stage step holds a 5-minute run claim.
+  - A stalled stage (a chunk that changed no lead) stops auto-continuing and says so, instead of starting chunks for ever.
+- **Left for later (STATUS open work):** applying pending corrections and bounce recovery first; removing `checkPresendAhead`; the pin's callees; tests for the server paths.
+

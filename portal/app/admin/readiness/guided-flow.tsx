@@ -11,6 +11,7 @@ import {
   GROUPS,
   GUIDED_STEPS,
   canConfirm,
+  chunkDecision,
   redoLoses,
   stageComplete,
   stageOf,
@@ -51,29 +52,48 @@ export function GuidedFlow({ view, choices, initialStep }: { view: GuidedView; c
   const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
   const [warning, setWarning] = useState<{ kind: "redo"; n: number; loses: number[] } | { kind: "unhold"; clientId: string; company: string } | null>(null);
   const lastKick = useRef(0);
+  // During the nightly check's window the page waits until this time before asking again.
+  const [blockedUntil, setBlockedUntil] = useState<number | null>(view.nightly?.retryAt ?? null);
+  const [, setTick] = useState(0);
   const { flow, weekStart } = view;
+  const scopeIds = view.clients.map((c) => c.id);
 
   const complete = (n: number) => {
     const stage = stageOf(n);
-    return stage ? stageComplete(view.leads, stage, flow.held) : true;
+    return stage ? stageComplete(view.leads, stage, flow.held, scopeIds) : true;
   };
   const statusOf = (n: number) => stepStatus(flow, n, { complete: complete(n) });
   const runningStage = [8, 9, 10].find((n) => statusOf(n) === "running") ?? null;
-  const following = runningStage != null || view.lock != null;
+  const lastChunk = runningStage ? ((view.weekResults[`chunk${runningStage}`] as { at: string; changed: number } | undefined) ?? null) : null;
+  const decision = chunkDecision({
+    running: runningStage != null,
+    locked: view.lock != null,
+    blockedUntil,
+    now: Date.now(),
+    ranAt: runningStage ? flow.ran[runningStage]?.at ?? null : null,
+    lastChunk,
+  });
+  // Refresh every 2 s while a chunk works or the next one is due; slow down while waiting out the nightly window.
+  const following = view.lock != null || decision === "continue";
+  const waiting = decision === "wait" && !view.lock;
 
-  // While a lead stage works, refresh every 2 s; when no chunk holds the lock, start the next one.
   useEffect(() => {
-    if (!following) return;
-    const timer = setInterval(() => router.refresh(), POLL_MS);
+    if (!following && !waiting) return;
+    const timer = setInterval(() => {
+      if (following) router.refresh();
+      else setTick((t) => t + 1);
+    }, following ? POLL_MS : 30_000);
     return () => clearInterval(timer);
-  }, [following, router]);
+  }, [following, waiting, router]);
   useEffect(() => {
-    if (runningStage == null || view.lock || Date.now() - lastKick.current < KICK_GAP_MS) return;
+    if (decision !== "continue" || runningStage == null || Date.now() - lastKick.current < KICK_GAP_MS) return;
     lastKick.current = Date.now();
     continueStageAction(weekStart, runningStage).then((res) => {
-      if (!res.ok) setMessage({ kind: "error", text: res.error });
+      if (res.ok) return;
+      if ("retryAt" in res) setBlockedUntil(res.retryAt);
+      setMessage({ kind: "error", text: res.error });
     });
-  }, [runningStage, view.lock, view, weekStart]);
+  }, [decision, runningStage, view, weekStart]);
 
   async function act(key: string, fn: () => Promise<{ ok: true } | { ok: false; error: string }>, done?: string) {
     setBusy(key);
@@ -104,7 +124,7 @@ export function GuidedFlow({ view, choices, initialStep }: { view: GuidedView; c
   };
 
   const status = statusOf(selected);
-  const gate = canConfirm(flow, selected, { states: view.clientStates[selected] ?? {}, complete: complete(selected) });
+  const gate = canConfirm(flow, selected, { states: view.clientStates[selected] ?? {}, complete: complete(selected), names: Object.fromEntries(view.clients.map((c) => [c.id, c.company])) });
   const canRunNow = status === "ready" || status === "needs_you" || status === "confirmed" || status === "running";
   const locked = Boolean(busy) || view.lock != null;
 
@@ -198,6 +218,13 @@ export function GuidedFlow({ view, choices, initialStep }: { view: GuidedView; c
           )}
           {status !== "unavailable" && status !== "locked" && status !== "confirmed" && !gate.ok && flow.ran[selected] ? <p className="mt-sm text-[13px] text-[#7A4E10]">{gate.reason}</p> : null}
           {view.lock ? <p className="mt-sm text-[13px] text-secondary">A check is running (started {when(view.lock.startedAt ?? new Date().toISOString())}). The page follows it.</p> : null}
+          {decision === "stalled" && runningStage === selected ? (
+            <p role="alert" className="mt-sm text-[13px] text-error">
+              No progress: the last chunk changed no lead. Click Re-do or check the errors.
+              {(view.weekResults[`chunk${selected}`] as { errors?: string[] } | undefined)?.errors?.length ? ` ${(view.weekResults[`chunk${selected}`] as { errors: string[] }).errors[0]}` : ""}
+            </p>
+          ) : null}
+          {view.nightly && [7, 8, 9, 10, 11].includes(selected) ? <p className="mt-sm text-[13px] text-[#7A4E10]">{view.nightly.reason} The page picks up again on its own.</p> : null}
           {warning?.kind === "redo" ? (
             <div role="alertdialog" aria-label="Re-do this step" className="mt-sm rounded-md border border-warning/40 bg-background p-sm text-[13px]">
               <p className="text-heading">

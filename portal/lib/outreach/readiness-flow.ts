@@ -110,14 +110,19 @@ export function canRun(flow: FlowState, n: number): Gate {
 export type ClientStates = Record<string, CellState | undefined>;
 
 /**
- * A step can be confirmed when it can run, has run, is complete (a lead stage with leads still
- * waiting isn't), and no client that isn't held out has a problem. Watch and n/a don't block.
+ * A step can be confirmed when it can run, has run, isn't confirmed already, is complete (a lead
+ * stage with leads still waiting isn't), every active client (in scope, not held out) has a result
+ * for it, and none of them has a problem. Watch and n/a don't block. `states` lists every client in
+ * scope (undefined: no result); `names` names them for the message.
  */
-export function canConfirm(flow: FlowState, n: number, input: { states: ClientStates; complete: boolean }): Gate {
+export function canConfirm(flow: FlowState, n: number, input: { states: ClientStates; complete: boolean; names?: Record<string, string> }): Gate {
   const run = canRun(flow, n);
   if (!run.ok) return run;
+  if (flow.confirmed[n]) return { ok: false, reason: "Already confirmed." };
   if (!flow.ran[n]) return { ok: false, reason: "Run this step first." };
   if (!input.complete) return { ok: false, reason: "This step hasn't finished yet." };
+  const missing = Object.entries(input.states).filter(([id, state]) => !state && !flow.held.includes(id));
+  if (missing.length) return { ok: false, reason: `Not run for ${missing.map(([id]) => input.names?.[id] ?? "a client").join(", ")}: re-do the step.` };
   const blocked = Object.entries(input.states).filter(([id, state]) => state === "problem" && !flow.held.includes(id));
   if (blocked.length) return { ok: false, reason: `${blocked.length === 1 ? "A client has" : `${blocked.length} clients have`} a problem: fix it and re-do the step, or hold the client out of this week.` };
   return { ok: true };
@@ -302,17 +307,24 @@ const progress = (rows: LeadRow[], stage: Stage): Progress => {
   return { total: inStage.length, done, pct: inStage.length ? Math.round((done / inStage.length) * 100) : 100 };
 };
 
-/** A stage's progress per client and in total; held clients' leads don't count. */
-export function stageProgress(rows: LeadRow[], stage: Stage, held: string[] = []) {
-  const mine = rows.filter((r) => !held.includes(r.clientId));
+/** Leads that count: not of a held client, and (when `scope` is given) of a client still in scope. */
+const counted = (rows: LeadRow[], held: string[], scope?: string[]) => rows.filter((r) => !held.includes(r.clientId) && (!scope || scope.includes(r.clientId)));
+
+/** A stage's progress per client and in total; held clients' and out-of-scope clients' leads don't count. */
+export function stageProgress(rows: LeadRow[], stage: Stage, held: string[] = [], scope?: string[]) {
+  const mine = counted(rows, held, scope);
   const byClient: Record<string, Progress> = {};
   for (const id of Array.from(new Set(mine.map((r) => r.clientId)))) byClient[id] = progress(mine.filter((r) => r.clientId === id), stage);
   return { byClient, total: progress(mine, stage) };
 }
 
-/** A stage is complete when no lead of a client not held out is still waiting in it. */
-export function stageComplete(rows: LeadRow[], stage: Stage, held: string[] = []) {
-  return !rows.some((r) => !held.includes(r.clientId) && stateOf(r, stage) === "pending");
+/**
+ * A stage is complete when no lead of an active client is still waiting in it. A client no longer
+ * in scope (`scope` given: the ids in scope now) counts like a held one, so it can't keep a stage
+ * running for ever.
+ */
+export function stageComplete(rows: LeadRow[], stage: Stage, held: string[] = [], scope?: string[]) {
+  return !counted(rows, held, scope).some((r) => stateOf(r, stage) === "pending");
 }
 
 /** The cost so far over the given leads. */
@@ -365,11 +377,12 @@ export type SummaryClient = {
   watches: string[];
 };
 
-export function summaryEmail(input: { weekStart: string; clients: SummaryClient[]; portalUrl: string; pushAvailable: boolean }) {
+export function summaryEmail(input: { weekStart: string; clients: SummaryClient[]; portalUrl: string; pushAvailable: boolean; /** An earlier summary for this week was sent: this one replaces it. */ updated?: boolean }) {
   const active = input.clients.filter((c) => !c.held);
   const held = input.clients.filter((c) => c.held);
-  const subject = `Weekly Readiness · week of ${monthDay(input.weekStart)} · ${active.length} ${active.length === 1 ? "client" : "clients"} ready${held.length ? `, ${held.length} held out` : ""}`;
+  const subject = `${input.updated ? "Updated: " : ""}Weekly Readiness · week of ${monthDay(input.weekStart)} · ${active.length} ${active.length === 1 ? "client" : "clients"} ready${held.length ? `, ${held.length} held out` : ""}`;
   const parts: string[] = [subject];
+  if (input.updated) parts.push("This replaces the summary sent earlier for this week: a step was re-done since.");
   const num = (n: number | null) => (n == null ? "–" : String(n));
   for (const c of active) {
     const lines = [`${c.company}`, `- Sending days: ${c.sendingDays}`, `- Required ${num(c.required)} · verified ${num(c.verified)} · swapped ${num(c.swapped)}`];
@@ -388,3 +401,63 @@ export function asStepResult(value: unknown): StepResult | null {
   const v = value as StepResult;
   return typeof v.state === "string" && typeof v.detail === "string" ? v : null;
 }
+
+/**
+ * Step 19 sends once per week: refused when confirmed or already sent. A re-do that un-confirms 19
+ * clears the sent mark (readiness-server.ts), so a new send is allowed, marked "updated".
+ */
+export function summarySendGate(input: { confirmed: boolean; sentAt: string | null }): Gate {
+  if (input.confirmed) return { ok: false, reason: "The summary is already confirmed and sent for this week." };
+  if (input.sentAt) return { ok: false, reason: "The summary is being sent or was sent already." };
+  return { ok: true };
+}
+
+// ---------------------------------------------------------------------------
+// The nightly run's window
+
+/** Lead-stage chunks don't start from 00:30 UTC (a chunk runs at most ~13 min, so it ends before the 01:00 UTC nightly check) until 01:30 UTC. */
+export const NIGHTLY_BLOCK_FROM_MIN = 30;
+export const NIGHTLY_BLOCK_TO_MIN = 90;
+export const NIGHTLY_MESSAGE = "The nightly check is running. Try again after 8:30 pm ET.";
+
+/**
+ * Whether the lead steps (7 to 11) and their chunks must wait for the nightly Web & Hunter Check:
+ * while a `presend` run is in progress, or between 00:30 and 01:30 UTC (8:30 pm ET in winter). The
+ * answer says when to try again.
+ */
+export function nightlyBlock(input: { now: number; presendRunning: boolean }): { reason: string; retryAt: number } | null {
+  const d = new Date(input.now);
+  const min = d.getUTCHours() * 60 + d.getUTCMinutes();
+  if (min >= NIGHTLY_BLOCK_FROM_MIN && min < NIGHTLY_BLOCK_TO_MIN) {
+    return { reason: NIGHTLY_MESSAGE, retryAt: Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 0, NIGHTLY_BLOCK_TO_MIN) };
+  }
+  if (input.presendRunning) return { reason: NIGHTLY_MESSAGE, retryAt: input.now + 60_000 };
+  return null;
+}
+
+/** The steps that read or change the lead list, and so wait for the nightly check. */
+export const LEAD_STEPS: readonly number[] = [7, 8, 9, 10, 11];
+
+/**
+ * Whether the page starts the next chunk of a running lead stage. Not while a chunk holds the
+ * lock or the nightly check's window is on; not after a chunk (started since the stage's last run)
+ * changed no lead: that is a stall, shown to the admin instead of retried for ever.
+ */
+export function chunkDecision(input: { running: boolean; locked: boolean; blockedUntil: number | null; now: number; ranAt: string | null; lastChunk: { at: string; changed: number } | null }): "continue" | "wait" | "stalled" | "idle" {
+  if (!input.running) return "idle";
+  if (input.lastChunk && input.ranAt && input.lastChunk.at >= input.ranAt && input.lastChunk.changed === 0) return "stalled";
+  if (input.locked) return "wait";
+  if (input.blockedUntil && input.now < input.blockedUntil) return "wait";
+  return "continue";
+}
+
+/**
+ * Step 11's count: the required leads covered. Leads from the step-7 list pushed since (by the
+ * nightly push) count as verified; the rest come from the head of the queue now.
+ */
+export function finalVerified(input: { required: number; pushedSinceList: number; queue: { send_check: "pass" | "fail" | null }[] }) {
+  const pushed = Math.min(input.required, input.pushedSinceList);
+  const fromQueue = input.queue.slice(0, Math.max(0, input.required - pushed)).filter((m) => m.send_check === "pass").length;
+  return pushed + fromQueue;
+}
+
