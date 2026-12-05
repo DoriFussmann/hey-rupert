@@ -17,6 +17,12 @@ export function createServiceClient() {
         autoRefreshToken: false,
         persistSession: false,
       },
+      // Never serve a read from Next's fetch cache. Without this, a cron route's reads were
+      // replayed from its first run: the Day done email kept Dec 2's events and replies
+      // ("0 sent today", "15 sent so far") while the rows in the database were right.
+      global: {
+        fetch: (input: RequestInfo | URL, init?: RequestInit) => fetch(input, { ...init, cache: "no-store" }),
+      },
     },
   );
 }
