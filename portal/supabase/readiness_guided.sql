@@ -35,6 +35,10 @@ create table if not exists public.readiness_weeks (
   summary_sends int not null default 0,
   updated_at timestamptz not null default now()
 );
+-- For a readiness_weeks created by an earlier version of this file.
+alter table public.readiness_weeks add column if not exists version int not null default 0;
+alter table public.readiness_weeks add column if not exists summary_sent_at timestamptz;
+alter table public.readiness_weeks add column if not exists summary_sends int not null default 0;
 alter table public.readiness_weeks enable row level security;
 
 create table if not exists public.readiness_leads (

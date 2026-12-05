@@ -182,7 +182,10 @@ async function changeWeek(
     }
     const next = change(loaded.value);
     if ("refused" in next) return { ok: false, error: next.refused };
-    const unconfirms19 = Boolean(loaded.value.flow.confirmed["19"]) && !next.flow.confirmed["19"];
+    // The send claim goes when a re-do un-confirms 19, and when 19 is run again while unconfirmed (a claim
+    // left by a send that never finished would otherwise block the summary for good).
+    const reran19 = !next.flow.confirmed["19"] && next.flow.ran["19"]?.at !== loaded.value.flow.ran["19"]?.at;
+    const unconfirms19 = (Boolean(loaded.value.flow.confirmed["19"]) && !next.flow.confirmed["19"]) || (reran19 && Boolean(loaded.value.summarySentAt));
     const { data, error } = await supabase
       .from("readiness_weeks")
       .update({
@@ -508,13 +511,22 @@ async function clientStep(supabase: ServiceClient, n: number, ctx: Context, shar
     case 7:
       return leadListStep(supabase, ctx, stored);
     case 11: {
+      // No step-6 result: the client came into scope after the week was planned. Not "none needed".
+      if (!stored[stepKey(6)]) return stamp({ state: "problem", value: "Not planned", detail: "This client joined after the week was planned: hold it out of this week, or re-do from step 3." });
       const required = Number((stored[stepKey(6)]?.data as Required | undefined)?.required ?? 0);
       const [messages, d] = await Promise.all([ctx.messages(), ctx.data()]);
       const { leads } = await loadLeads(supabase, ctx.weekStart);
       const mine = leads.filter((l) => l.clientId === ctx.client.id);
       // Leads from the step-7 list (or their Swaps) the nightly push has sent to Instantly since count as verified.
       const listed = new Set(mine.map((l) => l.messageId));
-      const pushedSinceList = messages.filter((m) => m.pushed_at && (listed.has(m.id) || (m.replaces_message_id && listed.has(m.replaces_message_id)))).length;
+      // Distinct listed leads covered: a lead pushed and then Swapped the same day is one place, not two.
+      const covered = new Set<string>();
+      for (const m of messages) {
+        if (!m.pushed_at) continue;
+        if (listed.has(m.id)) covered.add(m.id);
+        else if (m.replaces_message_id && listed.has(m.replaces_message_id)) covered.add(m.replaces_message_id);
+      }
+      const pushedSinceList = covered.size;
       const verified = finalVerified({ required, pushedSinceList, queue: queueFor(messages, ctx, d) });
       const swapped = mine.filter((l) => l.swapState === "swapped").length;
       return stamp(finalCell({ required, verified }), { required, verified, swapped, pushedSinceList });
@@ -717,6 +729,13 @@ export async function confirmGuidedStep(supabase: ServiceClient, input: { weekSt
     const preview = week.value.results["19"] as { subject?: string; text?: string } | undefined;
     if (!preview?.subject || !preview.text) return { ok: false, error: "Build the preview first (Run)." };
     const send = summarySendGate({ confirmed: Boolean(week.value.flow.confirmed["19"]), sentAt: week.value.summarySentAt });
+    // A claim older than two minutes with 19 still unconfirmed: the send finished (or died) but the confirm
+    // wasn't saved. Confirm without sending again; running step 19 again clears the claim for a fresh send.
+    const staleClaim = !week.value.flow.confirmed["19"] && week.value.summarySentAt !== null && Date.now() - Date.parse(week.value.summarySentAt) > 2 * 60_000;
+    if (staleClaim) {
+      const saved = await changeWeek(supabase, input.weekStart, (w) => ({ ...w, flow: afterConfirm(w.flow, input.n, mark) }));
+      return saved.ok ? { ok: true } : saved;
+    }
     if (!send.ok) return { ok: false, error: send.reason };
     const { data: claim, error: claimError } = await supabase.from("readiness_weeks").update({ summary_sent_at: mark.at }).eq("week_start", input.weekStart).is("summary_sent_at", null).select("week_start");
     if (claimError) return { ok: false, error: claimError.message };
