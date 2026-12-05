@@ -127,3 +127,7 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
 ## 2026-12-04 · Weekly Readiness Stage 1 merged (#253)
 - **Decided (CEO):** merge with the two changes to live code the review asked for: the nightly check re-checks held passes (bounced since, or removed) before they are pushed; the client's Day Summary dates a check by the day its email goes out.
 - **Decided (Claude):** held passes that now fail go first and are exempt from the run's time budget; a verify finished earlier in the week stands when a later run is out of time. Merged without a signed-in browser check (no browser session); the table was added first.
+
+## 2026-12-04 · Weekly Readiness scheduled runs cancelled
+- **Decided (CEO):** cancel the automation. Both scheduled jobs (Saturday run, Monday pre-flight) removed from `vercel.json` before either ever fired. The page and its buttons stay.
+- **Why both (Claude):** the pre-flight compares against Saturday's stored state; without it every watch would be emailed as a change.

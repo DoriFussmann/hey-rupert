@@ -29,7 +29,7 @@ There are no site lint, typecheck or test scripts, and no CI build workflow.
 ## Deploy
 - Merging to `main` deploys to production on Vercel.
 - `site/vercel.json` has ~60 permanent redirects (old slugs, `/blog`, `/team`). It also has rewrites that proxy `/admin`, `/portal`, `/auth`, `/api`, `/_next` and `/login` to the portal host, which is hardcoded.
-- `portal/vercel.json` has 10 crons (reminders, site-check, daily-summary, prospects, holidays, presend, inbox-check, newsletter-reminder, readiness on Saturdays, readiness-preflight on Mondays), authenticated with `CRON_SECRET`.
+- `portal/vercel.json` has 8 crons (reminders, site-check, daily-summary, prospects, holidays, presend, inbox-check, newsletter-reminder), authenticated with `CRON_SECRET`.
 - `.github/workflows/indexnow.yml` submits changed URLs to IndexNow after each successful site production deploy, or by hand.
 
 ## Data
@@ -105,7 +105,8 @@ There are no site lint, typecheck or test scripts, and no CI build workflow.
   - campaign: War Room running cell + `GET /campaigns/{id}`: Mon–Fri schedule, timezone and window equal to the client's settings, daily limit ≥ the week's first sending day's cap (the evening push raises it as the ramp steps up).
   - copy: War Room copy cell + words compare (`copyWords`/`compareCopy`) of `expectedGroupSequences` (live-server.ts) against Instantly's steps. Instantly's raw step HTML is stored in the step's data (fixtures for the formatting fix). A single per-lead-variable campaign is n/a.
   - inbox, bounce: the War Room cells (`loadWarRoom`, once per run).
-- **Runs:** cron `/api/cron/readiness` Saturdays `0 20 * * 6` (recheck for the next week, then the summary email to `ADMIN_NOTIFY_EMAIL`); cron `/api/cron/readiness-preflight` Mondays `0 11 * * 1` (inbox and campaign for this week; emails only what turned not-ok since Saturday, no email if nothing did). Button runs go to `/api/cron/readiness?mode=&week=&client=&step=`, no email. Logged in `cron_runs` as `readiness`, `readiness-preflight`, `readiness-run`. Steps run column by column, verify last; each result is upserted at once; no step starts within its reserve of the 800 s limit.
+- **Scheduled runs are OFF (CEO, 2026-12-04):** both cron entries were removed from `vercel.json`; the routes remain, and Weekly Readiness runs only from the page's buttons (no email). To turn back on, re-add the two entries below.
+- **Runs (when scheduled):** cron `/api/cron/readiness` Saturdays `0 20 * * 6` (recheck for the next week, then the summary email to `ADMIN_NOTIFY_EMAIL`); cron `/api/cron/readiness-preflight` Mondays `0 11 * * 1` (inbox and campaign for this week; emails only what turned not-ok since Saturday, no email if nothing did). Button runs go to `/api/cron/readiness?mode=&week=&client=&step=`, no email. Logged in `cron_runs` as `readiness`, `readiness-preflight`, `readiness-run`. Steps run column by column, verify last; each result is upserted at once; no step starts within its reserve of the 800 s limit.
 - **Table:** `weekly_readiness` (`supabase/weekly_readiness.sql`, additive, applied 2026-12-04): `(week_start, client_id)` key, `steps` jsonb, `overall`, `updated_at`. Service role only.
 - **Instantly endpoints assumed** (from the public v2 docs, not yet run against the live API): `GET /api/v2/campaigns/{id}` (status, daily_limit, campaign_schedule.schedules[].timing/days/timezone, sequences[0].steps[].variants[].subject/body); `POST /api/v2/leads/list` with `{ campaign, limit: 100, starting_after }` → `{ items[], next_starting_after }`; not contacted = lead status 1 with no `timestamp_last_contact` and no `status_summary.lastStep.timestamp_executed`. Unknown shapes are a watch, never ok.
 
