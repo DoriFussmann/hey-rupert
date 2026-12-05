@@ -9,20 +9,24 @@
 //   counts every number; the AI never writes one.
 //
 // Output is aggregate only. No fund or person name, website, email, city or
-// single-fund row is ever produced: a value held by fewer than MIN_FUNDS funds
-// is folded into "Other", a 2-D cell under MIN_FUNDS funds shows "<5", and a
-// table whose cells would still match a name in the database is refused.
+// single-fund row is ever produced, and no number shown, alone or subtracted
+// from another shown number, is a count of 1 to 4 funds (see runDataSpec):
+// nothing in scope is left out, every row, column and cell holds 0 or at
+// least MIN_FUNDS funds (small values and cells are folded into "Other"), and
+// a table whose cells would still match a name in the database is refused.
 //
 // Region (documented mapping, see REGION_OF_COUNTRY): derived from the fund's
 // HQ country, not the provider's Region column, because the provider's
 // "North America" cannot separate the United States from Canada. United
-// States and Canada are their own regions; every European country (UK,
-// Switzerland, Norway and the rest included) is "Europe"; then Asia-Pacific
-// (Australia and New Zealand included), Middle East and Africa (Israel
-// included), and Latin America. When the HQ country is empty or not on the
-// list, the provider's Region is used if it names one of those regions
-// unambiguously ("Europe", "Asia", "Latin America" ...); otherwise the fund
-// is "Not stated".
+// States (with Puerto Rico) and Canada are their own regions; every European
+// country (UK, Switzerland, Norway and the South Caucasus included) is
+// "Europe"; then Asia-Pacific (Australia and New Zealand included), Middle
+// East and Africa (Israel and Iran included), and Latin America. Offshore
+// domiciles (Bermuda, Cayman Islands, BVI, Bahamas, Jersey, Guernsey, Isle of
+// Man) and unknown countries are "Not stated". When the HQ country is empty,
+// the provider's Region is used only if it names exactly one region
+// ("Europe", "Asia" ...; not "Europe & Middle East", "EMEA" or "North
+// America"); otherwise the fund is "Not stated".
 import type { Firm, FundDb } from "../match/engine/index.mjs";
 
 export const DIMENSIONS = ["region", "country", "stage", "type", "industry", "vertical", "geography", "founded"] as const;
@@ -68,7 +72,9 @@ export type DataResult = {
   total_contacts: number;
   /** Month and year of the database version, e.g. "December 2026". */
   as_of: string;
-  /** How to read the table: multi-value counting, what was folded or left out. */
+  /** Two-dimension tables: how many columns are values of their own (not "Other" or "Not stated"). */
+  value_columns?: number;
+  /** How to read the table: what was counted, multi-value counting, what "Other" holds. */
   note?: string;
 };
 
@@ -89,7 +95,6 @@ export const THIN_FUNDS = 30;
 
 export const OTHER = "Other";
 export const NOT_STATED = "Not stated";
-const UNDER = `<${MIN_FUNDS}`;
 
 // ---------------------------------------------------------------------------
 // Values per fund
@@ -97,30 +102,44 @@ const UNDER = `<${MIN_FUNDS}`;
 const EUROPE = [
   "United Kingdom", "Ireland", "France", "Belgium", "Netherlands", "Luxembourg", "Germany", "Switzerland", "Austria", "Spain",
   "Portugal", "Italy", "Sweden", "Norway", "Denmark", "Finland", "Iceland", "Greece", "Cyprus", "Malta", "Monaco",
-  "Liechtenstein", "Poland", "Czechia", "Czech Republic", "Slovakia", "Hungary", "Slovenia", "Croatia", "Romania", "Bulgaria",
+  "Liechtenstein", "Poland", "Czechia", "Slovakia", "Hungary", "Slovenia", "Croatia", "Romania", "Bulgaria",
   "Ukraine", "Russia", "Estonia", "Latvia", "Lithuania", "Serbia", "Belarus", "Moldova", "Bosnia and Herzegovina",
-  "North Macedonia", "Albania", "Montenegro", "Kosovo", "Andorra", "San Marino", "Gibraltar", "Jersey", "Guernsey", "Isle of Man",
+  "North Macedonia", "Albania", "Montenegro", "Kosovo", "Andorra", "San Marino", "Gibraltar", "Faroe Islands", "Vatican City",
+  // The South Caucasus: Council of Europe members, and grouped with Eastern Europe in most venture data.
+  "Georgia", "Armenia", "Azerbaijan",
 ];
 const ASIA_PACIFIC = [
-  "China", "India", "Singapore", "Japan", "Korea (South)", "Indonesia", "Hong Kong", "Malaysia", "Vietnam", "Taiwan", "Thailand",
-  "Philippines", "Pakistan", "Sri Lanka", "Myanmar", "Cambodia", "Bangladesh", "Nepal", "Mongolia", "Kazakhstan", "Uzbekistan",
-  "Australia", "New Zealand",
+  "China", "India", "Singapore", "Japan", "Korea (South)", "Korea (North)", "Indonesia", "Hong Kong", "Macao", "Malaysia", "Vietnam",
+  "Taiwan", "Thailand", "Philippines", "Pakistan", "Sri Lanka", "Myanmar", "Cambodia", "Laos", "Brunei", "Bangladesh", "Nepal",
+  "Bhutan", "Maldives", "Afghanistan", "Mongolia", "Kazakhstan", "Uzbekistan", "Kyrgyzstan", "Tajikistan", "Turkmenistan",
+  "Timor-Leste", "Australia", "New Zealand", "Papua New Guinea", "Fiji", "Samoa", "Tonga", "Vanuatu", "Solomon Islands",
 ];
 const MIDDLE_EAST_AFRICA = [
-  "Israel", "United Arab Emirates", "Saudi Arabia", "Turkey", "Qatar", "Bahrain", "Kuwait", "Oman", "Jordan", "Lebanon",
-  "Egypt", "South Africa", "Kenya", "Nigeria", "Ethiopia", "Ghana", "Morocco", "Tunisia", "Rwanda", "Uganda", "Tanzania",
-  "Senegal", "Ivory Coast", "Mauritius",
+  "Israel", "United Arab Emirates", "Saudi Arabia", "Turkey", "Qatar", "Bahrain", "Kuwait", "Oman", "Jordan", "Lebanon", "Iran",
+  "Iraq", "Syria", "Yemen", "Palestine",
+  "Egypt", "South Africa", "Kenya", "Nigeria", "Ethiopia", "Ghana", "Morocco", "Tunisia", "Algeria", "Libya", "Sudan", "Rwanda",
+  "Uganda", "Tanzania", "Senegal", "Ivory Coast", "Cameroon", "Zambia", "Zimbabwe", "Botswana", "Namibia", "Mozambique", "Angola",
+  "Democratic Republic of the Congo", "Republic of the Congo", "Madagascar", "Malawi", "Benin", "Togo", "Mali", "Burkina Faso",
+  "Niger", "Somalia", "Seychelles", "Cape Verde", "Gabon", "Mauritius", "Sierra Leone", "Liberia", "Guinea", "Eswatini", "Lesotho",
 ];
 const LATIN_AMERICA = [
   "Brazil", "Mexico", "Colombia", "Chile", "Argentina", "Peru", "Uruguay", "Ecuador", "Costa Rica", "Panama", "Guatemala",
-  "Dominican Republic", "Puerto Rico", "Venezuela", "Bolivia", "Paraguay", "Cayman Islands", "Bermuda", "Bahamas", "Barbados",
+  "Honduras", "El Salvador", "Nicaragua", "Belize", "Dominican Republic", "Cuba", "Haiti", "Jamaica", "Trinidad and Tobago",
+  "Barbados", "Venezuela", "Bolivia", "Paraguay", "Guyana", "Suriname",
 ];
+/**
+ * Offshore domiciles: a fund registered there says nothing about where it
+ * works, so these are "Not stated" for region (they stay as countries).
+ */
+export const OFFSHORE = ["Bermuda", "Cayman Islands", "British Virgin Islands", "Bahamas", "Jersey", "Guernsey", "Isle of Man"];
 
 export const REGIONS = ["United States", "Canada", "Europe", "Asia-Pacific", "Middle East and Africa", "Latin America"] as const;
 
 /** HQ country → region. The documented mapping for US vs Europe comparisons. */
 export const REGION_OF_COUNTRY: ReadonlyMap<string, string> = new Map<string, string>([
   ["United States", "United States"],
+  // A US territory: its funds are US funds.
+  ["Puerto Rico", "United States"],
   ["Canada", "Canada"],
   ...EUROPE.map((c) => [c, "Europe"] as [string, string]),
   ...ASIA_PACIFIC.map((c) => [c, "Asia-Pacific"] as [string, string]),
@@ -132,7 +151,9 @@ export const REGION_OF_COUNTRY: ReadonlyMap<string, string> = new Map<string, st
 const COUNTRY_ALIAS = new Map<string, string>([
   ["usa", "United States"],
   ["us", "United States"],
+  ["u.s", "United States"],
   ["u.s.", "United States"],
+  ["u.s.a", "United States"],
   ["u.s.a.", "United States"],
   ["united states of america", "United States"],
   ["america", "United States"],
@@ -144,11 +165,37 @@ const COUNTRY_ALIAS = new Map<string, string>([
   ["scotland", "United Kingdom"],
   ["wales", "United Kingdom"],
   ["northern ireland", "United Kingdom"],
+  ["united kingdom of great britain and northern ireland", "United Kingdom"],
+  ["republic of ireland", "Ireland"],
   ["south korea", "Korea (South)"],
   ["korea, south", "Korea (South)"],
+  ["korea, republic of", "Korea (South)"],
   ["republic of korea", "Korea (South)"],
   ["korea", "Korea (South)"],
+  ["north korea", "Korea (North)"],
+  ["viet nam", "Vietnam"],
   ["czech republic", "Czechia"],
+  ["russian federation", "Russia"],
+  ["iran, islamic republic of", "Iran"],
+  ["syrian arab republic", "Syria"],
+  ["lao people's democratic republic", "Laos"],
+  ["brunei darussalam", "Brunei"],
+  ["taiwan, province of china", "Taiwan"],
+  ["hong kong sar", "Hong Kong"],
+  ["macau", "Macao"],
+  ["côte d'ivoire", "Ivory Coast"],
+  ["cote d'ivoire", "Ivory Coast"],
+  ["cabo verde", "Cape Verde"],
+  ["swaziland", "Eswatini"],
+  ["moldova, republic of", "Moldova"],
+  ["palestine, state of", "Palestine"],
+  ["tanzania, united republic of", "Tanzania"],
+  ["bolivia, plurinational state of", "Bolivia"],
+  ["venezuela, bolivarian republic of", "Venezuela"],
+  ["macedonia", "North Macedonia"],
+  ["holy see", "Vatican City"],
+  ["virgin islands, british", "British Virgin Islands"],
+  ["bvi", "British Virgin Islands"],
   ["uae", "United Arab Emirates"],
   ["the netherlands", "Netherlands"],
   ["holland", "Netherlands"],
@@ -156,28 +203,43 @@ const COUNTRY_ALIAS = new Map<string, string>([
   ["turkiye", "Turkey"],
 ]);
 
+/** A value as it may be shown or sent: no control characters, single spaces, at most 80 characters. */
+export function cleanValue(raw: unknown): string {
+  return String(raw ?? "")
+    .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028\u2029\ufeff]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 80)
+    .trim();
+}
+
 export function normalizeCountry(raw: string): string {
-  const clean = String(raw ?? "").trim().replace(/\s+/g, " ");
+  const clean = cleanValue(raw);
   if (!clean) return "";
   return COUNTRY_ALIAS.get(clean.toLowerCase()) ?? clean;
 }
 
-/** Region from the HQ country; the provider's Region only when the country says nothing and the Region is unambiguous. */
+const PROVIDER_REGIONS: [RegExp, string][] = [
+  [/europe/, "Europe"],
+  [/asia|pacific|oceania|apac/, "Asia-Pacific"],
+  [/latin|south america|central america|caribbean|latam/, "Latin America"],
+  [/middle east|africa|mena|emea/, "Middle East and Africa"],
+];
+
+/** Region from the HQ country; the provider's Region only when the country says nothing and the Region names exactly one region. */
 export function regionOf(country: string, providerRegion: string): string {
   const c = normalizeCountry(country);
   const mapped = c ? REGION_OF_COUNTRY.get(c) : undefined;
   if (mapped) return mapped;
   if (c) return NOT_STATED;
-  const r = String(providerRegion ?? "").trim().toLowerCase();
+  const r = cleanValue(providerRegion).toLowerCase();
   if (!r) return NOT_STATED;
-  if (/europe/.test(r)) return "Europe";
-  if (/asia|pacific|oceania/.test(r)) return "Asia-Pacific";
-  if (/latin|south america|central america|caribbean/.test(r)) return "Latin America";
-  if (/middle east|africa/.test(r)) return "Middle East and Africa";
-  if (/^(united states|usa|us)$/.test(r)) return "United States";
+  if (/^(united states|usa|us|u\.s\.?)$/.test(r)) return "United States";
   if (r === "canada") return "Canada";
-  // "North America" alone cannot tell the United States from Canada.
-  return NOT_STATED;
+  // "Europe & Middle East" or "EMEA" names two regions; "North America" cannot tell the United States from Canada.
+  const hits = new Set(PROVIDER_REGIONS.filter(([re]) => re.test(r)).map(([, region]) => region));
+  if (/emea/.test(r)) hits.add("Europe");
+  return hits.size === 1 ? Array.from(hits)[0] : NOT_STATED;
 }
 
 function decade(year: number | null): string {
@@ -187,7 +249,7 @@ function decade(year: number | null): string {
 }
 
 function list(values: string[] | undefined): string[] {
-  const out = Array.from(new Set((values ?? []).map((v) => String(v ?? "").trim()).filter(Boolean)));
+  const out = Array.from(new Set((values ?? []).map(cleanValue).filter(Boolean)));
   return out.length > 0 ? out : [NOT_STATED];
 }
 
@@ -206,7 +268,7 @@ function firmValues(firm: Firm): Record<Dimension, string[]> {
     region: [regionOf(firm.country, firm.region)],
     country: [country || NOT_STATED],
     stage: list(firm.stages),
-    type: [String(firm.type ?? "").trim() || NOT_STATED],
+    type: [cleanValue(firm.type) || NOT_STATED],
     industry: list(firm.ind),
     vertical: list(firm.vert),
     geography: list(firm.geo),
@@ -362,42 +424,163 @@ function sumContacts(funds: FundRow[]) {
   return funds.reduce((n, f) => n + f.contacts, 0);
 }
 
-/** The values kept as their own rows (or columns): the top ones with at least 5 funds, "Not stated" last; the rest are folded. */
-function pickValues(funds: FundRow[], dimension: Dimension, top: number): { kept: string[]; folded: Set<string> } {
-  const counts = valueCounts(funds, dimension);
-  const real = counts.filter((c) => c.value !== NOT_STATED && c.funds >= MIN_FUNDS).slice(0, top).map((c) => c.value);
-  const notStated = counts.find((c) => c.value === NOT_STATED && c.funds >= MIN_FUNDS);
-  const kept = notStated ? [...real, NOT_STATED] : real;
-  const folded = new Set(counts.map((c) => c.value).filter((v) => !kept.includes(v)));
-  return { kept, folded };
+/** A count that may be published: none, or at least MIN_FUNDS funds. */
+const safe = (n: number) => n === 0 || n >= MIN_FUNDS;
+
+/**
+ * The rows (or columns) for one dimension. `allowed`: a filter on the same
+ * dimension limits them to its values. Kept: the top values held by at
+ * least 5 funds ("Not stated" last); every other value is folded into
+ * "Other". Nothing is ever left out: when "Other" would hold 1 to 4 funds,
+ * the smallest kept value is folded into it too, until it holds none or at
+ * least 5. Every fund in scope has at least one value here (a missing value
+ * is "Not stated"; a filtered dimension only lets in funds with a filter
+ * value), so every fund appears in at least one row.
+ */
+class Axis {
+  kept: string[];
+  folded: Set<string>;
+  readonly funds: FundRow[];
+  readonly dimension: Dimension;
+  readonly allowed: string[] | null;
+  constructor(funds: FundRow[], dimension: Dimension, allowed: string[] | null, top: number) {
+    this.funds = funds;
+    this.dimension = dimension;
+    this.allowed = allowed;
+    const counts = valueCounts(funds, dimension).filter((c) => !allowed || allowed.includes(c.value));
+    const real = counts.filter((c) => c.value !== NOT_STATED && c.funds >= MIN_FUNDS).slice(0, top).map((c) => c.value);
+    const notStated = counts.some((c) => c.value === NOT_STATED && c.funds >= MIN_FUNDS);
+    this.kept = notStated ? [...real, NOT_STATED] : real;
+    this.folded = new Set(counts.map((c) => c.value).filter((v) => !this.kept.includes(v)));
+    this.settleOther();
+  }
+  values(fund: FundRow): string[] {
+    const all = fund.values[this.dimension];
+    return this.allowed ? all.filter((v) => this.allowed!.includes(v)) : all;
+  }
+  /** Whether a fund belongs under a label. */
+  has(fund: FundRow, label: string): boolean {
+    const values = this.values(fund);
+    return label === OTHER ? values.some((v) => this.folded.has(v)) : values.includes(label);
+  }
+  otherFunds(): FundRow[] {
+    return this.funds.filter((f) => this.values(f).some((v) => this.folded.has(v)));
+  }
+  labels(): string[] {
+    return this.otherFunds().length > 0 ? [...this.kept, OTHER] : [...this.kept];
+  }
+  count(label: string): number {
+    return this.funds.filter((f) => this.has(f, label)).length;
+  }
+  fold(label: string) {
+    this.kept = this.kept.filter((v) => v !== label);
+    this.folded.add(label);
+  }
+  foldSmallest() {
+    const smallest = [...this.kept].sort((a, b) => this.count(a) - this.count(b))[0];
+    if (smallest !== undefined) this.fold(smallest);
+  }
+  /** Folds kept values into "Other" until it holds none or at least 5 funds. */
+  settleOther() {
+    while (this.kept.length > 0 && !safe(this.otherFunds().length)) this.foldSmallest();
+  }
+  valueLabels(): number {
+    return this.kept.filter((v) => v !== NOT_STATED).length;
+  }
 }
 
 /**
- * The table for one spec. Aggregate only. Returns null when the table would
- * show something that is not a count: a cell equal to a fund's or person's
- * name, website or email (a guard; the dimensions never hold those).
+ * For a dimension with several values per fund and exactly two labels, the
+ * funds under both: the two counts minus the total would show this number,
+ * so it must be none or at least 5.
+ */
+function overlapSafe(axis: Axis, slice: FundRow[]): boolean {
+  if (!MULTI_VALUE.has(axis.dimension)) return true;
+  const labels = axis.labels();
+  if (labels.length !== 2) return true;
+  return safe(slice.filter((f) => axis.has(f, labels[0]) && axis.has(f, labels[1])).length);
+}
+
+/**
+ * The table for one spec. Aggregate only, and no published number, alone or
+ * subtracted from another number in this table or in the one-dimension
+ * table of either field under the same filters, is a count of 1 to 4 funds:
+ * - every fund in scope appears in the table (nothing is left out), so the
+ *   totals are the totals of what is shown;
+ * - every row and column holds 0 or at least 5 funds ("Other" included);
+ * - in a two-dimension table a cell of 1 to 4 funds is not hidden but folded
+ *   away: its column goes into "Other" (or, for the "Other" column, its row),
+ *   until every cell is 0 or at least 5. No hidden cell is left to recover;
+ * - where a field with several values per fund has exactly two labels, the
+ *   funds under both must be 0 or at least 5, or the table is refused.
+ * Returns null when the table is refused: by the overlap rule, or because a
+ * cell would equal a fund's or person's name, website or email.
  */
 export function runDataSpec(db: FundDb, spec: DataSpec, asOf = asOfLabel(null)): DataResult | null {
   const { funds: all, names } = prepare(db);
   const funds = all.filter((f) => passes(f, spec.filters));
+  const allowedFor = (d: Dimension) => spec.filters.find((f) => f.dimension === d)?.values ?? null;
   const notes: string[] = [];
   const [d1, d2] = spec.group_by;
+  const rowsAxis = new Axis(funds, d1, allowedFor(d1), spec.top);
+  const colsAxis = d2 ? new Axis(funds, d2, allowedFor(d2), Math.min(spec.top, MAX_COLUMNS)) : null;
+
+  if (colsAxis) {
+    // Fold away every cell of 1 to 4 funds. Each pass folds one label, so this ends; with every
+    // column folded, the one "Other" column is each row's own count, which is 0 or at least 5.
+    for (let pass = 0; pass < 500; pass += 1) {
+      let small: [string, string] | null = null;
+      for (const r of rowsAxis.labels()) {
+        const inRow = funds.filter((f) => rowsAxis.has(f, r));
+        const c = colsAxis.labels().find((label) => !safe(inRow.filter((f) => colsAxis.has(f, label)).length));
+        if (c !== undefined) {
+          small = [r, c];
+          break;
+        }
+      }
+      if (!small) break;
+      // Fold the label that loses least: the smaller of the cell's row and column. Where one of them
+      // is "Other", the choice is the other one or the smallest kept label on the "Other" side.
+      const [r, c] = small;
+      const smallestKept = (axis: Axis) => [...axis.kept].sort((a, b) => axis.count(a) - axis.count(b))[0];
+      const rowPick = r !== OTHER ? r : smallestKept(rowsAxis);
+      const colPick = c !== OTHER ? c : smallestKept(colsAxis);
+      if (rowPick === undefined && colPick === undefined) break;
+      if (colPick === undefined || (rowPick !== undefined && rowsAxis.count(rowPick) <= colsAxis.count(colPick))) rowsAxis.fold(rowPick!);
+      else colsAxis.fold(colPick);
+      rowsAxis.settleOther();
+      colsAxis.settleOther();
+    }
+  }
+
+  // The safety net: every row, column and cell holds 0 or at least 5 funds, or nothing is published.
+  for (const r of rowsAxis.labels()) {
+    const inRow = funds.filter((f) => rowsAxis.has(f, r));
+    if (!safe(inRow.length)) return null;
+    if (colsAxis && colsAxis.labels().some((c) => !safe(inRow.filter((f) => colsAxis.has(f, c)).length))) return null;
+  }
+  if (colsAxis && colsAxis.labels().some((c) => !safe(colsAxis.count(c)))) return null;
+
+  // The overlap rule, for the whole scope and for each row and column.
+  if (!overlapSafe(rowsAxis, funds)) return null;
+  if (colsAxis) {
+    if (!overlapSafe(colsAxis, funds)) return null;
+    for (const r of rowsAxis.labels()) if (!overlapSafe(colsAxis, funds.filter((f) => rowsAxis.has(f, r)))) return null;
+    for (const c of colsAxis.labels()) if (!overlapSafe(rowsAxis, funds.filter((f) => colsAxis.has(f, c)))) return null;
+  }
+
   const multi = spec.group_by.filter((d) => MULTI_VALUE.has(d));
   if (multi.length > 0) {
     notes.push(`A fund can have several ${multi.map((d) => DIMENSION_LABEL[d].toLowerCase()).join(" and ")} values, so it is counted once under each; the rows add up to more than the total.`);
   }
-  const rowsPick = pickValues(funds, d1, spec.top);
-  const rowFunds = (value: string) => funds.filter((f) => f.values[d1].includes(value));
-  const otherRowFunds = funds.filter((f) => f.values[d1].some((v) => rowsPick.folded.has(v)));
-  const showOtherRow = otherRowFunds.length >= MIN_FUNDS;
-  if (otherRowFunds.length > 0 && !showOtherRow) notes.push(`${otherRowFunds.length} ${otherRowFunds.length === 1 ? "fund" : "funds"} in smaller groups ${otherRowFunds.length === 1 ? "is" : "are"} left out of the rows.`);
-  else if (showOtherRow) notes.push(`"${OTHER}" is every ${DIMENSION_LABEL[d1].toLowerCase()} value with fewer than ${MIN_FUNDS} funds or outside the top ${spec.top}, each fund counted once.`);
+  const rowLabels = rowsAxis.labels();
+  if (rowLabels.includes(OTHER)) notes.push(`"${OTHER}" is every ${DIMENSION_LABEL[d1].toLowerCase()} value not shown as its own row, each fund counted once.`);
 
   const columns: string[] = [DIMENSION_LABEL[d1]];
   const rows: (string | number)[][] = [];
-  const rowSets: { label: string; funds: FundRow[] }[] = [...rowsPick.kept.map((label) => ({ label, funds: rowFunds(label) })), ...(showOtherRow ? [{ label: OTHER, funds: otherRowFunds }] : [])];
+  const rowSets = rowLabels.map((label) => ({ label, funds: funds.filter((f) => rowsAxis.has(f, label)) }));
 
-  if (!d2) {
+  if (!colsAxis) {
     if (spec.measure !== "contacts") columns.push("Funds");
     if (spec.measure !== "funds") columns.push("Contacts");
     for (const r of rowSets) {
@@ -407,29 +590,22 @@ export function runDataSpec(db: FundDb, spec: DataSpec, asOf = asOfLabel(null)):
       rows.push(row);
     }
   } else {
-    const colPick = pickValues(funds, d2, Math.min(spec.top, MAX_COLUMNS));
-    const showOtherCol = funds.some((f) => f.values[d2].some((v) => colPick.folded.has(v)));
-    const colLabels = [...colPick.kept, ...(showOtherCol ? [OTHER] : [])];
+    const colLabels = colsAxis.labels();
     const unit = spec.measure === "contacts" ? "contacts" : "funds";
     columns.push(...colLabels, spec.measure === "contacts" ? "All Contacts" : "All Funds");
     if (spec.measure === "both") columns.push("Contacts");
-    let small = false;
     for (const r of rowSets) {
       const row: (string | number)[] = [r.label];
       for (const c of colLabels) {
-        const cell = r.funds.filter((f) => (c === OTHER ? f.values[d2].some((v) => colPick.folded.has(v)) : f.values[d2].includes(c)));
-        if (cell.length > 0 && cell.length < MIN_FUNDS) {
-          small = true;
-          row.push(unit === "contacts" ? `${UNDER} funds` : UNDER);
-        } else row.push(unit === "contacts" ? sumContacts(cell) : cell.length);
+        const cell = r.funds.filter((f) => colsAxis.has(f, c));
+        row.push(unit === "contacts" ? sumContacts(cell) : cell.length);
       }
       row.push(spec.measure === "contacts" ? sumContacts(r.funds) : r.funds.length);
       if (spec.measure === "both") row.push(sumContacts(r.funds));
       rows.push(row);
     }
-    notes.push(`Cells are ${unit} counted by ${DIMENSION_LABEL[d1].toLowerCase()} (rows) and ${DIMENSION_LABEL[d2].toLowerCase()} (columns).`);
-    if (showOtherCol) notes.push(`The "${OTHER}" column is every ${DIMENSION_LABEL[d2].toLowerCase()} value outside the columns shown.`);
-    if (small) notes.push(`"${UNDER}" marks a cell with fewer than ${MIN_FUNDS} funds; the number is not shown.`);
+    notes.push(`Cells are ${unit} counted by ${DIMENSION_LABEL[d1].toLowerCase()} (rows) and ${DIMENSION_LABEL[d2!].toLowerCase()} (columns).`);
+    if (colLabels.includes(OTHER)) notes.push(`The "${OTHER}" column is every ${DIMENSION_LABEL[d2!].toLowerCase()} value not shown as its own column.`);
   }
   if (spec.filters.length > 0) notes.push(`Only funds where ${spec.filters.map((f) => `${DIMENSION_LABEL[f.dimension].toLowerCase()} is ${f.values.join(" or ")}`).join(", and ")}.`);
 
@@ -443,6 +619,7 @@ export function runDataSpec(db: FundDb, spec: DataSpec, asOf = asOfLabel(null)):
     total_funds: funds.length,
     total_contacts: sumContacts(funds),
     as_of: asOf,
+    ...(colsAxis ? { value_columns: colsAxis.valueLabels() } : {}),
     ...(notes.length ? { note: notes.join(" ") } : {}),
   };
 }
@@ -452,9 +629,9 @@ export function valueRowCount(result: DataResult): number {
   return result.rows.filter((r) => r[0] !== OTHER && r[0] !== NOT_STATED).length;
 }
 
-/** Too thin to publish: fewer than 2 value rows, or fewer than 30 funds in all. */
+/** Too thin to publish: fewer than 2 value rows (or, in a two-dimension table, value columns), or fewer than 30 funds in all. */
 export function isThin(result: DataResult): boolean {
-  return valueRowCount(result) < THIN_ROWS || result.total_funds < THIN_FUNDS;
+  return valueRowCount(result) < THIN_ROWS || result.total_funds < THIN_FUNDS || (result.value_columns !== undefined && result.value_columns < THIN_ROWS);
 }
 
 /** The table as markdown, for the draft request and the download. */

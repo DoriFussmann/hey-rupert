@@ -7,6 +7,7 @@
 import { isHttpUrl, normalizeUrl, MAX_TITLE, MAX_URL, SETTING_LIMITS } from "./core.ts";
 import type { FeedItem } from "./fetch-page.ts";
 import type { DataIdea, IssueStep, Point } from "./flow.ts";
+import { stripTables } from "./md-table.ts";
 
 // ---------------------------------------------------------------------------
 // Sources
@@ -37,8 +38,12 @@ export type IssueInput = {
   problem?: string;
 };
 
-/** What the form sends. An attached PDF is kept by its place in the saved list (`ref`). */
-export type SubmittedSource = { kind: "link"; url: string; title?: string } | { kind: "text"; text: string; title?: string } | { kind: "pdf"; ref: number };
+/**
+ * What the form sends. An attached PDF is kept by its place in the saved list
+ * (`ref`). A link or text that was already saved carries its place too, so
+ * its points follow it (and with two identical sources, the right one).
+ */
+export type SubmittedSource = { kind: "link"; url: string; title?: string; ref?: number } | { kind: "text"; text: string; title?: string; ref?: number } | { kind: "pdf"; ref: number };
 
 function record(raw: unknown): Record<string, unknown> {
   return raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
@@ -111,25 +116,57 @@ export function issueSourceProblems(raw: unknown, newPdfs = 0): string[] {
  * its place in the saved list. Call after `issueSourceProblems` is empty.
  */
 export function mergeSources(submitted: SubmittedSource[], saved: IssueInput[]): IssueInput[] {
-  const out: IssueInput[] = [];
+  return mergeSourcesTracked(submitted, saved).inputs;
+}
+
+/**
+ * mergeSources, and for each new input the place in the saved list it came
+ * from (`from[j]`), or null for a new or changed source. Each saved source is
+ * claimed once: by the `ref` the form sent when it still matches, otherwise
+ * by the first unclaimed saved source with the same address or text.
+ */
+export function mergeSourcesTracked(submitted: SubmittedSource[], saved: IssueInput[]): { inputs: IssueInput[]; from: (number | null)[] } {
+  const inputs: IssueInput[] = [];
+  const from: (number | null)[] = [];
+  const claimed = new Set<number>();
+  const same = (a: IssueInput, b: { kind: string; url?: string; text?: string }) =>
+    a.kind === b.kind && (a.kind === "link" ? Boolean(a.url && b.url && normalizeUrl(a.url) === normalizeUrl(b.url)) : a.kind === "text" ? str(a.text) === str(b.text) : true);
+  const claim = (item: { kind: string; url?: string; text?: string; ref?: number }): number | null => {
+    const ref = item.ref;
+    if (typeof ref === "number" && Number.isInteger(ref) && saved[ref] && !claimed.has(ref) && same(saved[ref], item)) {
+      claimed.add(ref);
+      return ref;
+    }
+    if (item.kind === "pdf") return null;
+    const i = saved.findIndex((s, index) => !claimed.has(index) && same(s, item));
+    if (i < 0) return null;
+    claimed.add(i);
+    return i;
+  };
   for (const item of submitted) {
-    if (out.length >= MAX_ISSUE_SOURCES) break;
+    if (inputs.length >= MAX_ISSUE_SOURCES) break;
     const title = str(item.kind === "pdf" ? "" : item.title).slice(0, MAX_TITLE);
     if (item.kind === "link") {
       const url = str(item.url);
       if (!isHttpUrl(url)) continue;
-      const before = saved.find((s) => s.kind === "link" && s.url && normalizeUrl(s.url) === normalizeUrl(url));
-      if (before && before.status !== "failed" && before.text) out.push({ ...before, url, ...(title ? { title } : {}) });
-      else out.push({ kind: "link", url, ...(title ? { title } : {}), status: "unread" });
+      const at = claim({ kind: "link", url, ref: item.ref });
+      const before = at !== null ? saved[at] : saved.find((s) => s.kind === "link" && s.url && normalizeUrl(s.url) === normalizeUrl(url));
+      if (before && before.status !== "failed" && before.text) inputs.push({ ...before, url, ...(title ? { title } : {}) });
+      else inputs.push({ kind: "link", url, ...(title ? { title } : {}), status: "unread" });
+      from.push(at);
     } else if (item.kind === "text") {
       const text = str(item.text).slice(0, SOURCE_CHARS);
-      if (text) out.push({ kind: "text", text, ...(title ? { title } : {}), status: "read" });
+      if (!text) continue;
+      inputs.push({ kind: "text", text, ...(title ? { title } : {}), status: "read" });
+      from.push(claim({ kind: "text", text, ref: item.ref }));
     } else if (item.kind === "pdf") {
       const before = saved[item.ref];
-      if (before?.kind === "pdf") out.push(before);
+      if (before?.kind !== "pdf") continue;
+      inputs.push(before);
+      from.push(claim({ kind: "pdf", ref: item.ref }));
     }
   }
-  return out;
+  return { inputs, from };
 }
 
 /** A source as the AI gets it: an id (S1, S2 ...), a label and its text, cut to fit the shared budget. */
@@ -486,7 +523,7 @@ Your job now: write this week's issue for the audience named in the request. Dor
 - target_keyword: the search phrase the article should rank for. keywords: 3 to 6. tags: 3 to 5, short and lowercase.
 - internal_links: 2 to 4 articles from the list of heyrupert.com articles, with a natural anchor text. Where they fit, also link them in the body.
 - external_links: the sources the article cites. Pasted text and PDFs have no URL: name them in the text without a link.
-- Tables from Rupert's database: put each approved table where its placement says, as a small markdown table or, when one or two figures make the point, as a sentence. Introduce it as Rupert's database with its month and year, for example "In Rupert's database of [total funds] funds ([month and year]), ...", with the figures from the table. Use the numbers exactly as given and keep its note in mind (a fund can be counted under several stages). Never extrapolate beyond the table: it describes the funds in Rupert's database, not the whole market.
+- Tables from Rupert's database: put each approved table where its placement says, as a small markdown table or, when one or two figures make the point, as a sentence. Introduce it as Rupert's database with its month and year, saying what the table counts, for example "Of the [N] funds in Rupert's database that [what the table counts] ([month and year]), ...", with the figures from the table. Never write it as the size of the whole database. Use the numbers exactly as given and keep its note in mind (a fund can be counted under several stages). Never extrapolate beyond the table: it describes the funds in Rupert's database, not the whole market.
 
 2. The email (sent on Friday; the article is the full version):
 - subject: at most 60 characters. Honest about what is inside. No clickbait, no questions that tease.
@@ -740,6 +777,7 @@ Call ${DRAFT_TOOL.name} with article, email and linkedin.
 - The text under "Dori's view" is the thesis. The article, the email and both posts argue it. Never contradict it, water it down or replace it with another argument.
 - Only facts in "The points Dori checked" may carry the argument. The source texts are for accurate names, quotes and links; a fact found only there may at most add colour, never a claim the letter rests on.
 - Numbers from "Tables from Rupert's database" count as sourced: the source is Rupert's database, named with the month and year given. Use them exactly as given, in the article at the table's placement. Never work out figures the table does not give, never present them as the whole market, and never name a fund or a person from the database.
+- A table counts only the funds its note describes (its filters). A sentence about it says what was counted ("Of the [N] funds in Rupert's database that invest at seed ..."), never turns that count into the size of the whole database, and respects the note: where a fund can be counted under more than one value, never add the rows up or call them shares of a total.
 - email.body_md has at most one figure from those tables, in a sentence. With no tables in the request, do not mention Rupert's database at all.`;
   return [contract, thesis, HOUSE_RULES, voiceBlock(voice)].join("\n\n");
 }
@@ -956,8 +994,14 @@ export function parseDraft(raw: unknown, allowed: { siteArticles: SiteArticle[];
     external_links: external,
   };
 
-  // Email
+  // Email. A markdown table does not survive the email's own markdown (it would arrive as lines of
+  // pipes), and the prompt forbids one there: any that comes back is taken out.
   let emailBody = houseStyle(demoteH1(rawEmail));
+  const emailTables = stripTables(emailBody);
+  if (emailTables.removed > 0) {
+    emailBody = emailTables.text;
+    notes.push(`The email had ${emailTables.removed === 1 ? "a table" : `${emailTables.removed} tables`}, which email cannot show, so ${emailTables.removed === 1 ? "it was" : "they were"} taken out. Put the figure in a sentence if it matters.`);
+  }
   const emailLinks = keepAllowedLinks(emailBody, allowedInBody);
   emailBody = emailLinks.text;
   if (emailLinks.removed > 0) notes.push(`${emailLinks.removed} link${emailLinks.removed === 1 ? " in the email was" : "s in the email were"} not to a source or a site article and ${emailLinks.removed === 1 ? "was" : "were"} taken out.`);

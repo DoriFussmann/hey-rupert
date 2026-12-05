@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { Contact, Firm, FundDb } from "../match/engine/index.mjs";
 import { parseFeedItems } from "./fetch-page.ts";
 import {
+  ADDED_FUNDS_UNREAD,
+  FLOW_MIGRATION_MISSING,
   anglesUser,
   applyDataChecks,
   asDataIdeas,
@@ -15,22 +18,27 @@ import {
   draftBasis,
   draftIsStale,
   draftUser,
+  isFlowSchemaMissing,
+  isLegacyDraft,
   mergeStudied,
   parseDataIdeas,
   parsePoints,
+  pointsAfterSourceEdit,
   pointsBlock,
   pointsFixed,
   pointsProblems,
   pointsUser,
   remapPoints,
+  startStep,
   stepsDone,
   viewProblems,
+  withResultNote,
   type DataIdea,
   type Point,
 } from "./flow.ts";
 import { NEWSLETTER_DATA_PROMPT, NEWSLETTER_POINTS_PROMPT } from "./flow-prompts.ts";
 import { fundDataProfile, runDataSpec } from "./fund-data.ts";
-import { NEWSLETTER_ANGLES_PROMPT, NEWSLETTER_DRAFT_PROMPT, budgetSources, siteArticlesFromFeed, type IssueInput, type NewsletterIssue } from "./write.ts";
+import { NEWSLETTER_ANGLES_PROMPT, NEWSLETTER_DRAFT_PROMPT, budgetSources, mergeSourcesTracked, siteArticlesFromFeed, type IssueInput, type NewsletterIssue, type SubmittedSource } from "./write.ts";
 
 const INPUTS: IssueInput[] = [
   { kind: "link", url: "https://carta.example/seed", title: "Seed Report", text: "Median seed rounds reached $3.1M in Q3 2026.", status: "read" },
@@ -118,13 +126,7 @@ test("saved points are cleaned; the admin's own survive a new study; sources fol
   );
 
   // Source 1 removed: its points go, except the admin's own; source 2 moves to place 1.
-  const before = INPUTS;
-  const after = [INPUTS[1], INPUTS[2]];
-  const remapped = remapPoints(
-    [point({ id: "x", source: 0 }), point({ id: "y", source: 1 }), point({ id: "z", source: 0, own: true }), point({ id: "w", source: null })],
-    before,
-    after,
-  );
+  const remapped = remapPoints([point({ id: "x", source: 0 }), point({ id: "y", source: 1 }), point({ id: "z", source: 0, own: true }), point({ id: "w", source: null })], [1, 2]);
   assert.deepEqual(
     remapped.map((p) => [p.id, p.source]),
     [
@@ -133,6 +135,54 @@ test("saved points are cleaned; the admin's own survive a new study; sources fol
       ["w", null],
     ],
   );
+});
+
+test("editing sources and points in one step: the browser's edits are moved with their sources, removed sources stay removed", () => {
+  // Two identical pasted texts and a link; points on each.
+  const before: IssueInput[] = [
+    { kind: "text", text: "Same text, pasted twice.", status: "read" },
+    { kind: "text", text: "Same text, pasted twice.", status: "read" },
+    { kind: "link", url: "https://carta.example/seed", text: "Seed report.", status: "read" },
+  ];
+  const saved = [point({ id: "a", source: 0 }), point({ id: "b", source: 1 }), point({ id: "c", source: 2 })];
+  // The browser removed the FIRST copy, and edited point c (still numbered against the old list).
+  const browser = [point({ id: "a", source: 0 }), point({ id: "b", source: 1 }), point({ id: "c", source: 2, text: "Edited in the browser.", checked: true })];
+  const submitted: SubmittedSource[] = [
+    { kind: "text", text: "Same text, pasted twice.", ref: 1 },
+    { kind: "link", url: "https://carta.example/seed", ref: 2 },
+  ];
+  const merged = mergeSourcesTracked(submitted, before);
+  assert.deepEqual(merged.from, [1, 2]);
+  const points = pointsAfterSourceEdit(browser, saved, before, merged.from);
+  assert.deepEqual(
+    points.map((p) => [p.id, p.source, p.text]),
+    [
+      ["b", 0, "A point with enough text."],
+      ["c", 1, "Edited in the browser."],
+    ],
+    "the removed copy's point is gone, the other copy's point follows it, the edit is kept",
+  );
+  // Without edits from the browser, the saved points are moved the same way.
+  assert.deepEqual(
+    pointsAfterSourceEdit(undefined, saved, before, merged.from).map((p) => [p.id, p.source]),
+    [
+      ["b", 0],
+      ["c", 1],
+    ],
+  );
+  // Without refs (an older page), identical sources are still claimed one each: removing one removes one set of points.
+  const noRefs = mergeSourcesTracked([{ kind: "text", text: "Same text, pasted twice." }, { kind: "link", url: "https://carta.example/seed" }], before);
+  assert.deepEqual(noRefs.from, [0, 2]);
+  assert.equal(pointsAfterSourceEdit(undefined, saved, before, noRefs.from).length, 2);
+  // A changed address is a new source: its points go.
+  const changed = mergeSourcesTracked([{ kind: "link", url: "https://other.example/", ref: 2 }], before);
+  assert.deepEqual(changed.from, [null]);
+  // The page sends the point edits with the sources in one request, and never saves them again after.
+  const page = readFileSync(new URL("../../app/admin/newsletter/issues/[id]/sources-step.tsx", import.meta.url), "utf8");
+  assert.match(page, /if \(pointsDirty\) form\.set\("points", JSON\.stringify\(points\)\);/);
+  assert.match(page, /if \(!pointsDirty \|\| base !== issue\) return base;/);
+  const action = readFileSync(new URL("../../app/admin/newsletter-write-actions.ts", import.meta.url), "utf8");
+  assert.match(action, /pointsAfterSourceEdit\(fields\.points, loaded\.issue\.points, loaded\.issue\.inputs, merged\.from\)/);
 });
 
 test("the points request: audience, today, sources; rules in the fixed part", () => {
@@ -225,6 +275,8 @@ test("database ideas: specs checked against the profile, counted by the code, th
   assert.match(user, /- United States: 40 funds/);
   assert.doesNotMatch(user, /Quiet Fund|Person F|example\.org/);
   const fixed = dataFixed();
+  assert.match(fixed, /A filter on a dimension you also group by limits its rows or columns/);
+  assert.match(fixed, /The rows are Seed and Series A only/);
   assert.match(fixed, /Never write a number/);
   assert.match(fixed, /no fund size or check size/i);
   assert.match(fixed, /"United States" and "Europe"/);
@@ -338,6 +390,48 @@ test("steps: done when a point is checked, a view is written, a draft exists; a 
   assert.ok(stepsDone(issue({ points: [point({ checked: true })], view, email, status: "sent" }))[4]);
   assert.deepEqual(viewProblems("too short"), ["Write your view first: at least 40 characters on what you think and what founders should do about it."]);
   assert.deepEqual(viewProblems(view), []);
+});
+
+test("a draft made before this flow (no basis) opens at Draft, with steps 1 and 2 counted as done", () => {
+  const email = { subject: "S", preview: "", body_md: "B {{article_url}}" };
+  const legacy = issue({ email, step: 1 });
+  assert.ok(isLegacyDraft(legacy));
+  assert.deepEqual(stepsDone(legacy), { 1: true, 2: true, 3: true, 4: false });
+  assert.equal(startStep(legacy), 3);
+  assert.equal(startStep({ ...legacy, status: "sent" }), 4);
+  assert.equal(startStep({ ...legacy, step: 4 }), 4);
+  assert.ok(!isLegacyDraft({ ...legacy, draft_basis: "abc" }));
+  assert.equal(startStep({ ...legacy, draft_basis: "abc" }), 1, "a flow draft needs its points and view");
+  assert.equal(startStep(issue({})), 1);
+  assert.equal(startStep(issue({ step: 3 })), 1, "a step that cannot be opened falls back");
+});
+
+test("database errors: a missing column of the flow names newsletter_flow.sql", () => {
+  assert.ok(isFlowSchemaMissing({ code: "PGRST204", message: "Could not find the 'points' column of 'newsletter_issues' in the schema cache" }));
+  assert.ok(isFlowSchemaMissing({ code: "42703", message: "column newsletter_issues.step does not exist" }));
+  assert.ok(isFlowSchemaMissing({ message: "column \"draft_basis\" does not exist" }));
+  assert.ok(!isFlowSchemaMissing({ code: "42P01", message: 'relation "public.newsletter_issues" does not exist' }));
+  assert.ok(!isFlowSchemaMissing({ message: "duplicate key value" }));
+  assert.match(FLOW_MIGRATION_MISSING, /newsletter_flow\.sql/);
+  const server = readFileSync(new URL("./write-server.ts", import.meta.url), "utf8");
+  assert.match(server, /export function issueErrorMessage\([^)]*\): string \{\n  if \(isFlowSchemaMissing\(error\)\) return FLOW_MIGRATION_MISSING;/);
+});
+
+test("when the funds Rupert added cannot be read, each table's note says so", () => {
+  const ideas = withResultNote([idea({}), idea({ id: "d2", result: { ...idea({}).result, note: "Counted once." } })], ADDED_FUNDS_UNREAD);
+  assert.equal(ideas[0].result.note, "Funds added by Rupert could not be read, so they are not counted.");
+  assert.equal(ideas[1].result.note, "Counted once. Funds added by Rupert could not be read, so they are not counted.");
+  const server = readFileSync(new URL("./write-server.ts", import.meta.url), "utf8");
+  assert.match(server, /data\.addedUnread \? withResultNote\(parsed\.ideas, ADDED_FUNDS_UNREAD\)/);
+  assert.match(readFileSync(new URL("./fund-data-server.ts", import.meta.url), "utf8"), /addedUnread: !approved\.ok/);
+});
+
+test("steps 1 and 2 warn before a reload or close loses unsaved edits", () => {
+  const editor = readFileSync(new URL("../../app/admin/newsletter/issues/[id]/issue-editor.tsx", import.meta.url), "utf8");
+  assert.match(editor, /if \(!dirty \|\| step > 2\) return;[\s\S]{0,200}window\.addEventListener\("beforeunload", warn\)/);
+  for (const file of ["sources-step.tsx", "view-step.tsx"]) {
+    assert.match(readFileSync(new URL(`../../app/admin/newsletter/issues/[id]/${file}`, import.meta.url), "utf8"), /onDirty\(/, file);
+  }
 });
 
 test("the draft is from earlier inputs when the view, the checked points or the checked tables changed", () => {

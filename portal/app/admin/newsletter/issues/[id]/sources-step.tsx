@@ -16,16 +16,17 @@ import { ContinueBar, Notes, Panel, Status, StepLayout } from "./flow-ui";
 // Server actions accept 4 MB in all; leave room for the rest of the form.
 const UPLOAD_BUDGET = 3_800_000;
 
+// `ref`: the row's place in the saved list, so its points follow it when the sources are edited.
 type Row =
-  | { key: number; kind: "link"; url: string; title: string; saved?: IssueInput }
-  | { key: number; kind: "text"; text: string; title: string }
+  | { key: number; kind: "link"; url: string; title: string; saved?: IssueInput; ref?: number }
+  | { key: number; kind: "text"; text: string; title: string; ref?: number }
   | { key: number; kind: "pdf"; ref: number; saved: IssueInput };
 
 function toRows(inputs: IssueInput[], next: () => number): Row[] {
   return inputs.map((input, index): Row => {
     if (input.kind === "pdf") return { key: next(), kind: "pdf", ref: index, saved: input };
-    if (input.kind === "text") return { key: next(), kind: "text", text: input.text ?? "", title: input.title ?? "" };
-    return { key: next(), kind: "link", url: input.url ?? "", title: input.title ?? "", saved: input };
+    if (input.kind === "text") return { key: next(), kind: "text", text: input.text ?? "", title: input.title ?? "", ref: index };
+    return { key: next(), kind: "link", url: input.url ?? "", title: input.title ?? "", saved: input, ref: index };
   });
 }
 
@@ -36,10 +37,10 @@ function fromRows(rows: Row[]): SubmittedSource[] {
     if (row.kind === "pdf") out.push({ kind: "pdf", ref: row.ref });
     else if (row.kind === "link") {
       if (!row.url.trim()) continue;
-      out.push(row.title.trim() ? { kind: "link", url: row.url.trim(), title: row.title.trim() } : { kind: "link", url: row.url.trim() });
+      out.push({ kind: "link", url: row.url.trim(), ...(row.title.trim() ? { title: row.title.trim() } : {}), ...(row.ref !== undefined ? { ref: row.ref } : {}) });
     } else {
       if (!row.text.trim()) continue;
-      out.push(row.title.trim() ? { kind: "text", text: row.text.trim(), title: row.title.trim() } : { kind: "text", text: row.text.trim() });
+      out.push({ kind: "text", text: row.text.trim(), ...(row.title.trim() ? { title: row.title.trim() } : {}), ...(row.ref !== undefined ? { ref: row.ref } : {}) });
     }
   }
   return out;
@@ -265,12 +266,18 @@ export function SourcesStep({
     if (fileInput.current) fileInput.current.value = "";
   }
 
-  /** Saves the sources and audience when they changed. Returns the saved issue, or null after showing the error. */
+  /**
+   * Saves the sources and audience when they changed, with any point edits in
+   * the same request: the server moves the points with their sources, so
+   * edits never bring back the points of a removed source. Returns the saved
+   * issue, or null after showing the error.
+   */
   async function saveSources(): Promise<NewsletterIssue | null> {
     if (!sourcesDirty) return issue;
     const form = new FormData();
     form.set("audience", audience);
     form.set("sources", JSON.stringify(submitted));
+    if (pointsDirty) form.set("points", JSON.stringify(points));
     for (const file of files) form.append("pdf", file);
     const result = await updateIssueSources(issue.id, form);
     if (!result.ok) {
@@ -279,13 +286,14 @@ export function SourcesStep({
     }
     setFiles([]);
     setNotes(result.notes);
+    setPoints(result.issue.points);
     onIssue(result.issue);
     return result.issue;
   }
 
-  /** Saves the points when they changed. Returns the saved issue, or null after showing the error. */
+  /** Saves the points when they changed and the sources did not (with the sources, saveSources saves them). Returns the saved issue, or null after showing the error. */
   async function savePoints(base: NewsletterIssue): Promise<NewsletterIssue | null> {
-    if (!pointsDirty) return base;
+    if (!pointsDirty || base !== issue) return base;
     const result = await saveIssuePoints(issue.id, points);
     if (!result.ok) {
       setMessage({ kind: "error", text: result.error });

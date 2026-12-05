@@ -13,7 +13,8 @@ import { asOfLabel } from "./fund-data.ts";
 
 type ServiceClient = ReturnType<typeof createServiceClient>;
 
-export async function loadFundData(supabase: ServiceClient): Promise<{ ok: true; db: FundDb; asOf: string } | { ok: false; error: string }> {
+/** `addedUnread`: the funds Rupert added could not be read, so the counts leave them out (say so with each table). */
+export async function loadFundData(supabase: ServiceClient): Promise<{ ok: true; db: FundDb; asOf: string; addedUnread: boolean } | { ok: false; error: string }> {
   const live = await loadLiveDb(supabase);
   if (!live.ok) return { ok: false, error: live.error };
   // Approved Rupert-added funds carry taxonomy labels as they are (as in the CSV download).
@@ -25,5 +26,5 @@ export async function loadFundData(supabase: ServiceClient): Promise<{ ok: true;
     firms: [...live.value.db.firms, ...extra.map((fund) => toFirm(fund, (_field, label) => label))],
     contacts: [...live.value.db.contacts, ...extra.flatMap(toContacts)],
   };
-  return { ok: true, db, asOf: asOfLabel(live.value.version.appliedAt) };
+  return { ok: true, db, asOf: asOfLabel(live.value.version.appliedAt), addedUnread: !approved.ok };
 }

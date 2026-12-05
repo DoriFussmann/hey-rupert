@@ -1,12 +1,12 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { deleteNewsletterIssue, setIssueStep } from "@/app/admin/newsletter-write-actions";
 import { primaryButton, smallButton } from "@/app/admin/newsletter/styles";
 import { askConfirm } from "@/components/confirm-dialog";
 import { issueFileName, issueMarkdown } from "@/lib/newsletter/export";
-import { canOpenStep, draftIsStale, stepsDone, type IssueStep } from "@/lib/newsletter/flow";
+import { canOpenStep, draftIsStale, startStep, stepsDone, type IssueStep } from "@/lib/newsletter/flow";
 import type { SendSettings, SendState } from "@/lib/newsletter/send";
 import type { NewsletterIssue } from "@/lib/newsletter/write";
 import { DraftStep } from "./draft-step";
@@ -17,14 +17,6 @@ import { ViewStep } from "./view-step";
 
 // An issue, one step at a time: 1 Sources, 2 Your View, 3 Draft, 4 Send.
 // The step is saved on the issue, so a reload returns to it.
-
-/** The step to open: the saved one when it can be opened, otherwise the furthest that can. */
-function startStep(issue: NewsletterIssue): IssueStep {
-  const done = stepsDone(issue);
-  if (canOpenStep(done, issue.step)) return issue.step;
-  for (const n of [4, 3, 2] as IssueStep[]) if (canOpenStep(done, n)) return n;
-  return 1;
-}
 
 export function IssueEditor({
   initial,
@@ -49,6 +41,18 @@ export function IssueEditor({
   const done = useMemo(() => stepsDone(issue), [issue]);
   const stale = draftIsStale(issue);
   const onDirty = useCallback((value: boolean) => setDirty(value), []);
+
+  // Steps 1 and 2 hold edits until Continue or Save: warn before a reload or close loses them,
+  // as the draft editor does for step 3.
+  useEffect(() => {
+    if (!dirty || step > 2) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty, step]);
 
   /** Opens a step and saves it on the issue. */
   async function open(target: IssueStep, after?: NewsletterIssue): Promise<boolean> {

@@ -14,6 +14,7 @@ import {
   issueSourceProblems,
   looksLikePdf,
   mergeSources,
+  mergeSourcesTracked,
   asArticle,
   asEmail,
   asLinkedin,
@@ -21,7 +22,7 @@ import {
   type NewsletterIssue,
   type SubmittedSource,
 } from "@/lib/newsletter/write";
-import { applyDataChecks, asPoints, asStep, canOpenStep, pointsProblems, remapPoints, stepsDone, viewProblems, VIEW_MAX } from "@/lib/newsletter/flow";
+import { applyDataChecks, asPoints, asStep, canOpenStep, pointsAfterSourceEdit, pointsProblems, stepsDone, viewProblems, VIEW_MAX } from "@/lib/newsletter/flow";
 import { findDataIdeas, issueErrorMessage, loadIssue, readPdf, readingNotes, studySources, suggestAngles, updateIssue, writeDraft } from "@/lib/newsletter/write-server";
 import { createServiceClient } from "@/lib/supabase/admin";
 
@@ -54,7 +55,7 @@ function text(raw: unknown) {
   return typeof raw === "string" ? raw.trim() : "";
 }
 
-type SourcesInput = { audience?: string; sources?: unknown; ideaId?: string };
+type SourcesInput = { audience?: string; sources?: unknown; ideaId?: string; points?: unknown };
 
 /** Reads the form: plain fields, the sources as JSON, and any attached PDFs. */
 function readForm(input: FormData | SourcesInput): { fields: SourcesInput; pdfs: File[] } | { error: string } {
@@ -68,9 +69,18 @@ function readForm(input: FormData | SourcesInput): { fields: SourcesInput; pdfs:
       return { error: "The sources could not be read. Reload the page and try again." };
     }
   }
+  let points: unknown = undefined;
+  const rawPoints = input.get("points");
+  if (typeof rawPoints === "string" && rawPoints.trim()) {
+    try {
+      points = JSON.parse(rawPoints);
+    } catch {
+      return { error: "The points could not be read. Reload the page and try again." };
+    }
+  }
   const pdfs = input.getAll("pdf").filter((value): value is File => typeof value === "object" && value !== null && "arrayBuffer" in value && (value as File).size > 0);
   return {
-    fields: { audience: typeof input.get("audience") === "string" ? String(input.get("audience")) : undefined, sources, ideaId: text(input.get("ideaId")) || undefined },
+    fields: { audience: typeof input.get("audience") === "string" ? String(input.get("audience")) : undefined, sources, ideaId: text(input.get("ideaId")) || undefined, points },
     pdfs,
   };
 }
@@ -142,8 +152,11 @@ export async function createNewsletterIssue(input: FormData | SourcesInput): Pro
 }
 
 /**
- * Saves step 1: the audience and the sources. Links already read keep their
- * text; PDFs attached here are read now. Send FormData when PDFs are attached.
+ * Saves step 1: the audience and the sources, and (field `points`, JSON) the
+ * admin's edited points in the same step, so they are moved with their
+ * sources and never overwrite the re-numbered ones. Links already read keep
+ * their text; PDFs attached here are read now. Send FormData when PDFs are
+ * attached.
  */
 export async function updateIssueSources(issueId: string, input: FormData | SourcesInput): Promise<Result<{ issue: NewsletterIssue; notes: string[] }>> {
   const g = await guard();
@@ -152,7 +165,7 @@ export async function updateIssueSources(issueId: string, input: FormData | Sour
   const form = readForm(input);
   if ("error" in form) return { ok: false, error: form.error };
   const { fields, pdfs } = form;
-  const problems = [...issueSourceProblems(fields.sources ?? [], pdfs.length), ...pdfProblems(pdfs)];
+  const problems = [...issueSourceProblems(fields.sources ?? [], pdfs.length), ...pdfProblems(pdfs), ...(fields.points !== undefined ? pointsProblems(fields.points) : [])];
   if (text(fields.audience).length > 200) problems.push("Keep the audience to 200 characters.");
   if (problems.length > 0) return { ok: false, error: problems.join(" ") };
 
@@ -160,9 +173,10 @@ export async function updateIssueSources(issueId: string, input: FormData | Sour
   if (!loaded.ok) return loaded;
   const settings = (await loadNewsletter(g.supabase)).settings;
   const added = await readPdfs(g.supabase, pdfs);
-  const inputs = [...mergeSources((fields.sources as SubmittedSource[] | undefined) ?? [], loaded.issue.inputs), ...added].slice(0, MAX_ISSUE_SOURCES);
+  const merged = mergeSourcesTracked((fields.sources as SubmittedSource[] | undefined) ?? [], loaded.issue.inputs);
+  const inputs = [...merged.inputs, ...added].slice(0, MAX_ISSUE_SOURCES);
   // Points follow their source to its new place; a removed source takes its points with it.
-  const points = remapPoints(loaded.issue.points, loaded.issue.inputs, inputs);
+  const points = pointsAfterSourceEdit(fields.points, loaded.issue.points, loaded.issue.inputs, merged.from);
   const saved = await updateIssue(g.supabase, issueId, {
     inputs,
     points,

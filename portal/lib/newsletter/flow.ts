@@ -274,20 +274,16 @@ export function mergeStudied(fresh: Point[], before: Point[]): Point[] {
   return [...fresh, ...before.filter((p) => p.own)].slice(0, POINT_LIMITS.total);
 }
 
-function inputKey(input: IssueInput): string {
-  return JSON.stringify([input.kind, (input.url ?? "").replace(/\/+$/, "").toLowerCase(), input.name ?? "", (input.text ?? "").slice(0, 300)]);
-}
-
 /**
  * After the sources were edited: each point follows its source to its new
- * place. A point whose source was removed goes too, unless it is the
- * admin's own.
+ * place (`from[j]` is the old place of new source j, as mergeSourcesTracked
+ * gives it). A point whose source was removed or changed goes too, unless it
+ * is the admin's own (it stays, with no source).
  */
-export function remapPoints(points: Point[], before: IssueInput[], after: IssueInput[]): Point[] {
-  const place = new Map<string, number>();
-  after.forEach((input, i) => {
-    const key = inputKey(input);
-    if (!place.has(key)) place.set(key, i);
+export function remapPoints(points: Point[], from: (number | null)[]): Point[] {
+  const place = new Map<number, number>();
+  from.forEach((old, now) => {
+    if (old !== null && !place.has(old)) place.set(old, now);
   });
   const out: Point[] = [];
   for (const p of points) {
@@ -295,12 +291,21 @@ export function remapPoints(points: Point[], before: IssueInput[], after: IssueI
       out.push(p);
       continue;
     }
-    const was = before[p.source];
-    const now = was ? place.get(inputKey(was)) : undefined;
+    const now = place.get(p.source);
     if (now !== undefined) out.push({ ...p, source: now });
     else if (p.own) out.push({ ...p, source: null });
   }
   return out;
+}
+
+/**
+ * The points to save with a sources edit, in one step: the admin's edited
+ * points when the form sent them (numbered against the sources as they were
+ * before the edit), otherwise the saved ones, then moved to the new places.
+ */
+export function pointsAfterSourceEdit(edited: unknown, saved: Point[], before: IssueInput[], from: (number | null)[]): Point[] {
+  const base = edited === undefined ? saved : asPoints(edited, before.length);
+  return remapPoints(base, from);
 }
 
 /** Points as the AI gets them: tagged with their layer and source. */
@@ -378,12 +383,14 @@ function asResult(raw: unknown): DataResult | null {
     .slice(0, 30)
     .map((r) => (r as unknown[]).slice(0, columns.length).map((c) => asCell(c) ?? ""));
   const note = str(v.note).slice(0, 1200);
+  const valueColumns = Number(v.value_columns);
   return {
     columns,
     rows,
     total_funds: Number(v.total_funds) || 0,
     total_contacts: Number(v.total_contacts) || 0,
     as_of: str(v.as_of).slice(0, 40),
+    ...(Number.isInteger(valueColumns) && valueColumns >= 0 ? { value_columns: valueColumns } : {}),
     ...(note ? { note } : {}),
   };
 }
@@ -469,12 +476,12 @@ export function dataFixed(): string {
   return [
     `## How a table is specified
 - group_by: one dimension (a list of rows) or two (rows by columns), from the dimensions in the profile.
-- filters (optional): keep only funds whose value for a dimension is one of the values given. Values must be spelled exactly as in the profile. Several filters all apply.
+- filters (optional): keep only funds whose value for a dimension is one of the values given. Values must be spelled exactly as in the profile. Several filters all apply. A filter on a dimension you also group by limits its rows or columns to the filter's values.
 - measure: "funds" (number of funds), "contacts" (people at those funds) or "both".
-- top: how many rows to show, ${TOP_MIN} to ${TOP_MAX}. Values held by fewer than 5 funds are folded into "Other".
+- top: how many rows to show, ${TOP_MIN} to ${TOP_MAX}. Values held by fewer than 5 funds are folded into "Other", and in a two-dimension table any row or column that would make a cell of 1 to 4 funds is folded too, so ask for broad groups.
 - Stage, industry, vertical and geography hold several values per fund: a fund counts once under each.
 - region is where the fund is based (from its HQ country). geography is where the fund says it invests. For "US vs Europe funds", group or filter by region with the values "United States" and "Europe".
-- Example: US vs European seed and Series A funds by stage: group_by ["stage", "region"], filters [{"dimension": "region", "values": ["United States", "Europe"]}, {"dimension": "stage", "values": ["Seed", "Series A"]}], measure "both", top 6.`,
+- Example: US vs European seed and Series A funds by stage: group_by ["stage", "region"], filters [{"dimension": "region", "values": ["United States", "Europe"]}, {"dimension": "stage", "values": ["Seed", "Series A"]}], measure "both", top 6. The rows are Seed and Series A only; the columns are United States and Europe.`,
     `## Hard rules (always apply)
 - Only the dimensions and values in the profile. Anything else is dropped by the code.
 - Never write a number: every figure is counted by the code.
@@ -635,10 +642,20 @@ export function hasDraft(issue: Pick<NewsletterIssue, "article" | "email" | "lin
   return Boolean(issue.article || issue.email || issue.linkedin);
 }
 
-/** Which steps are done: 1 a checked point, 2 a view, 3 a draft, 4 sent. */
-export function stepsDone(issue: Pick<NewsletterIssue, "points" | "view" | "article" | "email" | "linkedin" | "status">): Record<IssueStep, boolean> {
-  const one = issue.points.some((p) => p.checked);
-  const two = one && viewProblems(issue.view).length === 0;
+/** A draft made before this flow: it has no record of what it was written from. */
+export function isLegacyDraft(issue: Pick<NewsletterIssue, "article" | "email" | "linkedin" | "draft_basis">): boolean {
+  return hasDraft(issue) && issue.draft_basis === "";
+}
+
+/**
+ * Which steps are done: 1 a checked point, 2 a view, 3 a draft, 4 sent. A
+ * draft made before this flow counts steps 1 and 2 as done, so the issue
+ * opens at its draft.
+ */
+export function stepsDone(issue: Pick<NewsletterIssue, "points" | "view" | "article" | "email" | "linkedin" | "status" | "draft_basis">): Record<IssueStep, boolean> {
+  const legacy = isLegacyDraft(issue);
+  const one = legacy || issue.points.some((p) => p.checked);
+  const two = legacy || (one && viewProblems(issue.view).length === 0);
   const three = two && hasDraft(issue);
   return { 1: one, 2: two, 3: three, 4: three && issue.status === "sent" };
 }
@@ -652,4 +669,34 @@ export function canOpenStep(done: Record<IssueStep, boolean>, step: IssueStep): 
 /** Whether the draft was written from other inputs than the ones saved now. */
 export function draftIsStale(issue: Pick<NewsletterIssue, "view" | "points" | "data_ideas" | "draft_basis" | "article" | "email" | "linkedin">): boolean {
   return hasDraft(issue) && issue.draft_basis !== "" && issue.draft_basis !== draftBasis(issue);
+}
+
+/** The step an issue opens at: the saved one when it can be opened (a draft made before this flow opens at Draft, or Send once sent), otherwise the furthest that can. */
+export function startStep(issue: Pick<NewsletterIssue, "points" | "view" | "article" | "email" | "linkedin" | "status" | "draft_basis" | "step">): IssueStep {
+  const done = stepsDone(issue);
+  if (isLegacyDraft(issue) && issue.step < 3) return done[3] && issue.status === "sent" ? 4 : 3;
+  if (canOpenStep(done, issue.step)) return issue.step;
+  for (const n of [4, 3, 2] as IssueStep[]) if (canOpenStep(done, n)) return n;
+  return 1;
+}
+
+// ---------------------------------------------------------------------------
+// Errors and notes
+
+export const FLOW_MIGRATION_MISSING =
+  "The newsletter issue flow is not set up in the database yet. Run portal/supabase/newsletter_flow.sql in the Supabase SQL editor, then reload.";
+
+const FLOW_COLUMNS = /\b(points|view|data_ideas|step|draft_basis)\b/;
+
+/** Whether a database error means newsletter_flow.sql has not been run (a column it adds is missing). */
+export function isFlowSchemaMissing(error: { message: string; code?: string }): boolean {
+  if (error.code === "42703" || error.code === "PGRST204") return FLOW_COLUMNS.test(error.message) || error.message.includes("newsletter_issues");
+  return /column/i.test(error.message) && FLOW_COLUMNS.test(error.message) && /does not exist|could not find/i.test(error.message);
+}
+
+export const ADDED_FUNDS_UNREAD = "Funds added by Rupert could not be read, so they are not counted.";
+
+/** Adds a sentence to the note of each idea's table. */
+export function withResultNote(ideas: DataIdea[], sentence: string): DataIdea[] {
+  return ideas.map((idea) => ({ ...idea, result: { ...idea.result, note: idea.result.note ? `${idea.result.note} ${sentence}` : sentence } }));
 }

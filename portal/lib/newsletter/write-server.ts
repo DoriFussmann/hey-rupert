@@ -35,7 +35,11 @@ import {
   type SiteArticle,
 } from "./write.ts";
 import {
+  ADDED_FUNDS_UNREAD,
   DATA_TOOL,
+  FLOW_MIGRATION_MISSING,
+  isFlowSchemaMissing,
+  withResultNote,
   POINTS_TOOL,
   anglesUser,
   asDataIdeas,
@@ -72,6 +76,7 @@ export const ISSUES_TABLE_MISSING =
 
 /** A readable message for a database error on issues. */
 export function issueErrorMessage(error: { message: string; code?: string }): string {
+  if (isFlowSchemaMissing(error)) return FLOW_MIGRATION_MISSING;
   if (error.code === "42P01" || error.code === "PGRST205" || error.message.includes("newsletter_issues")) return ISSUES_TABLE_MISSING;
   return newsletterErrorMessage(error);
 }
@@ -383,9 +388,10 @@ export async function findDataIdeas(supabase: ServiceClient, issueId: string): P
     if (!result.ok) return { ok: false, error: `The database could not be checked for an angle: ${result.reason}` };
     const parsed = parseDataIdeas(result.input, profile, (spec) => runDataSpec(data.db, spec, data.asOf));
     if (!parsed.ok) return { ok: false, error: parsed.error };
-    const done = await updateIssue(supabase, issueId, { data_ideas: parsed.ideas });
+    const ideas = data.addedUnread ? withResultNote(parsed.ideas, ADDED_FUNDS_UNREAD) : parsed.ideas;
+    const done = await updateIssue(supabase, issueId, { data_ideas: ideas });
     if (!done.ok) return done;
-    return { ok: true, issue: done.issue, notes: parsed.notes, emptyNote: parsed.emptyNote };
+    return { ok: true, issue: done.issue, notes: [...(data.addedUnread ? [ADDED_FUNDS_UNREAD] : []), ...parsed.notes], emptyNote: parsed.emptyNote };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : "The database could not be checked for an angle." };
   }
