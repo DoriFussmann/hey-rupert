@@ -416,3 +416,13 @@ test("a reply counts as the investor's unless its known sender is at another dom
   assert.equal(replyFromElsewhere("ma@a16z.com", ""), false);
   assert.equal(replyFromElsewhere("ma@a16z.com", null), false);
 });
+
+import { replyInAnotherInbox } from "./live.ts";
+
+test("a reply counts only in the client's own sending inbox", () => {
+  assert.equal(replyInAnotherInbox("nabil@argentl.com", "dori@thenightventures.com"), true);
+  assert.equal(replyInAnotherInbox("nabil@argentl.com", "Nabil@Argentl.com "), false);
+  // Unknown on either side: counted, as before.
+  assert.equal(replyInAnotherInbox("", "dori@thenightventures.com"), false);
+  assert.equal(replyInAnotherInbox("nabil@argentl.com", null), false);
+});

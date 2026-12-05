@@ -14,6 +14,7 @@ import {
   asReplyLabel,
   isReactionEmail,
   replyFromElsewhere,
+  replyInAnotherInbox,
   clientTotals,
   deliveryPatch,
   fundStage,
@@ -45,7 +46,7 @@ export async function handleInstantlyEvent(supabase: ServiceClient, payload: Rec
 
   const { data: owner } = await supabase
     .from("outreach_campaigns")
-    .select("client_id, instantly_campaign_id, instantly_campaign_ids, group_campaigns, test_campaign_id")
+    .select("client_id, inbox_email, instantly_campaign_id, instantly_campaign_ids, group_campaigns, test_campaign_id")
     .or(`instantly_campaign_id.eq.${campaignId},test_campaign_id.eq.${campaignId},instantly_campaign_ids.cs.{${campaignId}}`)
     .limit(1)
     .maybeSingle();
@@ -65,6 +66,10 @@ export async function handleInstantlyEvent(supabase: ServiceClient, payload: Rec
   if (logged.error) return "error";
   // A real campaign of the client's (one of its group campaigns, or its single one from before groups); a test send is only logged.
   if (!clientId || !owner || !campaignIdsOf(owner).includes(campaignId)) return "ignored";
+
+  // A reply counts only when it arrived in the client's own sending inbox. Mail in any other inbox of
+  // the workspace (Rupert's own, where the admin emails name investors) is only logged (above).
+  if ((eventType === "reply_received" || eventType === "auto_reply_received") && replyInAnotherInbox(str(owner.inbox_email, 320), str(payload.email_account, 320))) return "ok";
 
   const messages = await loadOutreachMessages(supabase, clientId);
   if (!messages.ok) return "error";
