@@ -153,7 +153,9 @@ async function setFundAside(supabase: ServiceClient, clientId: string, firmId: s
  */
 async function swapIn(supabase: ServiceClient, bounced: OutreachMessageView, messages: OutreachMessageView[]): Promise<string | null> {
   // Already Swapped (a run that died before writing its record): reuse it.
-  const existing = messages.find((m) => m.replaces_message_id === bounced.id && m.slot === "active");
+  // Not one that has bounced itself: when two contacts were Swapped for each other in turn (A caught by
+  // the check, B bounced, A back in), A's bounce found B as its "Swap" and reported a Swap that never happened.
+  const existing = messages.find((m) => m.replaces_message_id === bounced.id && m.slot === "active" && !m.bounced_at && !m.bounce);
   if (existing) return existing.person.name;
   const reserve = messages
     .filter((m) => m.firm_id === bounced.firm_id && m.slot === "reserve" && m.id !== bounced.id && m.send_check !== "fail" && !m.pushed_at && writtenFor(m))

@@ -206,3 +206,8 @@ export function getCampaign(id: string) {
 export function listCampaignLeads(campaignId: string, startingAfter?: string | null) {
   return call<unknown>("POST", "/leads/list", { campaign: campaignId, limit: 100, ...(startingAfter ? { starting_after: startingAfter } : {}) });
 }
+
+/** One email from the Unibox (a reply's email_id from the webhook): who actually sent it. Field name from the public v2 docs. */
+export function getEmail(id: string) {
+  return call<{ from_address_email?: string | null }>("GET", `/emails/${encodeURIComponent(id)}`);
+}
