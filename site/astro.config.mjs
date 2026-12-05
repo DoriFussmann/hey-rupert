@@ -1,6 +1,6 @@
 import { defineConfig } from "astro/config";
 import tailwindcss from "@tailwindcss/vite";
-import { rehypeEmitWtsComments, rehypeKeyTakeaways, remarkPreserveWts, seoSitemap } from "seo-core";
+import { rehypeEmitWtsComments, rehypeKeyTakeaways, rehypeShortAnswer, remarkPreserveWts, seoSitemap } from "seo-core";
 import { SITE_URL } from "./src/config/site.ts";
 
 export default defineConfig({
@@ -12,7 +12,7 @@ export default defineConfig({
   integrations: [seoSitemap()],
   markdown: {
     remarkPlugins: [remarkPreserveWts],
-    rehypePlugins: [rehypeEmitWtsComments, rehypeKeyTakeaways],
+    rehypePlugins: [rehypeEmitWtsComments, rehypeKeyTakeaways, rehypeShortAnswer],
   },
   vite: {
     plugins: [tailwindcss()],
