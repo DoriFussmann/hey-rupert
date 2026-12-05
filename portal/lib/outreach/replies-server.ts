@@ -90,8 +90,9 @@ export async function handleInstantlyEvent(supabase: ServiceClient, payload: Rec
     if (replyFromElsewhere(leadEmail, from)) otherSender = from;
   }
   const stray = reaction || Boolean(otherSender);
-  // A reaction is only logged (above).
-  if (reaction) return "ok";
+  // A reaction is only logged (above). So is Rupert's own mail (an admin alert that Instantly filed
+  // in an investor's thread): answering it with another alert loops.
+  if (reaction || /@(?:[a-z0-9-]+\.)*heyrupert\.com$/.test(otherSender)) return "ok";
 
   // Proof from a real send, per address (never a test run's redirected address).
   if (message && !aliasId && !stray && message.person.email.trim().toLowerCase() === leadEmail) {
@@ -146,7 +147,9 @@ export async function handleInstantlyEvent(supabase: ServiceClient, payload: Rec
     });
     // A retried delivery hits the unique email id: already saved.
     if (error && error.code !== "23505") return "error";
-    if (!error && !auto) {
+    // No alert for mail that isn't the investor's: it waits in Replies ("Sent by …, not the investor").
+    // An alert per such mail looped on Dec 5 when the alert itself landed in a connected inbox.
+    if (!error && !auto && !otherSender) {
       const who = `${message?.person.name || leadEmail}${message?.fund_name ? ` (${message.fund_name})` : ""}`;
       await sendAdminEmail(
         otherSender ? `Not the investor: an email in ${message?.fund_name || leadEmail}'s thread` : `Investor reply: ${message?.fund_name || leadEmail}`,
