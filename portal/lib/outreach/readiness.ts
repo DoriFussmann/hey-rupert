@@ -1,86 +1,14 @@
-// Weekly Readiness: whether each live client's next Monday-to-Friday is ready to send. Pure module:
-// the rules only (the week plan, which steps a run executes, the cells, the copy comparison, the
-// emails). Loading and running the steps is in readiness-server.ts. Stage 1 checks only: nothing
-// here changes what or when leads are pushed.
+// Weekly Readiness: the building blocks of the guided weekly flow (readiness-flow.ts): the target
+// week, the week plan, the run lock, the cells for Instantly, the campaign and the copy, and the
+// words-and-links copy comparison. Pure module. Loading and running is in readiness-server.ts.
+// Nothing here changes what or when leads are pushed.
 
 import { addDays, type LiveSettings, type PacedContact } from "./live.ts";
 import { federalHolidayOn } from "./holidays.ts";
 import { weekAhead, type Cell, type CellState } from "./war-room.ts";
 
-// ---------------------------------------------------------------------------
-// The steps
-
-export const READINESS_STEPS = [
-  { id: "plan", label: "Plan" },
-  { id: "verify", label: "Verify" },
-  { id: "instantly", label: "In Instantly" },
-  { id: "inbox", label: "Inbox" },
-  { id: "campaign", label: "Campaign" },
-  { id: "copy", label: "Copy" },
-  { id: "bounce", label: "Bounce" },
-] as const;
-
-export type StepId = (typeof READINESS_STEPS)[number]["id"];
-export const STEP_IDS: StepId[] = READINESS_STEPS.map((s) => s.id);
-
-export function isStepId(value: unknown): value is StepId {
-  return typeof value === "string" && (STEP_IDS as string[]).includes(value);
-}
-
 /** One step's result for one client: a War Room cell, when it ran, and the step's numbers. */
 export type StepResult = Cell & { ranAt: string; data?: unknown };
-export type Steps = Partial<Record<StepId, StepResult>>;
-
-export type RunMode = "recheck" | "all" | "step" | "preflight";
-
-export function isRunMode(value: unknown): value is RunMode {
-  return value === "recheck" || value === "all" || value === "step" || value === "preflight";
-}
-
-/** The cheap, read-only steps: run again on every "Run check". */
-const CHEAP: StepId[] = ["plan", "instantly", "inbox", "campaign", "copy", "bounce"];
-
-/**
- * The steps a run executes, in order. recheck: the cheap read-only steps, then verify (which only
- * checks contacts not verified yet). all: every step. step: the one named step. preflight (Monday
- * morning): inbox and campaign only. Plan always runs before verify, which needs the week's numbers.
- */
-export function stepsForMode(mode: RunMode, step?: StepId | null): StepId[] {
-  if (mode === "preflight") return ["inbox", "campaign"];
-  if (mode === "step") return step && isStepId(step) ? [step] : [];
-  if (mode === "all") return [...STEP_IDS];
-  return [...CHEAP, "verify"];
-}
-
-export type Overall = "Ready" | "Needs you" | "Blocked" | "Not checked";
-
-/**
- * The client's overall state. Blocked: any problem. Needs you: any watch. Ready: every step ran
- * and is ok or n/a. Not checked: no watch or problem, but a step hasn't run this week (or is pending).
- */
-export function overallOf(steps: Steps): Overall {
-  const results = STEP_IDS.map((id) => steps[id]);
-  if (results.some((r) => r?.state === "problem")) return "Blocked";
-  if (results.some((r) => r?.state === "watch")) return "Needs you";
-  if (results.every((r) => r && (r.state === "ok" || r.state === "na"))) return "Ready";
-  return "Not checked";
-}
-
-const OVERALL_RANK: Record<Overall, number> = { Blocked: 3, "Needs you": 2, "Not checked": 1, Ready: 0 };
-
-/** Rows worst first, then by name. */
-export function byOverall<T extends { overall: Overall; company: string }>(rows: T[]): T[] {
-  return [...rows].sort((a, b) => OVERALL_RANK[b.overall] - OVERALL_RANK[a.overall] || a.company.localeCompare(b.company));
-}
-
-/** The steps that aren't ok or n/a, in step order. */
-export function failingSteps(steps: Steps): { id: StepId; label: string; result: StepResult }[] {
-  return READINESS_STEPS.filter((s) => steps[s.id] && (steps[s.id]!.state === "watch" || steps[s.id]!.state === "problem")).map((s) => ({
-    id: s.id,
-    label: s.label,
-    result: steps[s.id]!,
-  }));
-}
 
 // ---------------------------------------------------------------------------
 // The run lock
@@ -296,53 +224,6 @@ export function sendingDaysLabel(plan: Pick<WeekPlan, "sendingDays" | "days" | "
 const cell = (state: CellState, value: string, detail: string): Cell => ({ state, value, detail });
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-export function planCell(plan: WeekPlan, paused: boolean): Cell {
-  const summary = `${plural(plan.totalSends, "email")} over ${plural(plan.sendingDays, "sending day")} (${plan.pace}): ${plural(plan.followups, "follow-up")}, ${plural(plan.newInvestors, "new investor")}.`;
-  if (paused) return cell("problem", "Paused", `The campaign is paused: no new investors are planned. ${summary}`);
-  if (plan.sendingDays === 0) return cell("na", "No sending", "No sending day in the week.");
-  const held = plan.waiting - plan.available;
-  const heldText = held > 0 ? ` (${plan.waiting} approved and waiting, ${held} of them held by the second-contact delay or a repeated address)` : "";
-  if (plan.shortfall > 0) {
-    return cell("watch", `${plan.shortfall} short`, `The week needs ${plural(plan.required, "new investor")} not yet in Instantly and only ${plan.available} ${plan.available === 1 ? "is" : "are"} available${heldText}: ${plan.shortfall} short. ${summary}`);
-  }
-  return cell("ok", String(plan.totalSends), `${summary} Needs ${plan.required} new, ${plan.available} available${heldText}.`);
-}
-
-export type VerifyNumbers = {
-  /** New investors the week needs that are not yet in Instantly. */
-  required: number;
-  /** Contacts in line (approved, not failed) that could fill them. */
-  available: number;
-  /** Of the first Required in line, the ones that passed the Web & Hunter Check. */
-  verified: number;
-  swapped: number;
-  failed: number;
-  /** Contacts the week needs that weren't checked (out of time, or the check couldn't run). */
-  unchecked: number;
-  outOfTime: boolean;
-  errors: string[];
-};
-
-export function verifyCell(n: VerifyNumbers): Cell {
-  const target = Math.min(n.required, n.available);
-  const line = `${n.verified} of ${n.required} verified, ${n.swapped} swapped, ${n.failed} failed, ${n.unchecked} unchecked.`;
-  if (n.required === 0) return cell("na", "None needed", "The week needs no new investors beyond those already in Instantly.");
-  if (n.verified < target) {
-    const why = n.outOfTime ? " The check ran out of time: Run check continues it." : n.errors.length ? ` ${n.errors[0]}` : "";
-    return cell("watch", `${n.verified} / ${target}`, `${line}${why}`);
-  }
-  // Every contact the queue can give is verified, but there aren't enough of them: the week is short.
-  if (n.available < n.required) {
-    const short = n.required - n.available;
-    return cell(
-      "watch",
-      `${short} short`,
-      `${line} The queue has only ${n.available} ${n.available === 1 ? "contact" : "contacts"} available for the week (second contacts held by the delay and repeated addresses don't count): ${short} short of the ${n.required} needed. Approve more investors, or accept a short week.`,
-    );
-  }
-  return cell("ok", `${n.verified} / ${n.required}`, line);
-}
-
 export type LeadCounts = {
   /** Every lead in the campaign. */
   total: number;
@@ -556,79 +437,4 @@ export function compareCopy(rupert: CopyStep[], instantly: { variants: CopyStep[
     if (!same) differ.push(i + 1);
   }
   return differ;
-}
-
-// ---------------------------------------------------------------------------
-// The emails (plain text, like the Day done email)
-
-/** One line on what to do, per step. */
-export const WHAT_TO_DO: Record<StepId, string> = {
-  plan: "Approve more investors for the client, or accept a short week.",
-  verify: "Click Run check on Weekly Readiness (or Check Next Batch in the client's Go Live panel) to verify the rest.",
-  instantly: "Compare the campaign's leads in Instantly with the client's record in Rupert before Monday.",
-  inbox: "Ask the client to reconnect their inbox; nothing goes out until it is connected.",
-  campaign: "Open the campaign in Instantly and fix its status, schedule or daily limit.",
-  copy: "Check the copy is confirmed and make Instantly's text match Rupert's.",
-  bounce: "Look at the recent bounces in the client's analytics before more go out.",
-};
-
-export type ReadinessRow = { clientId: string; company: string; overall: Overall; steps: Steps };
-
-const plainDay = (day: string) => new Intl.DateTimeFormat("en-US", { weekday: "long", month: "short", day: "numeric", timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`));
-
-function clientBlock(row: ReadinessRow) {
-  const lines = [`${row.company}: ${row.overall}`];
-  const failing = failingSteps(row.steps);
-  for (const f of failing) lines.push(`- ${f.label} (${f.result.value}): ${f.result.detail}`, `  To do: ${WHAT_TO_DO[f.id]}`);
-  const missing = READINESS_STEPS.filter((s) => !row.steps[s.id] || row.steps[s.id]!.state === "pending").map((s) => s.label);
-  if (missing.length) lines.push(`- Not checked yet: ${missing.join(", ")}.`);
-  return lines.join("\n");
-}
-
-/** The Saturday summary: the count, then only clients that are not Ready, the week's holidays, the link. */
-export function weeklyEmail(input: { weekStart: string; rows: ReadinessRow[]; portalUrl: string }) {
-  const ready = input.rows.filter((r) => r.overall === "Ready").length;
-  const subject = `Weekly Readiness · week of ${monthDay(input.weekStart)} · ${ready} of ${input.rows.length} ready`;
-  const parts = [subject];
-  const notReady = byOverall(input.rows.filter((r) => r.overall !== "Ready"));
-  if (input.rows.length === 0) parts.push("No client is live for this week.");
-  else if (notReady.length === 0) parts.push("Every client is ready for the week.");
-  else parts.push(...notReady.map(clientBlock));
-  const holidays = weekHolidays(input.weekStart);
-  if (holidays.length) parts.push(`Holidays this week (no sending): ${holidays.map((h) => `${plainDay(h.day)}, ${h.name}`).join("; ")}.`);
-  parts.push(`Open: ${input.portalUrl}/admin/readiness`);
-  return { subject, text: parts.join("\n\n") };
-}
-
-const RANK: Record<CellState, number> = { problem: 2, watch: 1, ok: 0, na: 0, pending: 0 };
-
-/** Steps that got worse (to watch or problem) since the stored state, per client. */
-export function preflightChanges(input: { before: ReadinessRow[]; after: ReadinessRow[]; steps: StepId[] }) {
-  const out: { clientId: string; company: string; changes: { id: StepId; label: string; was: CellState | null; result: StepResult }[] }[] = [];
-  for (const row of input.after) {
-    const prev = input.before.find((b) => b.clientId === row.clientId);
-    const changes = [];
-    for (const id of input.steps) {
-      const now = row.steps[id];
-      if (!now || RANK[now.state] === 0) continue;
-      const was = prev?.steps[id]?.state ?? null;
-      if (RANK[now.state] > (was ? RANK[was] : 0)) changes.push({ id, label: READINESS_STEPS.find((s) => s.id === id)!.label, was, result: now });
-    }
-    if (changes.length) out.push({ clientId: row.clientId, company: row.company, changes });
-  }
-  return out;
-}
-
-/** The Monday pre-flight email: only what turned not-ok since Saturday. Null: nothing changed, no email. */
-export function preflightEmail(input: { weekStart: string; changes: ReturnType<typeof preflightChanges>; portalUrl: string }) {
-  if (input.changes.length === 0) return null;
-  const subject = `Weekly Readiness pre-flight · week of ${monthDay(input.weekStart)} · ${plural(input.changes.length, "client")} changed`;
-  const parts = [subject, "Since the Saturday check:"];
-  for (const c of input.changes) {
-    parts.push(
-      [`${c.company}`, ...c.changes.flatMap((ch) => [`- ${ch.label} (${ch.was ?? "not checked"} → ${ch.result.state}, ${ch.result.value}): ${ch.result.detail}`, `  To do: ${WHAT_TO_DO[ch.id]}`])].join("\n"),
-    );
-  }
-  parts.push(`Open: ${input.portalUrl}/admin/readiness`);
-  return { subject, text: parts.join("\n\n") };
 }

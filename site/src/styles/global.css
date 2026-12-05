@@ -465,8 +465,10 @@
     padding-left: theme("spacing.lg");
   }
 
-  /* Key Takeaways (seo-core wraps the heading and its list in an aside): a green card. */
-  .article-body > .key-takeaways {
+  /* Key Takeaways and The Short Answer (seo-core wraps each heading and what
+     follows it in an aside): the same green card. */
+  .article-body > .key-takeaways,
+  .article-body > .short-answer {
     margin: theme("spacing.xl") 0;
     padding: 32px 32px 24px;
     border-radius: 8px;
@@ -475,7 +477,8 @@
     box-shadow: 0 12px 32px rgba(15, 23, 42, 0.06);
   }
 
-  .article-body > .key-takeaways > h2 {
+  .article-body > .key-takeaways > h2,
+  .article-body > .short-answer > h2 {
     margin: 0 0 12px;
     font-size: theme("fontSize.label[0]");
     font-weight: 500;
@@ -483,6 +486,17 @@
     text-transform: uppercase;
     color: #12806A;
     scroll-margin-top: 5rem;
+  }
+
+  .article-body > .short-answer {
+    padding-bottom: 32px;
+  }
+
+  .article-body > .short-answer > p {
+    margin: 0;
+    font-size: theme("fontSize.body[0]");
+    line-height: 1.6;
+    color: theme("colors.foreground");
   }
 
   .article-body > .key-takeaways > ul,

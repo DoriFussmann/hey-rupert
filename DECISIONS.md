@@ -132,6 +132,24 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
 - **Decided (CEO):** cancel the automation. Both scheduled jobs (Saturday run, Monday pre-flight) removed from `vercel.json` before either ever fired. The page and its buttons stay.
 - **Why both (Claude):** the pre-flight compares against Saturday's stored state; without it every watch would be emailed as a change.
 
+## 2026-12-05 · Weekly Readiness becomes a guided flow (Part A)
+- **Decided (CEO):** replace the all-at-once page with a guided flow walked by hand: every step runs only when clicked and the next opens after Confirm; one Confirm per step for all clients; a red result on any client blocks that step's Confirm until fixed and re-done; split-screen layout (steps on the left third, the selected step's result on the right); manual only (no scheduled runs; the only email is the summary, sent on Confirm to the admin address). Part B, the push to Instantly (steps 17 and 18), is pending: listed and locked.
+- **Decided (Claude):**
+  - Per-client "Hold this client out of this week" is kept as the escape hatch, so one broken client can't block the others; bringing a client back un-confirms every step after Clients in scope, since none of them covered it.
+  - The check is split into three stages by new code that reuses the nightly pieces (web search, Hunter, lookup, verdict save, `replace`), not by an option on `checkCampaign`/`settle`: the nightly functions stay byte-for-byte as on main (71ff102) and a test pins them. Fails are held in `readiness_leads` until the Swap stage saves them, so a fail is never left un-Swapped.
+  - Every lead enters the web stage so a reused pass is saved on the contact (the nightly push reads `send_check`); a lead already verified gets no search.
+  - Inbox health: a watch under 70 or under 90% landing, never a problem; no score (warm-up off) is n/a.
+  - Removed the all-at-once grid, its Run check, the Saturday and pre-flight emails and the pre-flight route. `checkPresendAhead` stays (unused) so the nightly function isn't edited here.
+
+## 2026-12-05 · Weekly Readiness guided flow: fixes from the review
+- **Decided (Claude):**
+  - The Swap stage re-reads the contact before failing it, so a later nightly pass or push is never overwritten; a fail is never written on a pushed contact.
+  - Nightly lock: the lead steps (7 to 11) and chunks refuse from 00:30 to 01:30 UTC and while a `presend` run is unfinished. Of the two options for a chunk running into the nightly run, refusing to start after 00:30 UTC was taken (simpler than shortening budgets): a chunk lasts at most 800 s, so it ends by 00:44. The steps use the same window (15 minutes earlier than the review asked) so there is one rule.
+  - Step 19 sends once per week, claimed on `readiness_weeks.summary_sent_at` before sending; a re-do that un-confirms 19 allows a new send marked "Updated".
+  - `readiness_weeks` writes are versioned (optimistic concurrency), and each non-stage step holds a 5-minute run claim.
+  - A stalled stage (a chunk that changed no lead) stops auto-continuing and says so, instead of starting chunks for ever.
+- **Left for later (STATUS open work):** applying pending corrections and bounce recovery first; removing `checkPresendAhead`; the pin's callees; tests for the server paths.
+
 ## 2026-12-05 · Newsletter: a guided flow built on the CEO's view
 - **Decided (CEO):** inputs on the left third, results on the right two thirds, a Continue per step. Sources are studied into checkable points in two layers (from the sources; relevant to the audience). The checked points and his own view ("what I want to say") drive the letter. The tool looks for an angle from Rupert's own database only when relevant, and Rupert is allowed to publish statistics from the whole database, provider data included. Content first: the push to TNV and the site's article-field rules come last.
 - **Decided (Claude):** the AI chooses what to count and the code counts, so no figure can be invented; database output is counts only, never below 5 and never derivable below 5; "Suggest Angles" stays as an optional helper in step 2, not a step; audience points start ticked.
