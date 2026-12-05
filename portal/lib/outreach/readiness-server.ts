@@ -6,8 +6,10 @@ import { loadCampaignData, type CampaignData } from "@/lib/outreach/analytics-se
 import { isApproved } from "@/lib/outreach/core";
 import { loadOutreachMessages, type OutreachMessageView } from "@/lib/outreach/core-server";
 import { addDays, dripQueue } from "@/lib/outreach/live";
-import { activeCampaignIdsOf, expectedGroupSequences } from "@/lib/outreach/live-server";
-import { pushInstant, spareFor, targetSendDay } from "@/lib/outreach/presend";
+import { activeCampaignIdsOf, expectedGroupSequences, pushWeek } from "@/lib/outreach/live-server";
+import { heldPassFailure, pushInstant, spareFor, targetSendDay, type DeliveryProof } from "@/lib/outreach/presend";
+import { loadDecisions } from "@/lib/match/corrections-server";
+import { emailKey } from "@/lib/match/verify";
 import { classifyLeads, runCheckStage, type StageLead, type StageResult } from "@/lib/outreach/presend-server";
 import { PORTAL_URL } from "@/lib/portal-url";
 import { asSourceBucket, BUCKET_LABEL, SOURCE_BUCKETS, type SourceBucket } from "@/lib/outreach/source-copy";
@@ -71,6 +73,13 @@ import {
   type Required,
   type Stage,
   type SummaryClient,
+  byDayText,
+  selectWeekLeads,
+  landedCell,
+  plannedDays,
+  pushCell,
+  type LandedCampaign,
+  type PushNumbers,
 } from "@/lib/outreach/readiness-flow";
 
 // Weekly Readiness, the guided flow (rules in readiness-flow.ts): runs one step when the admin
@@ -541,6 +550,8 @@ async function clientStep(supabase: ServiceClient, n: number, ctx: Context, shar
       return campaignStep(ctx, shared);
     case 16:
       return copyStep(supabase, ctx, shared);
+    case 18:
+      return landedStep(ctx, stored);
     default:
       throw new Error(`Step ${n} has no per-client run.`);
   }
@@ -683,7 +694,8 @@ export async function runGuidedStep(supabase: ServiceClient, input: { weekStart:
       const ctx = contextFor(supabase, client, input.weekStart, Date.now());
       let res: StepResult;
       try {
-        res = await clientStep(supabase, input.n, ctx, shared, stored.get(client.id) ?? {});
+        // Step 17 is the only step that writes to Instantly.
+        res = input.n === 17 ? await pushStep(supabase, ctx, stored.get(client.id) ?? {}, input.by) : await clientStep(supabase, input.n, ctx, shared, stored.get(client.id) ?? {});
       } catch (err) {
         res = stamp({ state: "watch", value: "Failed", detail: `This step failed: ${err instanceof Error ? err.message : String(err)}` });
       }
@@ -753,10 +765,12 @@ export async function confirmGuidedStep(supabase: ServiceClient, input: { weekSt
   return saved.ok ? { ok: true } : saved;
 }
 
-/** Hold a client out of this week, or bring it back (which un-confirms every step after 2). */
+/** Hold a client out of this week, or bring it back (which un-confirms every step after 2). Not once its week is pushed. */
 export async function holdClient(supabase: ServiceClient, input: { weekStart: string; clientId: string; hold: boolean }): Promise<ActionResult> {
   const scope = await readinessScope(supabase);
   if (!scope.clients.some((c) => c.id === input.clientId)) return { ok: false, error: "That client isn't in scope for this week." };
+  const { data: pushed } = await supabase.from("readiness_pushes").select("pushed_count").eq("week_start", input.weekStart).eq("client_id", input.clientId).maybeSingle();
+  if (Number(pushed?.pushed_count ?? 0) > 0) return { ok: false, error: "This client's week is already pushed to Instantly: it can't be held out or brought back now." };
   const saved = await changeWeek(supabase, input.weekStart, (w) => ({ ...w, flow: setHold(w.flow, input.clientId, input.hold) }));
   return saved.ok ? { ok: true } : saved;
 }
@@ -880,6 +894,139 @@ export async function runStageChunk(supabase: ServiceClient, input: { weekStart:
   return { ok: true as const, outOfTime, changed, errors };
 }
 
+
+// ---------------------------------------------------------------------------
+// Steps 17 and 18: the weekly push and its check
+
+/** A claim on a client's push for the week that is older than this belongs to a run that died. */
+const PUSH_CLAIM_MS = 15 * 60 * 1000;
+
+export type PushPreviewLead = { id: string; person: string; fund: string; campaign: string; plannedDay: string };
+
+/**
+ * What step 17 pushes for one client: the verified, unpushed leads of the week's list, in the push's
+ * own queue order (dripQueue, as pushBatchDetailed reads it), up to the slots the plan still has,
+ * each with its planned day. The same selection feeds the preview and the push.
+ */
+async function weekSelection(supabase: ServiceClient, ctx: Context, stored: Record<string, StepResult>) {
+  const [{ plan }, messages, d] = await Promise.all([ctx.plan(), ctx.messages(), ctx.data()]);
+  const days = plannedDays(plan);
+  const required = (stored[stepKey(6)]?.data as Required | undefined)?.required;
+  const limit = Math.min(days.length, typeof required === "number" ? required : days.length);
+  const { leads } = await loadLeads(supabase, ctx.weekStart);
+  const listed = new Set(leads.filter((l) => l.clientId === ctx.client.id).map((l) => l.messageId));
+  const already = messages.filter((m) => m.pushed_at && (listed.has(m.id) || (m.replaces_message_id && listed.has(m.replaces_message_id)))).length;
+  const queue = dripQueue(messages, { delayDays: d.settings.wave2_delay_days, releasedEarly: Boolean(ctx.client.campaign.wave2_pushed_at), limit: 0 });
+  // The cheap re-check the nightly walk gives held passes (bounced since, or removed), with the same data.
+  const [proof, decisions] = await Promise.all([deliveryProof(supabase, queue.map((m) => m.person.email)), loadDecisions(supabase, ctx.client.id)]);
+  const decisionMap = decisions.ok ? decisions.value : new Map<string, { decision: "keep" | "remove" }>();
+  const now = Date.now();
+  const pick = selectWeekLeads({
+    queue,
+    listed,
+    limit,
+    recheck: (m) => heldPassFailure({ delivery: proof.get(emailKey(m.person.email)) ?? null, decision: decisionMap.get(m.person_key)?.decision ?? null, now }),
+  });
+  const label = (m: OutreachMessageView) => {
+    const bucket = asSourceBucket(m.bucket);
+    return bucket && ctx.buckets.size ? BUCKET_LABEL[bucket] : "Campaign";
+  };
+  const preview: PushPreviewLead[] = pick.push.map((m, i) => ({ id: m.id, person: m.person.name, fund: m.fund_name, campaign: label(m), plannedDay: days[i] ?? days[days.length - 1] ?? ctx.weekStart }));
+  const failedRecheck = pick.failed.map((f) => `${f.lead.person.name} (${f.lead.fund_name}): ${f.reason}`);
+  return { limit, days: days.slice(0, limit), ready: pick.push, already, preview, label, failedRecheck };
+}
+
+/** Shared delivery proof per address (contact_delivery: the table the nightly check reads), for the re-check. */
+async function deliveryProof(supabase: ServiceClient, emails: string[]): Promise<Map<string, DeliveryProof>> {
+  const out = new Map<string, DeliveryProof>();
+  const keys = Array.from(new Set(emails.map(emailKey).filter(Boolean)));
+  for (let i = 0; i < keys.length; i += 200) {
+    const { data, error } = await supabase.from("contact_delivery").select("email_key, last_sent_at, delivered_at, replied_at, bounced_at").in("email_key", keys.slice(i, i + 200));
+    if (error) throw new Error(`Delivery proof couldn't be read: ${error.message}`);
+    for (const row of (data ?? []) as Row[]) {
+      out.set(String(row.email_key), { last_sent_at: s(row.last_sent_at), delivered_at: s(row.delivered_at), replied_at: s(row.replied_at), bounced_at: s(row.bounced_at) });
+    }
+  }
+  return out;
+}
+
+/**
+ * Step 17 for one client: claims the client's push for the week (readiness_pushes.running_since, set
+ * only while free or stale), pushes through live-server.ts pushWeek (the same push as every other),
+ * and records what went. A lead already in Instantly is never pushed again; a Re-do pushes only what
+ * isn't in yet.
+ */
+async function pushStep(supabase: ServiceClient, ctx: Context, stored: Record<string, StepResult>, by: string | null): Promise<StepResult> {
+  const now = new Date().toISOString();
+  await supabase.from("readiness_pushes").upsert({ week_start: ctx.weekStart, client_id: ctx.client.id }, { onConflict: "week_start,client_id", ignoreDuplicates: true });
+  const stale = new Date(Date.now() - PUSH_CLAIM_MS).toISOString();
+  const { data: claim, error: claimError } = await supabase
+    .from("readiness_pushes")
+    .update({ running_since: now, updated_at: now })
+    .eq("week_start", ctx.weekStart)
+    .eq("client_id", ctx.client.id)
+    // The timestamp is quoted: it holds "." and ":", which PostgREST's or() reads as separators otherwise.
+    .or(`running_since.is.null,running_since.lt."${stale}"`)
+    .select("pushed_count, first_pushed_at");
+  if (claimError) return stamp({ state: "problem", value: "Not pushed", detail: `The push couldn't be claimed: ${claimError.message}` });
+  if (!claim?.length) return stamp({ state: "problem", value: "Busy", detail: "Another push for this client is running. Wait a minute and re-do the step." });
+  const release = async (patch: Row) => {
+    await supabase.from("readiness_pushes").update({ ...patch, running_since: null, updated_at: new Date().toISOString() }).eq("week_start", ctx.weekStart).eq("client_id", ctx.client.id);
+  };
+  try {
+    const pick = await weekSelection(supabase, ctx, stored);
+    const ids = new Set(pick.preview.map((p) => p.id));
+    const outcome = ids.size ? await pushWeek(supabase, ctx.client.id, { ids, limit: pick.limit, days: pick.days, start: !ctx.client.campaign.paused_at }) : { ok: true as const, pushed: 0, held: [] as string[] };
+    // What went, read back: the week's planned leads of this client now in Instantly, per campaign.
+    const reread = await loadOutreachMessages(supabase, ctx.client.id);
+    const week = new Set(Array.from({ length: 5 }, (_, i) => addDays(ctx.weekStart, i)));
+    const planned = reread.ok ? reread.value.filter((m) => m.pushed_at && m.planned_send_day && week.has(m.planned_send_day)) : [];
+    const perCampaign: Record<string, number> = {};
+    for (const m of planned.filter((x) => ids.has(x.id))) perCampaign[pick.label(m)] = (perCampaign[pick.label(m)] ?? 0) + 1;
+    const pushedNow = outcome.ok ? outcome.pushed : (outcome as { pushed?: number }).pushed ?? 0;
+    const numbers: PushNumbers = {
+      limit: pick.limit,
+      ready: pick.ready.length,
+      pushed: pushedNow,
+      already: pick.already,
+      held: (outcome as { held?: string[] }).held ?? [],
+      failedRecheck: pick.failedRecheck,
+      error: outcome.ok ? null : outcome.error,
+    };
+    const first = claim[0]?.first_pushed_at ?? (planned.length ? now : null);
+    await release({
+      pushed_count: planned.length,
+      first_pushed_at: first,
+      last_pushed_at: pushedNow > 0 ? new Date().toISOString() : undefined,
+      pushed_by: by,
+      result: { ...numbers, perCampaign, byDay: byDayText(planned.map((m) => m.planned_send_day!)) },
+    });
+    return stamp(pushCell(numbers), { ...numbers, perCampaign, weekPushed: planned.length, byDay: byDayText(planned.map((m) => m.planned_send_day!)) });
+  } catch (err) {
+    await release({});
+    throw err;
+  }
+}
+
+/** Step 18: Instantly's lead count per campaign against step 5's count plus what Rupert pushed since. */
+async function landedStep(ctx: Context, stored: Record<string, StepResult>): Promise<StepResult> {
+  if (!isInstantlyConfigured()) return stamp({ state: "watch", value: "Unknown", detail: "Instantly is not configured here, so its leads couldn't be read." });
+  const before = ((stored[stepKey(5)]?.data as { campaigns?: InstantlyCampaignCheck[] } | undefined)?.campaigns ?? []) as InstantlyCampaignCheck[];
+  const step17 = (stored[stepKey(17)]?.data as { perCampaign?: Record<string, number> } | undefined)?.perCampaign ?? {};
+  const messages = await ctx.messages();
+  const campaigns: LandedCampaign[] = [];
+  for (const id of ctx.campaignIds) {
+    const label = ctx.labels.get(id) ?? "Campaign";
+    const then = before.find((c) => c.id === id);
+    const nowRecord = rupertRecord(messages, ctx, id);
+    const { counts, error } = await countLeads(id);
+    // Expected: what Instantly had at step 5, plus everything Rupert pushed to it since (this push included).
+    const expected = (then?.leads?.total ?? nowRecord.pushed) + (nowRecord.pushed - (then?.pushed ?? nowRecord.pushed));
+    campaigns.push({ label, expected, actual: counts?.total ?? null, error, pushedByStep17: step17[label] ?? 0 });
+  }
+  return stamp(landedCell(campaigns), { campaigns });
+}
+
 // ---------------------------------------------------------------------------
 // Step 19: the summary
 
@@ -893,7 +1040,10 @@ async function buildSummary(supabase: ServiceClient, weekStart: string, flow: Fl
       if (flow.confirmed[n] && res?.state === "watch") watches.push(`${stepTitle(n)}: ${res.detail}`);
     }
     const final = r[stepKey(11)]?.data as { required?: number; verified?: number; swapped?: number } | undefined;
+    const push = r[stepKey(17)]?.data as { weekPushed?: number; byDay?: string } | undefined;
     return {
+      pushed: flow.confirmed[17] || push ? (push?.weekPushed ?? null) : null,
+      pushedByDay: push?.byDay ?? null,
       company: c.company,
       held: flow.held.includes(c.id),
       sendingDays: String((r[stepKey(3)]?.data as { label?: string } | undefined)?.label ?? "–"),
@@ -926,9 +1076,22 @@ export async function loadGuidedView(supabase: ServiceClient, weekStart: string)
     clientStates[n] = n === 1 || n === 19 ? {} : statesFor(results, scope.clients, n);
     states[n] = worstState(clientStates[n], flow.held);
   }
+  // Step 17's preview (what would be pushed, per client), while it can run and hasn't.
+  const pushPreview: Record<string, { limit: number; already: number; leads: PushPreviewLead[]; failedRecheck?: string[]; error?: string }> = {};
+  if (canRun(flow, 17).ok && !flow.ran[17]) {
+    for (const client of scope.clients.filter((c) => !flow.held.includes(c.id))) {
+      try {
+        const pick = await weekSelection(supabase, contextFor(supabase, client, weekStart, Date.now()), results.get(client.id) ?? {});
+        pushPreview[client.id] = { limit: pick.limit, already: pick.already, leads: pick.preview, failedRecheck: pick.failedRecheck };
+      } catch (err) {
+        pushPreview[client.id] = { limit: 0, already: 0, leads: [], error: err instanceof Error ? err.message : String(err) };
+      }
+    }
+  }
   return {
     weekStart,
     flow,
+    pushPreview,
     weekResults: week.ok ? week.value.results : {},
     clients: scope.clients.map((c) => ({ id: c.id, company: c.company, startDay: s(c.campaign.send_start_day), held: flow.held.includes(c.id) })),
     results: Object.fromEntries(scope.clients.map((c) => [c.id, results.get(c.id) ?? {}])) as Record<string, Record<string, StepResult>>,

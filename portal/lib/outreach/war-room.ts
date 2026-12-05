@@ -3,7 +3,7 @@
 // says nothing; anything else says what to look at. Pure module: the rules
 // only, no loading. Data comes from war-room-server.ts.
 
-import { addDays, capForWeek, campaignWeek, firstEmailDay, followupDaysFor, isWeekendDay, type LiveSettings, type PacedContact } from "./live.ts";
+import { addDays, capForWeek, campaignWeek, firstDayOf, followupDaysFor, isWeekendDay, type LiveSettings, type PacedContact } from "./live.ts";
 import { federalHolidayOn } from "./holidays.ts";
 
 export type CellState = "ok" | "watch" | "problem" | "pending" | "na";
@@ -279,7 +279,7 @@ export function weekAhead(input: {
   const due = new Map<string, number>();
   for (const c of input.contacts) {
     if (c.slot !== "active" || !c.pushed_at) continue;
-    const added = firstEmailDay(c.pushed_at, settings);
+    const added = firstDayOf(c, settings)!;
     const first = input.sendStartDay && input.sendStartDay > added ? input.sendStartDay : added;
     loaded.set(first, (loaded.get(first) ?? 0) + 1);
     if (c.replied_at || c.bounced_at || c.unsubscribed_at || c.sequence_stopped_at) continue;

@@ -408,6 +408,8 @@ export type PacedContact = {
   sequence_stopped_at?: string | null;
   /** After a bounce: a new address goes back in line (pushed_at cleared), but the email that bounced still used its day's place. */
   bounce?: { action: string; at: string } | null;
+  /** The weekly push's planned first-email day (Weekly Readiness step 17). Null: worked out from pushed_at. */
+  planned_send_day?: string | null;
 };
 
 /** HH:MM on the clock of `timeZone`. */
@@ -430,6 +432,30 @@ export function firstEmailDay(pushedAt: string, settings: { timezone: string; to
   if (isWeekendDay(day)) return nextWeekday(day);
   if (settings.to && clockIn(pushedAt, settings.timezone) >= settings.to) return nextWeekday(addDays(day, 1));
   return day;
+}
+
+/**
+ * The day a pushed contact's first email is planned for. Not pushed: null, whatever its planned
+ * day (a bounce's corrected address clears pushed_at but not planned_send_day: it isn't loaded).
+ * Pushed with a planned day: the later of the planned day and firstEmailDay(pushed_at), so a
+ * Saturday push planned for Thursday reads Thursday, and a re-push after a bounce reads its new day,
+ * not the stale plan. Pushed without one (every nightly push and Swap): exactly firstEmailDay.
+ * Every pacing rule reads a contact's first day through this.
+ */
+export function firstDayOf(c: { pushed_at?: string | null; planned_send_day?: string | null }, settings: { timezone: string; to?: string }): string | null {
+  if (!c.pushed_at) return null;
+  const added = firstEmailDay(c.pushed_at, settings);
+  return c.planned_send_day && c.planned_send_day > added ? c.planned_send_day : added;
+}
+
+/**
+ * How a push sends its leads to Instantly. Today's pushes (no `weekly`): 1,000 a request and the
+ * caller's skip flag, exactly as before. The weekly push (Weekly Readiness step 17): 50 a request,
+ * each chunk recorded as soon as Instantly accepts it, and always skip-if-in-campaign, so a retry
+ * after a timeout (Instantly took the leads, the record didn't follow) adds no one twice.
+ */
+export function pushChunking(input: { weekly: boolean; skipIfInCampaign?: boolean }) {
+  return input.weekly ? { size: 50, skipIfInCampaign: true } : { size: 1000, skipIfInCampaign: Boolean(input.skipIfInCampaign) };
 }
 
 /**
@@ -456,7 +482,7 @@ export function newInvestorRoom(
       continue;
     }
     if (c.slot !== "active" || !c.pushed_at) continue;
-    const added = firstEmailDay(c.pushed_at, settings);
+    const added = firstDayOf(c, settings)!;
     const first = startDay && startDay > added ? startDay : added;
     if (first === day) {
       if (freeBouncedFirsts && c.bounced_at && localDate(c.bounced_at, settings.timezone) === day) continue;

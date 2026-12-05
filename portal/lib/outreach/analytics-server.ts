@@ -42,6 +42,7 @@ export type CampaignData = {
     person_name: string;
     person_title: string;
     pushed_at: string | null;
+    planned_send_day: string | null;
     slot: string;
     bounce: BounceRecord | null;
     old_emails: string[];
@@ -128,6 +129,7 @@ export async function loadCampaignData(supabase: ServiceClient, clientId: string
         person_name: m.person.name ?? "",
         person_title: m.person.title ?? "",
         pushed_at: m.pushed_at,
+        planned_send_day: m.planned_send_day,
         slot: m.slot,
         bounced_at: m.bounced_at,
         bounce: m.bounce,

@@ -7,7 +7,7 @@ import { CLAIM_NOTE } from "@/lib/outreach/bounce";
 import { loadOutreachMessages, type OutreachMessageView } from "@/lib/outreach/core-server";
 import { isApproved } from "@/lib/outreach/core";
 import { federalHolidayOn } from "@/lib/outreach/holidays";
-import { EASTERN, addDays, campaignWeek, capForWeek, clockIn, firstEmailDay, isWeekendDay, localDate, newInvestorRoom, weekdaysBetween } from "@/lib/outreach/live";
+import { EASTERN, addDays, campaignWeek, capForWeek, clockIn, firstDayOf, isWeekendDay, localDate, newInvestorRoom, weekdaysBetween } from "@/lib/outreach/live";
 import { activeCampaignIdsOf } from "@/lib/outreach/live-server";
 import { targetSendDay } from "@/lib/outreach/presend";
 import {
@@ -170,7 +170,7 @@ function liveClient(input: {
   const sameDay = (at: string | null | undefined) => Boolean(at) && localDate(at as string, tz) === today;
   const bouncedToday = messages.filter((m) => sameDay(m.bounced_at));
   const bouncedIds = new Set(bouncedToday.map((m) => m.id));
-  const swapsToday = messages.filter((m) => m.replaces_message_id && bouncedIds.has(m.replaces_message_id) && m.pushed_at && firstEmailDay(m.pushed_at, settings) === today).length;
+  const swapsToday = messages.filter((m) => m.replaces_message_id && bouncedIds.has(m.replaces_message_id) && m.pushed_at && firstDayOf(m, settings) === today).length;
   // The same sum as the Day done email (daily-summary-server.ts), so the two never disagree.
   const todayCap = capForWeek(settings, campaignWeek(data.launchDay, today));
   const planned = todayDay.sending ? Math.max(0, todayCap - newInvestorRoom(messages, today, settings, todayCap, data.followups, data.sendStartDay) - swapsToday) : 0;

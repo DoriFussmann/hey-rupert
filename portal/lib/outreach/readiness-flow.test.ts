@@ -43,16 +43,17 @@ const upTo = (n: number, extra: Partial<FlowState> = {}): FlowState => {
   return { confirmed: { ...marks }, ran: { ...marks }, held: [], ...extra };
 };
 
-test("order: a step runs only when every earlier available step is confirmed; 17 and 18 are never available", () => {
+test("order: a step runs only when every earlier available step is confirmed; the push (17, 18) comes before the summary (19)", () => {
   assert.ok(canRun(emptyFlow(), 1).ok);
   const blocked = canRun(emptyFlow(), 3);
   assert.equal(blocked.ok, false);
   assert.match((blocked as { reason: string }).reason, /Confirm step 1 \(Week\) first/);
   assert.ok(canRun(upTo(2), 3).ok);
-  assert.equal(canRun(upTo(16), 17).ok, false);
+  // Part B (2026-12-05): 17 opens after 16, 18 after 17, and 19 after 18.
+  assert.ok(canRun(upTo(16), 17).ok);
   assert.equal(canRun(upTo(16), 18).ok, false);
-  // 19 opens after 16 (17 and 18 are skipped in Part A).
-  assert.ok(canRun(upTo(16), 19).ok);
+  assert.equal(canRun(upTo(16), 19).ok, false);
+  assert.ok(canRun({ ...upTo(16), confirmed: { ...upTo(16).confirmed, 17: AT, 18: AT } }, 19).ok);
   assert.equal(canRun(upTo(15), 19).ok, false);
   assert.equal(canRun(emptyFlow(), 99).ok, false);
 });
@@ -86,12 +87,12 @@ test("re-do un-confirms the step and every later one, and clears later runs", ()
   assert.equal(stepStatus(confirmed, 7, { complete: true }), "ready");
 });
 
-test("step status: running while a lead stage is incomplete; 17 and 18 unavailable", () => {
+test("step status: running while a lead stage is incomplete; the push is a normal step", () => {
   const flow = { ...upTo(7), ran: { ...upTo(7).ran, 8: AT } };
   assert.equal(stepStatus(flow, 8, { complete: false }), "running");
   assert.equal(stepStatus(flow, 8, { complete: true }), "needs_you");
-  assert.equal(stepStatus(flow, 17, { complete: true }), "unavailable");
-  assert.equal(currentStep(upTo(16)), 19);
+  assert.equal(stepStatus(flow, 17, { complete: true }), "locked");
+  assert.equal(currentStep(upTo(16)), 17);
   assert.equal(currentStep(emptyFlow()), 1);
 });
 

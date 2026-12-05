@@ -5,7 +5,7 @@
 // Hunter Check at work: addresses checked, caught before sending (and Swapped), and the few that
 // bounced anyway, each one handled.
 
-import { addDays, firstEmailDay, isWeekendDay, localDate } from "./live.ts";
+import { addDays, firstDayOf, firstEmailDay, isWeekendDay, localDate } from "./live.ts";
 import { inPeriod, type AnalyticsEvent, type AnalyticsReply, type Period } from "./analytics.ts";
 
 export type RangePreset = "day" | "7d" | "30d" | "wtd" | "mtd";
@@ -68,6 +68,8 @@ export type SummaryMessage = {
   send_check_note?: string | null;
   replaces_message_id?: string | null;
   pushed_at?: string | null;
+  /** The weekly push's planned first-email day; null: worked out from pushed_at. */
+  planned_send_day?: string | null;
   bounced_at?: string | null;
   meeting_at?: string | null;
   bounce?: { action: string; at: string; replaced_by?: string } | null;
@@ -113,6 +115,11 @@ export function daySummary(input: {
   const { timeZone, period } = input;
   const inP = (at: string | null | undefined) => Boolean(at) && inPeriod(localDate(at as string, timeZone), period);
   const checkedFor = (at: string | null | undefined) => Boolean(at) && inPeriod(firstEmailDay(at as string, { timezone: timeZone, to: input.windowTo ?? "17:00" }), period);
+  // A pushed contact counts on its first day (live.ts firstDayOf: the weekly push's planned day, or from when it was pushed).
+  const startsIn = (m: SummaryMessage) => {
+    const day = firstDayOf(m, { timezone: timeZone, to: input.windowTo ?? "17:00" });
+    return Boolean(day) && inPeriod(day as string, period);
+  };
   const byEmail = new Map<string, SummaryMessage>();
   for (const m of input.messages) {
     byEmail.set(m.email.trim().toLowerCase(), m);
@@ -138,7 +145,7 @@ export function daySummary(input: {
   for (const m of input.messages) {
     // A pass counts on the day its first email goes out once pushed (a check made days ahead, e.g.
     // Weekly Readiness on Saturday, doesn't land on the next sending day); unpushed, by when it was checked.
-    if (m.send_check === "pass" ? checkedFor(m.pushed_at ?? m.send_check_at) : checkedFor(m.send_check_at)) {
+    if (m.send_check === "pass" ? (m.pushed_at ? startsIn(m) : checkedFor(m.send_check_at)) : checkedFor(m.send_check_at)) {
       if (m.send_check === "pass") {
         const kind = passKind(m.send_check_note);
         if (kind === "web") checks.passedWeb += 1;
@@ -154,7 +161,7 @@ export function daySummary(input: {
       else if (m.bounce?.replaced_by) bounces.swapped += 1;
       else bounces.inHand += 1;
     }
-    if (m.replaces_message_id && (checkedFor(m.pushed_at) || checkedFor(m.send_check_at))) swapped.add(m.fund_name);
+    if (m.replaces_message_id && (startsIn(m) || checkedFor(m.send_check_at))) swapped.add(m.fund_name);
   }
   return {
     firsts,
