@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { findIssueDataIdeas, saveIssueDataChecks, saveIssuePoints, saveIssueView, suggestIssueAngles } from "@/app/admin/newsletter-write-actions";
 import { fieldClass, labelClass, primaryButton, smallButton, type Message } from "@/app/admin/newsletter/styles";
-import { VIEW_MAX, VIEW_MIN, pointSourceLabel, type DataIdea, type Point } from "@/lib/newsletter/flow";
+import { VIEW_MAX, VIEW_MIN, pointSourceShort, type DataIdea, type Point } from "@/lib/newsletter/flow";
 import { specLabel } from "@/lib/newsletter/fund-data";
 import type { NewsletterIssue } from "@/lib/newsletter/write";
 import { ContinueBar, DataTable, Notes, Panel, Status, StepLayout } from "./flow-ui";
@@ -164,25 +164,6 @@ export function ViewStep({
 
   const left = (
     <>
-      <Panel title="Relevance Points" description="The points you checked in step 1. Remove one to leave it out of the letter.">
-        {relevance.length === 0 ? <p className="text-body-sm text-muted">No points checked. Go back to step 1 and check some.</p> : null}
-        <ul className="grid gap-xs">
-          {relevance.map((p) => (
-            <li key={p.id} className="rounded-md border border-border bg-background p-sm">
-              <div className="flex flex-wrap items-center justify-between gap-xs">
-                <span className={`rounded-md px-xs text-label uppercase tracking-label ${p.layer === "article" ? "bg-surface text-secondary" : "bg-primary-tint text-primary"}`}>
-                  {p.layer === "article" ? "Article" : "Audience"}
-                </span>
-                <button type="button" className={smallButton} disabled={busy} onClick={() => setPoints((all) => all.map((x) => (x.id === p.id ? { ...x, checked: false } : x)))}>
-                  Remove
-                </button>
-              </div>
-              <p className="mt-xs text-body-sm text-body">{p.text}</p>
-              <p className="mt-xs text-body-sm text-muted">{pointSourceLabel(p, issue.inputs)}</p>
-            </li>
-          ))}
-        </ul>
-      </Panel>
       <Panel title="2 · Your View">
         <label className={labelClass}>
           What I Want to Say
@@ -210,6 +191,25 @@ export function ViewStep({
           {viewDirty || pointsDirty || checksDirty ? <span className="text-body-sm text-warning">Unsaved changes.</span> : null}
         </div>
         <Status message={message} />
+      </Panel>
+      <Panel title="Relevance Points" description={`The ${relevance.length} point${relevance.length === 1 ? "" : "s"} you checked in step 1. Remove one to leave it out of the letter.`}>
+        {relevance.length === 0 ? <p className="text-body-sm text-muted">No points checked. Go back to step 1 and check some.</p> : null}
+        <ul className="grid max-h-[420px] gap-xs overflow-y-auto pr-xs">
+          {relevance.map((p) => (
+            <li key={p.id} className="rounded-md border border-border bg-background p-sm">
+              <div className="flex flex-wrap items-center justify-between gap-xs">
+                <span className={`rounded-md px-xs text-label uppercase tracking-label ${p.layer === "article" ? "bg-surface text-secondary" : "bg-primary-tint text-primary"}`}>
+                  {p.layer === "article" ? "Article" : "Audience"}
+                </span>
+                <button type="button" className={smallButton} disabled={busy} onClick={() => setPoints((all) => all.map((x) => (x.id === p.id ? { ...x, checked: false } : x)))}>
+                  Remove
+                </button>
+              </div>
+              <p className="mt-xs text-body-sm text-body">{p.text}</p>
+              <p className="mt-xs text-body-sm text-muted">{pointSourceShort(p)}</p>
+            </li>
+          ))}
+        </ul>
       </Panel>
       <ContinueBar reason={reason} busy={busy} onContinue={next2} />
     </>

@@ -455,3 +455,18 @@ test("the prompts use no em dash and can be seeded in SQL", () => {
     assert.ok(!text.includes("!"), text.slice(0, 40));
   }
 });
+
+test("a source that got no point of its own is named in the notes", async () => {
+  const { parsePoints } = await import("./flow.ts");
+  const out = parsePoints(
+    { source_points: [{ text: "Median seed rounds reached $3.1M in Q3 2026.", source: "S1" }], audience_points: [{ text: "A larger median round changes what a small ask signals.", source: "S2" }] },
+    [0, 1],
+  );
+  assert.ok(out.ok);
+  if (out.ok) {
+    assert.ok(out.notes.some((note) => /No points came back for Source 2/.test(note)));
+    assert.ok(!out.notes.some((note) => /Source 1\b/.test(note)));
+  }
+  const both = parsePoints({ source_points: [{ text: "Fact one from the first source.", source: "S1" }, { text: "Fact two from the second source.", source: "S2" }], audience_points: [] }, [0, 1]);
+  assert.ok(both.ok && !both.notes.some((note) => /No points came back/.test(note)));
+});
