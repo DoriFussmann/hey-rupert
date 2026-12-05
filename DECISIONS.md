@@ -165,3 +165,7 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
 - **Not done:** pre-reading Instantly's leads at push time to mark ones already there (skip-if-in-campaign already prevents the double).
 - **Open:** forecast drift between the planned day and the day Instantly really sends.
 
+## 2026-12-05 · Newsletter: a guided flow built on the CEO's view
+- **Decided (CEO):** inputs on the left third, results on the right two thirds, a Continue per step. Sources are studied into checkable points in two layers (from the sources; relevant to the audience). The checked points and his own view ("what I want to say") drive the letter. The tool looks for an angle from Rupert's own database only when relevant, and Rupert is allowed to publish statistics from the whole database, provider data included. Content first: the push to TNV and the site's article-field rules come last.
+- **Decided (Claude):** the AI chooses what to count and the code counts, so no figure can be invented; database output is counts only, never below 5 and never derivable below 5; "Suggest Angles" stays as an optional helper in step 2, not a step; audience points start ticked.
+- **Rejected:** masking small cells as "<5" (the review showed they could be recovered from row totals; small values are folded into "Other" instead).

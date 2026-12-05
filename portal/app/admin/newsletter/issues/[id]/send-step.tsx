@@ -26,6 +26,7 @@ import {
 import { uncertainNote, type RunResult } from "@/lib/newsletter/send-run";
 import { PORTAL_URL } from "@/lib/portal-url";
 import type { NewsletterIssue } from "@/lib/newsletter/write";
+import { StepLayout } from "./flow-ui";
 
 const laTime = (iso: string) =>
   new Date(iso).toLocaleString("en-US", { timeZone: SEND_TIME_ZONE, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -208,228 +209,226 @@ export function SendStep({
   const otherProblems = problems.filter((p) => p !== recipientProblem);
   const stats = state.stats;
 
-  return (
-    <section id="send" className={`${cardClass} scroll-mt-lg`}>
-      <div className="border-b border-border px-lg py-lg">
+  const inputsColumn = (
+    <section className={`${cardClass} grid gap-lg px-md py-md`}>
+      <div>
         <h2 className="text-h4">4 · Send</h2>
-        <p className="mt-xs text-body-sm text-muted">The email that links to the article. Preview it, send yourself a test, then send it or schedule it. Each person gets their own email.</p>
+        <p className="mt-xs text-body-sm text-muted">The email that links to the article. Send yourself a test, then send it or schedule it. Each person gets their own email.</p>
       </div>
-      <div className="grid gap-lg px-lg py-lg">
-        {state.error ? (
-          <p role="alert" className="text-body-sm text-error">
-            {state.error}
-          </p>
-        ) : null}
+      {state.error ? (
+        <p role="alert" className="text-body-sm text-error">
+          {state.error}
+        </p>
+      ) : null}
 
-        {state.sent_at ? (
-          <p className="rounded-md border border-primary bg-primary-tint p-md text-body-sm text-heading">
-            Sent {laTime(state.sent_at)} (Los Angeles time).{" "}
-            {left === 0 ? "Every subscribed contact has had it." : `${left} subscribed ${left === 1 ? "contact has" : "contacts have"} not had it yet. You can send it to them below.`}
-          </p>
-        ) : scheduledAhead ? (
-          <div className="flex flex-wrap items-center justify-between gap-sm rounded-md border border-primary bg-primary-tint p-md">
-            <p className="text-body-sm text-heading">Scheduled for {laTime(state.scheduled_for!)} (Los Angeles time).</p>
-          </div>
-        ) : null}
-        {hasScheduledRows ? (
-          <div>
-            <button type="button" className={smallButton} disabled={busy} onClick={cancelSchedule}>
-              Cancel Schedule
-            </button>
-          </div>
-        ) : null}
-
-        <div>
-          <label className={labelClass}>
-            The Article&apos;s Web Address
-            <input
-              className={fieldClass}
-              value={articleUrl}
-              maxLength={2000}
-              disabled={busy}
-              placeholder="https://www.heyrupert.com/articles/…"
-              onChange={(event) => setArticleUrl(event.target.value)}
-            />
-          </label>
-          <p className="mt-xs text-body-sm text-muted">Where the article lives on heyrupert.com. It fills in {"{{article_url}}"} in the email and the ending.</p>
-          <div className="mt-sm flex flex-wrap items-center gap-sm">
-            <button type="button" className={smallButton} disabled={busy || !urlDirty} onClick={saveUrl}>
-              Save Address
-            </button>
-            {urlDirty ? <span className="text-body-sm text-muted">Not saved yet.</span> : null}
-          </div>
+      {state.sent_at ? (
+        <p className="rounded-md border border-primary bg-primary-tint p-md text-body-sm text-heading">
+          Sent {laTime(state.sent_at)} (Los Angeles time).{" "}
+          {left === 0 ? "Every subscribed contact has had it." : `${left} subscribed ${left === 1 ? "contact has" : "contacts have"} not had it yet. You can send it to them below.`}
+        </p>
+      ) : scheduledAhead ? (
+        <div className="flex flex-wrap items-center justify-between gap-sm rounded-md border border-primary bg-primary-tint p-md">
+          <p className="text-body-sm text-heading">Scheduled for {laTime(state.scheduled_for!)} (Los Angeles time).</p>
         </div>
-
-        {otherProblems.length > 0 ? (
-          <ul className="grid gap-xs rounded-md border border-border bg-background p-sm text-body-sm text-body">
-            {otherProblems.map((p) => (
-              <li key={p}>{p}</li>
-            ))}
-          </ul>
-        ) : null}
-
+      ) : null}
+      {hasScheduledRows ? (
         <div>
-          <p className={labelClass}>Preview</p>
-          {preview.ok ? (
-            <div className="mt-sm grid gap-sm">
-              <dl className="grid gap-xs text-body-sm">
-                <div>
-                  <dt className="inline text-muted">Subject: </dt>
-                  <dd className="inline text-heading">{preview.email.subject}</dd>
-                </div>
-                <div>
-                  <dt className="inline text-muted">Preview line: </dt>
-                  <dd className="inline text-body">{preview.email.preview || "None"}</dd>
-                </div>
-              </dl>
-              <iframe
-                title="Email preview"
-                sandbox=""
-                srcDoc={preview.email.html}
-                className="h-[640px] w-full rounded-md border border-border bg-white"
-              />
-              <p className="text-body-sm text-muted">The links in the preview are a test person&apos;s. Each recipient gets their own unsubscribe and feedback links.</p>
-              <div>
-                <button type="button" className={smallButton} onClick={() => setShowText((v) => !v)}>
-                  {showText ? "Hide Plain Text" : "Show Plain Text"}
-                </button>
-                {showText ? <pre className="mt-sm max-h-[480px] overflow-auto whitespace-pre-wrap rounded-md border border-border bg-background p-sm font-mono text-body-sm text-body">{preview.email.text}</pre> : null}
-              </div>
-            </div>
-          ) : (
-            <p className="mt-xs text-body-sm text-muted">The preview appears when the email can be built: {preview.error}</p>
-          )}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-sm">
-          <button type="button" className={smallButton} disabled={busy || testProblems.length > 0 || state.testTo.length === 0} onClick={sendTest}>
-            Send a Test to Me
+          <button type="button" className={smallButton} disabled={busy} onClick={cancelSchedule}>
+            Cancel Schedule
           </button>
-          <span className="text-body-sm text-muted">{state.testTo.length ? `Goes to ${state.testTo.join(", ")} only, marked [Test].` : "No admin address is configured."}</span>
         </div>
-
-        <div>
-          <p className={labelClass}>Recipients</p>
-          <p className="mt-xs text-body-sm text-muted">
-            {selected.size} chosen. Subscribed contacts who have not had this issue are chosen by default; anyone who unsubscribed or bounced is listed but cannot be chosen. Someone in two groups is one person and gets one email.
-            {state.pendingCount > 0 ? ` ${state.pendingCount} sign-ups from the site have not confirmed yet; they are not listed here.` : ""}
-          </p>
-          {state.contacts.length === 0 ? <p className="mt-sm text-body-sm text-muted">No contacts yet. Add them in Newsletter, Contacts.</p> : null}
-          <div className="mt-sm grid gap-sm">
-            {groups.map((group) => {
-              const choosable = group.contacts.filter(selectable);
-              const chosen = choosable.filter((c) => selected.has(c.id)).length;
-              return (
-                <details key={group.key} className="rounded-md border border-border bg-background p-sm" open={group.contacts.length <= 20}>
-                  <summary className="cursor-pointer text-body-sm text-heading">
-                    {group.label} · {chosen} of {choosable.length} chosen{group.contacts.length > choosable.length ? ` · ${group.contacts.length - choosable.length} cannot be chosen` : ""}
-                  </summary>
-                  <div className="mt-sm flex flex-wrap gap-xs">
-                    <button type="button" className={smallButton} disabled={busy || choosable.length === 0} onClick={() => setGroup(group, true)}>
-                      Select All
-                    </button>
-                    <button type="button" className={smallButton} disabled={busy || chosen === 0} onClick={() => setGroup(group, false)}>
-                      Select None
-                    </button>
-                  </div>
-                  <ul className="mt-sm grid gap-xs md:grid-cols-2">
-                    {group.contacts.map((c) => {
-                      const can = selectable(c);
-                      const done = handled.get(c.id);
-                      return (
-                        <li key={c.id}>
-                          <label className={`flex items-baseline gap-xs text-body-sm ${can ? "text-body" : "text-muted"}`}>
-                            <input
-                              type="checkbox"
-                              checked={can && selected.has(c.id)}
-                              disabled={busy || !can}
-                              onChange={(event) =>
-                                setSelected((current) => {
-                                  const next = new Set(current);
-                                  if (event.target.checked) next.add(c.id);
-                                  else next.delete(c.id);
-                                  return next;
-                                })
-                              }
-                            />
-                            <span className="min-w-0 break-all">
-                              {c.email}
-                              {c.name ? ` · ${c.name}` : ""}
-                              {done ? ` · ${done === "scheduled" ? "Scheduled" : done === "failed" ? "Failed" : "Already sent"}` : c.status !== "subscribed" ? ` · ${STATUS_LABEL[c.status]}` : ""}
-                            </span>
-                          </label>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </details>
-              );
-            })}
-          </div>
+      ) : null}
+      <div>
+        <label className={labelClass}>
+          The Article&apos;s Web Address
+          <input
+            className={fieldClass}
+            value={articleUrl}
+            maxLength={2000}
+            disabled={busy}
+            placeholder="https://www.heyrupert.com/articles/…"
+            onChange={(event) => setArticleUrl(event.target.value)}
+          />
+        </label>
+        <p className="mt-xs text-body-sm text-muted">Where the article lives on heyrupert.com. It fills in {"{{article_url}}"} in the email and the ending.</p>
+        <div className="mt-sm flex flex-wrap items-center gap-sm">
+          <button type="button" className={smallButton} disabled={busy || !urlDirty} onClick={saveUrl}>
+            Save Address
+          </button>
+          {urlDirty ? <span className="text-body-sm text-muted">Not saved yet.</span> : null}
         </div>
-
-        <div className="grid gap-sm">
-          {recipientProblem && state.contacts.length > 0 ? <p className="text-body-sm text-muted">{recipientProblem}</p> : null}
-          <div className="flex flex-wrap items-end gap-sm">
-            <button type="button" className={primaryButton} disabled={busy || problems.length > 0 || urlDirty} onClick={sendNow}>
-              Send Now
-            </button>
-            <label className={labelClass}>
-              Date
-              <input type="date" className={fieldClass} value={when.date} disabled={busy} onChange={(e) => setWhen({ ...when, date: e.target.value })} />
-            </label>
-            <label className={labelClass}>
-              Time (Los Angeles)
-              <input type="time" className={fieldClass} value={when.time} disabled={busy} onChange={(e) => setWhen({ ...when, time: e.target.value })} />
-            </label>
-            <button type="button" className={smallButton} disabled={busy || problems.length > 0 || urlDirty || !when.date} onClick={schedule}>
-              Schedule
-            </button>
-          </div>
-          <p className="text-body-sm text-muted">
-            Up to {MAX_RECIPIENTS} people per click, about two emails a second. Scheduling can be up to 30 days ahead. If a send stops before everyone is reached, click again. After the issue is sent you can send it again to people who have not had it, such as new subscribers: nobody gets it twice.
-          </p>
-          <Status message={message} />
+      </div>
+      {otherProblems.length > 0 ? (
+        <ul className="grid gap-xs rounded-md border border-border bg-background p-sm text-body-sm text-body">
+          {otherProblems.map((p) => (
+            <li key={p}>{p}</li>
+          ))}
+        </ul>
+      ) : null}
+      <div className="flex flex-wrap items-center gap-sm">
+        <button type="button" className={smallButton} disabled={busy || testProblems.length > 0 || state.testTo.length === 0} onClick={sendTest}>
+          Send a Test to Me
+        </button>
+        <span className="text-body-sm text-muted">{state.testTo.length ? `Goes to ${state.testTo.join(", ")} only, marked [Test].` : "No admin address is configured."}</span>
+      </div>
+      <div>
+        <p className={labelClass}>Recipients</p>
+        <p className="mt-xs text-body-sm text-muted">
+          {selected.size} chosen. Subscribed contacts who have not had this issue are chosen by default; anyone who unsubscribed or bounced is listed but cannot be chosen. Someone in two groups is one person and gets one email.
+          {state.pendingCount > 0 ? ` ${state.pendingCount} sign-ups from the site have not confirmed yet; they are not listed here.` : ""}
+        </p>
+        {state.contacts.length === 0 ? <p className="mt-sm text-body-sm text-muted">No contacts yet. Add them in Newsletter, Contacts.</p> : null}
+        <div className="mt-sm grid gap-sm">
+          {groups.map((group) => {
+            const choosable = group.contacts.filter(selectable);
+            const chosen = choosable.filter((c) => selected.has(c.id)).length;
+            return (
+              <details key={group.key} className="rounded-md border border-border bg-background p-sm" open={group.contacts.length <= 20}>
+                <summary className="cursor-pointer text-body-sm text-heading">
+                  {group.label} · {chosen} of {choosable.length} chosen{group.contacts.length > choosable.length ? ` · ${group.contacts.length - choosable.length} cannot be chosen` : ""}
+                </summary>
+                <div className="mt-sm flex flex-wrap gap-xs">
+                  <button type="button" className={smallButton} disabled={busy || choosable.length === 0} onClick={() => setGroup(group, true)}>
+                    Select All
+                  </button>
+                  <button type="button" className={smallButton} disabled={busy || chosen === 0} onClick={() => setGroup(group, false)}>
+                    Select None
+                  </button>
+                </div>
+                <ul className="mt-sm grid gap-xs">
+                  {group.contacts.map((c) => {
+                    const can = selectable(c);
+                    const done = handled.get(c.id);
+                    return (
+                      <li key={c.id}>
+                        <label className={`flex items-baseline gap-xs text-body-sm ${can ? "text-body" : "text-muted"}`}>
+                          <input
+                            type="checkbox"
+                            checked={can && selected.has(c.id)}
+                            disabled={busy || !can}
+                            onChange={(event) =>
+                              setSelected((current) => {
+                                const next = new Set(current);
+                                if (event.target.checked) next.add(c.id);
+                                else next.delete(c.id);
+                                return next;
+                              })
+                            }
+                          />
+                          <span className="min-w-0 break-all">
+                            {c.email}
+                            {c.name ? ` · ${c.name}` : ""}
+                            {done ? ` · ${done === "scheduled" ? "Scheduled" : done === "failed" ? "Failed" : "Already sent"}` : c.status !== "subscribed" ? ` · ${STATUS_LABEL[c.status]}` : ""}
+                          </span>
+                        </label>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </details>
+            );
+          })}
         </div>
-
-        {state.recipients.length > 0 ? (
-          <div className="grid gap-sm">
-            <p className={labelClass}>Results</p>
-            <p className="text-body-sm text-body">
-              Sent {stats.sent} · Scheduled {stats.scheduled} · Failed {stats.failed} · Delivered {stats.delivered} · Opened {stats.opened} · Clicked {stats.clicked} · Bounced {stats.bounced} · Marked as spam {stats.complained} · Useful {stats.useful} · Not useful {stats.not_useful}
-            </p>
-            <p className="text-body-sm text-muted">Opens are estimates: some mail apps load images for everyone, others never do.</p>
-            <div className="overflow-x-auto rounded-md border border-border">
-              <table className="w-full text-left text-body-sm">
-                <thead>
-                  <tr className="border-b border-border text-label uppercase tracking-label text-muted">
-                    <th className="px-sm py-xs font-normal">Recipient</th>
-                    <th className="px-sm py-xs font-normal">Status</th>
-                    <th className="px-sm py-xs font-normal">Delivered</th>
-                    <th className="px-sm py-xs font-normal">Opened</th>
-                    <th className="px-sm py-xs font-normal">Clicked</th>
-                    <th className="px-sm py-xs font-normal">Feedback</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {state.recipients.map((row) => (
-                    <tr key={row.id} className="border-b border-border last:border-b-0">
-                      <td className="px-sm py-xs text-body">{row.email}</td>
-                      <td className={`px-sm py-xs ${row.status === "failed" || row.bounced ? "text-error" : "text-body"}`} title={row.error ?? undefined}>
-                        {row.bounced ? "Bounced" : row.status === "queued" ? "Sending" : row.status.charAt(0).toUpperCase() + row.status.slice(1)}
-                      </td>
-                      <td className="px-sm py-xs text-body">{row.delivered ? "Yes" : ""}</td>
-                      <td className="px-sm py-xs text-body">{row.opened ? "Yes" : ""}</td>
-                      <td className="px-sm py-xs text-body">{row.clicked ? "Yes" : ""}</td>
-                      <td className="px-sm py-xs text-body">{row.feedback === "useful" ? "Useful" : row.feedback === "not_useful" ? "Not useful" : ""}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        ) : null}
+      </div>
+      <div className="grid gap-sm">
+        {recipientProblem && state.contacts.length > 0 ? <p className="text-body-sm text-muted">{recipientProblem}</p> : null}
+        <div className="flex flex-wrap items-end gap-sm">
+          <button type="button" className={primaryButton} disabled={busy || problems.length > 0 || urlDirty} onClick={sendNow}>
+            Send Now
+          </button>
+          <label className={labelClass}>
+            Date
+            <input type="date" className={fieldClass} value={when.date} disabled={busy} onChange={(e) => setWhen({ ...when, date: e.target.value })} />
+          </label>
+          <label className={labelClass}>
+            Time (Los Angeles)
+            <input type="time" className={fieldClass} value={when.time} disabled={busy} onChange={(e) => setWhen({ ...when, time: e.target.value })} />
+          </label>
+          <button type="button" className={smallButton} disabled={busy || problems.length > 0 || urlDirty || !when.date} onClick={schedule}>
+            Schedule
+          </button>
+        </div>
+        <p className="text-body-sm text-muted">
+          Up to {MAX_RECIPIENTS} people per click, about two emails a second. Scheduling can be up to 30 days ahead. If a send stops before everyone is reached, click again. After the issue is sent you can send it again to people who have not had it, such as new subscribers: nobody gets it twice.
+        </p>
+        <Status message={message} />
       </div>
     </section>
   );
+
+  const resultsColumn = (
+    <section className={`${cardClass} grid gap-lg px-md py-md`}>
+      <div>
+        <p className={labelClass}>Preview</p>
+        {preview.ok ? (
+          <div className="mt-sm grid gap-sm">
+            <dl className="grid gap-xs text-body-sm">
+              <div>
+                <dt className="inline text-muted">Subject: </dt>
+                <dd className="inline text-heading">{preview.email.subject}</dd>
+              </div>
+              <div>
+                <dt className="inline text-muted">Preview line: </dt>
+                <dd className="inline text-body">{preview.email.preview || "None"}</dd>
+              </div>
+            </dl>
+            <iframe
+              title="Email preview"
+              sandbox=""
+              srcDoc={preview.email.html}
+              className="h-[640px] w-full rounded-md border border-border bg-white"
+            />
+            <p className="text-body-sm text-muted">The links in the preview are a test person&apos;s. Each recipient gets their own unsubscribe and feedback links.</p>
+            <div>
+              <button type="button" className={smallButton} onClick={() => setShowText((v) => !v)}>
+                {showText ? "Hide Plain Text" : "Show Plain Text"}
+              </button>
+              {showText ? <pre className="mt-sm max-h-[480px] overflow-auto whitespace-pre-wrap rounded-md border border-border bg-background p-sm font-mono text-body-sm text-body">{preview.email.text}</pre> : null}
+            </div>
+          </div>
+        ) : (
+          <p className="mt-xs text-body-sm text-muted">The preview appears when the email can be built: {preview.error}</p>
+        )}
+      </div>
+      {state.recipients.length > 0 ? (
+        <div className="grid gap-sm">
+          <p className={labelClass}>Results</p>
+          <p className="text-body-sm text-body">
+            Sent {stats.sent} · Scheduled {stats.scheduled} · Failed {stats.failed} · Delivered {stats.delivered} · Opened {stats.opened} · Clicked {stats.clicked} · Bounced {stats.bounced} · Marked as spam {stats.complained} · Useful {stats.useful} · Not useful {stats.not_useful}
+          </p>
+          <p className="text-body-sm text-muted">Opens are estimates: some mail apps load images for everyone, others never do.</p>
+          <div className="overflow-x-auto rounded-md border border-border">
+            <table className="w-full text-left text-body-sm">
+              <thead>
+                <tr className="border-b border-border text-label uppercase tracking-label text-muted">
+                  <th className="px-sm py-xs font-normal">Recipient</th>
+                  <th className="px-sm py-xs font-normal">Status</th>
+                  <th className="px-sm py-xs font-normal">Delivered</th>
+                  <th className="px-sm py-xs font-normal">Opened</th>
+                  <th className="px-sm py-xs font-normal">Clicked</th>
+                  <th className="px-sm py-xs font-normal">Feedback</th>
+                </tr>
+              </thead>
+              <tbody>
+                {state.recipients.map((row) => (
+                  <tr key={row.id} className="border-b border-border last:border-b-0">
+                    <td className="px-sm py-xs text-body">{row.email}</td>
+                    <td className={`px-sm py-xs ${row.status === "failed" || row.bounced ? "text-error" : "text-body"}`} title={row.error ?? undefined}>
+                      {row.bounced ? "Bounced" : row.status === "queued" ? "Sending" : row.status.charAt(0).toUpperCase() + row.status.slice(1)}
+                    </td>
+                    <td className="px-sm py-xs text-body">{row.delivered ? "Yes" : ""}</td>
+                    <td className="px-sm py-xs text-body">{row.opened ? "Yes" : ""}</td>
+                    <td className="px-sm py-xs text-body">{row.clicked ? "Yes" : ""}</td>
+                    <td className="px-sm py-xs text-body">{row.feedback === "useful" ? "Useful" : row.feedback === "not_useful" ? "Not useful" : ""}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : null}
+    </section>
+  );
+
+  return <StepLayout left={inputsColumn} right={resultsColumn} />;
 }

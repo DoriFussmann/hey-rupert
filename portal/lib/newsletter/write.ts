@@ -1,4 +1,4 @@
-// Newsletter Write step: types, the two AI prompts (angles, draft), the
+// Newsletter issues: types, the angles and draft prompts, the
 // checks and repairs of their replies, and the checks for manual edits. Pure
 // module (relative imports only, no server code) so tests load it directly.
 // The prompt texts here are the starting versions of three managed prompts
@@ -6,6 +6,8 @@
 // Settings and is sent with each call.
 import { isHttpUrl, normalizeUrl, MAX_TITLE, MAX_URL, SETTING_LIMITS } from "./core.ts";
 import type { FeedItem } from "./fetch-page.ts";
+import type { DataIdea, IssueStep, Point } from "./flow.ts";
+import { stripTables } from "./md-table.ts";
 
 // ---------------------------------------------------------------------------
 // Sources
@@ -15,7 +17,6 @@ export const MAX_ISSUE_SOURCES = 12;
 export const SOURCE_CHARS = 20_000;
 /** Text sent to the AI across all sources. */
 export const TOTAL_SOURCE_CHARS = 60_000;
-export const MAX_ISSUE_NOTE = 4000;
 /** Per PDF. Server actions accept 4 MB in all. */
 export const PDF_MAX_BYTES = 3_000_000;
 export const PDF_MAX_FILES = 3;
@@ -37,8 +38,12 @@ export type IssueInput = {
   problem?: string;
 };
 
-/** What the form sends. An attached PDF is kept by its place in the saved list (`ref`). */
-export type SubmittedSource = { kind: "link"; url: string; title?: string } | { kind: "text"; text: string; title?: string } | { kind: "pdf"; ref: number };
+/**
+ * What the form sends. An attached PDF is kept by its place in the saved list
+ * (`ref`). A link or text that was already saved carries its place too, so
+ * its points follow it (and with two identical sources, the right one).
+ */
+export type SubmittedSource = { kind: "link"; url: string; title?: string; ref?: number } | { kind: "text"; text: string; title?: string; ref?: number } | { kind: "pdf"; ref: number };
 
 function record(raw: unknown): Record<string, unknown> {
   return raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
@@ -111,25 +116,57 @@ export function issueSourceProblems(raw: unknown, newPdfs = 0): string[] {
  * its place in the saved list. Call after `issueSourceProblems` is empty.
  */
 export function mergeSources(submitted: SubmittedSource[], saved: IssueInput[]): IssueInput[] {
-  const out: IssueInput[] = [];
+  return mergeSourcesTracked(submitted, saved).inputs;
+}
+
+/**
+ * mergeSources, and for each new input the place in the saved list it came
+ * from (`from[j]`), or null for a new or changed source. Each saved source is
+ * claimed once: by the `ref` the form sent when it still matches, otherwise
+ * by the first unclaimed saved source with the same address or text.
+ */
+export function mergeSourcesTracked(submitted: SubmittedSource[], saved: IssueInput[]): { inputs: IssueInput[]; from: (number | null)[] } {
+  const inputs: IssueInput[] = [];
+  const from: (number | null)[] = [];
+  const claimed = new Set<number>();
+  const same = (a: IssueInput, b: { kind: string; url?: string; text?: string }) =>
+    a.kind === b.kind && (a.kind === "link" ? Boolean(a.url && b.url && normalizeUrl(a.url) === normalizeUrl(b.url)) : a.kind === "text" ? str(a.text) === str(b.text) : true);
+  const claim = (item: { kind: string; url?: string; text?: string; ref?: number }): number | null => {
+    const ref = item.ref;
+    if (typeof ref === "number" && Number.isInteger(ref) && saved[ref] && !claimed.has(ref) && same(saved[ref], item)) {
+      claimed.add(ref);
+      return ref;
+    }
+    if (item.kind === "pdf") return null;
+    const i = saved.findIndex((s, index) => !claimed.has(index) && same(s, item));
+    if (i < 0) return null;
+    claimed.add(i);
+    return i;
+  };
   for (const item of submitted) {
-    if (out.length >= MAX_ISSUE_SOURCES) break;
+    if (inputs.length >= MAX_ISSUE_SOURCES) break;
     const title = str(item.kind === "pdf" ? "" : item.title).slice(0, MAX_TITLE);
     if (item.kind === "link") {
       const url = str(item.url);
       if (!isHttpUrl(url)) continue;
-      const before = saved.find((s) => s.kind === "link" && s.url && normalizeUrl(s.url) === normalizeUrl(url));
-      if (before && before.status !== "failed" && before.text) out.push({ ...before, url, ...(title ? { title } : {}) });
-      else out.push({ kind: "link", url, ...(title ? { title } : {}), status: "unread" });
+      const at = claim({ kind: "link", url, ref: item.ref });
+      const before = at !== null ? saved[at] : saved.find((s) => s.kind === "link" && s.url && normalizeUrl(s.url) === normalizeUrl(url));
+      if (before && before.status !== "failed" && before.text) inputs.push({ ...before, url, ...(title ? { title } : {}) });
+      else inputs.push({ kind: "link", url, ...(title ? { title } : {}), status: "unread" });
+      from.push(at);
     } else if (item.kind === "text") {
       const text = str(item.text).slice(0, SOURCE_CHARS);
-      if (text) out.push({ kind: "text", text, ...(title ? { title } : {}), status: "read" });
+      if (!text) continue;
+      inputs.push({ kind: "text", text, ...(title ? { title } : {}), status: "read" });
+      from.push(claim({ kind: "text", text, ref: item.ref }));
     } else if (item.kind === "pdf") {
       const before = saved[item.ref];
-      if (before?.kind === "pdf") out.push(before);
+      if (before?.kind !== "pdf") continue;
+      inputs.push(before);
+      from.push(claim({ kind: "pdf", ref: item.ref }));
     }
   }
-  return out;
+  return { inputs, from };
 }
 
 /** A source as the AI gets it: an id (S1, S2 ...), a label and its text, cut to fit the shared budget. */
@@ -459,22 +496,22 @@ export const NEWSLETTER_ABOUT = `Dori Fussmann writes a weekly newsletter, sent 
 
 export const NEWSLETTER_ANGLES_PROMPT = `${NEWSLETTER_ABOUT}
 
-Your job now: suggest 3 to 5 angles for this week's issue, for the audience named in the request, prompted by the sources.
+Your job now: suggest 3 to 5 angles for this week's issue, for the audience named in the request. Dori has studied the sources and checked the points he wants the letter to use: build each angle from those points. If he has started writing his own view, follow its direction and help him sharpen it; do not replace it with another view.
 
-An angle is Dori's own point of view for this audience. It is never a summary of a source. Ask what the news means for the reader, what they should do differently, what most people get wrong about it, and what it shows about how investors think right now. Example: the source is Y Combinator's latest batch and the audience is founders looking to raise capital. A good angle is "What the batch tells you about what VCs want to fund right now". A weak one is "YC announced its new batch".
+An angle is Dori's own point of view for this audience. It is never a summary of a source. Ask what the points mean for the reader, what they should do differently, what most people get wrong about it, and what it shows about how investors think right now. Example: the points are about Y Combinator's latest batch and the audience is founders looking to raise capital. A good angle is "What the batch tells you about what VCs want to fund right now". A weak one is "YC announced its new batch".
 
 For each angle:
 - title: a working title, plain and specific, at most 90 characters, Title Case.
-- angle: 2 to 3 sentences stating the point of view the issue takes.
+- angle: 2 to 3 sentences stating the point of view the issue takes, in the first person as Dori would say it, so he can use it as the start of his own view.
 - why_now: 1 sentence on why it matters to this audience this week.
-- points: 3 to 5 short bullets the issue would make.
+- points: 3 to 5 short bullets the issue would make, drawn from the checked points.
 - source_refs: the ids of the sources it draws on.
 
-Make the angles different from each other, not variations of one idea. Each must be something Dori could argue from his own experience and back up if an investor asked. If Dori left a note, follow it.`;
+Make the angles different from each other, not variations of one idea. Each must be something Dori could argue from his own experience and back up if an investor asked.`;
 
 export const NEWSLETTER_DRAFT_PROMPT = `${NEWSLETTER_ABOUT}
 
-Your job now: write this week's issue from the chosen angle, for the audience named in the request. Write three things.
+Your job now: write this week's issue for the audience named in the request. Dori's view, given in the request, is the thesis: the letter argues it in his voice and does not soften it or swap it for another. Support it only with the points Dori checked and the tables from Rupert's database he approved. The source texts are there so names, quotes and links are accurate; a fact that is not in a checked point may not carry the argument. Write three things.
 
 1. The article (published on heyrupert.com/articles):
 - title: at most 70 characters. Plain and specific. Title Case.
@@ -486,11 +523,12 @@ Your job now: write this week's issue from the chosen angle, for the audience na
 - target_keyword: the search phrase the article should rank for. keywords: 3 to 6. tags: 3 to 5, short and lowercase.
 - internal_links: 2 to 4 articles from the list of heyrupert.com articles, with a natural anchor text. Where they fit, also link them in the body.
 - external_links: the sources the article cites. Pasted text and PDFs have no URL: name them in the text without a link.
+- Tables from Rupert's database: put each approved table where its placement says, as a small markdown table or, when one or two figures make the point, as a sentence. Introduce it as Rupert's database with its month and year, saying what the table counts, for example "Of the [N] funds in Rupert's database that [what the table counts] ([month and year]), ...", with the figures from the table. Never write it as the size of the whole database. Use the numbers exactly as given and keep its note in mind (a fund can be counted under several stages). Never extrapolate beyond the table: it describes the funds in Rupert's database, not the whole market.
 
 2. The email (sent on Friday; the article is the full version):
 - subject: at most 60 characters. Honest about what is inside. No clickbait, no questions that tease.
 - preview: the line shown in the inbox, at most 110 characters.
-- body_md: 250 to 400 words, first person, Dori speaking. A shorter telling of the same point, not a summary of the article. It ends by pointing the reader to the full article, e.g. "The full piece, with the questions to ask yourself before you raise: {{article_url}}". No greeting line with a name.
+- body_md: 250 to 400 words, first person, Dori speaking. A shorter telling of the same point, not a summary of the article. It ends by pointing the reader to the full article, e.g. "The full piece, with the questions to ask yourself before you raise: {{article_url}}". No greeting line with a name. At most one figure from Rupert's database, in a sentence, never a table.
 
 3. Two LinkedIn posts (drafts Dori pastes himself):
 - profile: for Dori's own profile, first person, 120 to 220 words, short paragraphs.
@@ -517,19 +555,6 @@ export function voiceBlock(voice: string) {
 /** What the code adds after the managed "Newsletter: Suggest Angles" prompt: the hard rules, the answer contract and the voice. */
 export function anglesFixed(voice: string): string {
   return [HOUSE_RULES, `## Answer\nCall ${ANGLES_TOOL.name} with 3 to 5 angles. source_refs are the ids of the sources (S1, S2 ...).`, voiceBlock(voice)].join("\n\n");
-}
-
-/** The request for angles: audience, note and sources. */
-export function anglesUser(input: { audience: string; note?: string; sources: BudgetedSource[]; today?: string }): string {
-  return [
-    input.today ? `## Today\n${input.today}` : "",
-    `## Audience\n${input.audience}`,
-    input.note?.trim() ? `## Note from Dori\n${input.note.trim()}` : "",
-    `## Sources\n${sourcesBlock(input.sources)}`,
-    `Suggest the angles now, then call ${ANGLES_TOOL.name}.`,
-  ]
-    .filter(Boolean)
-    .join("\n\n");
 }
 
 /** An angle from storage or from the form, cleaned; null when it has no title or no angle. */
@@ -564,20 +589,6 @@ export function parseAngles(raw: unknown, sourceCount: number): { ok: true; angl
   return { ok: true, angles, notes };
 }
 
-/** What stops a custom angle from being used, in plain words. */
-export function customAngleProblems(raw: unknown): string[] {
-  const v = record(raw);
-  const problems: string[] = [];
-  const title = str(v.title);
-  const angle = str(v.angle);
-  if (!title) problems.push("Give your angle a title.");
-  else if (title.length > ANGLE_LIMITS.title) problems.push(`Keep the title to ${ANGLE_LIMITS.title} characters.`);
-  if (!angle) problems.push("Say what the angle is: the point of view the issue takes.");
-  else if (angle.length > ANGLE_LIMITS.angle) problems.push(`Keep the angle to ${ANGLE_LIMITS.angle.toLocaleString("en-US")} characters.`);
-  if (Array.isArray(v.points) && v.points.length > 8) problems.push("Keep it to 8 points.");
-  return problems;
-}
-
 // ---------------------------------------------------------------------------
 // The draft
 
@@ -608,7 +619,18 @@ export type NewsletterIssue = {
   idea_id: string | null;
   audience: string;
   inputs: IssueInput[];
+  /** Step 1: the points from the sources and for the audience, with the admin's checks. */
+  points: Point[];
+  /** Step 2: the admin's own view, the thesis of the letter. */
+  view: string;
+  /** Step 2: statistics from Rupert's fund database, each with its table and check. */
+  data_ideas: DataIdea[];
+  /** The step the admin is on (1 Sources, 2 Your View, 3 Draft, 4 Send). */
+  step: IssueStep;
+  /** A fingerprint of the view, checked points and checked tables the draft was written from; empty before a draft. */
+  draft_basis: string;
   angles: Angle[];
+  /** The suggested angle the admin used in the view, if any (older issues: the angle the draft was written from). */
   chosen_angle: Angle | null;
   status: IssueStatus;
   article: IssueArticle | null;
@@ -618,7 +640,7 @@ export type NewsletterIssue = {
   updated_at: string;
 };
 
-export type IssueSummary = { id: string; title: string; audience: string; status: IssueStatus; updated_at: string };
+export type IssueSummary = { id: string; title: string; audience: string; status: IssueStatus; step: IssueStep; updated_at: string };
 
 /** An article on the company's site, for internal links. */
 export type SiteArticle = { title: string; url: string };
@@ -727,7 +749,8 @@ export const DRAFT_TOOL = {
   },
 };
 
-function angleText(angle: Angle) {
+/** An angle as text for a request. */
+export function angleText(angle: Angle) {
   return [
     `Title: ${angle.title}`,
     `Angle: ${angle.angle}`,
@@ -749,27 +772,14 @@ Call ${DRAFT_TOOL.name} with article, email and linkedin.
 - external_links and links in the body only to the exact URLs given with the sources (and the heyrupert.com list).
 - email.subject at most ${LIMITS.subject} characters; email.preview at most ${LIMITS.preview}. email.body_md links to the article only with the placeholder ${ARTICLE_URL}, and does not include the standard ending: it is added when the email is sent.
 - linkedin.profile and linkedin.page each end with ${ARTICLE_URL} and have at most 3 hashtags. Both are short paragraphs separated by blank lines, never one block of text.
-- article.target_keyword is a phrase no listed heyrupert.com article already has as its main topic (judge by their titles and addresses): two articles after the same phrase compete with each other. Pick the narrower phrase that belongs to this angle, and use it in article.title and article.slug.`;
-  return [contract, HOUSE_RULES, voiceBlock(voice)].join("\n\n");
-}
-
-/** The request for the draft: audience, the chosen angle, sources, the site's articles and the standard ending. */
-export function draftUser(input: { audience: string; ending: string; angle: Angle; sources: BudgetedSource[]; siteArticles: SiteArticle[]; today?: string }): string {
-  const siteList =
-    input.siteArticles.length > 0
-      ? `## Articles on heyrupert.com (internal_links come only from this list)\n${input.siteArticles.map((a) => `- ${a.title}: ${a.url}`).join("\n")}`
-      : "## Articles on heyrupert.com\nThe list could not be loaded this time. Leave internal_links empty and do not link to heyrupert.com.";
-  return [
-    input.today ? `## Today\n${input.today}` : "",
-    `## Audience\n${input.audience}`,
-    `## The chosen angle\n${angleText(input.angle)}`,
-    `## Sources\n${sourcesBlock(input.sources)}`,
-    siteList,
-    `## The standard ending (added to the email when it is sent; do not include it)\n${input.ending.trim()}`,
-    `Write the issue now, then call ${DRAFT_TOOL.name}.`,
-  ]
-    .filter(Boolean)
-    .join("\n\n");
+- article.target_keyword is a phrase no listed heyrupert.com article already has as its main topic (judge by their titles and addresses): two articles after the same phrase compete with each other. Pick the narrower phrase that belongs to this letter's thesis, and use it in article.title and article.slug.`;
+  const thesis = `## Thesis and support (always applies)
+- The text under "Dori's view" is the thesis. The article, the email and both posts argue it. Never contradict it, water it down or replace it with another argument.
+- Only facts in "The points Dori checked" may carry the argument. The source texts are for accurate names, quotes and links; a fact found only there may at most add colour, never a claim the letter rests on.
+- Numbers from "Tables from Rupert's database" count as sourced: the source is Rupert's database, named with the month and year given. Use them exactly as given, in the article at the table's placement. Never work out figures the table does not give, never present them as the whole market, and never name a fund or a person from the database.
+- A table counts only the funds its note describes (its filters). A sentence about it says what was counted ("Of the [N] funds in Rupert's database that invest at seed ..."), never turns that count into the size of the whole database, and respects the note: where a fund can be counted under more than one value, never add the rows up or call them shares of a total.
+- email.body_md has at most one figure from those tables, in a sentence. With no tables in the request, do not mention Rupert's database at all.`;
+  return [contract, thesis, HOUSE_RULES, voiceBlock(voice)].join("\n\n");
 }
 
 const KEYWORD_FILLER = new Set(["a", "an", "the", "to", "for", "of", "in", "on", "and", "or", "your", "you", "how", "what", "why", "is", "are", "do", "does", "with", "that", "one", "guide"]);
@@ -984,8 +994,14 @@ export function parseDraft(raw: unknown, allowed: { siteArticles: SiteArticle[];
     external_links: external,
   };
 
-  // Email
+  // Email. A markdown table does not survive the email's own markdown (it would arrive as lines of
+  // pipes), and the prompt forbids one there: any that comes back is taken out.
   let emailBody = houseStyle(demoteH1(rawEmail));
+  const emailTables = stripTables(emailBody);
+  if (emailTables.removed > 0) {
+    emailBody = emailTables.text;
+    notes.push(`The email had ${emailTables.removed === 1 ? "a table" : `${emailTables.removed} tables`}, which email cannot show, so ${emailTables.removed === 1 ? "it was" : "they were"} taken out. Put the figure in a sentence if it matters.`);
+  }
   const emailLinks = keepAllowedLinks(emailBody, allowedInBody);
   emailBody = emailLinks.text;
   if (emailLinks.removed > 0) notes.push(`${emailLinks.removed} link${emailLinks.removed === 1 ? " in the email was" : "s in the email were"} not to a source or a site article and ${emailLinks.removed === 1 ? "was" : "were"} taken out.`);

@@ -1,5 +1,7 @@
 // One issue as a Markdown file: everything saved on it, for review or to keep
 // a copy. Pure module (relative imports only) so tests load it directly.
+import { pointSourceLabel } from "./flow.ts";
+import { resultMarkdown, specLabel } from "./fund-data.ts";
 import type { NewsletterIssue } from "./write.ts";
 
 const line = (label: string, value: string | null | undefined) => (value && value.trim() ? `- **${label}:** ${value.trim()}` : null);
@@ -11,12 +13,12 @@ export function issueFileName(issue: Pick<NewsletterIssue, "id" | "article">): s
   return `newsletter-${slug || issue.id.slice(0, 8)}.md`;
 }
 
-/** Everything saved on the issue, in the order it was made: sources, angles, the article, the email, the LinkedIn posts, then the text read from each source. */
+/** Everything saved on the issue, in the order it was made: sources, points, the view, the database tables, angles, the article, the email, the LinkedIn posts, then the text read from each source. */
 export function issueMarkdown(issue: NewsletterIssue): string {
   const { article, email, linkedin } = issue;
   const out: string[] = [];
   out.push(`# Newsletter Issue: ${article?.title || issue.chosen_angle?.title || "Untitled draft"}`);
-  out.push(block([line("Status", issue.status), line("Audience", issue.audience), line("Created", issue.created_at), line("Last saved", issue.updated_at), line("Issue id", issue.id)]));
+  out.push(block([line("Status", issue.status), line("Step", String(issue.step)), line("Audience", issue.audience), line("Created", issue.created_at), line("Last saved", issue.updated_at), line("Issue id", issue.id)]));
 
   out.push("## Sources");
   out.push(
@@ -32,9 +34,39 @@ export function issueMarkdown(issue: NewsletterIssue): string {
           .join("\n"),
   );
 
+  for (const [layer, title] of [
+    ["article", "## Points From the Sources"],
+    ["audience", `## Points Relevant to ${issue.audience || "the Audience"}`],
+  ] as const) {
+    const points = issue.points.filter((p) => p.layer === layer);
+    out.push(title);
+    out.push(points.length === 0 ? "None." : points.map((p) => `- [${p.checked ? "x" : " "}] ${p.text} (${pointSourceLabel(p, issue.inputs)})`).join("\n"));
+  }
+
+  out.push("## Your View");
+  out.push(issue.view.trim() || "Not written yet.");
+
+  out.push("## From Rupert's Database");
+  out.push(
+    issue.data_ideas.length === 0
+      ? "None."
+      : issue.data_ideas
+          .map((idea) =>
+            block([
+              `### [${idea.checked ? "x" : " "}] ${idea.title}\n`,
+              line("Why it fits", idea.why),
+              line("Where it goes", idea.placement),
+              line("Counted", `${specLabel(idea.spec)}. Rupert's database, ${idea.result.as_of}: ${idea.result.total_funds.toLocaleString("en-US")} funds, ${idea.result.total_contacts.toLocaleString("en-US")} contacts.`),
+              line("How to read it", idea.result.note),
+              `\n${resultMarkdown(idea.result)}`,
+            ]),
+          )
+          .join("\n\n"),
+  );
+
   if (issue.chosen_angle) {
     const a = issue.chosen_angle;
-    out.push("## Chosen Angle");
+    out.push("## Angle Used");
     out.push(block([`**${a.title}**`, "", a.angle, a.why_now ? `\nWhy now: ${a.why_now}` : null, a.points.length > 0 ? `\n${a.points.map((p) => `- ${p}`).join("\n")}` : null]));
   }
   if (issue.angles.length > 0) {

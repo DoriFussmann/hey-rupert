@@ -958,18 +958,18 @@ select pg_temp.rupert_seed_prompt(
   $rupert_prompt$AI prompt: Newsletter: Suggest Angles$rupert_prompt$,
   $rupert_prompt$Dori Fussmann writes a weekly newsletter, sent every Friday. He runs Rupert, an expert-managed investor-outreach service for founders. Each issue is an article that lives on heyrupert.com/articles plus a shorter email that links to it.
 
-Your job now: suggest 3 to 5 angles for this week's issue, for the audience named in the request, prompted by the sources.
+Your job now: suggest 3 to 5 angles for this week's issue, for the audience named in the request. Dori has studied the sources and checked the points he wants the letter to use: build each angle from those points. If he has started writing his own view, follow its direction and help him sharpen it; do not replace it with another view.
 
-An angle is Dori's own point of view for this audience. It is never a summary of a source. Ask what the news means for the reader, what they should do differently, what most people get wrong about it, and what it shows about how investors think right now. Example: the source is Y Combinator's latest batch and the audience is founders looking to raise capital. A good angle is "What the batch tells you about what VCs want to fund right now". A weak one is "YC announced its new batch".
+An angle is Dori's own point of view for this audience. It is never a summary of a source. Ask what the points mean for the reader, what they should do differently, what most people get wrong about it, and what it shows about how investors think right now. Example: the points are about Y Combinator's latest batch and the audience is founders looking to raise capital. A good angle is "What the batch tells you about what VCs want to fund right now". A weak one is "YC announced its new batch".
 
 For each angle:
 - title: a working title, plain and specific, at most 90 characters, Title Case.
-- angle: 2 to 3 sentences stating the point of view the issue takes.
+- angle: 2 to 3 sentences stating the point of view the issue takes, in the first person as Dori would say it, so he can use it as the start of his own view.
 - why_now: 1 sentence on why it matters to this audience this week.
-- points: 3 to 5 short bullets the issue would make.
+- points: 3 to 5 short bullets the issue would make, drawn from the checked points.
 - source_refs: the ids of the sources it draws on.
 
-Make the angles different from each other, not variations of one idea. Each must be something Dori could argue from his own experience and back up if an investor asked. If Dori left a note, follow it.$rupert_prompt$,
+Make the angles different from each other, not variations of one idea. Each must be something Dori could argue from his own experience and back up if an investor asked.$rupert_prompt$,
   null
 );
 
@@ -978,7 +978,7 @@ select pg_temp.rupert_seed_prompt(
   $rupert_prompt$AI prompt: Newsletter: Write the Draft$rupert_prompt$,
   $rupert_prompt$Dori Fussmann writes a weekly newsletter, sent every Friday. He runs Rupert, an expert-managed investor-outreach service for founders. Each issue is an article that lives on heyrupert.com/articles plus a shorter email that links to it.
 
-Your job now: write this week's issue from the chosen angle, for the audience named in the request. Write three things.
+Your job now: write this week's issue for the audience named in the request. Dori's view, given in the request, is the thesis: the letter argues it in his voice and does not soften it or swap it for another. Support it only with the points Dori checked and the tables from Rupert's database he approved. The source texts are there so names, quotes and links are accurate; a fact that is not in a checked point may not carry the argument. Write three things.
 
 1. The article (published on heyrupert.com/articles):
 - title: at most 70 characters. Plain and specific. Title Case.
@@ -990,11 +990,12 @@ Your job now: write this week's issue from the chosen angle, for the audience na
 - target_keyword: the search phrase the article should rank for. keywords: 3 to 6. tags: 3 to 5, short and lowercase.
 - internal_links: 2 to 4 articles from the list of heyrupert.com articles, with a natural anchor text. Where they fit, also link them in the body.
 - external_links: the sources the article cites. Pasted text and PDFs have no URL: name them in the text without a link.
+- Tables from Rupert's database: put each approved table where its placement says, as a small markdown table or, when one or two figures make the point, as a sentence. Introduce it as Rupert's database with its month and year, saying what the table counts, for example "Of the [N] funds in Rupert's database that [what the table counts] ([month and year]), ...", with the figures from the table. Never write it as the size of the whole database. Use the numbers exactly as given and keep its note in mind (a fund can be counted under several stages). Never extrapolate beyond the table: it describes the funds in Rupert's database, not the whole market.
 
 2. The email (sent on Friday; the article is the full version):
 - subject: at most 60 characters. Honest about what is inside. No clickbait, no questions that tease.
 - preview: the line shown in the inbox, at most 110 characters.
-- body_md: 250 to 400 words, first person, Dori speaking. A shorter telling of the same point, not a summary of the article. It ends by pointing the reader to the full article, e.g. "The full piece, with the questions to ask yourself before you raise: {{article_url}}". No greeting line with a name.
+- body_md: 250 to 400 words, first person, Dori speaking. A shorter telling of the same point, not a summary of the article. It ends by pointing the reader to the full article, e.g. "The full piece, with the questions to ask yourself before you raise: {{article_url}}". No greeting line with a name. At most one figure from Rupert's database, in a sentence, never a table.
 
 3. Two LinkedIn posts (drafts Dori pastes himself):
 - profile: for Dori's own profile, first person, 120 to 220 words, short paragraphs.
@@ -1042,5 +1043,41 @@ For each idea:
 - score: 0 to 100. It reflects three things together: how well the idea fits the audience, how timely it is, and whether Dori can add a view of his own. Give 80 or more only when all three are strong, and under 50 when any one is weak.
 - score_reason: 1 sentence saying which of the three decided the score.
 - item_refs: the ids of the scanned items it draws on (A1, A2 ...), 1 to 3.$rupert_prompt$,
+  null
+);
+
+select pg_temp.rupert_seed_prompt(
+  'agent_prompt:newsletter_points',
+  $rupert_prompt$AI prompt: Newsletter: Study the Sources$rupert_prompt$,
+  $rupert_prompt$Dori Fussmann writes a weekly newsletter, sent every Friday. He runs Rupert, an expert-managed investor-outreach service for founders. Each issue is an article that lives on heyrupert.com/articles plus a shorter email that links to it.
+
+Your job now: study the sources for this issue and turn them into points Dori can check, one by one. He keeps the points he wants, adds his own view, and the letter is written from those later. You do not write the letter and you give no opinion of your own.
+
+Make two lists.
+
+1. From the Sources: the substance of each source as 4 to 8 points (fewer for a short source). Each point is one complete, specific sentence that carries a fact, a number, a name or a claim from the source, for example "Median seed rounds reached $3.1M in Q3 2026, up from $2.6M a year earlier, according to Carta." Never describe the source ("The article discusses seed rounds"). Cover its main argument, its data and its conclusions, most important first. Give each point the id of its source.
+
+2. Relevant to the audience: 3 to 8 points on what in the sources matters to the audience named in the request, and why. Each names what a source says and what it means for this reader, for example "A larger median seed round means an ask under $2.5M may now read as small to investors (S1)." Give each point the id of the source it rests on. If the sources hold nothing that matters to this audience, return an empty list and say so in audience_note. Never invent relevance.
+
+Keep the lists apart: the first says what the sources say; the second says what it means for the reader. Do not repeat a point across the two.$rupert_prompt$,
+  null
+);
+
+select pg_temp.rupert_seed_prompt(
+  'agent_prompt:newsletter_data',
+  $rupert_prompt$AI prompt: Newsletter: Database Angle$rupert_prompt$,
+  $rupert_prompt$Dori Fussmann writes a weekly newsletter, sent every Friday. He runs Rupert, an expert-managed investor-outreach service for founders. Each issue is an article that lives on heyrupert.com/articles plus a shorter email that links to it.
+
+Rupert keeps its own database of investment funds and the people at them. Nobody else has this data, and a letter that uses it well gives readers something they cannot get anywhere else. Your job now: decide whether a statistic from this database would strengthen this week's letter and, if it would, describe up to 3 tables for the code to count.
+
+Read Dori's view and the points he chose first. A table belongs in the letter only when it supports or tests the argument Dori is making for this audience. Example: the letter compares raising from US and European funds; a good table splits the funds by region and stage, with the number of contacts. A weak one counts funds by the decade they were founded, which says nothing about that argument. If nothing in the database adds to this letter, return an empty list: that is a good answer when it is the honest one.
+
+For each table:
+- title: what the table shows, plain and specific, at most 90 characters, Title Case, for example "Seed and Series A Funds: US vs Europe".
+- why: 1 sentence on how it supports Dori's point.
+- placement: where in the letter it goes, for example "After the section on where to start the search".
+- spec: what to count, using only the dimensions and values listed in the database profile.
+
+Prefer one strong table to three weak ones. Never write a number yourself: the code counts every figure from the database.$rupert_prompt$,
   null
 );

@@ -14,7 +14,6 @@ import {
   PDF_TEXT_TOOL,
   SOURCE_CHARS,
   anglesFixed,
-  anglesUser,
   asAngle,
   asAngles,
   asArticle,
@@ -23,12 +22,11 @@ import {
   asLinkedin,
   budgetSources,
   draftFixed,
-  draftUser,
   parseAngles,
   parseDraft,
   siteArticlesFromFeed,
   sourceLabel,
-  type Angle,
+  type BudgetedSource,
   type DraftParts,
   type IssueInput,
   type IssueStatus,
@@ -36,10 +34,36 @@ import {
   type NewsletterIssue,
   type SiteArticle,
 } from "./write.ts";
+import {
+  ADDED_FUNDS_UNREAD,
+  DATA_TOOL,
+  FLOW_MIGRATION_MISSING,
+  isFlowSchemaMissing,
+  withResultNote,
+  POINTS_TOOL,
+  anglesUser,
+  asDataIdeas,
+  asPoints,
+  asStep,
+  checkedPoints,
+  dataFixed,
+  dataUser,
+  draftBasis,
+  draftUser,
+  mergeStudied,
+  parseDataIdeas,
+  parsePoints,
+  pointsFixed,
+  pointsUser,
+  viewProblems,
+} from "./flow.ts";
+import { fundDataProfile, runDataSpec } from "./fund-data.ts";
+import { loadFundData } from "./fund-data-server.ts";
 
-// The server side of the newsletter's Write step: issues in the database,
-// reading the sources (links through the safe reader, PDFs through Claude),
-// and the two AI calls. Writes drafts only; nothing here sends or publishes.
+// The server side of a newsletter issue: issues in the database, reading the
+// sources (links through the safe reader, PDFs through Claude), and the AI
+// calls of the flow (study the sources, suggest angles, the database angle,
+// write the draft). Writes drafts only; nothing here sends or publishes.
 
 type ServiceClient = ReturnType<typeof createServiceClient>;
 
@@ -52,6 +76,7 @@ export const ISSUES_TABLE_MISSING =
 
 /** A readable message for a database error on issues. */
 export function issueErrorMessage(error: { message: string; code?: string }): string {
+  if (isFlowSchemaMissing(error)) return FLOW_MIGRATION_MISSING;
   if (error.code === "42P01" || error.code === "PGRST205" || error.message.includes("newsletter_issues")) return ISSUES_TABLE_MISSING;
   return newsletterErrorMessage(error);
 }
@@ -61,7 +86,9 @@ export const SITE_FEED_URL = "https://www.heyrupert.com/rss.xml";
 /** The feed carries every article's full text, so it is far larger than a page: read up to 4 MB of it. */
 const SITE_FEED_MAX_BYTES = 4_000_000;
 
+const POINTS_TIMEOUT_MS = 180_000;
 const ANGLES_TIMEOUT_MS = 150_000;
+const DATA_TIMEOUT_MS = 120_000;
 const DRAFT_TIMEOUT_MS = 240_000;
 const PDF_TIMEOUT_MS = 150_000;
 // Short, so a refused page plus the AI call after it still fit the page's 300 seconds.
@@ -74,11 +101,17 @@ function asStatus(raw: unknown): IssueStatus {
 }
 
 export function asIssue(row: Record<string, unknown>): NewsletterIssue {
+  const inputs = asIssueInputs(row.inputs);
   return {
     id: String(row.id),
     idea_id: typeof row.idea_id === "string" ? row.idea_id : null,
     audience: String(row.audience ?? ""),
-    inputs: asIssueInputs(row.inputs),
+    inputs,
+    points: asPoints(row.points, inputs.length),
+    view: typeof row.view === "string" ? row.view : "",
+    data_ideas: asDataIdeas(row.data_ideas),
+    step: asStep(row.step),
+    draft_basis: typeof row.draft_basis === "string" ? row.draft_basis : "",
     angles: asAngles(row.angles),
     chosen_angle: row.chosen_angle ? asAngle(row.chosen_angle) : null,
     status: asStatus(row.status),
@@ -95,13 +128,13 @@ export async function loadIssueList(supabase: ServiceClient): Promise<{ issues: 
   try {
     const { data, error } = await supabase
       .from("newsletter_issues")
-      .select("id, audience, status, updated_at, title:article->>title")
+      .select("id, audience, status, step, updated_at, title:article->>title")
       .order("created_at", { ascending: false })
       .limit(200);
     if (error) return { issues: [], error: issueErrorMessage(error) };
     const issues = (data ?? []).map((row) => {
       const r = row as Record<string, unknown>;
-      return { id: String(r.id), title: typeof r.title === "string" ? r.title : "", audience: String(r.audience ?? ""), status: asStatus(r.status), updated_at: String(r.updated_at ?? "") };
+      return { id: String(r.id), title: typeof r.title === "string" ? r.title : "", audience: String(r.audience ?? ""), status: asStatus(r.status), step: asStep(r.step), updated_at: String(r.updated_at ?? "") };
     });
     return { issues, error: null };
   } catch (err) {
@@ -239,61 +272,158 @@ export async function loadSiteArticles(): Promise<{ articles: SiteArticle[]; err
 // ---------------------------------------------------------------------------
 // The AI calls
 
-/** Reads the sources, asks for angles and saves both. Never throws. */
-export async function suggestAngles(supabase: ServiceClient, issueId: string, note: string): Promise<Result<{ issue: NewsletterIssue; notes: string[] }>> {
+/** Reads any unread links, saves them, and shares the text budget. Fails when nothing can be read. */
+async function readSources(supabase: ServiceClient, issue: NewsletterIssue): Promise<Result<{ inputs: IssueInput[]; sources: BudgetedSource[]; budgetNotes: string[] }>> {
+  const inputs = await readLinks(supabase, issue.inputs);
+  if (inputs.some((input, i) => input !== issue.inputs[i])) {
+    const saved = await updateIssue(supabase, issue.id, { inputs });
+    if (!saved.ok) return saved;
+  }
+  const { sources, notes } = budgetSources(inputs);
+  return { ok: true, inputs, sources, budgetNotes: notes };
+}
+
+/** Step 1: reads the sources and studies them into points. Replaces the AI's earlier points; the admin's own points are kept. Never throws. */
+export async function studySources(supabase: ServiceClient, issueId: string): Promise<Result<{ issue: NewsletterIssue; notes: string[]; audienceNote: string }>> {
   const loaded = await loadIssue(supabase, issueId);
   if (!loaded.ok) return loaded;
   if (!isClaudeConfigured()) return { ok: false, error: "ANTHROPIC_API_KEY is not configured." };
   try {
     const issue = loaded.issue;
-    if (issue.inputs.length === 0 && !note.trim()) return { ok: false, error: "Add a link, some text or a PDF first, or write a note about what you want to say." };
+    if (issue.inputs.length === 0) return { ok: false, error: "Add a link, some text or a PDF first." };
     const settings = (await loadNewsletter(supabase)).settings;
+    const read = await readSources(supabase, issue);
+    if (!read.ok) return read;
+    const { inputs, sources, budgetNotes } = read;
+    if (sources.length === 0) return { ok: false, error: `None of the sources could be read. ${readingNotes(inputs).join(" ")} Paste the text instead.` };
 
-    const inputs = await readLinks(supabase, issue.inputs);
-    const saved = await updateIssue(supabase, issueId, { inputs });
-    if (!saved.ok) return saved;
-    const { sources, notes: budgetNotes } = budgetSources(inputs);
-    if (sources.length === 0 && !note.trim()) {
-      return { ok: false, error: `None of the sources could be read. ${readingNotes(inputs).join(" ")} Paste the text instead.` };
-    }
+    const prompt = await loadPrompt(supabase, "newsletter_points", { purpose: "Newsletter: study the sources" });
+    if (!prompt.ok) return { ok: false, error: prompt.error };
+    const result = await callClaudeAgent<unknown>({
+      system: promptSystem(prompt.value, pointsFixed()),
+      content: [{ type: "text", text: pointsUser({ audience: issue.audience || settings.audience, sources, today: today() }) }],
+      tool: POINTS_TOOL as ClaudeTool,
+      maxTokens: 8000,
+      timeoutMs: POINTS_TIMEOUT_MS,
+    });
+    if (!result.ok) return { ok: false, error: `The sources could not be studied: ${result.reason}` };
+    const parsed = parsePoints(result.input, sources.map((s) => s.index));
+    if (!parsed.ok) return { ok: false, error: parsed.error };
+    const done = await updateIssue(supabase, issueId, { points: mergeStudied(parsed.points, issue.points) });
+    if (!done.ok) return done;
+    return {
+      ok: true,
+      issue: done.issue,
+      notes: [...readingNotes(inputs), ...budgetNotes.filter((n) => !/could not be read/.test(n)), ...parsed.notes],
+      audienceNote: parsed.audienceNote,
+    };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "The sources could not be studied." };
+  }
+}
+
+/** Step 2 helper: 3 to 5 angles built from the checked points and the view so far. Replaces earlier suggestions. Never throws. */
+export async function suggestAngles(supabase: ServiceClient, issueId: string): Promise<Result<{ issue: NewsletterIssue; notes: string[] }>> {
+  const loaded = await loadIssue(supabase, issueId);
+  if (!loaded.ok) return loaded;
+  if (!isClaudeConfigured()) return { ok: false, error: "ANTHROPIC_API_KEY is not configured." };
+  try {
+    const issue = loaded.issue;
+    const points = checkedPoints(issue.points);
+    if (points.length === 0) return { ok: false, error: "Check at least one point in step 1 first." };
+    const settings = (await loadNewsletter(supabase)).settings;
+    const read = await readSources(supabase, issue);
+    if (!read.ok) return read;
 
     const prompt = await loadPrompt(supabase, "newsletter_angles", { purpose: "Newsletter: suggest angles" });
     if (!prompt.ok) return { ok: false, error: prompt.error };
     const result = await callClaudeAgent<unknown>({
       system: promptSystem(prompt.value, anglesFixed(settings.voice)),
-      content: [{ type: "text", text: anglesUser({ audience: issue.audience || settings.audience, note, sources, today: today() }) }],
+      content: [{ type: "text", text: anglesUser({ audience: issue.audience || settings.audience, view: issue.view, points, sources: read.sources, today: today() }) }],
       tool: ANGLES_TOOL as ClaudeTool,
       maxTokens: 4000,
       timeoutMs: ANGLES_TIMEOUT_MS,
     });
     if (!result.ok) return { ok: false, error: `The angles could not be written: ${result.reason}` };
-    const parsed = parseAngles(result.input, inputs.length);
+    const parsed = parseAngles(result.input, read.inputs.length);
     if (!parsed.ok) return { ok: false, error: parsed.error };
     const done = await updateIssue(supabase, issueId, { angles: parsed.angles });
     if (!done.ok) return done;
-    return { ok: true, issue: done.issue, notes: [...readingNotes(inputs), ...budgetNotes.filter((n) => !/could not be read/.test(n)), ...parsed.notes] };
+    return { ok: true, issue: done.issue, notes: parsed.notes };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : "The angles could not be written." };
   }
 }
 
-/** Writes the draft from the chosen angle and saves it, replacing any earlier draft. Never throws. */
+/**
+ * Step 2: proposes 0 to 3 statistics from Rupert's fund database for this
+ * letter. The AI sees counts only (the profile) and returns specs; the code
+ * checks each spec, counts it and drops thin results. Replaces earlier
+ * ideas; all start unchecked. Never throws.
+ */
+export async function findDataIdeas(supabase: ServiceClient, issueId: string): Promise<Result<{ issue: NewsletterIssue; notes: string[]; emptyNote: string }>> {
+  const loaded = await loadIssue(supabase, issueId);
+  if (!loaded.ok) return loaded;
+  if (!isClaudeConfigured()) return { ok: false, error: "ANTHROPIC_API_KEY is not configured." };
+  try {
+    const issue = loaded.issue;
+    const viewIssues = viewProblems(issue.view);
+    if (viewIssues.length > 0) return { ok: false, error: viewIssues[0] };
+    const points = checkedPoints(issue.points);
+    if (points.length === 0) return { ok: false, error: "Check at least one point in step 1 first." };
+    const [settings, data] = await Promise.all([loadNewsletter(supabase).then((d) => d.settings), loadFundData(supabase)]);
+    if (!data.ok) return { ok: false, error: data.error };
+    const profile = fundDataProfile(data.db);
+    if (profile.total_funds === 0) return { ok: false, error: "The fund database has no funds." };
+
+    const prompt = await loadPrompt(supabase, "newsletter_data", { purpose: "Newsletter: database angle" });
+    if (!prompt.ok) return { ok: false, error: prompt.error };
+    const result = await callClaudeAgent<unknown>({
+      system: promptSystem(prompt.value, dataFixed()),
+      content: [{ type: "text", text: dataUser({ audience: issue.audience || settings.audience, view: issue.view, points, profile, today: today() }) }],
+      tool: DATA_TOOL as ClaudeTool,
+      maxTokens: 3000,
+      timeoutMs: DATA_TIMEOUT_MS,
+    });
+    if (!result.ok) return { ok: false, error: `The database could not be checked for an angle: ${result.reason}` };
+    const parsed = parseDataIdeas(result.input, profile, (spec) => runDataSpec(data.db, spec, data.asOf));
+    if (!parsed.ok) return { ok: false, error: parsed.error };
+    const ideas = data.addedUnread ? withResultNote(parsed.ideas, ADDED_FUNDS_UNREAD) : parsed.ideas;
+    const done = await updateIssue(supabase, issueId, { data_ideas: ideas });
+    if (!done.ok) return done;
+    return { ok: true, issue: done.issue, notes: [...(data.addedUnread ? [ADDED_FUNDS_UNREAD] : []), ...parsed.notes], emptyNote: parsed.emptyNote };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "The database could not be checked for an angle." };
+  }
+}
+
+/** Step 3: writes the draft from the view, the checked points and the checked tables, and saves it, replacing any earlier draft. Never throws. */
 export async function writeDraft(supabase: ServiceClient, issueId: string): Promise<Result<{ issue: NewsletterIssue; notes: string[] }>> {
   const loaded = await loadIssue(supabase, issueId);
   if (!loaded.ok) return loaded;
   const issue = loaded.issue;
-  const angle: Angle | null = issue.chosen_angle;
-  if (!angle) return { ok: false, error: "Choose an angle first." };
+  const points = checkedPoints(issue.points);
+  if (points.length === 0) return { ok: false, error: "Check at least one point in step 1 first." };
+  const viewIssues = viewProblems(issue.view);
+  if (viewIssues.length > 0) return { ok: false, error: viewIssues[0] };
   if (!isClaudeConfigured()) return { ok: false, error: "ANTHROPIC_API_KEY is not configured." };
   try {
     const [settings, site] = await Promise.all([loadNewsletter(supabase).then((d) => d.settings), loadSiteArticles()]);
-    const inputs = await readLinks(supabase, issue.inputs);
-    if (inputs.some((input, i) => input !== issue.inputs[i])) {
-      const saved = await updateIssue(supabase, issueId, { inputs });
-      if (!saved.ok) return saved;
-    }
-    const { sources, notes: budgetNotes } = budgetSources(inputs);
-    const user = draftUser({ audience: issue.audience || settings.audience, ending: settings.ending, angle, sources, siteArticles: site.articles, today: today() });
+    const read = await readSources(supabase, issue);
+    if (!read.ok) return read;
+    const { inputs, sources, budgetNotes } = read;
+    const tables = issue.data_ideas.filter((idea) => idea.checked);
+    const user = draftUser({
+      audience: issue.audience || settings.audience,
+      ending: settings.ending,
+      view: issue.view,
+      points,
+      tables,
+      sources,
+      siteArticles: site.articles,
+      angle: issue.chosen_angle,
+      today: today(),
+    });
     const prompt = await loadPrompt(supabase, "newsletter_draft", { purpose: "Newsletter: write the draft" });
     if (!prompt.ok) return { ok: false, error: prompt.error };
     const result = await callClaudeAgent<unknown>({
@@ -308,7 +438,7 @@ export async function writeDraft(supabase: ServiceClient, issueId: string): Prom
     const parsed = parseDraft(result.input, { siteArticles: site.articles, sourceUrls });
     if (!parsed.ok) return { ok: false, error: parsed.error };
     const parts: DraftParts = { article: parsed.article, email: parsed.email, linkedin: parsed.linkedin };
-    const done = await updateIssue(supabase, issueId, parts);
+    const done = await updateIssue(supabase, issueId, { ...parts, draft_basis: draftBasis(issue) });
     if (!done.ok) return done;
     const notes = [
       ...(site.error ? [`The list of site articles could not be loaded (${site.error}), so the draft has no internal links. Add them by hand.`] : []),

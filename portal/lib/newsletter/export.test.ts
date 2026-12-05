@@ -8,6 +8,11 @@ const base: NewsletterIssue = {
   idea_id: null,
   audience: "Founders Looking to Raise Capital",
   inputs: [],
+  points: [],
+  view: "",
+  data_ideas: [],
+  step: 1,
+  draft_basis: "",
   angles: [],
   chosen_angle: null,
   status: "draft",
@@ -22,6 +27,9 @@ test("an empty issue still downloads, saying what is not written yet", () => {
   const md = issueMarkdown(base);
   assert.match(md, /^# Newsletter Issue: Untitled draft\n/);
   assert.match(md, /## Sources\n\nNone\./);
+  assert.match(md, /## Points From the Sources\n\nNone\./);
+  assert.match(md, /## Your View\n\nNot written yet\./);
+  assert.match(md, /## From Rupert's Database\n\nNone\./);
   assert.match(md, /## Article\n\nNot written yet\./);
   assert.match(md, /## Email\n\nNot written yet\./);
   assert.doesNotMatch(md, /Source Text As Read/);
@@ -37,6 +45,24 @@ test("a full issue has every part, and source text is quoted", () => {
       { kind: "link", url: "https://blocked.example/b", status: "failed", problem: "The site refused." },
       { kind: "pdf", name: "report.pdf", text: "Report text.", status: "shortened", problem: "Long." },
     ],
+    points: [
+      { id: "p1", layer: "article", text: "Median seed rounds reached $3.1M.", source: 0, checked: true },
+      { id: "p2", layer: "article", text: "A point left out.", source: 0, checked: false },
+      { id: "p3", layer: "audience", text: "Asks under $2.5M may read as small.", source: null, checked: true, own: true },
+    ],
+    view: "Raise from US funds first.",
+    data_ideas: [
+      {
+        id: "d1",
+        title: "US vs Europe Seed Funds",
+        why: "Backs the view.",
+        placement: "After the opening.",
+        spec: { group_by: ["region"], filters: [], measure: "funds", top: 5 },
+        result: { columns: ["Region (HQ)", "Funds"], rows: [["United States", 40], ["Europe", 30]], total_funds: 70, total_contacts: 90, as_of: "December 2026" },
+        checked: true,
+      },
+    ],
+    step: 3,
     angles: [angle],
     chosen_angle: angle,
     article: {
@@ -60,7 +86,15 @@ test("a full issue has every part, and source text is quoted", () => {
     "1. https://example.com/a (A Post) [read]",
     "2. https://blocked.example/b [failed: The site refused.]",
     "3. PDF: report.pdf [shortened: Long.]",
-    "## Chosen Angle",
+    "- **Step:** 3",
+    "## Points From the Sources\n\n- [x] Median seed rounds reached $3.1M. (Source 1 (A Post))\n- [ ] A point left out. (Source 1 (A Post))",
+    "## Points Relevant to Founders Looking to Raise Capital\n\n- [x] Asks under $2.5M may read as small. (Your Own Point)",
+    "## Your View\n\nRaise from US funds first.",
+    "### [x] US vs Europe Seed Funds",
+    "- **Where it goes:** After the opening.",
+    "- **Counted:** Funds by Region (HQ). Rupert's database, December 2026: 70 funds, 90 contacts.",
+    "| Region (HQ) | Funds |\n| --- | ---: |\n| United States | 40 |\n| Europe | 30 |",
+    "## Angle Used",
     "## Angles Suggested",
     "- **Slug:** what-the-batch-tells-you",
     "- **Keywords:** yc batch, seed",

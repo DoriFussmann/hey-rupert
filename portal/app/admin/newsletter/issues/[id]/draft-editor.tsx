@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { saveIssueDraft } from "@/app/admin/newsletter-write-actions";
 import { fieldClass, labelClass, primaryButton, smallButton, type Message } from "@/app/admin/newsletter/styles";
 import { MarkdownBody } from "@/components/markdown-body";
+import { splitTables, type MdTable } from "@/lib/newsletter/md-table";
 import { ARTICLE_URL, LIMITS, wordCount, type IssueArticle, type IssueEmail, type IssueLinkedin, type NewsletterIssue } from "@/lib/newsletter/write";
 
 type ArticleForm = Omit<IssueArticle, "keywords" | "tags"> & { keywords: string; tags: string };
@@ -95,6 +96,49 @@ function CopyButton({ text }: { text: string }) {
   );
 }
 
+/** A markdown table from the draft, as plain-text cells (the shared preview does not read tables). */
+function PreviewTable({ table }: { table: MdTable }) {
+  const align = (i: number) => (table.align[i] === "right" ? "text-right" : table.align[i] === "center" ? "text-center" : "text-left");
+  return (
+    <div className="my-sm overflow-x-auto rounded-md border border-border">
+      <table className="w-full text-body-sm">
+        <thead>
+          <tr className="border-b border-border">
+            {table.header.map((cell, i) => (
+              <th key={i} className={`px-sm py-xs font-normal text-muted ${align(i)}`}>
+                {cell}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {table.rows.map((row, r) => (
+            <tr key={r} className="border-b border-border last:border-b-0">
+              {row.map((cell, i) => (
+                <td key={i} className={`px-sm py-xs text-body ${align(i)}`}>
+                  {cell}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** The newsletter preview: markdown as everywhere else, with its tables drawn as tables. */
+function DraftPreview({ content }: { content: string }) {
+  if (!content.trim()) return <MarkdownBody content={content} emptyLabel="Nothing to preview yet." />;
+  return (
+    <>
+      {splitTables(content).map((segment, i) =>
+        segment.kind === "table" ? <PreviewTable key={i} table={segment.table} /> : <MarkdownBody key={i} content={segment.text} emptyLabel="" />,
+      )}
+    </>
+  );
+}
+
 function MarkdownField({
   label,
   value,
@@ -136,7 +180,7 @@ function MarkdownField({
       </div>
       {preview ? (
         <div className="mt-sm rounded-md border border-border bg-background p-md">
-          <MarkdownBody content={value} emptyLabel="Nothing to preview yet." />
+          <DraftPreview content={value} />
         </div>
       ) : (
         <textarea
