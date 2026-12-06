@@ -138,6 +138,8 @@ export function weekPlan(input: {
   nextPushDay: string;
   /** Paused: no new investors are planned. */
   paused?: boolean;
+  /** The client's confirmed day choices (step 3): true sends (a holiday too), false is off. Absent: as before. */
+  sendingOn?: (day: string) => boolean | null | undefined;
 }): WeekPlan {
   const base = {
     today: addDays(input.weekStart, -1),
@@ -147,6 +149,7 @@ export function weekPlan(input: {
     followups: input.followups,
     contacts: input.contacts,
     nextPushDay: input.nextPushDay,
+    ...(input.sendingOn ? { sendingOn: input.sendingOn } : {}),
   };
   const waiting = Math.max(0, input.waiting);
   const available = Math.max(0, Math.min(waiting, input.available ?? waiting));

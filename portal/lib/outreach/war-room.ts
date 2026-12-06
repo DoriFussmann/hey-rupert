@@ -273,6 +273,8 @@ export function weekAhead(input: {
   queued: number;
   /** The send day the next evening push fills (presend.ts targetSendDay): days before it get no more new investors. */
   nextPushDay: string;
+  /** Weekly Readiness's day choice for this client (true: sends, even on a holiday; false: off). Absent: weekdays that aren't holidays. */
+  sendingOn?: (day: string) => boolean | null | undefined;
 }): WeekDay[] {
   const { settings } = input;
   const loaded = new Map<string, number>();
@@ -289,7 +291,8 @@ export function weekAhead(input: {
   return Array.from({ length: 7 }, (_, i) => {
     const day = addDays(input.today, i);
     const holiday = federalHolidayOn(day);
-    const sending = !isWeekendDay(day) && !holiday;
+    const choice = isWeekendDay(day) ? undefined : input.sendingOn?.(day);
+    const sending = choice ?? (!isWeekendDay(day) && !holiday);
     if (!sending) return { day, sending, holiday, cap: 0, firsts: 0, loaded: 0, followups: 0 };
     if (input.sendStartDay && day < input.sendStartDay) return { day, sending: false, holiday: null, before: true, cap: 0, firsts: 0, loaded: 0, followups: 0 };
     const cap = capForWeek(settings, campaignWeek(input.launchDay, day));

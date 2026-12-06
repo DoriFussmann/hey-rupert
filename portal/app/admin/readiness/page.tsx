@@ -3,7 +3,7 @@ import { requireAdmin } from "@/lib/auth";
 import { isServiceRoleConfigured } from "@/lib/env";
 import { EASTERN, localDate } from "@/lib/outreach/live";
 import { isMonday } from "@/lib/outreach/readiness";
-import { currentStep, isStepNo, weekChoices } from "@/lib/outreach/readiness-flow";
+import { allowedWeeks, currentStep, isStepNo } from "@/lib/outreach/readiness-flow";
 import { loadGuidedView } from "@/lib/outreach/readiness-server";
 import { createServiceClient } from "@/lib/supabase/admin";
 
@@ -22,8 +22,8 @@ export default async function ReadinessPage({ searchParams }: { searchParams: { 
   }
   await requireAdmin();
   const today = localDate(Date.now(), EASTERN);
-  const choices = weekChoices(today);
-  // Only the weeks offered (next week; this week on a weekday): any other ?week= falls back to the default.
+  const choices = allowedWeeks(today);
+  // Only the weeks offered (this week on a weekday, next week, the week after): any other ?week= falls back to the default.
   const weekStart = searchParams.week && isMonday(searchParams.week) && choices.choices.some((c) => c.weekStart === searchParams.week) ? searchParams.week : choices.default;
   const view = await loadGuidedView(createServiceClient(), weekStart);
   const asked = Number(searchParams.step);
