@@ -8,6 +8,9 @@ import { isHttpUrl, normalizeUrl, MAX_TITLE, MAX_URL, SETTING_LIMITS } from "./c
 import type { FeedItem } from "./fetch-page.ts";
 import type { DataIdea, IssueStep, Point } from "./flow.ts";
 import { stripTables } from "./md-table.ts";
+import { SITE_RULES, SLUG_PATTERN, siteRuleProblems } from "./site-rules.ts";
+
+export { SLUG_PATTERN };
 
 // ---------------------------------------------------------------------------
 // Sources
@@ -259,6 +262,17 @@ export function trimTo(text: string, max: number): string {
   return (space > max * 0.5 ? cut.slice(0, space) : cut).replace(/[\s,;:–-]+$/, "").trim();
 }
 
+/** trimTo, and when the cut lands inside a markdown link ("[label](http…"), the unfinished link is dropped too. */
+export function trimOutsideLinks(text: string, max: number): string {
+  const out = trimTo(text, max);
+  if (out.length === text.trim().length) return out;
+  const open = out.lastIndexOf("[");
+  if (open === -1) return out;
+  // A complete link after the last "[" is fine; anything else is a link cut in half.
+  if (/^\[[^\]\n]*\]\([^)\s]*\)/.test(out.slice(open))) return out;
+  return out.slice(0, open).replace(/[\s,;:–-]+$/, "").trim();
+}
+
 /** A URL slug: lowercase ASCII words joined by hyphens, at most 80 characters, cut at a word. */
 export function slugify(text: string, max = 80): string {
   const base = String(text ?? "")
@@ -275,7 +289,15 @@ export function slugify(text: string, max = 80): string {
   return (dash > max / 2 ? cut.slice(0, dash) : cut).replace(/-+$/, "");
 }
 
-export const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+/** Cuts text to at most `max` characters at a word boundary (never mid-word unless one word is longer than half of it). Never pads. */
+export function trimAtWord(text: string, max: number): string {
+  const t = text.trim();
+  if (t.length <= max) return t;
+  const cut = t.slice(0, max + 1);
+  const space = cut.lastIndexOf(" ");
+  const kept = space > max * 0.5 ? cut.slice(0, space) : t.slice(0, max);
+  return kept.replace(/[\s,;:–-]+$/, "").trim();
+}
 
 /** House style the model sometimes misses: no em dashes, no exclamation marks. */
 export function houseStyle(text: string): string {
@@ -605,6 +627,8 @@ export type IssueArticle = {
   faqs: Faq[];
   /** 3 to 5 one-sentence bullets for the box near the end of the article. Drafts made before this existed have none. */
   key_takeaways: string[];
+  /** 2 to 4 sentences: the dated state of play the letter responds to ("As of December 2026, ..."). Shown after the body, before Key Takeaways. Drafts made before this existed have none (""). */
+  where_things_stand: string;
   target_keyword: string;
   keywords: string[];
   tags: string[];
@@ -627,7 +651,7 @@ export type NewsletterIssue = {
   view: string;
   /** Step 2: statistics from Rupert's fund database, each with its table and check. */
   data_ideas: DataIdea[];
-  /** The step the admin is on (1 Sources, 2 Your View, 3 Draft, 4 Send). */
+  /** The step the admin is on (1 Sources, 2 Your View, 3 Draft, 4 Publish, 5 Send). */
   step: IssueStep;
   /** A fingerprint of the view, checked points and checked tables the draft was written from; empty before a draft. */
   draft_basis: string;
@@ -638,6 +662,10 @@ export type NewsletterIssue = {
   article: IssueArticle | null;
   email: IssueEmail | null;
   linkedin: IssueLinkedin | null;
+  /** When the letter was last pushed to Night Ventures, or null (newsletter_push.sql). */
+  pushed_at: string | null;
+  /** A fingerprint of the article as it was when last pushed (see push.ts), to say when it was edited since; empty before a push. */
+  pushed_basis: string;
   created_at: string;
   updated_at: string;
 };
@@ -656,12 +684,13 @@ export const LIMITS = {
   faqs: 5,
   key_takeaways: 5,
   key_takeaway: 160,
+  where_things_stand: SITE_RULES.where_things_stand.max,
   question: 200,
   answer: 1200,
   target_keyword: 100,
   keyword: 100,
   keywords: 6,
-  tags: 5,
+  tags: SITE_RULES.tags.max,
   tag: 60,
   internal_links: 4,
   external_links: 12,
@@ -705,9 +734,9 @@ export const DRAFT_TOOL = {
       article: {
         type: "object",
         properties: {
-          title: { type: "string", description: "At most 70 characters." },
-          description: { type: "string", description: "Meta description, at most 160 characters." },
-          slug: { type: "string", description: "lowercase-words-with-hyphens" },
+          title: { type: "string", description: `${SITE_RULES.title.min} to ${SITE_RULES.title.max} characters, counting spaces (the site's rule).` },
+          description: { type: "string", description: `Meta description, ${SITE_RULES.description.min} to ${SITE_RULES.description.max} characters (the site's rule).` },
+          slug: { type: "string", description: "lowercase-words-with-hyphens: lowercase letters, digits and single hyphens only" },
           short_answer: { type: "string", description: "2 to 3 sentences that answer the article's main question directly." },
           body_md: { type: "string", description: "700 to 1,100 words of markdown. H2 and H3 only, no H1." },
           faqs: {
@@ -723,9 +752,13 @@ export const DRAFT_TOOL = {
             maxItems: 5,
             description: "3 to 5 bullets, each one complete sentence of at most 160 characters: something the reader should remember or do, drawn from the letter's own argument, no new facts.",
           },
+          where_things_stand: {
+            type: "string",
+            description: `${SITE_RULES.where_things_stand.minSentences} to ${SITE_RULES.where_things_stand.maxSentences} sentences, at most ${SITE_RULES.where_things_stand.max} characters, opening "As of <Month Year>,": the dated, checkable state of play the letter responds to, with figures and dates from the checked points. No opinion, no advice, no links.`,
+          },
           target_keyword: { type: "string" },
           keywords: { type: "array", items: { type: "string" }, minItems: 3, maxItems: 6 },
-          tags: { type: "array", items: { type: "string" }, minItems: 3, maxItems: 5 },
+          tags: { type: "array", items: { type: "string" }, minItems: SITE_RULES.tags.min, maxItems: SITE_RULES.tags.max, description: `${SITE_RULES.tags.min} to ${SITE_RULES.tags.max} short lowercase tags (the site's rule).` },
           internal_links: {
             type: "array",
             maxItems: 4,
@@ -736,7 +769,7 @@ export const DRAFT_TOOL = {
             items: { type: "object", properties: { label: { type: "string" }, url: { type: "string" } }, required: ["label", "url"] },
           },
         },
-        required: ["title", "description", "slug", "short_answer", "body_md", "faqs", "key_takeaways", "target_keyword", "keywords", "tags", "internal_links", "external_links"],
+        required: ["title", "description", "slug", "short_answer", "body_md", "faqs", "key_takeaways", "where_things_stand", "target_keyword", "keywords", "tags", "internal_links", "external_links"],
       },
       email: {
         type: "object",
@@ -777,7 +810,7 @@ export function angleText(angle: Angle) {
 export function draftFixed(voice: string): string {
   const contract = `## Answer contract (always applies)
 Call ${DRAFT_TOOL.name} with article, email and linkedin.
-- article.title at most ${LIMITS.title} characters; article.description at most ${LIMITS.description}; article.slug lowercase words joined by hyphens.
+- article.title, article.description, article.slug, article.tags and article.where_things_stand follow the site's article rules below.
 - article.body_md is markdown with ## and ### headings only, never a single #. It does not repeat The Short Answer or the FAQs.
 - article.key_takeaways is 3 to 5 bullets for the Key Takeaways box shown near the end of the article. Each is one complete sentence of at most ${LIMITS.key_takeaway} characters, something the reader should remember or do, drawn from the letter's own argument. No new facts, numbers or links in them, and no bullet that repeats another.
 - internal_links only from the list of heyrupert.com articles in the request, with the exact URL. If there is no list, leave it empty.
@@ -791,7 +824,22 @@ Call ${DRAFT_TOOL.name} with article, email and linkedin.
 - Numbers from "Tables from Rupert's database" count as sourced: the source is Rupert's database, named with the month and year given. Use them exactly as given, in the article at the table's placement. Never work out figures the table does not give, never present them as the whole market, and never name a fund or a person from the database.
 - A table counts only the funds its note describes (its filters). A sentence about it says what was counted ("Of the [N] funds in Rupert's database that invest at seed ..."), never turns that count into the size of the whole database, and respects the note: where a fund can be counted under more than one value, never add the rows up or call them shares of a total.
 - email.body_md has at most one figure from those tables, in a sentence. With no tables in the request, do not mention Rupert's database at all.`;
-  return [contract, thesis, HOUSE_RULES, voiceBlock(voice)].join("\n\n");
+  return [contract, siteRulesBlock(), thesis, HOUSE_RULES, voiceBlock(voice)].join("\n\n");
+}
+
+/** The site's article rules as the draft request states them. They replace any other length in the managed prompt above (its "at most 70 characters" title, its "3 to 5" tags). */
+export function siteRulesBlock(): string {
+  const r = SITE_RULES;
+  return `## The site's article rules (always apply; the site's build fails on an article that breaks them)
+These replace any other length or count given above for the same field (such as a title of "at most 70 characters" or "3 to 5" tags): the stricter rule here wins.
+- article.title is ${r.title.min} to ${r.title.max} characters, counting spaces. Count before you answer: under ${r.title.min} or over ${r.title.max} fails.
+- article.description is ${r.description.min} to ${r.description.max} characters, counting spaces.
+- article.slug is lowercase letters, digits and single hyphens only.
+- article.tags: ${r.tags.min} to ${r.tags.max} short lowercase tags.
+- article.key_takeaways: ${r.key_takeaways.min} to ${r.key_takeaways.max}. article.faqs: ${r.faqs.min} to ${r.faqs.max}, each with a question and an answer.
+- article.where_things_stand: ${r.where_things_stand.minSentences} to ${r.where_things_stand.maxSentences} sentences, at most ${r.where_things_stand.max} characters, stating where the subject stands as of today's date (in the request): the dated, checkable state of play the letter responds to, with the figures and dates from the checked points. It opens with "As of <Month Year>," (for example "As of December 2026,") so it still reads correctly in a few months. No opinion, no advice, no links. It is shown as its own section after the body, so the body does not repeat it.
+- article.body_md never has its own "The Short Answer", "Key Takeaways" or "Where Things Stand" heading: those sections are added around it.
+- No raw HTML in any field (no tags such as <div> or <br>): Markdown only.`;
 }
 
 const KEYWORD_FILLER = new Set(["a", "an", "the", "to", "for", "of", "in", "on", "and", "or", "your", "you", "how", "what", "why", "is", "are", "do", "does", "with", "that", "one", "guide"]);
@@ -862,12 +910,13 @@ export function asArticle(raw: unknown): IssueArticle | null {
     .slice(0, LIMITS.external_links);
   return {
     title,
-    description: trimTo(str(v.description), LIMITS.description),
+    description: trimAtWord(str(v.description), LIMITS.description),
     slug: str(v.slug).slice(0, LIMITS.slug),
     short_answer: trimTo(str(v.short_answer), LIMITS.short_answer),
     body_md: body,
     faqs: faqList(v.faqs),
     key_takeaways: stringList(v.key_takeaways, LIMITS.key_takeaways, LIMITS.key_takeaway),
+    where_things_stand: trimTo(str(v.where_things_stand), LIMITS.where_things_stand),
     target_keyword: trimTo(str(v.target_keyword), LIMITS.target_keyword),
     keywords: stringList(v.keywords, LIMITS.keywords, LIMITS.keyword),
     tags: stringList(v.tags, LIMITS.tags, LIMITS.tag),
@@ -898,8 +947,12 @@ export type DraftParts = { article: IssueArticle; email: IssueEmail; linkedin: I
  * The AI's draft, checked and repaired: links not in the allowed lists are
  * dropped, an H1 is demoted, over-long fields are cut at a sentence end,
  * house style is applied, and a missing {{article_url}} gets a closing line.
+ * An over-long description is cut at a word; extra tags are left out. What
+ * cannot be repaired safely (a title outside 55 to 60 characters, a short
+ * description, too few tags or FAQs, Where Things Stand) is never changed:
+ * the site's rule problems are added to `notes` instead.
  * Fails only when the article title, the body or the email body is missing.
- * `notes` says what was repaired, in plain words.
+ * `notes` says what was repaired, and what still breaks the site's rules, in plain words.
  */
 export function parseDraft(raw: unknown, allowed: { siteArticles: SiteArticle[]; sourceUrls: string[] }): ({ ok: true; notes: string[] } & DraftParts) | { ok: false; error: string } {
   const v = record(raw);
@@ -946,11 +999,15 @@ export function parseDraft(raw: unknown, allowed: { siteArticles: SiteArticle[];
     return out.text;
   };
   let shortAnswer = clean(houseStyle(cut("short answer", str(a.short_answer), LIMITS.short_answer)));
-  if (!shortAnswer) notes.push("The Short Answer came back empty. Write one before publishing.");
   let description = houseStyle(str(a.description));
   if (!description && shortAnswer) description = shortAnswer;
-  description = cut("description", description, LIMITS.description);
+  // Over the site's 160: cut at a word, which is safe for a meta description. Under 140 is never padded: the site rules below say so.
+  if (description.length > LIMITS.description) {
+    description = trimAtWord(description, LIMITS.description);
+    notes.push(`The description was over ${LIMITS.description} characters and was cut at a word to ${description.length}. Check it reads well.`);
+  }
   shortAnswer = shortAnswer.trim();
+  const whereThingsStand = clean(houseStyle(cut("Where Things Stand", str(a.where_things_stand), LIMITS.where_things_stand))).trim();
 
   let slug = slugify(str(a.slug) || title);
   if (!SLUG_PATTERN.test(slug)) slug = slugify(title);
@@ -991,13 +1048,15 @@ export function parseDraft(raw: unknown, allowed: { siteArticles: SiteArticle[];
   const taken = targetKeyword ? keywordOverlap(targetKeyword, allowed.siteArticles) : null;
   if (taken) notes.push(`The target keyword "${targetKeyword}" is already the topic of "${taken.title}" on the site. Two articles after the same phrase compete: pick a narrower keyword for this one.`);
   const faqs = faqList(a.faqs, (text) => clean(houseStyle(text)));
-  if (faqs.length < 3) notes.push(`Only ${faqs.length} FAQ${faqs.length === 1 ? "" : "s"} came back; the aim is 3 to 5.`);
   const takeaways = stringList(
-    (Array.isArray(a.key_takeaways) ? a.key_takeaways : []).map((t) => clean(houseStyle(trimTo(str(t).replace(/^[-*•]\s*/, ""), LIMITS.key_takeaway)))),
+    // Links are cleaned first, then the text is cut, so a cut never leaves half a link behind.
+    (Array.isArray(a.key_takeaways) ? a.key_takeaways : []).map((t) => trimOutsideLinks(clean(houseStyle(str(t).replace(/^[-*•]\s*/, ""))), LIMITS.key_takeaway)),
     LIMITS.key_takeaways,
     LIMITS.key_takeaway,
   );
-  if (takeaways.length < 3) notes.push(`Only ${takeaways.length} Key Takeaway${takeaways.length === 1 ? "" : "s"} came back; the aim is 3 to 5. Add some in the Article tab.`);
+  const allTags = stringList(a.tags, Number.POSITIVE_INFINITY, LIMITS.tag).map((t) => t.toLowerCase());
+  const tags = Array.from(new Set(allTags)).slice(0, LIMITS.tags);
+  if (allTags.length > LIMITS.tags) notes.push(`${allTags.length} tags came back; the site allows at most ${LIMITS.tags}, so the last ${allTags.length - LIMITS.tags === 1 ? "one was" : `${allTags.length - LIMITS.tags} were`} left out.`);
 
   const article: IssueArticle = {
     title,
@@ -1007,9 +1066,10 @@ export function parseDraft(raw: unknown, allowed: { siteArticles: SiteArticle[];
     body_md: body.trim(),
     faqs,
     key_takeaways: takeaways,
+    where_things_stand: whereThingsStand,
     target_keyword: targetKeyword,
     keywords,
-    tags: stringList(a.tags, LIMITS.tags, LIMITS.tag).map((t) => t.toLowerCase()),
+    tags,
     internal_links: internal,
     external_links: external,
   };
@@ -1056,7 +1116,10 @@ export function parseDraft(raw: unknown, allowed: { siteArticles: SiteArticle[];
   for (const [label, text] of [["Profile", linkedin.profile], ["Page", linkedin.page]] as const) {
     if (text.length > 500 && !text.trim().includes("\n")) notes.push(`The LinkedIn ${label} post is one block of text. Break it into short paragraphs before posting.`);
   }
-  if (otherRemoved > 0) notes.push(`${otherRemoved} link${otherRemoved === 1 ? "" : "s"} or web address${otherRemoved === 1 ? "" : "es"} in The Short Answer, the FAQs or the LinkedIn posts ${otherRemoved === 1 ? "was" : "were"} not to a source or a site article and ${otherRemoved === 1 ? "was" : "were"} taken out.`);
+  if (otherRemoved > 0) notes.push(`${otherRemoved} link${otherRemoved === 1 ? "" : "s"} or web address${otherRemoved === 1 ? "" : "es"} in The Short Answer, Where Things Stand, the FAQs or the LinkedIn posts ${otherRemoved === 1 ? "was" : "were"} not to a source or a site article and ${otherRemoved === 1 ? "was" : "were"} taken out.`);
+
+  // What could not be repaired safely stays as written, with a note: the Site Rules checklist shows the same, and the push waits for it.
+  notes.push(...siteRuleProblems(article));
 
   return { ok: true, article, email, linkedin, notes };
 }
@@ -1098,6 +1161,7 @@ export function issueProblems(raw: { article?: unknown; email?: unknown; linkedi
       if (!text) problems.push(`Key Takeaway ${i + 1} is empty. Fill it in or remove it.`);
       over(`Key Takeaway ${i + 1}`, text, LIMITS.key_takeaway);
     });
+    over("Where Things Stand", str(a.where_things_stand), LIMITS.where_things_stand);
     over("target keyword", str(a.target_keyword), LIMITS.target_keyword);
     if (Array.isArray(a.keywords) && a.keywords.length > LIMITS.keywords) problems.push(`Keep it to ${LIMITS.keywords} keywords.`);
     if (Array.isArray(a.tags) && a.tags.length > LIMITS.tags) problems.push(`Keep it to ${LIMITS.tags} tags.`);

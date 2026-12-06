@@ -362,6 +362,11 @@ test("readPage end to end: reads, follows a redirect, refuses private hops, caps
     // A site that turns the reader away is marked, so the caller can try another way; a missing page is not.
     const forbidden = await readPage(`${s.base}/forbidden`, { testHooks: hooks });
     assert.ok(!forbidden.ok && forbidden.refused === true);
+    // The status comes back with the failure, so the live check can tell "not found" from "could not check".
+    const refusedRaw = await fetchPublic(`${s.base}/forbidden`, { testHooks: hooks });
+    assert.ok(!refusedRaw.ok && refusedRaw.status === 403);
+    const absent = await fetchPublic(`${s.base}/no-such-page`, { testHooks: hooks });
+    assert.ok(!absent.ok && absent.status === 404);
     const notFound = await readPage(`${s.base}/nothing-here`, { testHooks: hooks });
     assert.ok(!notFound.ok && !notFound.refused);
 

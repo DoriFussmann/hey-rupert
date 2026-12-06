@@ -30,6 +30,12 @@ export function isPublicPath(pathname: string) {
     pathname === "/api/newsletter/confirm" ||
     pathname === "/api/newsletter/unsubscribe" ||
     pathname === "/api/newsletter/feedback" ||
+    // Night Ventures reads a finished letter here, from its page in the
+    // admin's browser, with no session (approved by the CEO, 2026-12-05).
+    // Exact path only. It serves only a letter found by the SHA-256 of a
+    // 64-character random token that is single-use and valid ten minutes,
+    // answers only TNV's origin, and refuses everything else with one 404.
+    pathname === "/api/newsletter/export" ||
     pathname.startsWith("/_next") ||
     pathname.startsWith("/favicon")
   );

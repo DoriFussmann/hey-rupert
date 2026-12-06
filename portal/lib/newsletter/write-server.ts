@@ -59,6 +59,8 @@ import {
 } from "./flow.ts";
 import { fundDataProfile, runDataSpec } from "./fund-data.ts";
 import { loadFundData } from "./fund-data-server.ts";
+import { PUSH_MIGRATION_MISSING, isPushSchemaMissing } from "./push-run.ts";
+import { clearSavedAddress } from "./article-address.ts";
 
 // The server side of a newsletter issue: issues in the database, reading the
 // sources (links through the safe reader, PDFs through Claude), and the AI
@@ -77,6 +79,7 @@ export const ISSUES_TABLE_MISSING =
 /** A readable message for a database error on issues. */
 export function issueErrorMessage(error: { message: string; code?: string }): string {
   if (isFlowSchemaMissing(error)) return FLOW_MIGRATION_MISSING;
+  if (isPushSchemaMissing(error)) return PUSH_MIGRATION_MISSING;
   if (error.code === "42P01" || error.code === "PGRST205" || error.message.includes("newsletter_issues")) return ISSUES_TABLE_MISSING;
   return newsletterErrorMessage(error);
 }
@@ -118,6 +121,8 @@ export function asIssue(row: Record<string, unknown>): NewsletterIssue {
     article: asArticle(row.article),
     email: asEmail(row.email),
     linkedin: asLinkedin(row.linkedin),
+    pushed_at: typeof row.pushed_at === "string" ? row.pushed_at : null,
+    pushed_basis: typeof row.pushed_basis === "string" ? row.pushed_basis : "",
     created_at: String(row.created_at ?? ""),
     updated_at: String(row.updated_at ?? ""),
   };
@@ -160,6 +165,21 @@ export async function updateIssue(supabase: ServiceClient, id: string, patch: Re
   if (error) return { ok: false, error: issueErrorMessage(error) };
   if (!data) return { ok: false, error: "Issue not found." };
   return { ok: true, issue: asIssue(data as Record<string, unknown>) };
+}
+
+/**
+ * What to add to a patch that saves a new article: `article_url: null` when
+ * the slug changes and the saved address was the one derived from the old
+ * slug (see clearSavedAddress). An address set by hand is kept.
+ */
+export async function addressPatchForArticle(supabase: ServiceClient, issueId: string, newSlug: unknown): Promise<Result<{ patch: Record<string, unknown> }>> {
+  const { data, error } = await supabase.from("newsletter_issues").select("article, article_url").eq("id", issueId).maybeSingle();
+  if (error) return { ok: false, error: issueErrorMessage(error) };
+  if (!data) return { ok: false, error: "Issue not found." };
+  const row = data as Record<string, unknown>;
+  const oldSlug = asArticle(row.article)?.slug ?? "";
+  const saved = typeof row.article_url === "string" ? row.article_url : null;
+  return { ok: true, patch: clearSavedAddress(saved, oldSlug, newSlug) ? { article_url: null } : {} };
 }
 
 // ---------------------------------------------------------------------------
@@ -438,7 +458,9 @@ export async function writeDraft(supabase: ServiceClient, issueId: string): Prom
     const parsed = parseDraft(result.input, { siteArticles: site.articles, sourceUrls });
     if (!parsed.ok) return { ok: false, error: parsed.error };
     const parts: DraftParts = { article: parsed.article, email: parsed.email, linkedin: parsed.linkedin };
-    const done = await updateIssue(supabase, issueId, { ...parts, draft_basis: draftBasis(issue) });
+    const address = await addressPatchForArticle(supabase, issueId, parsed.article.slug);
+    if (!address.ok) return address;
+    const done = await updateIssue(supabase, issueId, { ...parts, ...address.patch, draft_basis: draftBasis(issue) });
     if (!done.ok) return done;
     const notes = [
       ...(site.error ? [`The list of site articles could not be loaded (${site.error}), so the draft has no internal links. Add them by hand.`] : []),

@@ -1,8 +1,8 @@
 "use client";
 
 // "As on the Site": a read-only preview of the letter with the look of an
-// article on heyrupert.com (the table style, The Short Answer card, the Key
-// Takeaways box, the FAQs). A close copy, not the real thing: the styles are
+// article on heyrupert.com (the table style, The Short Answer card, Where
+// Things Stand, the Key Takeaways box, the FAQs). A close copy, not the real thing: the styles are
 // copied by hand into site-preview.module.css, and its header lists the site
 // and seo-core files and versions they came from, to re-sync when the site's
 // design changes. Everything is scoped under that module's classes, so nothing
@@ -13,10 +13,12 @@ import { useEffect, useState, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import { siteDate } from "@/lib/newsletter/article-address";
 import { splitTables, type MdTable } from "@/lib/newsletter/md-table";
+import { previewText } from "@/lib/newsletter/preview-guard";
+import { PreviewBoundary } from "./preview-boundary";
 import type { IssueArticle } from "@/lib/newsletter/write";
 import styles from "./site-preview.module.css";
 
-export type SitePreviewArticle = Pick<IssueArticle, "title" | "short_answer" | "body_md" | "key_takeaways" | "faqs">;
+export type SitePreviewArticle = Pick<IssueArticle, "title" | "short_answer" | "body_md" | "key_takeaways" | "faqs"> & { where_things_stand?: string };
 
 /** The width of the article column on the site at desktop size (the 1160px page minus its padding, the contents column and the gap). */
 export const DESKTOP_WIDTH = 832;
@@ -90,22 +92,43 @@ function Table({ table }: { table: MdTable }) {
   );
 }
 
+/** A note in place of text the preview will not draw (see preview-guard.ts). */
+function Refused({ message }: { message: string }) {
+  return <p className="rounded-md border border-warning/40 bg-white p-sm text-body-sm text-body">{message}</p>;
+}
+
 function Body({ markdown }: { markdown: string }) {
+  const safe = previewText(markdown);
+  if (!safe.ok) return <Refused message={safe.message} />;
   return (
     <div className={styles.body}>
-      {splitTables(markdown).map((segment, i) => (segment.kind === "table" ? <Table key={i} table={segment.table} /> : <Markdown key={i} content={segment.text} />))}
+      {splitTables(safe.text).map((segment, i) => (segment.kind === "table" ? <Table key={i} table={segment.table} /> : <Markdown key={i} content={segment.text} />))}
     </div>
   );
 }
 
 export function SitePreview({ article }: { article: SitePreviewArticle }) {
+  return (
+    <PreviewBoundary resetKey={article}>
+      <SitePreviewInner article={article} />
+    </PreviewBoundary>
+  );
+}
+
+function SitePreviewInner({ article }: { article: SitePreviewArticle }) {
   const [wide, setWide] = useState(true);
   const [today, setToday] = useState("");
   useEffect(() => setToday(siteDate(new Date())), []);
 
-  const takeaways = (article.key_takeaways ?? []).filter((t) => t.trim());
+  // Short fields are capped when saved, but an unsaved edit is not: the same guard as the body.
+  const guarded = (text: string) => {
+    const safe = previewText(text.trim());
+    return safe.ok ? safe.text : "";
+  };
+  const shortAnswer = guarded(article.short_answer);
+  const whereThingsStand = guarded(article.where_things_stand ?? "");
+  const takeaways = (article.key_takeaways ?? []).map(guarded).filter(Boolean);
   const faqs = article.faqs.filter((f) => f.question.trim() && f.answer.trim());
-  const shortAnswer = article.short_answer.trim();
 
   return (
     <div className="grid gap-sm">
@@ -162,6 +185,18 @@ export function SitePreview({ article }: { article: SitePreviewArticle }) {
           ) : null}
 
           <Body markdown={article.body_md} />
+
+          {whereThingsStand ? (
+            // On the site this is a "## Where Things Stand" section of the article body, between Night Ventures' markers.
+            <section className={styles.body} aria-label="Where Things Stand">
+              <h2>Where Things Stand</h2>
+              {whereThingsStand.split(/\n{2,}/).map((paragraph, i) => (
+                <p key={i}>
+                  <Inline content={paragraph} />
+                </p>
+              ))}
+            </section>
+          ) : null}
 
           {takeaways.length > 0 ? (
             <aside className={styles.card} aria-label="Key Takeaways">

@@ -55,7 +55,8 @@ test("stripTables takes every table out and says how many", () => {
 
 test("the newsletter draft preview draws tables; the shared markdown preview is unchanged", () => {
   const editor = readFileSync(new URL("../../app/admin/newsletter/issues/[id]/draft-editor.tsx", import.meta.url), "utf8");
-  assert.match(editor, /splitTables\(content\)/);
+  // Tables are split from the guarded text (preview-guard.ts), never the raw content.
+  assert.match(editor, /splitTables\(safe\.text\)/);
   assert.match(editor, /<DraftPreview content=\{value\} \/>/);
   // Cells are text children, never injected HTML.
   assert.doesNotMatch(editor, /dangerouslySetInnerHTML/);

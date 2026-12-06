@@ -29,9 +29,12 @@ import {
   siteArticlesFromFeed,
   slugify,
   sourcesBlock,
+  trimAtWord,
+  trimOutsideLinks,
   trimTo,
   type IssueInput,
 } from "./write.ts";
+import { siteRuleProblems } from "./site-rules.ts";
 
 test("asIssueInputs keeps links, text and PDFs, caps text and drops the rest", () => {
   const out = asIssueInputs([
@@ -310,7 +313,7 @@ test("parseDraft repairs links, headings, lengths, slug and the article link", (
   assert.match(linkedin.profile, /#vc #seed #startups fundraising/);
   assert.ok(linkedin.profile.endsWith(ARTICLE_URL));
   assert.ok(linkedin.page.endsWith(ARTICLE_URL));
-  for (const fragment of [/title was over 70/, /top-level heading/, /1 link in the body was not/, /1 internal link was not on the list/, /1 external link was not one of the sources/, /Only 1 FAQ/, /did not link to the article/, /description was over 160/]) {
+  for (const fragment of [/title was over 70/, /top-level heading/, /1 link in the body was not/, /1 internal link was not on the list/, /1 external link was not one of the sources/, /The article has 1 FAQ; the site needs 3 to 5/, /did not link to the article/, /description was over 160/]) {
     assert.ok(notes.some((n) => fragment.test(n)), String(fragment));
   }
 });
@@ -465,12 +468,12 @@ test("parseDraft notes fewer than 3 Key Takeaways, and missing ones are an empty
   assert.ok(few.ok);
   if (!few.ok) return;
   assert.deepEqual(few.article.key_takeaways, ["Only one."]);
-  assert.ok(few.notes.some((n) => /Only 1 Key Takeaway came back/.test(n)));
+  assert.ok(few.notes.some((n) => /The article has 1 Key Takeaway; the site needs 3 to 5/.test(n)));
   const none = parseDraft(draft(), ALLOWED);
   assert.ok(none.ok);
   if (!none.ok) return;
   assert.deepEqual(none.article.key_takeaways, []);
-  assert.ok(none.notes.some((n) => /Only 0 Key Takeaways came back/.test(n)));
+  assert.ok(none.notes.some((n) => /The article has 0 Key Takeaways; the site needs 3 to 5/.test(n)));
   const notAList = parseDraft(draft({ article: { key_takeaways: "one string" } }), ALLOWED);
   assert.ok(notAList.ok);
   if (notAList.ok) assert.deepEqual(notAList.article.key_takeaways, []);
@@ -499,4 +502,165 @@ test("Key Takeaways are in the output schema, the fixed request text and the man
   void _gone;
   assert.deepEqual(issueProblems({ article: old }), []);
   assert.deepEqual(asArticle({ ...old, title: "T", body_md: "B" })?.key_takeaways, []);
+});
+
+// ---------------------------------------------------------------------------
+// The site's article rules in every draft
+
+const GOOD_WTS = "As of December 2026, the median seed round was $3.1M, per Carta. Most funds in Rupert's database that invest at seed are in the U.S. and Europe.";
+
+/** A draft whose article meets every site rule once parsed (no site list, so no internal links). */
+function siteDraft(article: Record<string, unknown> = {}) {
+  return draft({
+    article: {
+      title: "How Seed Founders Should Read the Fund Data for 2027 Rounds",
+      description: "Most seed funds now ask for proof before a first meeting. Here is what the numbers say, and what to send before you ask an investor for any of their time.",
+      slug: "seed-founders-fund-data",
+      body_md: BODY.replace("# The Real Question", "## The Real Question"),
+      faqs: [
+        { question: "Q1?", answer: "A1." },
+        { question: "Q2?", answer: "A2." },
+        { question: "Q3?", answer: "A3." },
+      ],
+      key_takeaways: ["One thing to remember.", "A second thing to do.", "A third thing to check."],
+      where_things_stand: GOOD_WTS,
+      tags: ["fundraising", "seed", "vc", "investors"],
+      internal_links: [],
+      external_links: [],
+      ...article,
+    },
+  });
+}
+const NO_SITE = { siteArticles: [], sourceUrls: ["https://www.ycombinator.com/blog/batch/"] };
+
+test("a draft that meets the site's rules parses with no site-rule notes and keeps Where Things Stand", () => {
+  const out = parseDraft(siteDraft(), NO_SITE);
+  assert.ok(out.ok);
+  if (!out.ok) return;
+  assert.equal(out.article.title.length, 59);
+  assert.ok(out.article.description.length >= 140 && out.article.description.length <= 160);
+  assert.equal(out.article.where_things_stand, GOOD_WTS);
+  assert.deepEqual(siteRuleProblems(out.article), []);
+  assert.ok(!out.notes.some((n) => /the site needs|Where Things Stand/.test(n)), out.notes.join(" | "));
+});
+
+test("parser: what cannot be repaired safely stays as written, with a note", () => {
+  const title48 = "How Seed Founders Should Read the Fund Data Now.";
+  assert.equal(title48.length, 48);
+  const out = parseDraft(siteDraft({ title: title48, description: "Too short to be a meta description.", tags: ["a", "b", "c"], where_things_stand: "Seed rounds are larger now." }), NO_SITE);
+  assert.ok(out.ok);
+  if (!out.ok) return;
+  assert.equal(out.article.title, title48, "a short title is never padded or rewritten");
+  assert.equal(out.article.description, "Too short to be a meta description.");
+  assert.deepEqual(out.article.tags, ["a", "b", "c"]);
+  assert.equal(out.article.where_things_stand, "Seed rounds are larger now.");
+  for (const note of [
+    "The title is 48 characters; the site needs 55 to 60.",
+    "The description is 35 characters; the site needs 140 to 160.",
+    "The article has 3 tags; the site needs 4 to 6.",
+    "Where Things Stand has 1 sentence; the site needs 2 to 4.",
+  ]) {
+    assert.ok(out.notes.includes(note), note);
+  }
+  assert.ok(out.notes.some((n) => /should say "As of <Month Year>"/.test(n)));
+  // A title over 60 is not cut to fit either (only the old 70-character storage cap cuts).
+  const title65 = "How Seed Founders Should Read the Fund Data for Their 2027 Raises";
+  assert.equal(title65.length, 65);
+  const long = parseDraft(siteDraft({ title: title65 }), NO_SITE);
+  assert.ok(long.ok && long.article.title === title65 && long.notes.includes("The title is 65 characters; the site needs 55 to 60."));
+  const missing = parseDraft(siteDraft({ where_things_stand: undefined }), NO_SITE);
+  assert.ok(missing.ok && missing.article.where_things_stand === "" && missing.notes.some((n) => /Where Things Stand is empty/.test(n)));
+});
+
+test("parser: an over-long description is cut at a word to at most 160, never padded", () => {
+  const words = "Most seed funds now ask for proof before a first meeting, and here is what the numbers say about which funds to approach first and what to send them before you write";
+  assert.ok(words.length > 160);
+  const out = parseDraft(siteDraft({ description: words }), NO_SITE);
+  assert.ok(out.ok);
+  if (!out.ok) return;
+  const d = out.article.description;
+  assert.ok(d.length <= 160 && d.length >= 140, String(d.length));
+  assert.ok(words.startsWith(d) && words[d.length] === " ", "cut at a word boundary");
+  assert.ok(out.notes.some((n) => n.startsWith("The description was over 160 characters and was cut at a word to")));
+  assert.equal(trimAtWord("short", 160), "short");
+  assert.equal(trimAtWord("one two three", 9), "one two");
+  assert.equal(trimAtWord("one two, three", 9), "one two");
+  assert.equal(trimAtWord("abcdefghijklmnop", 10), "abcdefghij", "one long word is cut hard");
+});
+
+test("parser: more than 6 tags keeps the first 6, with a note", () => {
+  const out = parseDraft(siteDraft({ tags: ["One", "two", "three", "four", "five", "six", "seven", "eight"] }), NO_SITE);
+  assert.ok(out.ok);
+  if (!out.ok) return;
+  assert.deepEqual(out.article.tags, ["one", "two", "three", "four", "five", "six"]);
+  assert.ok(out.notes.includes("8 tags came back; the site allows at most 6, so the last 2 were left out."));
+});
+
+test("parser: Where Things Stand gets house style, loses links that are not sources, and is cut at a sentence over 600", () => {
+  const out = parseDraft(siteDraft({ where_things_stand: "As of December 2026, rounds are larger — see [a rumor](https://rumors.example.com/x)! Funds want proof." }), NO_SITE);
+  assert.ok(out.ok);
+  if (!out.ok) return;
+  assert.equal(out.article.where_things_stand, "As of December 2026, rounds are larger, see a rumor. Funds want proof.");
+  const long = parseDraft(siteDraft({ where_things_stand: `As of December 2026, ${"rounds are larger and funds want more proof, ".repeat(10)}end. ${"More text here. ".repeat(20)}` }), NO_SITE);
+  assert.ok(long.ok);
+  if (!long.ok) return;
+  assert.ok(long.article.where_things_stand.length <= 600);
+  assert.ok(long.notes.some((n) => /The Where Things Stand was over 600 characters and was shortened/.test(n)));
+});
+
+test("the site's rules are in the fixed request text and the output schema; the managed prompt is unchanged", () => {
+  const fixed = draftFixed("Plain voice.");
+  assert.match(fixed, /## The site's article rules/);
+  assert.match(fixed, /article\.title is 55 to 60 characters/);
+  assert.match(fixed, /article\.description is 140 to 160 characters/);
+  assert.match(fixed, /article\.tags: 4 to 6/);
+  assert.match(fixed, /article\.where_things_stand: 2 to 4 sentences, at most 600 characters/);
+  assert.match(fixed, /"As of <Month Year>,"/);
+  assert.match(fixed, /never has its own "The Short Answer", "Key Takeaways" or "Where Things Stand" heading/);
+  // The managed prompt still says "at most 70 characters"; the fixed part says it is superseded.
+  assert.match(NEWSLETTER_DRAFT_PROMPT, /title: at most 70 characters/);
+  assert.match(NEWSLETTER_DRAFT_PROMPT, /tags: 3 to 5/);
+  assert.match(fixed, /replace any other length or count given above for the same field \(such as a title of "at most 70 characters" or "3 to 5" tags\): the stricter rule here wins/);
+  assert.ok(!NEWSLETTER_DRAFT_PROMPT.includes("where_things_stand"), "the managed prompt text is not changed");
+  assert.ok(!fixed.includes("—") && !fixed.includes("!"));
+  const article = DRAFT_TOOL.input_schema.properties.article;
+  assert.equal(article.properties.where_things_stand.type, "string");
+  assert.ok(article.required.includes("where_things_stand"));
+  assert.equal(article.properties.tags.minItems, 4);
+  assert.equal(article.properties.tags.maxItems, 6);
+  assert.match(article.properties.title.description, /55 to 60 characters/);
+  assert.match(article.properties.description.description, /140 to 160 characters/);
+});
+
+test("Where Things Stand is stored, capped and checked on save; older drafts read as empty", () => {
+  assert.equal(asArticle({ title: "T", body_md: "B" })?.where_things_stand, "");
+  assert.equal(asArticle({ title: "T", body_md: "B", where_things_stand: `  ${GOOD_WTS}  ` })?.where_things_stand, GOOD_WTS);
+  assert.ok((asArticle({ title: "T", body_md: "B", where_things_stand: "x. ".repeat(400) })?.where_things_stand.length ?? 0) <= 600);
+  const parsed = parseDraft(siteDraft(), NO_SITE);
+  assert.ok(parsed.ok);
+  if (!parsed.ok) return;
+  assert.deepEqual(issueProblems({ article: parsed.article }), []);
+  assert.ok(issueProblems({ article: { ...parsed.article, where_things_stand: "x".repeat(601) } }).some((p) => /Keep the Where Things Stand to 600 characters/.test(p)));
+  assert.ok(issueProblems({ article: { ...parsed.article, tags: ["a", "b", "c", "d", "e", "f", "g"] } }).some((p) => /Keep it to 6 tags/.test(p)));
+  // Saving is not blocked by the site's rules (a 48-character title saves); the push is.
+  assert.deepEqual(issueProblems({ article: { ...parsed.article, title: "T".repeat(48) } }), []);
+});
+
+test("Key Takeaways: links are cleaned before the cut, and a cut never leaves half a link", () => {
+  const link = "[Y Combinator's latest batch report](https://www.ycombinator.com/blog/batch/)";
+  const keepLink = `${"Founders who read the data first raise faster, ".repeat(2)}as ${link} shows.`;
+  const dropLink = `See [a rumor](https://rumors.example.com/${"x".repeat(80)}) and then decide, which is ${"plain words ".repeat(8)}here.`;
+  const out = parseDraft(siteDraft({ key_takeaways: [keepLink, dropLink, "Third."] }), NO_SITE);
+  assert.ok(out.ok);
+  if (!out.ok) return;
+  for (const t of out.article.key_takeaways) {
+    assert.ok(t.length <= 160, t);
+    assert.doesNotMatch(t, /\[[^\]]*$|\]\([^)]*$/, `no half link: ${t}`);
+  }
+  // The rumor link was cleaned to its label before the cut, so its long address never counted.
+  assert.match(out.article.key_takeaways[1], /^See a rumor and then decide/);
+  assert.equal(trimOutsideLinks("short", 160), "short");
+  assert.equal(trimOutsideLinks(`Read this first, then ${link}`, 60), "Read this first, then");
+  const kept = trimOutsideLinks(`${link} is the source, and more words follow here.`, 90);
+  assert.ok(kept.startsWith(`${link} is`) && kept.length <= 90, "a complete link before the cut stays");
 });

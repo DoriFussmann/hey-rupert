@@ -29,7 +29,9 @@ import {
   pointsProblems,
   pointsUser,
   remapPoints,
+  STEPS,
   startStep,
+  stepBlockedReason,
   stepsDone,
   viewProblems,
   withResultNote,
@@ -364,6 +366,8 @@ function issue(over: Partial<NewsletterIssue>): NewsletterIssue {
     article: null,
     email: null,
     linkedin: null,
+    pushed_at: null,
+    pushed_basis: "",
     created_at: "",
     updated_at: "",
     ...over,
@@ -372,10 +376,17 @@ function issue(over: Partial<NewsletterIssue>): NewsletterIssue {
 
 test("steps: done when a point is checked, a view is written, a draft exists; a step opens when those before it are done", () => {
   assert.equal(asStep(3), 3);
+  assert.equal(asStep(5), 5);
+  assert.equal(asStep("5"), 5);
+  assert.equal(asStep(6), 1);
   assert.equal(asStep("9"), 1);
   assert.equal(asStep(null), 1);
+  assert.deepEqual(
+    STEPS.map((s) => `${s.n} ${s.label}`),
+    ["1 Sources", "2 Your View", "3 Draft", "4 Publish", "5 Send"],
+  );
   const blank = stepsDone(issue({}));
-  assert.deepEqual(blank, { 1: false, 2: false, 3: false, 4: false });
+  assert.deepEqual(blank, { 1: false, 2: false, 3: false, 4: false, 5: false });
   assert.ok(canOpenStep(blank, 1));
   assert.ok(!canOpenStep(blank, 2));
   const one = stepsDone(issue({ points: [point({ checked: true })] }));
@@ -386,8 +397,12 @@ test("steps: done when a point is checked, a view is written, a draft exists; a 
   assert.ok(two[2] && canOpenStep(two, 3) && !canOpenStep(two, 4));
   const email = { subject: "S", preview: "", body_md: "B {{article_url}}" };
   const three = stepsDone(issue({ points: [point({ checked: true })], view, email }));
-  assert.ok(three[3] && canOpenStep(three, 4) && !three[4]);
-  assert.ok(stepsDone(issue({ points: [point({ checked: true })], view, email, status: "sent" }))[4]);
+  assert.ok(three[3] && canOpenStep(three, 4) && !three[4] && !canOpenStep(three, 5));
+  // Step 4, Publish, is done once the letter was pushed to Night Ventures; step 5, Send, once sent.
+  const four = stepsDone(issue({ points: [point({ checked: true })], view, email, pushed_at: "2026-12-05T18:00:00.000Z" }));
+  assert.ok(four[4] && canOpenStep(four, 5) && !four[5]);
+  const sent = stepsDone(issue({ points: [point({ checked: true })], view, email, status: "sent" }));
+  assert.ok(sent[4] && sent[5], "an issue already sent counts Publish as done");
   assert.deepEqual(viewProblems("too short"), ["Write your view first: at least 40 characters on what you think and what founders should do about it."]);
   assert.deepEqual(viewProblems(view), []);
 });
@@ -396,14 +411,33 @@ test("a draft made before this flow (no basis) opens at Draft, with steps 1 and 
   const email = { subject: "S", preview: "", body_md: "B {{article_url}}" };
   const legacy = issue({ email, step: 1 });
   assert.ok(isLegacyDraft(legacy));
-  assert.deepEqual(stepsDone(legacy), { 1: true, 2: true, 3: true, 4: false });
+  assert.deepEqual(stepsDone(legacy), { 1: true, 2: true, 3: true, 4: false, 5: false });
   assert.equal(startStep(legacy), 3);
-  assert.equal(startStep({ ...legacy, status: "sent" }), 4);
+  assert.equal(startStep({ ...legacy, status: "sent" }), 5);
   assert.equal(startStep({ ...legacy, step: 4 }), 4);
+  assert.equal(startStep({ ...legacy, step: 5 }), 4, "Send needs a push first");
+  assert.equal(startStep({ ...legacy, step: 5, pushed_at: "2026-12-05T18:00:00.000Z" }), 5);
   assert.ok(!isLegacyDraft({ ...legacy, draft_basis: "abc" }));
   assert.equal(startStep({ ...legacy, draft_basis: "abc" }), 1, "a flow draft needs its points and view");
   assert.equal(startStep(issue({})), 1);
   assert.equal(startStep(issue({ step: 3 })), 1, "a step that cannot be opened falls back");
+});
+
+test("why a step is closed, in plain words, for every step of five", () => {
+  const view = "I think founders should raise from US funds first, and here is why.";
+  const email = { subject: "S", preview: "", body_md: "B {{article_url}}" };
+  assert.equal(stepBlockedReason(issue({}), 1), null);
+  assert.equal(stepBlockedReason(issue({}), 2), "Check at least one point first.");
+  assert.match(stepBlockedReason(issue({ points: [point({ checked: true })] }), 3) ?? "", /Write your view first/);
+  assert.equal(stepBlockedReason(issue({ points: [point({ checked: true })], view }), 4), "Write the draft first.");
+  assert.equal(stepBlockedReason(issue({ points: [point({ checked: true })], view, email }), 4), null);
+  assert.equal(stepBlockedReason(issue({ points: [point({ checked: true })], view, email }), 5), "Push the letter to Night Ventures first.");
+  assert.equal(stepBlockedReason(issue({ points: [point({ checked: true })], view, email, pushed_at: "2026-12-05T18:00:00.000Z" }), 5), null);
+  // The server action uses this rule, and the five-step check is in the SQL.
+  const actions = readFileSync(new URL("../../app/admin/newsletter-write-actions.ts", import.meta.url), "utf8");
+  assert.match(actions, /const blocked = stepBlockedReason\(loaded\.issue, target\);/);
+  const sql = readFileSync(new URL("../../supabase/newsletter_push.sql", import.meta.url), "utf8");
+  assert.match(sql, /drop constraint if exists newsletter_issues_step_check;\nalter table public\.newsletter_issues add constraint newsletter_issues_step_check check \(step between 1 and 5\);/);
 });
 
 test("database errors: a missing column of the flow names newsletter_flow.sql", () => {

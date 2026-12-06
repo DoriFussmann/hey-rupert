@@ -11,11 +11,13 @@ import type { SendSettings, SendState } from "@/lib/newsletter/send";
 import type { NewsletterIssue } from "@/lib/newsletter/write";
 import { DraftStep } from "./draft-step";
 import { Stepper } from "./flow-ui";
+import { PublishStep } from "./publish-step";
 import { SendStep } from "./send-step";
 import { SourcesStep } from "./sources-step";
 import { ViewStep } from "./view-step";
 
-// An issue, one step at a time: 1 Sources, 2 Your View, 3 Draft, 4 Send.
+// An issue, one step at a time: 1 Sources, 2 Your View, 3 Draft, 4 Publish,
+// 5 Send.
 // The step is saved on the issue, so a reload returns to it.
 
 export function IssueEditor({
@@ -163,7 +165,10 @@ export function IssueEditor({
           onWriteStarted={() => setWriteNow(false)}
         />
       ) : null}
-      {step === 4 ? <SendStep issue={issue} state={sendState} settings={sendSettings} busy={busy} setBusy={setBusy} /> : null}
+      {step === 4 ? (
+        <PublishStep issue={issue} savedArticleUrl={sendState.article_url} busy={busy} setBusy={setBusy} onIssue={setIssue} onContinue={continueTo(5)} />
+      ) : null}
+      {step === 5 ? <SendStep issue={issue} state={sendState} settings={sendSettings} busy={busy} setBusy={setBusy} /> : null}
     </div>
   );
 }

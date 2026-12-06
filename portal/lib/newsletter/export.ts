@@ -91,6 +91,8 @@ export function issueMarkdown(issue: NewsletterIssue): string {
     out.push(article.short_answer || "(empty)");
     out.push("### Body");
     out.push(article.body_md || "(empty)");
+    out.push("### Where Things Stand");
+    out.push(article.where_things_stand?.trim() || "(empty)");
     out.push("### FAQs");
     out.push(article.faqs.length > 0 ? article.faqs.map((f) => `**${f.question}**\n\n${f.answer}`).join("\n\n") : "None.");
     out.push("### Key Takeaways");

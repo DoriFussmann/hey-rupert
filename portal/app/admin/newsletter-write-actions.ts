@@ -22,12 +22,14 @@ import {
   type NewsletterIssue,
   type SubmittedSource,
 } from "@/lib/newsletter/write";
-import { applyDataChecks, asPoints, asStep, canOpenStep, pointsAfterSourceEdit, pointsProblems, stepsDone, viewProblems, VIEW_MAX } from "@/lib/newsletter/flow";
-import { findDataIdeas, issueErrorMessage, loadIssue, readPdf, readingNotes, studySources, suggestAngles, updateIssue, writeDraft } from "@/lib/newsletter/write-server";
+import { applyDataChecks, asPoints, asStep, pointsAfterSourceEdit, pointsProblems, stepBlockedReason, VIEW_MAX } from "@/lib/newsletter/flow";
+import { newExportToken, pushIssueRun } from "@/lib/newsletter/push-run";
+import { addressPatchForArticle, findDataIdeas, issueErrorMessage, loadIssue, readPdf, readingNotes, studySources, suggestAngles, updateIssue, writeDraft } from "@/lib/newsletter/write-server";
 import { createServiceClient } from "@/lib/supabase/admin";
 
-// Server actions for a newsletter issue: 1 Sources, 2 Your View, 3 Draft
-// (step 4, Send, is in newsletter-send-actions.ts). Admin only, like every
+// Server actions for a newsletter issue: 1 Sources, 2 Your View, 3 Draft,
+// 4 Publish (the push to Night Ventures; the live check and the address are
+// in newsletter-send-actions.ts, as is step 5, Send). Admin only, like every
 // action in newsletter-actions.ts. The AI work runs on the issue page, which
 // allows 300 seconds.
 
@@ -278,11 +280,8 @@ export async function setIssueStep(issueId: string, step: number): Promise<Resul
   if (target !== step) return { ok: false, error: "Unknown step." };
   const loaded = await loadIssue(g.supabase, issueId);
   if (!loaded.ok) return loaded;
-  const done = stepsDone(loaded.issue);
-  if (!canOpenStep(done, target)) {
-    const reason = !done[1] ? "Check at least one point first." : !done[2] ? viewProblems(loaded.issue.view)[0] ?? "Write your view first." : "Write the draft first.";
-    return { ok: false, error: reason };
-  }
+  const blocked = stepBlockedReason(loaded.issue, target);
+  if (blocked) return { ok: false, error: blocked };
   if (loaded.issue.step === target) return loaded;
   const saved = await updateIssue(g.supabase, issueId, { step: target });
   if (!saved.ok) return saved;
@@ -309,7 +308,14 @@ export async function saveIssueDraft(issueId: string, parts: { article?: unknown
   const problems = issueProblems(given);
   if (problems.length > 0) return { ok: false, error: problems.join(" ") };
   const patch: Record<string, unknown> = {};
-  if (given.article !== undefined) patch.article = asArticle(given.article);
+  if (given.article !== undefined) {
+    const article = asArticle(given.article);
+    patch.article = article;
+    // A new slug: an address saved from the old slug would win over it, so it goes (one set by hand stays).
+    const address = await addressPatchForArticle(g.supabase, issueId, article?.slug ?? "");
+    if (!address.ok) return address;
+    Object.assign(patch, address.patch);
+  }
   if (given.email !== undefined) patch.email = asEmail(given.email);
   if (given.linkedin !== undefined) patch.linkedin = asLinkedin(given.linkedin) ?? { profile: "", page: "" };
   if (Object.keys(patch).length === 0) return { ok: false, error: "Nothing to save." };
@@ -317,6 +323,27 @@ export async function saveIssueDraft(issueId: string, parts: { article?: unknown
   if (!saved.ok) return saved;
   refresh(issueId);
   return saved;
+}
+
+/**
+ * Step 4: hands the letter to Night Ventures. Needs a draft that meets every
+ * site rule, and `shownBasis` (the fingerprint of the article the page shows)
+ * must match the saved article, so what the admin previewed is what is
+ * pushed. Makes a new single-use link valid for ten minutes (older unused
+ * ones for this issue stop working), records the push, and returns TNV's
+ * page to open in a new tab. Pushing again is allowed.
+ */
+export async function pushIssueToNightVentures(issueId: string, shownBasis: string): Promise<Result<{ url: string; issue: NewsletterIssue }>> {
+  const g = await guard();
+  if (!g.ok) return g;
+  if (!ID.test(String(issueId))) return { ok: false, error: "Unknown issue." };
+  if (typeof shownBasis !== "string" || !/^[0-9a-f]{8}$/.test(shownBasis)) return { ok: false, error: "Reload the page and try again." };
+  const pushed = await pushIssueRun(g.supabase, issueId, shownBasis, { now: () => new Date(), newToken: newExportToken });
+  if (!pushed.ok) return pushed;
+  const loaded = await loadIssue(g.supabase, issueId);
+  if (!loaded.ok) return loaded;
+  refresh(issueId);
+  return { ok: true, url: pushed.url, issue: loaded.issue };
 }
 
 export async function deleteNewsletterIssue(issueId: string): Promise<Result> {

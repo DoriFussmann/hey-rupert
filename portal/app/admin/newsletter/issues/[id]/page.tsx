@@ -11,7 +11,8 @@ import { IssueEditor } from "./issue-editor";
 
 // Study the Sources, Suggest Angles, Look for a Database Angle and Write the
 // Draft read web pages, the fund database or call the AI in server actions on
-// this page; Send Now sends about two emails a second. Each stops in time for
+// this page; Check if It Is Live reads the site; Send Now sends about two
+// emails a second. Each stops in time for
 // the 300 seconds.
 export const maxDuration = 300;
 export const dynamic = "force-dynamic";
@@ -47,7 +48,7 @@ export default async function IssuePage({ params }: { params: { id: string } }) 
   return (
     <>
       <BackLink href="/admin/newsletter#issues" label="← Newsletter" />
-      <PageHeader title={title} description={`For ${issue.audience} · ${STATUS_LABEL[issue.status]}. Study the sources, add your view, write the draft, then send the email. Publishing the article to the site comes in a later step.`} />
+      <PageHeader title={title} description={`For ${issue.audience} · ${STATUS_LABEL[issue.status]}. Study the sources, add your view, write the draft, push it to Night Ventures to publish it on the site, then send the email.`} />
       <IssueEditor
         initial={issue}
         defaultAudience={newsletter.settings.audience}
