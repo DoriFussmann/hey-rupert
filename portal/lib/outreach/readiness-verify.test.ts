@@ -50,32 +50,36 @@ const lead = (over: Partial<LeadRow>): LeadRow => ({
   ...over,
 });
 
-test("the step list: Email verification in place of three steps, numbered 1 to 17; internal ids unchanged", () => {
+test("the step list: Email verification in place of three steps, then Replacements; numbered 1 to 18; internal ids unchanged", () => {
   assert.equal(stepTitle(8), "Email verification");
   assert.equal(isAvailable(9), false);
   assert.equal(isAvailable(10), false);
   const shown = GUIDED_STEPS.filter((s) => isAvailable(s.n));
-  assert.equal(shown.length, 17);
-  assert.deepEqual(shown.map((s) => displayNo(s.n)), range(1, 17));
+  // 18 since Replacements (2026-12-06; was 17): every shown number after Email verification moved up one.
+  assert.equal(shown.length, 18);
+  assert.deepEqual(shown.map((s) => displayNo(s.n)), range(1, 18));
   assert.equal(displayNo(8), 8);
-  assert.equal(displayNo(11), 9, "Final list is shown as 9");
-  assert.equal(displayNo(17), 15);
-  assert.equal(displayNo(19), 17);
-  assert.deepEqual(STARTED_STEPS, { 8: "Verify all", 17: "Push to Instantly" });
+  assert.equal(displayNo(20), 9, "Replacements is shown as 9");
+  assert.equal(displayNo(11), 10, "Final list is shown as 10");
+  assert.equal(displayNo(17), 16);
+  assert.equal(displayNo(19), 18);
+  assert.deepEqual(STARTED_STEPS, { 8: "Verify all", 20: "Replace all", 17: "Push to Instantly" });
 });
 
 test("gating: the retired steps are never required; the shown number names the step to confirm", () => {
-  assert.ok(canRun(asFlow({ confirmed: marks(range(1, 10)), ran: marks(range(1, 8)) }), 11).ok, "11 opens right after 8 (confirming 8 confirms 9 and 10)");
+  // 11 opens once 8 (which confirms 9 and 10) and Replacements (20, since 2026-12-06) are confirmed.
+  assert.ok(canRun(asFlow({ confirmed: marks([...range(1, 10), 20]), ran: marks([...range(1, 8), 20]) }), 11).ok);
+  assert.ok(canRun(asFlow({ confirmed: marks(range(1, 10)), ran: marks(range(1, 8)) }), 20).ok, "Replacements opens right after 8");
   assert.equal(canRun(asFlow({ confirmed: marks(range(1, 7)) }), 9).ok, false);
   const r = canRun(asFlow({ confirmed: marks(range(1, 7)) }), 11);
   assert.equal(r.ok, false);
   assert.match((r as { reason: string }).reason, /Confirm step 8 \(Email verification\) first/);
-  const late = canRun(asFlow({ confirmed: marks([...range(1, 10), 11, 12, 13]) }), 15);
-  assert.match((late as { reason: string }).reason, /Confirm step 12 \(Last week's bounce rate\) first/, "internal 14 shows as 12");
+  const late = canRun(asFlow({ confirmed: marks([...range(1, 10), 20, 11, 12, 13]), ran: marks([20]) }), 15);
+  assert.match((late as { reason: string }).reason, /Confirm step 13 \(Last week's bounce rate\) first/, "internal 14 shows as 13 (12 before Replacements)");
   // Confirming 8 confirms the retired steps with it.
   const flow = afterConfirm({ confirmed: marks(range(1, 7)), ran: marks(range(1, 8)), held: [] }, 8, AT);
   assert.ok(flow.confirmed["9"] && flow.confirmed["10"]);
-  assert.equal(currentStep(flow), 11);
+  assert.equal(currentStep(flow), 20, "then Replacements (was 11 before 2026-12-06)");
   // A re-do of 8 un-confirms 8 to 19, the retired ones too.
   const redone = afterRun(flow, 8, AT);
   assert.equal(redone.confirmed["9"], undefined);
@@ -96,11 +100,12 @@ test("in-flight weeks: fresh, at step 7, old 8 confirmed with 9 running, old 8 t
   assert.equal(stepStatus(mid, 8, { complete: false }), "running");
   assert.equal(stepStatus(mid, 8, { complete: true }), "needs_you");
   assert.equal(canRun(mid, 11).ok, false);
-  // Old 8, 9 and 10 all confirmed: the new step counts as confirmed.
+  // Old 8, 9 and 10 all confirmed: the new step counts as confirmed; Replacements comes next (since 2026-12-06).
   const done = asFlow({ confirmed: marks(range(1, 10)), ran: marks(range(1, 10)) });
   assert.ok(done.confirmed["8"]);
-  assert.equal(currentStep(done), 11);
-  assert.ok(canRun(done, 11).ok);
+  assert.equal(currentStep(done), 20);
+  assert.ok(canRun(done, 20).ok);
+  assert.equal(canRun(done, 11).ok, false);
 });
 
 test("order: client by client, four names at a time, each batch through web, then Hunter, then Swap", () => {
@@ -136,21 +141,23 @@ test("each lead's state in the Verified column", () => {
   assert.equal(leadProgress(lead({ webState: "hunter", hunterState: "pass" }), null, before).label, "Verified · Hunter");
   assert.equal(leadProgress(lead({ messageId: "x", webState: "swap", swapState: "pending" }), { ids: ["x"], stage: "swap" }, before).label, "Swapping…");
   assert.deepEqual(leadProgress(lead({ webState: "swap", swapState: "swapped", reason: "Left the fund." }), null, before), { label: "Swapped out", tone: "out", detail: "Left the fund." });
-  assert.equal(leadProgress(lead({ webState: "swap", swapState: "out" }), null, before).label, "No replacement");
+  // "Not verified" (was "No replacement"): since 2026-12-06 such a lead is replaced from the pipeline.
+  assert.equal(leadProgress(lead({ webState: "swap", swapState: "out" }), null, before).label, "Not verified");
   assert.equal(leadProgress(lead({ webState: "error" }), null, before).tone, "error");
 });
 
-test("a client's panel: verified (Swaps included), swapped, not verified, short of To add", () => {
+test("a client's panel: ready of target, verified as listed and swapped apart, to replace (CEO, 2026-12-06)", () => {
   const rows = [
     lead({ webState: "pass" }),
     lead({ webState: "hunter", hunterState: "pass" }),
     lead({ webState: "swap", swapState: "swapped", replacement: { person: "R", email: "r@f.vc", pass: true, reason: "ok", how: "web" } }),
     lead({ webState: "swap", swapState: "out" }),
   ];
-  assert.deepEqual(verifySummary(rows, 3), { done: true, total: 4, verified: 3, swapped: 1, notVerified: 1, short: false });
-  assert.equal(verifySummary(rows, 4).short, true);
-  assert.equal(verifyCell(rows, 4).state, "watch", "short here is a warning: the Final list step has the full count and blocks");
-  assert.equal(verifyCell(rows, 3).state, "ok");
+  // Was { verified: 3 (Swaps included), notVerified: 1, short } against To add: swapped is now apart, and the target is To add + spares.
+  assert.deepEqual(verifySummary(rows, 4), { done: true, total: 4, target: 4, ready: 3, asListed: 2, swapped: 1, replaced: 0, toReplace: 1, errors: 0 });
+  assert.equal(verifyCell(rows, 4).state, "ok", "a lead to replace is the next step's work, not red here");
+  assert.equal(verifyCell(rows, 4).value, "Ready 3 / 4");
+  assert.match(verifyCell(rows, 4).detail, /Ready 3 of 4 · verified as listed 2 · swapped 1 · to replace 1\. Next: Replacements\./);
   assert.equal(verifyCell([...rows, lead({ webState: "pending" })], 3).state, "pending");
   assert.equal(verifyCell([...rows, lead({ webState: "error" })], 3).state, "watch", "errors to retry");
   assert.equal(verifyComplete(rows), true);

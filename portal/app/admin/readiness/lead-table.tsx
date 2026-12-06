@@ -1,13 +1,32 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { StateIcon } from "@/app/admin/war-room/state-icon";
-import { costOf, leadProgress, nextVerifyWork, stepKey, verifiedLabel, verifySummary, VERIFY_STEP, type LeadProgress, type LeadRow } from "@/lib/outreach/readiness-flow";
+import {
+  costOf,
+  fundsNotReached,
+  isReplacementRow,
+  leadPrep,
+  leadProgress,
+  nextVerifyWork,
+  REPLACE_STEP,
+  stepKey,
+  verifiedLabel,
+  verifyLine,
+  verifySummary,
+  VERIFY_STEP,
+  type FundNotReached,
+  type LeadProgress,
+  type LeadRow,
+  type SlotEnd,
+} from "@/lib/outreach/readiness-flow";
 import type { GuidedView } from "@/lib/outreach/readiness-server";
+import type { CellState } from "@/lib/outreach/war-room";
 
-// The week's lead table, shared by step 7 (the list) and Email verification (the same rows, with the
-// check running down the Verified column, client by client). Read-only.
-
+// The week's lead table, shared by step 7 (the list), Email verification (the same rows, with the
+// check running down the Verified column, client by client) and Replacements (the leads that ended
+// not verified, each with the investor that replaced it). Every client has its own collapsible panel.
+// Read-only.
 
 const TONE: Record<LeadProgress["tone"], string> = {
   ok: "text-[#2F5A3F]",
@@ -55,112 +74,196 @@ function Clip({ text, className = "" }: { text: string; className?: string }) {
   );
 }
 
-function LeadCell({ l, p }: { l: LeadRow; p: LeadProgress | null }) {
-  const out = l.swapState === "swapped" || l.swapState === "out";
+const swapLabel = (how: string) => `Verified · ${how === "hunter" ? "Hunter" : how === "web" ? "web" : "Swap"}`;
+
+/** A lead's own line, then the person a Swap brought in at the same fund (struck through when the lead was Swapped out). */
+function LeadLine({ l, p, label }: { l: LeadRow; p: LeadProgress | null; label?: string }) {
+  const failed = l.swapState === "swapped" || l.swapState === "out";
   const r = l.swapState === "swapped" ? l.replacement : null;
   return (
-    <li className="border-t border-border px-sm py-xs text-[13px]">
+    <>
       <div className={cellGrid}>
-        <span className="font-mono text-[12px] text-secondary">{l.position + 1}</span>
+        <span className="font-mono text-[12px] text-secondary">{label ?? l.position + 1}</span>
         <span className="min-w-0">
-          <Clip text={l.person} className={out ? "text-secondary line-through" : "text-heading"} />
+          <Clip text={l.person} className={failed ? "text-secondary line-through" : "text-heading"} />
           <Clip text={l.fund} className="text-[12px] text-secondary" />
         </span>
-        <Clip text={l.email} className={`font-mono text-[12px] ${out ? "text-secondary line-through" : ""}`} />
+        <Clip text={l.email} className={`font-mono text-[12px] ${failed ? "text-secondary line-through" : ""}`} />
         <span className="min-w-0">{p ? <Status p={p} /> : verifiedLabel(l, Date.now())}</span>
       </div>
       {/* The replacement a Swap brought in, in the same cell under the struck-through lead (it went through the web and Hunter checks). */}
       {r ? (
         <div className={`${cellGrid} mt-xs rounded-sm bg-background/60 py-[2px]`}>
-          <span className="font-mono text-[12px] text-secondary">↳</span>
+          <span className="font-mono text-[12px] text-secondary" title="Swapped: another person at the same fund">
+            ↳
+          </span>
           <span className="min-w-0">
             <Clip text={r.person} className="text-heading" />
             <Clip text={l.fund} className="text-[12px] text-secondary" />
           </span>
           <Clip text={r.email} className="font-mono text-[12px]" />
           <span className="min-w-0">
-            <Status p={r.pass ? { label: `Verified · ${r.how === "hunter" ? "Hunter" : r.how === "web" ? "web" : "Swap"}`, tone: "ok", detail: r.reason } : { label: "Not verified", tone: "error", detail: r.reason }} />
+            <Status p={r.pass ? { label: swapLabel(r.how), tone: "ok", detail: r.reason } : { label: "Not verified", tone: "error", detail: r.reason }} />
           </span>
         </div>
       ) : null}
+    </>
+  );
+}
+
+/** The end of a place that ended not verified, said in the lead-prep words. */
+const SLOT_LABEL: Partial<Record<SlotEnd, LeadProgress>> = {
+  toReplace: { label: "To replace", tone: "error", detail: null },
+  notReplaced: { label: "Not replaced", tone: "error", detail: "The pipeline has no one left." },
+};
+
+/**
+ * One listed lead, and under it, in the same cell, every investor that replaced it (a replacement
+ * that failed is struck through and replaced in turn), labelled "Replaced by".
+ */
+function LeadCell({ l, chain, progress, end }: { l: LeadRow; chain: LeadRow[]; progress: ((l: LeadRow) => LeadProgress) | null; end?: SlotEnd }) {
+  const all = [l, ...chain];
+  const last = all[all.length - 1];
+  const statusOf = (row: LeadRow) => {
+    const p = progress ? progress(row) : null;
+    // The last failed lead of the place says what happens next: to replace, or not replaced.
+    if (p && row === last && row.swapState === "out" && end && SLOT_LABEL[end]) return { ...SLOT_LABEL[end]!, detail: row.reason ?? SLOT_LABEL[end]!.detail };
+    return p;
+  };
+  return (
+    <li className="border-t border-border px-sm py-xs text-[13px]">
+      <LeadLine l={l} p={statusOf(l)} />
+      {chain.map((r) => (
+        <div key={r.messageId} className="mt-xs border-l-2 border-primary/40 pl-xs">
+          <p className="text-[11px] uppercase tracking-label text-secondary">Replaced by</p>
+          <LeadLine l={r} p={statusOf(r)} label="↳" />
+        </div>
+      ))}
     </li>
   );
 }
 
+/** The replacements that follow a listed lead, in order (each replaces the one before). */
+function chainOf(l: LeadRow, rows: LeadRow[]) {
+  const byTarget = new Map(rows.filter((r) => isReplacementRow(r) && r.replacesMessageId).map((r) => [r.replacesMessageId!, r]));
+  const out: LeadRow[] = [];
+  let cur = byTarget.get(l.messageId);
+  while (cur && !out.includes(cur)) {
+    out.push(cur);
+    cur = byTarget.get(cur.messageId);
+  }
+  return out;
+}
+
 /**
  * The leads, two to a row on wide screens (1 | 2, then 3 | 4: left to right, then down) and one
- * column on narrow ones. The header repeats over each column.
+ * column on narrow ones. The header repeats over each column. Replacements sit inside their lead's cell.
  */
-function Rows({ rows, progress }: { rows: LeadRow[]; progress: ((l: LeadRow) => LeadProgress) | null }) {
+function Rows({ rows, progress, only, slots }: { rows: LeadRow[]; progress: ((l: LeadRow) => LeadProgress) | null; only?: (l: LeadRow) => boolean; slots?: Record<string, SlotEnd> }) {
+  const listed = rows.filter((r) => !isReplacementRow(r)).filter((r) => !only || only(r));
   return (
     <div className="mt-xs">
       <div className="grid grid-cols-1 gap-x-lg xl:grid-cols-2">
         <Header />
-        {rows.length > 1 ? <Header className="hidden xl:grid" /> : null}
+        {listed.length > 1 ? <Header className="hidden xl:grid" /> : null}
       </div>
       <ul aria-label="Leads" className="grid grid-cols-1 gap-x-lg xl:grid-cols-2">
-        {rows.map((l) => (
-          <LeadCell key={l.messageId} l={l} p={progress ? progress(l) : null} />
+        {listed.map((l) => (
+          <LeadCell key={l.messageId} l={l} chain={chainOf(l, rows)} progress={progress} end={slots?.[l.messageId]} />
         ))}
       </ul>
     </div>
   );
 }
 
-/** Step 7: the list, client by client. */
-export function LeadList({ view }: { view: GuidedView }) {
+/** One client's panel: a one-line header (state, name, numbers) that opens and closes the leads under it. Shared by steps 7, 8 and Replacements. */
+function ClientPanel({ company, state, summary, open, onToggle, children }: { company: string; state: CellState; summary: ReactNode; open: boolean; onToggle: () => void; children: ReactNode }) {
   return (
-    <>
-      {view.clients
-        .filter((c) => !c.held)
-        .map((c) => {
-          const mine = view.leads.filter((l) => l.clientId === c.id).sort((a, b) => a.position - b.position);
-          const r = view.results[c.id]?.[stepKey(7)];
-          return (
-            <div key={c.id} className="mb-md">
-              <div className="flex items-center gap-sm">
-                <StateIcon state={r?.state ?? "pending"} size={16} />
-                <h3 className="font-medium text-heading">{c.company}</h3>
-                <span className="ml-auto text-[12px] text-secondary">{r?.detail}</span>
-              </div>
-              {mine.length ? <Rows rows={mine} progress={null} /> : null}
-            </div>
-          );
-        })}
-    </>
+    <div className="rounded-md border border-border">
+      <button type="button" aria-expanded={open} onClick={onToggle} className="flex w-full flex-wrap items-center gap-x-sm gap-y-[2px] px-md py-sm text-left text-[13px]">
+        <StateIcon state={state} size={16} />
+        <span className="font-medium text-heading">{company}</span>
+        <span className="ml-auto text-secondary">{summary}</span>
+        <span className="text-secondary">{open ? "▾" : "▸"}</span>
+      </button>
+      {open ? <div className="px-md pb-sm">{children}</div> : null}
+    </div>
   );
 }
+
+/** Which panels are open: `defaultOpen` until the admin toggles one. */
+function usePanels(defaultOpen: string | null) {
+  const [toggled, setToggled] = useState<Record<string, boolean>>({});
+  const isOpen = (id: string) => toggled[id] ?? id === defaultOpen;
+  const toggle = (id: string) => setToggled((prev) => ({ ...prev, [id]: !(prev[id] ?? id === defaultOpen) }));
+  return { isOpen, toggle };
+}
+
+const mono = (n: number) => <span className="font-mono text-heading">{n}</span>;
+
+/** Step 7: the list, one panel per client (held clients not shown); the first open, the others collapsed. */
+export function LeadList({ view }: { view: GuidedView }) {
+  const clients = view.clients.filter((c) => !c.held);
+  const first = clients.find((c) => view.leads.some((l) => l.clientId === c.id))?.id ?? null;
+  const { isOpen, toggle } = usePanels(first);
+  return (
+    <div className="grid gap-sm">
+      {clients.map((c) => {
+        const mine = view.leads.filter((l) => l.clientId === c.id && !isReplacementRow(l)).sort((a, b) => a.position - b.position);
+        const r = view.results[c.id]?.[stepKey(7)];
+        const d = r?.data as { required?: number; spares?: number } | undefined;
+        const before = mine.filter((l) => l.verifiedBefore).length;
+        if (!mine.length) {
+          return (
+            <div key={c.id} className="rounded-md border border-border px-md py-sm text-[13px] text-secondary">
+              {c.company}: {r?.detail ?? "nothing listed."}
+            </div>
+          );
+        }
+        return (
+          <ClientPanel
+            key={c.id}
+            company={c.company}
+            state={r?.state ?? "pending"}
+            open={isOpen(c.id)}
+            onToggle={() => toggle(c.id)}
+            summary={
+              <>
+                {mono(mine.length)} leads: To add {mono(d?.required ?? 0)} + {mono(d?.spares ?? Math.max(0, mine.length - (d?.required ?? 0)))} spares · {mono(before)} already verified, {mono(mine.length - before)} to check
+              </>
+            }
+          >
+            <Rows rows={mine} progress={null} />
+          </ClientPanel>
+        );
+      })}
+    </div>
+  );
+}
+
+const targetOf = (view: GuidedView, id: string) => view.prep[id]?.target ?? 0;
 
 /**
  * Email verification: the same table, with each lead's check in the Verified column. The client being
  * worked on is open; a client that is done collapses to one line (expandable); then the next one.
  */
 export function VerifyTables({ view }: { view: GuidedView }) {
-  const [opened, setOpened] = useState<Set<string>>(new Set());
   const active = view.clients.filter((c) => !c.held);
   const running = Boolean(view.flow.ran[VERIFY_STEP]) && !view.flow.confirmed[VERIFY_STEP];
   const now = running ? nextVerifyWork(view.leads, active.map((c) => c.id), view.flow.held) : null;
-  const toAddOf = (id: string) => Number((view.results[id]?.[stepKey(6)]?.data as { required?: number } | undefined)?.required ?? 0);
   const summaries = active.map((c) => {
     const rows = view.leads.filter((l) => l.clientId === c.id).sort((a, b) => a.position - b.position);
-    return { c, rows, sum: verifySummary(rows, toAddOf(c.id)), toAdd: toAddOf(c.id) };
+    return { c, rows, sum: verifySummary(rows, targetOf(view, c.id)) };
   });
   // The open client: the one being worked on, else the first not done.
   const openId = now?.clientId ?? summaries.find((x) => !x.sum.done && x.rows.length)?.c.id ?? null;
+  const { isOpen, toggle } = usePanels(openId);
   const cost = costOf(view.leads.filter((l) => !view.flow.held.includes(l.clientId)));
   const allDone = summaries.every((x) => x.sum.done || x.rows.length === 0);
-  const toggle = (id: string) =>
-    setOpened((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
   if (!view.leads.length) return <p className="text-body-sm text-secondary">No lead list yet: confirm the lead list first.</p>;
   return (
     <div className="grid gap-sm">
-      {summaries.map(({ c, rows, sum, toAdd }) => {
-        const open = c.id === openId || opened.has(c.id);
+      {summaries.map(({ c, rows, sum }) => {
         const progress = (l: LeadRow) => leadProgress(l, now && now.clientId === c.id ? { ids: now.ids, stage: now.stage } : null, verifiedLabel(l, Date.now()));
         if (!rows.length) {
           return (
@@ -169,35 +272,114 @@ export function VerifyTables({ view }: { view: GuidedView }) {
             </div>
           );
         }
+        const checked = rows.filter((r) => !isReplacementRow(r) && r.webState !== "pending" && r.hunterState !== "pending" && r.swapState !== "pending").length;
         return (
-          <div key={c.id} className="rounded-md border border-border">
-            <button type="button" aria-expanded={open} onClick={() => toggle(c.id)} className="flex w-full items-center gap-sm px-md py-sm text-left text-[13px]">
-              <StateIcon state={!sum.done ? "pending" : sum.short ? "problem" : "ok"} size={16} />
-              <span className="font-medium text-heading">{c.company}</span>
-              <span className={`ml-auto font-mono ${sum.short ? "text-error" : "text-heading"}`}>
-                {sum.done ? `${sum.verified} verified` : `${rows.filter((r) => r.webState !== "pending" && r.hunterState !== "pending" && r.swapState !== "pending").length} / ${rows.length}`}
-              </span>
-              {sum.swapped ? <span className="text-secondary">· {sum.swapped} swapped</span> : null}
-              {sum.notVerified ? <span className="text-error">· {sum.notVerified} not verified</span> : null}
-              {sum.done && sum.short ? <span className="text-error">· short of {toAdd}</span> : null}
-              <span className="text-secondary">{open ? "▾" : "▸"}</span>
-            </button>
-            {open ? (
-              <div className="px-md pb-sm">
-                <Rows rows={rows} progress={progress} />
-              </div>
-            ) : null}
-          </div>
+          <ClientPanel
+            key={c.id}
+            company={c.company}
+            state={!sum.done ? "pending" : sum.errors ? "watch" : "ok"}
+            open={isOpen(c.id)}
+            onToggle={() => toggle(c.id)}
+            summary={
+              <>
+                {sum.done ? null : <span className="font-mono text-heading">{`${checked} / ${sum.total} checked · `}</span>}
+                {verifyLine(sum)}
+                {sum.errors ? <span className="text-error"> · {sum.errors} to retry</span> : null}
+              </>
+            }
+          >
+            <Rows rows={rows} progress={progress} slots={leadPrep(rows, { target: targetOf(view, c.id) }).slots} />
+          </ClientPanel>
         );
       })}
       <p className="text-[12px] text-secondary">
         {allDone ? (
           <>
-            All clients done: <span className="font-mono text-heading">{summaries.reduce((n, x) => n + x.sum.verified, 0)}</span> verified,{" "}
-            <span className="font-mono text-heading">{summaries.reduce((n, x) => n + x.sum.swapped, 0)}</span> swapped.{" "}
+            All clients done: ready <span className="font-mono text-heading">{summaries.reduce((n, x) => n + x.sum.ready, 0)}</span> of{" "}
+            <span className="font-mono text-heading">{summaries.reduce((n, x) => n + x.sum.target, 0)}</span>, to replace{" "}
+            <span className="font-mono text-heading">{summaries.reduce((n, x) => n + x.sum.toReplace, 0)}</span>.{" "}
           </>
         ) : null}
         Cost so far: <span className="font-mono">${cost.usd.toFixed(2)}</span>, <span className="font-mono">{cost.searches}</span> searches, <span className="font-mono">{cost.hunter}</span> Hunter credits.
+      </p>
+    </div>
+  );
+}
+
+/** "Funds not reached this week": fund, person, reason. */
+export function NotReached({ funds }: { funds: FundNotReached[] }) {
+  if (!funds.length) return null;
+  return (
+    <div className="mt-sm">
+      <p className="text-label uppercase tracking-label text-secondary">Funds not reached this week</p>
+      <ul className="mt-xs grid gap-[2px] text-[13px]">
+        {funds.map((f) => (
+          <li key={f.fund}>
+            <span className="text-heading">{f.fund}</span> <span className="text-secondary">({f.person})</span>: <span className="text-secondary">{f.reason}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/**
+ * Replacements: per client, the leads that ended not verified, each with the investor from the
+ * pipeline that replaced it (checked the same way), and the funds this week won't reach.
+ */
+export function ReplaceTables({ view }: { view: GuidedView }) {
+  const active = view.clients.filter((c) => !c.held);
+  const running = Boolean(view.flow.ran[REPLACE_STEP]) && !view.flow.confirmed[REPLACE_STEP];
+  const now = running ? nextVerifyWork(view.leads, active.map((c) => c.id), view.flow.held) : null;
+  const items = active.map((c) => {
+    const rows = view.leads.filter((l) => l.clientId === c.id).sort((a, b) => a.position - b.position);
+    const p = view.prep[c.id];
+    const prep = leadPrep(rows, { target: p?.target ?? 0, exhausted: p?.exhausted });
+    return { c, rows, prep, replacements: rows.filter(isReplacementRow) };
+  });
+  const openId = now?.clientId ?? items.find((x) => x.prep.toReplace || x.prep.notReplaced || x.replacements.length)?.c.id ?? null;
+  const { isOpen, toggle } = usePanels(openId);
+  if (!view.leads.length) return <p className="text-body-sm text-secondary">No lead list yet: confirm the lead list first.</p>;
+  const cost = costOf(items.flatMap((x) => x.replacements));
+  return (
+    <div className="grid gap-sm">
+      {items.map(({ c, rows, prep, replacements }) => {
+        const r = view.results[c.id]?.[stepKey(REPLACE_STEP)];
+        const failedPlaces = (l: LeadRow) => ["replaced", "toReplace", "notReplaced"].includes(prep.slots[l.messageId]) || chainOf(l, rows).length > 0;
+        const progress = (l: LeadRow) => leadProgress(l, now && now.clientId === c.id ? { ids: now.ids, stage: now.stage } : null, verifiedLabel(l, Date.now()));
+        const places = rows.filter((l) => !isReplacementRow(l) && failedPlaces(l)).length;
+        if (!places) {
+          return (
+            <div key={c.id} className="flex items-center gap-sm rounded-md border border-border px-md py-sm text-[13px] text-secondary">
+              <StateIcon state={r?.state ?? "ok"} size={16} />
+              <span className="font-medium text-heading">{c.company}</span>
+              <span className="ml-auto">Nothing to replace · ready {prep.ready} of {prep.target}</span>
+            </div>
+          );
+        }
+        const funds = fundsNotReached(rows);
+        return (
+          <ClientPanel
+            key={c.id}
+            company={c.company}
+            state={r?.state ?? "pending"}
+            open={isOpen(c.id)}
+            onToggle={() => toggle(c.id)}
+            summary={
+              <>
+                To replace {mono(places)} · replaced {mono(prep.replaced)}
+                {prep.notReplaced ? <span className="text-error"> · not replaced {prep.notReplaced}</span> : null} · ready {mono(prep.ready)} of {mono(prep.target)}
+              </>
+            }
+          >
+            <Rows rows={rows} progress={progress} only={failedPlaces} slots={prep.slots} />
+            <NotReached funds={funds} />
+            {replacements.length ? <p className="mt-xs text-[12px] text-secondary">{replacements.length} investors taken from the pipeline.</p> : null}
+          </ClientPanel>
+        );
+      })}
+      <p className="text-[12px] text-secondary">
+        Replacements cost so far: <span className="font-mono">${cost.usd.toFixed(2)}</span>, <span className="font-mono">{cost.searches}</span> searches, <span className="font-mono">{cost.hunter}</span> Hunter credits.
       </p>
     </div>
   );

@@ -25,6 +25,8 @@ export const GUIDED_STEPS = [
   { n: 8, group: "C", title: "Email verification" },
   { n: 9, group: "C", title: "Hunter check" },
   { n: 10, group: "C", title: "Swaps" },
+  // Added 2026-12-06 (CEO): after Email verification. A new internal id, placed here by the list's order.
+  { n: 20, group: "C", title: "Replacements" },
   { n: 11, group: "C", title: "Final list" },
   { n: 12, group: "D", title: "Inbox connection" },
   { n: 13, group: "D", title: "Inbox health" },
@@ -54,9 +56,21 @@ export function isStepNo(value: unknown): value is StepNo {
   return GUIDED_STEPS.some((s) => s.n === value);
 }
 
+/**
+ * A step's place in the flow: its index in GUIDED_STEPS. Internal ids are not in flow order any more
+ * (Replacements, id 20, comes after Email verification, id 8), so every "before" / "after" compares
+ * this, never the ids.
+ */
+export const stepOrder = (n: number) => {
+  const i = GUIDED_STEPS.findIndex((s) => s.n === n);
+  return i >= 0 ? i : 1000 + n;
+};
+/** Step ids sorted in flow order. */
+export const inFlowOrder = (ns: number[]) => [...ns].sort((a, b) => stepOrder(a) - stepOrder(b));
+
 export const stepTitle = (n: number) => GUIDED_STEPS.find((s) => s.n === n)?.title ?? `Step ${n}`;
 export const isAvailable = (n: number) => isStepNo(n) && !UNAVAILABLE_STEPS.includes(n);
-/** The number the page shows: steps counted without the retired ones (1 to 17). Internal ids don't change. */
+/** The number the page shows: steps counted without the retired ones, in flow order (1 to 18). Internal ids don't change. */
 export const displayNo = (n: number) => {
   const i = GUIDED_STEPS.filter((s) => isAvailable(s.n)).findIndex((s) => s.n === n);
   return i >= 0 ? i + 1 : n;
@@ -76,6 +90,8 @@ export type FlowState = {
   ran: Record<string, Mark>;
   /** Clients held out of this week. */
   held: string[];
+  /** Set by asFlow when it took back confirmations a stored week had (said once on the page). Never stored. */
+  notice?: string;
 };
 
 export const emptyFlow = (): FlowState => ({ confirmed: {}, ran: {}, held: [] });
@@ -98,10 +114,23 @@ export function asFlow(value: { confirmed?: unknown; ran?: unknown; held?: unkno
     delete confirmed["9"];
     delete confirmed["10"];
   }
+  const ran = marks(value?.ran);
+  // A week stored before Replacements (2026-12-06): Email verification confirmed and Replacements never
+  // run. Replacements is the current step, and every later step needs it: what was run or confirmed
+  // after it is taken back (it was worked out without the replacements).
+  let notice: string | undefined;
+  if (confirmed[String(VERIFY_STEP)] && !confirmed[String(REPLACE_STEP)] && !ran[String(REPLACE_STEP)]) {
+    const later = (k: string) => stepOrder(Number(k)) > stepOrder(REPLACE_STEP);
+    const taken = inFlowOrder(Array.from(new Set([...Object.keys(confirmed), ...Object.keys(ran)].filter(later).map(Number))).filter(isAvailable));
+    for (const k of Object.keys(confirmed)) if (later(k)) delete confirmed[k];
+    for (const k of Object.keys(ran)) if (later(k)) delete ran[k];
+    if (taken.length) notice = `Replacements is a new step after Email verification: step${taken.length === 1 ? "" : "s"} ${taken.map(displayNo).join(", ")} ${taken.length === 1 ? "was" : "were"} taken back and need${taken.length === 1 ? "s" : ""} doing again after it.`;
+  }
   return {
     confirmed,
-    ran: marks(value?.ran),
+    ran,
     held: Array.isArray(value?.held) ? Array.from(new Set((value!.held as unknown[]).map(String))) : [],
+    ...(notice ? { notice } : {}),
   };
 }
 
@@ -118,7 +147,7 @@ type Gate = { ok: true } | { ok: false; reason: string };
 export function canRun(flow: FlowState, n: number): Gate {
   if (!isStepNo(n)) return { ok: false, reason: "Unknown step." };
   if (!isAvailable(n)) return { ok: false, reason: "Not available yet: the push to Instantly comes in a later release." };
-  const open = available.filter((m) => m < n && !flow.confirmed[m]);
+  const open = available.filter((m) => stepOrder(m) < stepOrder(n) && !flow.confirmed[m]);
   if (open.length) return { ok: false, reason: `Confirm step ${displayNo(open[0])} (${stepTitle(open[0])}) first.` };
   return { ok: true };
 }
@@ -147,8 +176,9 @@ export function canConfirm(flow: FlowState, n: number, input: { states: ClientSt
 
 /** Run (or re-do) a step: recorded as run, and it and every later step are no longer confirmed or run. */
 export function afterRun(flow: FlowState, n: number, mark: Mark): FlowState {
-  const confirmed = Object.fromEntries(Object.entries(flow.confirmed).filter(([k]) => Number(k) < n));
-  const ran = Object.fromEntries(Object.entries(flow.ran).filter(([k]) => Number(k) < n));
+  const before = ([k]: [string, Mark]) => stepOrder(Number(k)) < stepOrder(n);
+  const confirmed = Object.fromEntries(Object.entries(flow.confirmed).filter(before));
+  const ran = Object.fromEntries(Object.entries(flow.ran).filter(before));
   return { ...flow, confirmed, ran: { ...ran, [n]: mark } };
 }
 
@@ -160,7 +190,7 @@ export function afterConfirm(flow: FlowState, n: number, mark: Mark): FlowState 
 
 /** Steps a re-do of `n` would un-confirm (for the warning). */
 export function redoLoses(flow: FlowState, n: number): number[] {
-  return Object.keys(flow.confirmed).map(Number).filter((k) => k >= n).sort((a, b) => a - b);
+  return inFlowOrder(Object.keys(flow.confirmed).map(Number).filter((k) => stepOrder(k) >= stepOrder(n)));
 }
 
 /**
@@ -171,7 +201,7 @@ export function redoLoses(flow: FlowState, n: number): number[] {
 export function setHold(flow: FlowState, clientId: string, hold: boolean): FlowState {
   if (hold) return { ...flow, held: Array.from(new Set([...flow.held, clientId])) };
   if (!flow.held.includes(clientId)) return flow;
-  const keep = (rec: Record<string, Mark>) => Object.fromEntries(Object.entries(rec).filter(([k]) => Number(k) <= 2));
+  const keep = (rec: Record<string, Mark>) => Object.fromEntries(Object.entries(rec).filter(([k]) => stepOrder(Number(k)) <= stepOrder(2)));
   return { held: flow.held.filter((id) => id !== clientId), confirmed: keep(flow.confirmed), ran: keep(flow.ran) };
 }
 
@@ -320,6 +350,10 @@ export type LeadRow = {
   replacement: { person: string; email: string; pass: boolean; reason: string; how: string } | null;
   cost: { usd?: number; searches?: number; hunter?: number } | null;
   updatedAt: string | null;
+  /** "listed": on step 7's list. "replacement": added by Replacements for a lead that ended not verified. Absent (before readiness_leadprep.sql): listed. */
+  kind?: "listed" | "replacement" | null;
+  /** A replacement's failed lead (its message id). */
+  replacesMessageId?: string | null;
 };
 
 const stateOf = (row: LeadRow, stage: Stage) => (stage === "web" ? row.webState : stage === "hunter" ? row.hunterState : row.swapState);
@@ -395,9 +429,10 @@ export type SummaryClient = {
   company: string;
   held: boolean;
   sendingDays: string;
-  required: number | null;
-  verified: number | null;
-  swapped: number | null;
+  /** The Final list's lead prep (null: not computed). */
+  prep: FinalRow | null;
+  /** Funds this week won't reach (Replacements / Final list). */
+  notReached?: FundNotReached[];
   /** Steps confirmed with a watch on this client: "Copy: words differ in Market Fit". */
   watches: string[];
   /** Step 17: leads pushed for the week, and per planned day ("Mon 30, Tue 30"). Null: not pushed. */
@@ -413,7 +448,15 @@ export function summaryEmail(input: { weekStart: string; clients: SummaryClient[
   if (input.updated) parts.push("This replaces the summary sent earlier for this week: a step was re-done since.");
   const num = (n: number | null) => (n == null ? "–" : String(n));
   for (const c of active) {
-    const lines = [`${c.company}`, `- Sending days: ${c.sendingDays}`, `- To add ${num(c.required)} · verified ${num(c.verified)} · swapped ${num(c.swapped)}`];
+    const p = c.prep;
+    const lines = [
+      `${c.company}`,
+      `- Sending days: ${c.sendingDays}`,
+      p
+        ? `- Ready ${p.ready} of ${p.target} (To add ${p.toAdd} + ${p.spares} spares): verified as listed ${p.asListed} · swapped ${p.swapped} · replaced ${p.replaced}${p.shortBy ? ` · short by ${p.shortBy}` : ""}`
+        : `- Lead prep: ${num(null)}`,
+    ];
+    if (c.notReached?.length) lines.push("- Funds not reached this week:", ...c.notReached.map((f) => `  · ${f.fund} (${f.person}): ${f.reason}`));
     if (input.pushAvailable) lines.push(c.pushed == null ? "- Not pushed this week" : `- Pushed to Instantly: ${c.pushed}${c.pushedByDay ? ` (planned ${c.pushedByDay}; Instantly decides the real day)` : ""}`);
     for (const w of c.watches) lines.push(`- Watch: ${w}`);
     parts.push(lines.join("\n"));
@@ -465,7 +508,7 @@ export function nightlyBlock(input: { now: number; presendRunning: boolean }): {
 }
 
 /** The steps that read or change the lead list (or push it), and so wait for the nightly check. */
-export const LEAD_STEPS: readonly number[] = [7, 8, 9, 10, 11, 17];
+export const LEAD_STEPS: readonly number[] = [7, 8, 9, 10, 20, 11, 17];
 
 /**
  * Whether the page starts the next chunk of a running lead stage. Not while a chunk holds the
@@ -583,7 +626,7 @@ export function selectWeekLeads<T extends { id: string; send_check: "pass" | "fa
 // The page: which steps compute on their own, and the weeks offered (CEO, 2026-12-05 evening)
 
 /** Steps that spend money or write to Instantly: they start only on their own button. */
-export const STARTED_STEPS: Record<number, string> = { 8: "Verify all", 17: "Push to Instantly" };
+export const STARTED_STEPS: Record<number, string> = { 8: "Verify all", 20: "Replace all", 17: "Push to Instantly" };
 /** Every other available step only reads or computes: it runs by itself when it opens. */
 export const isAutoStep = (n: number) => isAvailable(n) && !(n in STARTED_STEPS);
 
@@ -870,7 +913,7 @@ export type LeadProgress = { label: string; tone: "ok" | "running" | "waiting" |
 export function leadProgress(row: LeadRow, active: { ids: string[]; stage: Stage } | null, verifiedBefore: string): LeadProgress {
   const now = (stage: Stage) => Boolean(active && active.stage === stage && active.ids.includes(row.messageId));
   if (row.swapState === "swapped") return { label: "Swapped out", tone: "out", detail: row.reason };
-  if (row.swapState === "out") return { label: "No replacement", tone: "error", detail: row.reason };
+  if (row.swapState === "out") return { label: "Not verified", tone: "error", detail: row.reason };
   if (row.swapState === "pending") return now("swap") ? { label: "Swapping…", tone: "running", detail: row.reason } : { label: "To Swap", tone: "waiting", detail: row.reason };
   if (row.swapState === "error" || row.hunterState === "error" || row.webState === "error") return { label: "Error: retry", tone: "error", detail: row.reason };
   if (row.swapState === "gone" || row.hunterState === "gone" || row.webState === "gone") return { label: "Not in line", tone: "muted", detail: row.reason };
@@ -887,27 +930,32 @@ export function leadProgress(row: LeadRow, active: { ids: string[]; stage: Stage
 /** A lead that ended verified: passed (web, Hunter or already), or Swapped for a replacement that passed. */
 const endedVerified = (r: LeadRow) => r.webState === "pass" || r.hunterState === "pass" || (r.swapState === "swapped" && r.replacement?.pass !== false);
 
-/** One client's panel once its leads are done: verified (Swaps included), swapped, not verified; short when under To add. */
-export function verifySummary(rows: LeadRow[], toAdd: number) {
+/**
+ * One client's Email verification panel (CEO, 2026-12-06: "swapped" is not inside "verified" any
+ * more). Ready = verified as listed + swapped + replaced, against the target (To add + spares).
+ */
+export function verifySummary(rows: LeadRow[], target: number) {
   const done = rows.length > 0 && !rows.some(pendingIn);
-  const verified = rows.filter(endedVerified).length;
-  const swapped = rows.filter((r) => r.swapState === "swapped").length;
-  const notVerified = rows.filter((r) => !pendingIn(r) && !endedVerified(r) && r.webState !== "gone" && r.hunterState !== "gone" && r.swapState !== "gone").length;
-  return { done, total: rows.length, verified, swapped, notVerified, short: done && verified < toAdd };
+  const p = leadPrep(rows, { target });
+  return { done, total: p.listed, target, ready: p.ready, asListed: p.asListed, swapped: p.swapped, replaced: p.replaced, toReplace: p.toReplace, errors: p.errors };
 }
 
-/** Step 8's cell for one client: still going; short of To add (a problem, as at step 11); errors to retry (a watch); or verified. */
-export function verifyCell(rows: LeadRow[], toAdd: number): Cell {
-  const sum = verifySummary(rows, toAdd);
-  const errors = rows.filter((r) => r.webState === "error" || r.hunterState === "error" || r.swapState === "error").length;
-  const line = `${sum.verified} verified${sum.swapped ? `, ${sum.swapped} swapped` : ""}${sum.notVerified ? `, ${sum.notVerified} not verified` : ""} (to add ${toAdd}).`;
+/** "Ready 33 of 38 · verified as listed 29 · swapped 4 · to replace 5" (the collapsed panel and the cell). */
+export function verifyLine(sum: { ready: number; target: number; asListed: number; swapped: number; replaced: number; toReplace: number }) {
+  return `Ready ${sum.ready} of ${sum.target} · verified as listed ${sum.asListed} · swapped ${sum.swapped}${sum.replaced ? ` · replaced ${sum.replaced}` : ""} · to replace ${sum.toReplace}`;
+}
+
+/**
+ * Step 8's cell for one client: still going; errors to retry (a watch); or done. A lead to replace is
+ * not red here: it is the next step's work (Replacements). `target`: To add + spares.
+ */
+export function verifyCell(rows: LeadRow[], target: number): Cell {
   if (rows.length === 0) return cell("na", "None", "No lead to verify: nothing to add this week.");
+  const sum = verifySummary(rows, target);
+  const line = `${verifyLine(sum)}.`;
   if (!sum.done) return cell("pending", `${rows.filter((r) => !pendingIn(r)).length} / ${rows.length}`, `Verifying: ${line}`);
-  // A watch, not a block: a lead the nightly run pushed or passed meanwhile isn't counted here, and the
-  // Final list step counts those and decides whether the week is short.
-  if (sum.short) return cell("watch", `${sum.verified} / ${toAdd}`, `${line} ${toAdd - sum.verified} under To add here. Leads the nightly run already sent or passed aren't counted in this step: the Final list step has the full count and decides.`);
-  if (errors) return cell("watch", `${sum.verified} verified`, `${line} ${errors} couldn't be checked: Retry failed.`);
-  return cell("ok", `${sum.verified} verified`, line);
+  if (sum.errors) return cell("watch", `Ready ${sum.ready} / ${target}`, `${line} ${sum.errors} couldn't be checked: Retry failed.`);
+  return cell("ok", `Ready ${sum.ready} / ${target}`, sum.toReplace ? `${line} Next: Replacements.` : line);
 }
 
 /** Re-do of Email verification: only leads that errored go back to waiting; a lead with a pass (or Swapped) is never touched. */
@@ -920,4 +968,219 @@ export function redoVerifyRows(rows: LeadRow[]): LeadRow[] {
     if (r.webState === "error") return { ...r, webState: "pending", hunterState: null, swapState: null };
     return r;
   });
+}
+
+// ---------------------------------------------------------------------------
+// Replacements (CEO, 2026-12-06): "Spares are on top of the required and verified." The week's target
+// is To add + spares, all verified. A lead that ends not verified (no one else at its fund to Swap in)
+// is replaced by the next investor in the pipeline, checked the same way, until the target is ready
+// or the pipeline runs out.
+
+/** The internal id of Replacements: new (9 and 10 are retired ids and never reused). Shown after Email verification. */
+export const REPLACE_STEP = 20;
+
+type RowEnd = "pending" | "ready" | "failed" | "error" | "gone" | "unchecked";
+
+/** A lead that ended failed: no one at its fund could be Swapped in (or the one Swapped in failed). */
+const endedFailed = (r: LeadRow) => r.swapState === "out" || (r.swapState === "swapped" && r.replacement?.pass === false);
+
+function rowEnd(r: LeadRow, pushed?: ReadonlySet<string>): RowEnd {
+  if (pendingIn(r)) return "pending";
+  if (endedVerified(r)) return "ready";
+  if (endedFailed(r)) return "failed";
+  const gone = r.webState === "gone" || r.hunterState === "gone" || r.swapState === "gone";
+  // A lead the nightly push sent meanwhile ("Already in Instantly"): it is in this week, so it counts as ready.
+  if (gone && pushed?.has(r.messageId)) return "ready";
+  if (gone) return "gone";
+  if (r.webState === "error" || r.hunterState === "error" || r.swapState === "error") return "error";
+  return "unchecked";
+}
+
+export const isReplacementRow = (r: Pick<LeadRow, "kind" | "replacesMessageId">) => r.kind === "replacement" || Boolean(r.replacesMessageId);
+
+/** What one listed place ended as, following its replacements. */
+export type SlotEnd = "asListed" | "swapped" | "replaced" | "toReplace" | "notReplaced" | "checking" | "error" | "gone";
+
+export type LeadPrep = {
+  /** Places on step 7's list. */
+  listed: number;
+  target: number;
+  asListed: number;
+  swapped: number;
+  replaced: number;
+  /** Ready = verified as listed + swapped + replaced. */
+  ready: number;
+  /** Ended not verified and still needed: Replacements' work. */
+  toReplace: number;
+  /** Ended not verified, and the pipeline had no one left. */
+  notReplaced: number;
+  /** Still being checked (the listed lead or its replacement). */
+  checking: number;
+  errors: number;
+  gone: number;
+  /** Target − Ready, never below 0. */
+  shortBy: number;
+  /** The failed lead at the end of each place to replace (its message id), in list order: what the next replacement replaces. */
+  need: string[];
+  /** Each listed lead's place: how it ended. */
+  slots: Record<string, SlotEnd>;
+};
+
+/**
+ * The lead-prep count for one client: each place on step 7's list, followed through its replacements
+ * (a replacement that fails is replaced in turn). `pushed`: message ids already in Instantly (a lead
+ * the nightly push took meanwhile counts as ready). `exhausted`: the pipeline had no one left, so a
+ * place still failed is "not replaced" instead of "to replace".
+ */
+export function leadPrep(rows: LeadRow[], opts: { target: number; exhausted?: boolean; pushed?: ReadonlySet<string> }): LeadPrep {
+  const listed = rows.filter((r) => !isReplacementRow(r)).sort((a, b) => a.position - b.position);
+  const replacementOf = new Map<string, LeadRow>();
+  for (const r of rows) if (isReplacementRow(r) && r.replacesMessageId) replacementOf.set(r.replacesMessageId, r);
+  const counts = { asListed: 0, swapped: 0, replaced: 0, checking: 0, errors: 0, gone: 0 };
+  const tails: string[] = [];
+  const slots: Record<string, SlotEnd> = {};
+  for (const first of listed) {
+    let cur = first;
+    let end: SlotEnd = "gone";
+    const seen = new Set<string>();
+    for (;;) {
+      seen.add(cur.messageId);
+      const e = rowEnd(cur, opts.pushed);
+      const isFirst = cur === first;
+      if (e === "ready") end = isFirst ? (cur.swapState === "swapped" ? "swapped" : "asListed") : "replaced";
+      else if (e === "pending") end = "checking";
+      else if (e === "error") end = "error";
+      else if (e === "gone" || e === "unchecked") end = e === "gone" ? "gone" : "checking";
+      else {
+        const next = replacementOf.get(cur.messageId);
+        if (next && !seen.has(next.messageId)) {
+          cur = next;
+          continue;
+        }
+        end = "toReplace";
+        tails.push(cur.messageId);
+      }
+      break;
+    }
+    slots[first.messageId] = end;
+    if (end === "asListed") counts.asListed += 1;
+    else if (end === "swapped") counts.swapped += 1;
+    else if (end === "replaced") counts.replaced += 1;
+    else if (end === "checking") counts.checking += 1;
+    else if (end === "error") counts.errors += 1;
+    else if (end === "gone") counts.gone += 1;
+  }
+  const ready = counts.asListed + counts.swapped + counts.replaced;
+  // Only as many as the target still needs (a place still being checked may yet pass).
+  const room = Math.max(0, opts.target - ready - counts.checking);
+  const need = tails.slice(0, room);
+  for (const id of Object.keys(slots)) if (slots[id] === "toReplace" && opts.exhausted) slots[id] = "notReplaced";
+  return {
+    listed: listed.length,
+    target: opts.target,
+    ...counts,
+    ready,
+    toReplace: opts.exhausted ? 0 : need.length,
+    notReplaced: opts.exhausted ? need.length : 0,
+    shortBy: Math.max(0, opts.target - ready),
+    need: opts.exhausted ? [] : need,
+    slots,
+  };
+}
+
+/**
+ * The next investors in the pipeline for the leads to replace, in the queue's order (dripQueue, the
+ * order the list came from): never one already on the week's list (or a replacement), one already in
+ * Instantly, a Swap's replacement for a listed lead, or an address already on the list. `exhausted`:
+ * fewer were left than needed.
+ */
+export function pickReplacements<T extends { id: string; pushed_at?: string | null; replaces_message_id?: string | null; person?: { email: string } }>(input: {
+  queue: T[];
+  /** Every message id on the week's list (listed and replacements). */
+  taken: ReadonlySet<string>;
+  /** Addresses on the week's list, lower case. */
+  takenEmails?: ReadonlySet<string>;
+  /** The failed leads to replace, in order (LeadPrep.need). */
+  need: string[];
+}): { pairs: { replaces: string; lead: T }[]; exhausted: boolean } {
+  const pairs: { replaces: string; lead: T }[] = [];
+  const used = new Set<string>();
+  for (const m of input.queue) {
+    if (pairs.length >= input.need.length) break;
+    if (input.taken.has(m.id) || used.has(m.id) || m.pushed_at) continue;
+    if (m.replaces_message_id && input.taken.has(m.replaces_message_id)) continue;
+    const email = m.person?.email.trim().toLowerCase() ?? "";
+    if (email && input.takenEmails?.has(email)) continue;
+    used.add(m.id);
+    pairs.push({ replaces: input.need[pairs.length], lead: m });
+  }
+  return { pairs, exhausted: pairs.length < input.need.length };
+}
+
+export type FundNotReached = { fund: string; person: string; reason: string };
+
+/**
+ * Funds this week won't reach: a lead (listed or a replacement) ended not verified with no one else at
+ * its fund to Swap in, and no one at that fund is ready this week. A fund reached through a Swap is
+ * not listed. One line per fund.
+ */
+export function fundsNotReached(rows: LeadRow[]): FundNotReached[] {
+  const key = (f: string) => f.trim().toLowerCase();
+  const reached = new Set(rows.filter(endedVerified).map((r) => key(r.fund)));
+  const out = new Map<string, FundNotReached>();
+  for (const r of [...rows].sort((a, b) => a.position - b.position)) {
+    if (!endedFailed(r) || reached.has(key(r.fund)) || out.has(key(r.fund))) continue;
+    out.set(key(r.fund), { fund: r.fund, person: r.person, reason: r.reason ?? "Not verified." });
+  }
+  return Array.from(out.values());
+}
+
+export type PrepClient = { id: string; target: number; exhausted: boolean };
+
+/** Replacements is complete when no active lead waits in a check and no active client still needs one the pipeline could give. */
+export function replaceComplete(rows: LeadRow[], clients: PrepClient[], held: string[] = [], scope?: string[]) {
+  if (!verifyComplete(rows, held, scope)) return false;
+  return clients
+    .filter((c) => !held.includes(c.id) && (!scope || scope.includes(c.id)))
+    .every((c) => c.exhausted || leadPrep(rows.filter((r) => r.clientId === c.id), { target: c.target }).need.length === 0);
+}
+
+/**
+ * The lead-prep cell (Replacements and Final list): short of To add is a problem; under the target
+ * (spares short) a watch. `toAdd` 0: nothing to add.
+ */
+export function prepCell(p: LeadPrep, toAdd: number, opts: { replacing?: boolean } = {}): Cell {
+  const spares = Math.max(0, p.target - toAdd);
+  const line = `Ready ${p.ready} of ${p.target} (To add ${toAdd} + ${spares} spares): verified as listed ${p.asListed}, swapped ${p.swapped}, replaced ${p.replaced}.`;
+  if (opts.replacing && (p.checking || p.toReplace)) return cell("pending", `${p.ready} / ${p.target}`, `Replacing: ${line}`);
+  if (toAdd === 0) return cell("na", "None to add", "The week is already full: nothing to add.");
+  const left = p.notReplaced ? ` ${p.notReplaced} not replaced: the pipeline has no one left.` : p.toReplace ? ` ${p.toReplace} still to replace.` : "";
+  const errors = p.errors ? ` ${p.errors} couldn't be checked: Retry failed.` : "";
+  if (p.ready < toAdd) return cell("problem", `${toAdd - p.ready} short`, `${line} Short of To add by ${toAdd - p.ready}.${left}${errors} Approve more investors, or hold the client out of this week.`);
+  if (p.ready < p.target) return cell("watch", `${p.ready} / ${p.target}`, `${line} ${p.target - p.ready} spare${p.target - p.ready === 1 ? "" : "s"} short.${left}${errors}`);
+  if (p.errors) return cell("watch", `${p.ready} / ${p.target}`, `${line}${errors}`);
+  return cell("ok", `${p.ready} / ${p.target}`, line);
+}
+
+/** Replacements' cell: "Nothing to replace" when no lead needed one; else the lead-prep cell. */
+export function replaceCell(rows: LeadRow[], input: { toAdd: number; target: number; exhausted: boolean }): Cell {
+  const p = leadPrep(rows, { target: input.target, exhausted: input.exhausted });
+  const replacing = !input.exhausted && (rows.some((r) => isReplacementRow(r) && pendingIn(r)) || p.toReplace > 0);
+  if (!rows.some(isReplacementRow) && p.toReplace === 0 && p.notReplaced === 0 && !replacing) {
+    const base = prepCell(p, input.toAdd);
+    return base.state === "ok" || base.state === "na" ? cell(base.state, "Nothing to replace", `Nothing to replace. ${base.detail}`) : base;
+  }
+  return prepCell(p, input.toAdd, { replacing });
+}
+
+/** The Final list table's row for one client (one row per client, plus a totals row). */
+export type FinalRow = { toAdd: number; spares: number; target: number; asListed: number; swapped: number; replaced: number; ready: number; shortBy: number };
+
+export function finalRow(p: LeadPrep, toAdd: number): FinalRow {
+  return { toAdd, spares: Math.max(0, p.target - toAdd), target: p.target, asListed: p.asListed, swapped: p.swapped, replaced: p.replaced, ready: p.ready, shortBy: p.shortBy };
+}
+
+export function finalTotals(rows: FinalRow[]): FinalRow {
+  const sum = (k: keyof FinalRow) => rows.reduce((n, r) => n + r[k], 0);
+  return { toAdd: sum("toAdd"), spares: sum("spares"), target: sum("target"), asListed: sum("asListed"), swapped: sum("swapped"), replaced: sum("replaced"), ready: sum("ready"), shortBy: sum("shortBy") };
 }

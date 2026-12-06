@@ -2,7 +2,7 @@ import "server-only";
 import { PORTAL_URL } from "@/lib/portal-url";
 
 /**
- * Starts one chunk of a Weekly Readiness lead stage (step 8, 9 or 10) in its own request, without
+ * Starts one chunk of a Weekly Readiness lead stage (Email verification 8, or Replacements 20) in its own request, without
  * waiting for it (the kickPresend pattern): a chunk can take minutes. The page polls and starts the
  * next chunk while the stage is incomplete. False: CRON_SECRET isn't set.
  */

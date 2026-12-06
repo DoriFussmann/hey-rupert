@@ -4,7 +4,8 @@ import Link from "next/link";
 import { Fragment, useState } from "react";
 import { StateIcon } from "@/app/admin/war-room/state-icon";
 import { dayLabel, dayShort, monthDay, type StepResult } from "@/lib/outreach/readiness";
-import { TOO_LATE, isChecked, paceTotals, scopeDays, stepKey, weekCalendar, type DayChoices, type PaceCell, type Required } from "@/lib/outreach/readiness-flow";
+import { NotReached } from "@/app/admin/readiness/lead-table";
+import { TOO_LATE, finalTotals, isChecked, paceTotals, scopeDays, stepKey, weekCalendar, type DayChoices, type FinalRow, type FundNotReached, type PaceCell, type Required } from "@/lib/outreach/readiness-flow";
 import type { GuidedView } from "@/lib/outreach/readiness-server";
 
 // The clients-by-days tables and the math tables of the guided Weekly Readiness page (steps 1 to 6).
@@ -401,5 +402,85 @@ export function Step6({ view }: { view: GuidedView }) {
         </tr>
       </tbody>
     </table>
+  );
+}
+
+const FINAL_COLUMNS: { key: keyof FinalRow; label: string }[] = [
+  { key: "toAdd", label: "To Add" },
+  { key: "spares", label: "Spares" },
+  { key: "target", label: "Target" },
+  { key: "asListed", label: "Verified as Listed" },
+  { key: "swapped", label: "Swapped" },
+  { key: "replaced", label: "Replaced" },
+  { key: "ready", label: "Ready" },
+  { key: "shortBy", label: "Short By" },
+];
+
+/**
+ * Final list: the lead-prep summary, one row per client and a totals row. Ready = verified as listed +
+ * swapped + replaced; Target = To add + spares. Red under To add, amber under Target. Then the funds
+ * this week won't reach.
+ */
+export function FinalList({ view }: { view: GuidedView }) {
+  const rows = view.clients.filter((c) => !c.held).map((c) => ({ c, r: resultOf(view, c.id, 11), d: dataOf<FinalRow & { notReached?: FundNotReached[] }>(view, c.id, 11) }));
+  if (rows.every((x) => !x.d)) return <Computing />;
+  const full = rows.filter((x): x is typeof x & { d: FinalRow } => Boolean(x.d && typeof x.d.ready === "number"));
+  const total = finalTotals(full.map((x) => x.d));
+  const tone = (d: FinalRow) => (d.ready < d.toAdd ? "text-error" : d.ready < d.target ? "text-[#7A4E10]" : "text-heading");
+  return (
+    <>
+      <table className="w-full border-collapse text-[13px]">
+        <thead>
+          <tr>
+            <th className={th}>Client</th>
+            {FINAL_COLUMNS.map((col) => (
+              <th key={col.key} className={thr}>
+                {col.label}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(({ c, r, d }) => (
+            <tr key={c.id}>
+              <td className={`${td} font-medium text-heading`}>
+                <span className="inline-flex items-center gap-xs">
+                  <StateIcon state={r?.state ?? "pending"} size={14} />
+                  {c.company}
+                </span>
+              </td>
+              {FINAL_COLUMNS.map((col) => (
+                <td key={col.key} className={`${num} ${d && (col.key === "ready" || col.key === "shortBy") && typeof d.ready === "number" ? tone(d) : ""}`}>
+                  {d && typeof d[col.key] === "number" ? d[col.key] : "—"}
+                </td>
+              ))}
+            </tr>
+          ))}
+          <tr>
+            <td className={`${td} text-label uppercase tracking-label text-secondary`}>All clients</td>
+            {FINAL_COLUMNS.map((col) => (
+              <td key={col.key} className={num}>
+                {total[col.key]}
+              </td>
+            ))}
+          </tr>
+        </tbody>
+      </table>
+      {rows.map(({ c, r }) =>
+        r && r.state !== "ok" && r.state !== "na" ? (
+          <p key={`${c.id}-detail`} className={`mt-xs text-[12px] ${r.state === "problem" ? "text-error" : "text-[#7A4E10]"}`}>
+            {c.company}: {r.detail}
+          </p>
+        ) : null,
+      )}
+      {rows.map(({ c, d }) =>
+        d?.notReached?.length ? (
+          <div key={`${c.id}-funds`}>
+            <p className="mt-sm text-[13px] font-medium text-heading">{c.company}</p>
+            <NotReached funds={d.notReached} />
+          </div>
+        ) : null,
+      )}
+    </>
   );
 }
