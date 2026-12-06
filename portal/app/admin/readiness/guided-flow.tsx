@@ -240,7 +240,7 @@ export function GuidedFlow({ view, choices, initialStep }: { view: GuidedView; c
                   : `${isAutoStep(warning.n) ? "Computing" : "Re-doing"} step ${displayNo(warning.n)} again clears ${warning.loses.filter((k) => k !== warning.n && isAvailable(k)).length ? `steps ${warning.loses.filter((k) => k !== warning.n && isAvailable(k)).map(displayNo).join(", ")}` : "its confirmation"}: they need to be confirmed again.`}
                 {warning.n === VERIFY_STEP ? " Only leads that errored are checked again; a lead that passed never is." : ""}
                 {warning.n === 17 && flow.ran[17] ? " Only leads not in Instantly yet are pushed; nothing goes twice." : ""}
-                {warning.n < 17 && flow.ran[17] ? " Leads already pushed stay in Instantly: a push can't be undone. Running step 17 again pushes only what isn't in yet." : ""}
+                {warning.n < 17 && flow.ran[17] ? " Leads already pushed stay in Instantly: a push can't be undone. Running Push to Instantly again pushes only what isn't in yet." : ""}
               </p>
               <div className="mt-sm flex gap-sm">
                 <button type="button" className={primary} onClick={() => run(warning.n)}>

@@ -533,7 +533,7 @@ export function pushCell(n: PushNumbers): Cell {
   const line = `${n.pushed} pushed now, ${n.already} already loaded, ${n.limit} new-lead slots left. Each lead has a planned day; Instantly decides the real day within its daily limit.`;
   if (n.error) return cell("problem", "Failed", `${n.error} ${line} Re-do pushes only what isn't in Instantly yet.`);
   if (n.held.length) return cell("problem", `${n.held.length} held`, `Held back: ${n.held.slice(0, 3).join("; ")}. ${line}`);
-  if (n.failedRecheck?.length) return cell("problem", `${n.failedRecheck.length} failed`, `Not pushed, failed the re-check: ${n.failedRecheck.slice(0, 3).join("; ")}. Re-do step 10 to Swap them (or the nightly run will). ${line}`);
+  if (n.failedRecheck?.length) return cell("problem", `${n.failedRecheck.length} failed`, `Not pushed, failed the re-check: ${n.failedRecheck.slice(0, 3).join("; ")}. Retry failed in Email verification to Swap them (or the nightly run will). ${line}`);
   if (n.limit === 0 && n.pushed === 0) return cell("na", "None", `No slots left for new leads this week. ${line}`);
   if (n.pushed < Math.min(n.limit, n.ready)) return cell("problem", `${n.pushed} / ${Math.min(n.limit, n.ready)}`, `Not every lead went. ${line}`);
   if (n.pushed < n.limit) return cell("watch", `${n.pushed} / ${n.limit}`, `Fewer verified leads than slots: the week is short by ${n.limit - n.pushed}. ${line}`);
@@ -892,7 +892,9 @@ export function verifyCell(rows: LeadRow[], toAdd: number): Cell {
   const line = `${sum.verified} verified${sum.swapped ? `, ${sum.swapped} swapped` : ""}${sum.notVerified ? `, ${sum.notVerified} not verified` : ""} (to add ${toAdd}).`;
   if (rows.length === 0) return cell("na", "None", "No lead to verify: nothing to add this week.");
   if (!sum.done) return cell("pending", `${rows.filter((r) => !pendingIn(r)).length} / ${rows.length}`, `Verifying: ${line}`);
-  if (sum.short) return cell("problem", `${sum.verified} / ${toAdd}`, `${line} Short by ${toAdd - sum.verified}: retry the failed, approve more investors, or hold the client out.`);
+  // A watch, not a block: a lead the nightly run pushed or passed meanwhile isn't counted here, and the
+  // Final list step counts those and decides whether the week is short.
+  if (sum.short) return cell("watch", `${sum.verified} / ${toAdd}`, `${line} ${toAdd - sum.verified} under To add here. Leads the nightly run already sent or passed aren't counted in this step: the Final list step has the full count and decides.`);
   if (errors) return cell("watch", `${sum.verified} verified`, `${line} ${errors} couldn't be checked: Retry failed.`);
   return cell("ok", `${sum.verified} verified`, line);
 }

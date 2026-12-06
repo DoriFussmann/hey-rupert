@@ -262,7 +262,7 @@ export function StepView({
                     {p.error ? <p className="text-[13px] text-error">{p.error}</p> : null}
                     {p.failedRecheck?.length ? (
                       <p className="text-[13px] text-error">
-                        Won&apos;t be pushed, failed the re-check (re-do step 10 to Swap them): {p.failedRecheck.join("; ")}
+                        Won&apos;t be pushed, failed the re-check (Retry failed in Email verification to Swap them): {p.failedRecheck.join("; ")}
                       </p>
                     ) : null}
                     {p.leads.length ? (

@@ -149,7 +149,7 @@ test("a client's panel: verified (Swaps included), swapped, not verified, short 
   ];
   assert.deepEqual(verifySummary(rows, 3), { done: true, total: 4, verified: 3, swapped: 1, notVerified: 1, short: false });
   assert.equal(verifySummary(rows, 4).short, true);
-  assert.equal(verifyCell(rows, 4).state, "problem", "short of To add blocks Confirm");
+  assert.equal(verifyCell(rows, 4).state, "watch", "short here is a warning: the Final list step has the full count and blocks");
   assert.equal(verifyCell(rows, 3).state, "ok");
   assert.equal(verifyCell([...rows, lead({ webState: "pending" })], 3).state, "pending");
   assert.equal(verifyCell([...rows, lead({ webState: "error" })], 3).state, "watch", "errors to retry");
