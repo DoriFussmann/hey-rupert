@@ -314,10 +314,14 @@ export function finalCell(input: { required: number; verified: number }): Cell {
  * scores an inbox only while warm-up is on, so no score is n/a. Never a problem on its own: a low
  * score is a watch (under 70, or under 90% landing in the inbox).
  */
-export function inboxHealthCell(input: { email: string | null; score: number | null; landed: number | null; error?: string | null }): Cell {
+export function inboxHealthCell(input: { email: string | null; score: number | null; landed: number | null; error?: string | null; warmupOn?: boolean | null; warmupSent?: number | null }): Cell {
   if (!input.email) return cell("na", "No inbox", "No sending inbox is connected (see Inbox connection).");
   if (input.error && input.score == null) return cell("watch", "Unknown", `Instantly's health data couldn't be read: ${input.error}`);
-  if (input.score == null) return cell("na", "n/a", `Instantly scores ${input.email} only while warm-up is on.`);
+  // Instantly's health score is the share of WARM-UP emails that reached the inbox in the last 7 days.
+  // With warm-up off, or no warm-up email sent in that time, Instantly shows 0: there is nothing to score.
+  const noWarmupMail = input.warmupOn === false || (input.score === 0 && !input.warmupSent && input.landed == null);
+  if (input.score == null || noWarmupMail)
+    return cell("na", "n/a", `No health score: Instantly scores ${input.email} from warm-up emails only, and none went out in the last 7 days (warm-up is off, or only just switched on). Instantly shows this as 0%. It says nothing about the campaign's emails.`);
   const landed = input.landed == null ? "" : `, ${Math.round(input.landed * 100)}% of warm-up email reached the inbox`;
   if (input.score < 70 || (input.landed != null && input.landed < 0.9)) return cell("watch", String(Math.round(input.score)), `Health score ${Math.round(input.score)} of 100${landed}: worth a look before the week.`);
   return cell("ok", String(Math.round(input.score)), `Health score ${Math.round(input.score)} of 100${landed}.`);
