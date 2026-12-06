@@ -92,3 +92,13 @@ test("at Confirm, choices on days already set are dropped and named", async () =
   assert.deepEqual(tooLateChoices(cells, { "2026-12-14": false, "2026-12-15": true, "2026-12-16": false, "2026-12-18": true }), [{ day: "2026-12-14", stays: true }]);
   assert.deepEqual(tooLateChoices(cells, undefined), []);
 });
+
+test("verifiedLabel: No, or Yes with how long ago", async () => {
+  const { verifiedLabel } = await import("./readiness-flow.ts");
+  const now = Date.parse("2026-12-06T14:00:00Z");
+  assert.equal(verifiedLabel({ verifiedBefore: false, verifiedAt: null }, now), "No");
+  assert.equal(verifiedLabel({ verifiedBefore: true, verifiedAt: null }, now), "Yes");
+  assert.equal(verifiedLabel({ verifiedBefore: true, verifiedAt: "2026-12-06T02:00:00Z" }, now), "Yes · today");
+  assert.equal(verifiedLabel({ verifiedBefore: true, verifiedAt: "2026-12-05T02:00:00Z" }, now), "Yes · 1 day");
+  assert.equal(verifiedLabel({ verifiedBefore: true, verifiedAt: "2026-10-01T14:00:00Z" }, now), "Yes · 66 days");
+});

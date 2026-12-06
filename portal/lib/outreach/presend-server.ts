@@ -903,6 +903,20 @@ async function saveStagedCheck(supabase: ServiceClient, message: OutreachMessage
  * that passes) or still to check. Read-only.
  */
 export async function classifyLeads(supabase: ServiceClient, clientId: string, messages: OutreachMessageView[]): Promise<Result<Map<string, "verified" | "check">>> {
+  const detailed = await classifyLeadsDetailed(supabase, clientId, messages);
+  if (!detailed.ok) return detailed;
+  return { ok: true, value: new Map(Array.from(detailed.value, ([id, v]) => [id, v.kind])) };
+}
+
+/**
+ * classifyLeads plus, for a verified lead, when its address was last shown to work: the newest of its
+ * own pass, the stored check and a delivered or answered email. Null when no date is on record.
+ */
+export async function classifyLeadsDetailed(
+  supabase: ServiceClient,
+  clientId: string,
+  messages: OutreachMessageView[],
+): Promise<Result<Map<string, { kind: "verified" | "check"; verifiedAt: string | null }>>> {
   const [checks, delivery, decisions] = await Promise.all([
     loadChecks(supabase, Array.from(new Set(messages.map((m) => m.firm_id)))),
     loadDelivery(supabase, messages.map((m) => m.person.email)),
@@ -912,21 +926,25 @@ export async function classifyLeads(supabase: ServiceClient, clientId: string, m
   if (!delivery.ok) return delivery;
   const decisionMap = decisions.ok ? decisions.value : new Map();
   const now = Date.now();
-  const out = new Map<string, "verified" | "check">();
+  const out = new Map<string, { kind: "verified" | "check"; verifiedAt: string | null }>();
   for (const m of messages) {
-    if (m.send_check === "pass") {
-      out.set(m.id, "verified");
-      continue;
-    }
-    const verdict = presendVerdict({
-      delivery: delivery.value.get(emailKey(m.person.email)) ?? null,
-      check: checks.value.get(`${m.firm_id}|${emailKey(m.person.email)}`) ?? null,
-      decision: decisionMap.get(m.person_key)?.decision ?? null,
-      now,
-    });
-    out.set(m.id, verdict.kind === "pass" ? "verified" : "check");
+    const proof = delivery.value.get(emailKey(m.person.email)) ?? null;
+    const check = checks.value.get(`${m.firm_id}|${emailKey(m.person.email)}`) ?? null;
+    let kind: "verified" | "check";
+    if (m.send_check === "pass") kind = "verified";
+    else kind = presendVerdict({ delivery: proof, check, decision: decisionMap.get(m.person_key)?.decision ?? null, now }).kind === "pass" ? "verified" : "check";
+    out.set(m.id, { kind, verifiedAt: kind === "verified" ? newestDate([m.send_check === "pass" ? m.send_check_at : null, check?.checked_at ?? null, proof?.delivered_at ?? null, proof?.replied_at ?? null]) : null });
   }
   return { ok: true, value: out };
+}
+
+function newestDate(dates: (string | null | undefined)[]): string | null {
+  let best: number | null = null;
+  for (const d of dates) {
+    const t = d ? Date.parse(d) : NaN;
+    if (Number.isFinite(t) && (best === null || t > best)) best = t;
+  }
+  return best === null ? null : new Date(best).toISOString();
 }
 
 /**
