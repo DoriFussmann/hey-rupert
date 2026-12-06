@@ -3,7 +3,7 @@
 import { getAuthContext } from "@/lib/auth";
 import { isServiceRoleConfigured } from "@/lib/env";
 import { EASTERN, localDate } from "@/lib/outreach/live";
-import { allowedWeeks, isStepNo, stageOf } from "@/lib/outreach/readiness-flow";
+import { allowedWeeks, isStepNo, VERIFY_STEP } from "@/lib/outreach/readiness-flow";
 import { kickReadinessStage } from "@/lib/outreach/readiness-kick";
 import { confirmGuidedStep, holdClient, nightlyGate, readinessRunInProgress, runGuidedStep, setDayChoice, startOver, type ActionResult } from "@/lib/outreach/readiness-server";
 import { createServiceClient } from "@/lib/supabase/admin";
@@ -28,7 +28,7 @@ export async function runStepAction(weekStart: string, n: number): Promise<Actio
   if (!g.ok) return g;
   if (!isStepNo(n)) return { ok: false, error: "Unknown step." };
   const res = await runGuidedStep(g.supabase, { weekStart: weekStart, n, by: g.by });
-  if (!res.ok || !stageOf(n)) return res;
+  if (!res.ok || n !== VERIFY_STEP) return res;
   return (await kickReadinessStage({ weekStart, step: n })) ? { ok: true } : { ok: false, error: "CRON_SECRET is not configured, so the check can't start." };
 }
 
@@ -39,11 +39,11 @@ export async function runStepAction(weekStart: string, n: number): Promise<Actio
 export async function continueStageAction(weekStart: string, n: number): Promise<ActionResult | { ok: false; error: string; retryAt: number }> {
   const g = await guard(weekStart);
   if (!g.ok) return g;
-  if (!stageOf(n)) return { ok: false, error: "Not a lead stage." };
+  if (![VERIFY_STEP, 9, 10].includes(n)) return { ok: false, error: "Not Email verification." };
   const night = await nightlyGate(g.supabase);
   if (night) return { ok: false, error: night.reason, retryAt: night.retryAt };
   if (await readinessRunInProgress(g.supabase)) return { ok: true };
-  return (await kickReadinessStage({ weekStart, step: n })) ? { ok: true } : { ok: false, error: "CRON_SECRET is not configured, so the check can't continue." };
+  return (await kickReadinessStage({ weekStart, step: VERIFY_STEP })) ? { ok: true } : { ok: false, error: "CRON_SECRET is not configured, so the check can't continue." };
 }
 
 export async function confirmStepAction(weekStart: string, n: number): Promise<ActionResult> {

@@ -209,3 +209,7 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
   - Smaller fixes: the cautious dialog's 800 ms uses `performance.now()` and ignores auto-repeated Enter; each push deletes export rows over a day old; a scheduled or sent issue always opens step 5; a title changed by house style is noted with its new length.
 - **Note:** this machine's copy of TNV's `origin/main` predates the importer's merge and nothing external may be fetched, so the rules were read from TNV's `letter-import` branch head (868d90b). Check it against TNV's main once.
 
+## 2026-12-06 · Email verification: one step on the lead table
+- **Decided (CEO):** steps 8, 9 and 10 become one step, "Email verification", on the same table as the lead list: Verify all goes name by name, client by client; each client collapses to a one-line panel when done. The step card's button sits on the right of its title row.
+- **Decided (Claude):** an orchestration and display change only: the web, Hunter and Swap stages and their writes are unchanged (`runCheckStage`). Batches of four; within a client, Hunter and Swaps for the batch already web-checked go before the next names. Internal ids stay (8 = Email verification; 9 and 10 retired and confirmed with 8) so stored weeks keep their meaning; shown numbers are contiguous. A Swap's replacement is checked inside the Swap as before, so it appears with its result rather than stage by stage.
+
