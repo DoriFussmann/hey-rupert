@@ -16,26 +16,26 @@ import type { Cell, CellState } from "./war-room.ts";
 
 export const GUIDED_STEPS = [
   { n: 1, group: "A", title: "Week" },
-  { n: 2, group: "A", title: "Clients in scope" },
-  { n: 3, group: "A", title: "Sending days and pace" },
-  { n: 4, group: "A", title: "Emails this week" },
-  { n: 5, group: "B", title: "Already loaded" },
-  { n: 6, group: "B", title: "Leads to add" },
-  { n: 7, group: "B", title: "The lead list" },
-  { n: 8, group: "C", title: "Email verification" },
-  { n: 9, group: "C", title: "Hunter check" },
+  { n: 2, group: "A", title: "Clients in Scope" },
+  { n: 3, group: "A", title: "Sending Days and Pace" },
+  { n: 4, group: "A", title: "Emails This Week" },
+  { n: 5, group: "B", title: "Already Loaded" },
+  { n: 6, group: "B", title: "Leads to Add" },
+  { n: 7, group: "B", title: "The Lead List" },
+  { n: 8, group: "C", title: "Email Verification" },
+  { n: 9, group: "C", title: "Hunter Check" },
   { n: 10, group: "C", title: "Swaps" },
   // Added 2026-12-06 (CEO): after Email verification. A new internal id, placed here by the list's order.
   { n: 20, group: "C", title: "Replacements" },
-  { n: 11, group: "C", title: "Final list" },
-  { n: 12, group: "D", title: "Inbox connection" },
-  { n: 13, group: "D", title: "Inbox health" },
-  { n: 14, group: "D", title: "Last week's bounce rate" },
-  { n: 15, group: "D", title: "Campaign settings in Instantly" },
+  { n: 11, group: "C", title: "Final List" },
+  { n: 12, group: "D", title: "Inbox Connection" },
+  { n: 13, group: "D", title: "Inbox Health" },
+  { n: 14, group: "D", title: "Bounce Rate Summary" },
+  { n: 15, group: "D", title: "Campaign Settings in Instantly" },
   { n: 16, group: "D", title: "Copy" },
   { n: 17, group: "E", title: "Push to Instantly" },
-  { n: 18, group: "E", title: "Push landed" },
-  { n: 19, group: "E", title: "Summary email" },
+  { n: 18, group: "E", title: "Push Landed" },
+  { n: 19, group: "E", title: "Summary Email" },
 ] as const;
 
 export const GROUPS: Record<string, string> = { A: "Set up the week", B: "How many leads", C: "Verify", D: "Sending side", E: "Push and close" };
@@ -124,7 +124,7 @@ export function asFlow(value: { confirmed?: unknown; ran?: unknown; held?: unkno
     const taken = inFlowOrder(Array.from(new Set([...Object.keys(confirmed), ...Object.keys(ran)].filter(later).map(Number))).filter(isAvailable));
     for (const k of Object.keys(confirmed)) if (later(k)) delete confirmed[k];
     for (const k of Object.keys(ran)) if (later(k)) delete ran[k];
-    if (taken.length) notice = `Replacements is a new step after Email verification: step${taken.length === 1 ? "" : "s"} ${taken.map(displayNo).join(", ")} ${taken.length === 1 ? "was" : "were"} taken back and need${taken.length === 1 ? "s" : ""} doing again after it.`;
+    if (taken.length) notice = `Replacements is a new step after Email Verification: step${taken.length === 1 ? "" : "s"} ${taken.map(displayNo).join(", ")} ${taken.length === 1 ? "was" : "were"} taken back and need${taken.length === 1 ? "s" : ""} doing again after it.`;
   }
   return {
     confirmed,
