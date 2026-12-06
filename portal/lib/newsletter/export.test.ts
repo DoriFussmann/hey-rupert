@@ -19,6 +19,9 @@ const base: NewsletterIssue = {
   article: null,
   email: null,
   linkedin: null,
+  scheduled_for: null,
+  pushed_at: null,
+  pushed_basis: "",
   created_at: "2026-12-03T19:00:00.000Z",
   updated_at: "2026-12-03T19:30:00.000Z",
 };
@@ -73,6 +76,7 @@ test("a full issue has every part, and source text is quoted", () => {
       body_md: "## Why does it matter?\n\nBody.",
       faqs: [{ question: "Q one?", answer: "A one." }],
       key_takeaways: ["Check a fund's stage before you write.", "Ask for one clear next step."],
+      where_things_stand: "As of December 2026, the batch had 160 companies. Most were seed stage.",
       target_keyword: "yc batch",
       keywords: ["yc batch", "seed"],
       tags: ["fundraising"],
@@ -101,6 +105,7 @@ test("a full issue has every part, and source text is quoted", () => {
     "- **Keywords:** yc batch, seed",
     "### The Short Answer\n\nShort answer here.",
     "## Why does it matter?",
+    "Body.\n\n### Where Things Stand\n\nAs of December 2026, the batch had 160 companies. Most were seed stage.\n\n### FAQs",
     "**Q one?**\n\nA one.",
     "### Key Takeaways\n\n- Check a fund's stage before you write.\n- Ask for one clear next step.",
     "- [X](https://www.heyrupert.com/articles/x/)",
@@ -137,4 +142,5 @@ test("issueMarkdown handles a draft made before Key Takeaways existed", () => {
     updated_at: "2026-12-01",
   } as unknown as NewsletterIssue);
   assert.ok(md.includes("### Key Takeaways\n\nNone."));
+  assert.ok(md.includes("### Where Things Stand\n\n(empty)"), "a draft made before Where Things Stand existed");
 });

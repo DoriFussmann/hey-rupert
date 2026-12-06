@@ -1,8 +1,8 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
-import { cancelIssueSchedule, checkIssueArticleLive, saveIssueArticleUrl, scheduleIssue, sendIssueNow, sendIssueTest } from "@/app/admin/newsletter-send-actions";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { cancelIssueSchedule, scheduleIssue, sendIssueNow, sendIssueTest } from "@/app/admin/newsletter-send-actions";
 import { cardClass, fieldClass, labelClass, primaryButton, smallButton, type Message } from "@/app/admin/newsletter/styles";
 import { askConfirm } from "@/components/confirm-dialog";
 import {
@@ -15,7 +15,6 @@ import {
   buildIssueEmail,
   contactsLeft,
   defaultScheduleTime,
-  isArticleUrl,
   sendProblems,
   utcToZoned,
   zonedToUtc,
@@ -23,13 +22,14 @@ import {
   type SendSettings,
   type SendState,
 } from "@/lib/newsletter/send";
-import { NOT_LIVE_REFUSAL, NOT_LIVE_STATUS, PUBLISHING_NOTE, effectiveAddress } from "@/lib/newsletter/article-address";
+import { NOT_LIVE_REFUSAL, PUBLISHING_NOTE, effectiveAddress } from "@/lib/newsletter/article-address";
 import { uncertainNote, type RunResult } from "@/lib/newsletter/send-run";
 import { PORTAL_URL } from "@/lib/portal-url";
 import type { NewsletterIssue } from "@/lib/newsletter/write";
 import { ProgressMeter } from "@/app/admin/newsletter/progress";
 import { STAGES, type Stage } from "@/lib/newsletter/progress";
 import { StepLayout } from "./flow-ui";
+import { LiveStatus, useLiveCheck } from "./live-check";
 
 const laTime = (iso: string) =>
   new Date(iso).toLocaleString("en-US", { timeZone: SEND_TIME_ZONE, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -54,9 +54,6 @@ function runSummary(result: Extract<RunResult, { ok: true }>, scheduled: boolean
   return { kind: result.failed || result.remaining ? "error" : "ok", text: parts.join(" ") };
 }
 
-/** Whether the letter is on the site: not asked yet, being asked, answered, or the question failed. */
-type Live = { kind: "unchecked" | "checking" | "live" | "not_live" | "error"; reason: string };
-
 type Group = { key: string; label: string; contacts: NewsletterContact[] };
 
 export function SendStep({
@@ -73,10 +70,7 @@ export function SendStep({
   setBusy: (busy: boolean) => void;
 }) {
   const router = useRouter();
-  const [articleUrl, setArticleUrl] = useState(state.article_url ?? "");
-  const [savedUrl, setSavedUrl] = useState(state.article_url);
-  const [changing, setChanging] = useState(false);
-  const [live, setLive] = useState<Live>({ kind: "unchecked", reason: "" });
+  const { live, check: checkLive } = useLiveCheck(issue.id);
   const [message, setMessage] = useState<Message | null>(null);
   const [working, setWorking] = useState<Stage[] | null>(null);
   // The review of a send that has been asked for and not yet confirmed.
@@ -84,22 +78,14 @@ export function SendStep({
   const [reviewChecked, setReviewChecked] = useState(false);
   const [showText, setShowText] = useState(false);
   const [when, setWhen] = useState({ date: "", time: "08:00" });
+  // Set before the final dialog opens and cleared when the send is over: a second click or key press cannot start another.
+  const sendingRef = useRef(false);
 
   // The address: the one saved by hand when there is one, otherwise the one worked out from the slug.
-  const address = effectiveAddress(savedUrl, issue.article?.slug);
+  // Read-only here: it is changed in step 4, Publish.
+  const address = effectiveAddress(state.article_url, issue.article?.slug);
 
-  async function checkLive() {
-    setLive({ kind: "checking", reason: "" });
-    try {
-      const result = await checkIssueArticleLive(issue.id);
-      if (!result.ok) setLive({ kind: "error", reason: result.error });
-      else setLive({ kind: result.live ? "live" : "not_live", reason: result.reason });
-    } catch (err) {
-      setLive({ kind: "error", reason: err instanceof Error ? err.message : "That didn't go through. Try again." });
-    }
-  }
-
-  // Step 4 opens with a check, so the status is there without a click.
+  // Step 5 opens with a check, so the status is there without a click (sending waits for it).
   useEffect(() => {
     void checkLive();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -135,7 +121,6 @@ export function SendStep({
   const sendIssueShape = { id: issue.id, email: issue.email, article_url: address?.url ?? null, sent_at: state.sent_at, scheduled_for: state.scheduled_for };
   const problems = sendProblems({ issue: sendIssueShape, settings, recipients: selected.size, baseUrl: PORTAL_URL });
   const testProblems = sendProblems({ issue: sendIssueShape, settings, recipients: 1, baseUrl: PORTAL_URL, test: true });
-  const urlDirty = changing && articleUrl.trim() !== (savedUrl ?? "");
   // Send Now and Schedule wait for the letter to be on the site; a test does not.
   const notLive = live.kind !== "live";
 
@@ -166,39 +151,6 @@ export function SendStep({
       setBusy(false);
       setWorking(null);
     }
-  }
-
-  async function saveUrl() {
-    const value = articleUrl.trim();
-    if (value && !isArticleUrl(value)) {
-      setMessage({ kind: "error", text: "The article's web address must start with https://www.heyrupert.com/ or https://heyrupert.com/." });
-      return;
-    }
-    await act(
-      () => saveIssueArticleUrl(issue.id, value),
-      (result) => {
-        if (!result.ok) return { kind: "error", text: result.error };
-        setSavedUrl(result.article_url);
-        setArticleUrl(result.article_url ?? "");
-        setChanging(false);
-        void checkLive();
-        return { kind: "ok", text: "Saved." };
-      },
-    );
-  }
-
-  async function useStandardAddress() {
-    await act(
-      () => saveIssueArticleUrl(issue.id, ""),
-      (result) => {
-        if (!result.ok) return { kind: "error", text: result.error };
-        setSavedUrl(null);
-        setArticleUrl("");
-        setChanging(false);
-        void checkLive();
-        return { kind: "ok", text: "Using the address from the slug." };
-      },
-    );
   }
 
   async function sendTest() {
@@ -236,15 +188,21 @@ export function SendStep({
       review.mode === "now"
         ? `Final confirmation. Send "${issue.email?.subject ?? ""}" to ${people} now? This cannot be undone.`
         : `Final confirmation. Schedule "${issue.email?.subject ?? ""}" for ${laTime(review.at!)} (Los Angeles time) to ${people}?`;
-    if (!(await askConfirm(question, { confirmLabel: review.mode === "now" ? `Yes, Send to ${n}` : `Yes, Schedule for ${n}`, cancelLabel: "Go Back" }))) return;
-    const confirmed = { reviewed: true, final: true, count: n };
-    const pending = review;
-    setReview(null);
-    await act(
-      () => (pending.mode === "now" ? sendIssueNow(issue.id, pending.ids, confirmed) : scheduleIssue(issue.id, pending.ids, pending.at!, confirmed)),
-      (result) => (result.ok ? runSummary(result, pending.mode === "schedule") : { kind: "error", text: result.error }),
-      STAGES.send(n, pending.mode === "schedule"),
-    );
+    if (sendingRef.current) return;
+    sendingRef.current = true;
+    try {
+      if (!(await askConfirm(question, { confirmLabel: review.mode === "now" ? `Yes, Send to ${n}` : `Yes, Schedule for ${n}`, cancelLabel: "Go Back", cautious: true }))) return;
+      const confirmed = { reviewed: true, final: true, count: n };
+      const pending = review;
+      setReview(null);
+      await act(
+        () => (pending.mode === "now" ? sendIssueNow(issue.id, pending.ids, confirmed) : scheduleIssue(issue.id, pending.ids, pending.at!, confirmed)),
+        (result) => (result.ok ? runSummary(result, pending.mode === "schedule") : { kind: "error", text: result.error }),
+        STAGES.send(n, pending.mode === "schedule"),
+      );
+    } finally {
+      sendingRef.current = false;
+    }
   }
 
   async function cancelSchedule() {
@@ -281,7 +239,7 @@ export function SendStep({
   const inputsColumn = (
     <section className={`${cardClass} grid gap-lg px-md py-md`}>
       <div>
-        <h2 className="text-h4">4 · Send</h2>
+        <h2 className="text-h4">5 · Send</h2>
         <p className="mt-xs text-body-sm text-muted">The email that links to the article. Send yourself a test, then send it or schedule it. Each person gets their own email.</p>
       </div>
       {state.error ? (
@@ -309,82 +267,11 @@ export function SendStep({
       ) : null}
       <div className="grid gap-sm">
         <p className={labelClass}>The Article&apos;s Web Address</p>
-        {changing ? (
-          <div>
-            <input
-              className={fieldClass}
-              aria-label="The article's web address"
-              value={articleUrl}
-              maxLength={2000}
-              disabled={busy}
-              placeholder="https://www.heyrupert.com/articles/…"
-              onChange={(event) => setArticleUrl(event.target.value)}
-            />
-            <p className="mt-xs text-body-sm text-muted">Only if the letter is published at a different address than its slug gives.</p>
-            <div className="mt-sm flex flex-wrap items-center gap-sm">
-              <button type="button" className={smallButton} disabled={busy || !urlDirty} onClick={saveUrl}>
-                Save Address
-              </button>
-              {savedUrl ? (
-                <button type="button" className={smallButton} disabled={busy} onClick={useStandardAddress}>
-                  Use the Address From the Slug
-                </button>
-              ) : null}
-              <button
-                type="button"
-                className={smallButton}
-                disabled={busy}
-                onClick={() => {
-                  setArticleUrl(savedUrl ?? "");
-                  setChanging(false);
-                }}
-              >
-                Cancel
-              </button>
-              {urlDirty ? <span className="text-body-sm text-muted">Not saved yet.</span> : null}
-            </div>
-          </div>
-        ) : (
-          <p className="text-body-sm text-body">
-            {address ? <span className="break-all font-mono">{address.url}</span> : <span className="text-muted">None yet. The draft needs a slug (Draft, Article).</span>}{" "}
-            <button
-              type="button"
-              className="text-primary underline disabled:opacity-40"
-              disabled={busy}
-              onClick={() => {
-                setArticleUrl(savedUrl ?? address?.url ?? "");
-                setChanging(true);
-              }}
-            >
-              Change
-            </button>
-          </p>
-        )}
-        <div className="flex flex-wrap items-center gap-sm" aria-live="polite">
-          <button type="button" className={smallButton} disabled={busy || live.kind === "checking" || urlDirty} onClick={checkLive}>
-            {live.kind === "checking" ? "Checking…" : "Check if It Is Live"}
-          </button>
-          {live.kind === "live" ? (
-            <span className="text-body-sm text-success">
-              Live on the site.{" "}
-              {address ? (
-                <a href={address.url} target="_blank" rel="noopener noreferrer" className="underline">
-                  Open the letter
-                </a>
-              ) : null}
-            </span>
-          ) : live.kind === "not_live" ? (
-            <span className="text-body-sm text-warning">{NOT_LIVE_STATUS}</span>
-          ) : live.kind === "error" ? (
-            <span role="alert" className="text-body-sm text-error">
-              {live.reason}
-            </span>
-          ) : live.kind === "checking" ? (
-            <span className="text-body-sm text-muted">Checking the site…</span>
-          ) : null}
-        </div>
-        {live.kind === "not_live" && live.reason ? <p className="text-body-sm text-muted">What the check found: {live.reason}</p> : null}
-        <p className="text-body-sm text-muted">{PUBLISHING_NOTE}</p>
+        <p className="text-body-sm text-body">
+          {address ? <span className="break-all font-mono">{address.url}</span> : <span className="text-muted">None yet. The draft needs a slug (Draft, Article).</span>}
+        </p>
+        <LiveStatus live={live} url={address?.url ?? null} />
+        {live.kind !== "live" && live.kind !== "checking" ? <p className="text-body-sm text-muted">{PUBLISHING_NOTE}</p> : null}
       </div>
       {otherProblems.length > 0 ? (
         <ul className="grid gap-xs rounded-md border border-border bg-background p-sm text-body-sm text-body">
@@ -416,10 +303,10 @@ export function SendStep({
                   {group.label} · {chosen} of {choosable.length} chosen{group.contacts.length > choosable.length ? ` · ${group.contacts.length - choosable.length} cannot be chosen` : ""}
                 </summary>
                 <div className="mt-sm flex flex-wrap gap-xs">
-                  <button type="button" className={smallButton} disabled={busy || choosable.length === 0} onClick={() => setGroup(group, true)}>
+                  <button type="button" className={smallButton} disabled={busy || Boolean(review) || choosable.length === 0} onClick={() => setGroup(group, true)}>
                     Select All
                   </button>
-                  <button type="button" className={smallButton} disabled={busy || chosen === 0} onClick={() => setGroup(group, false)}>
+                  <button type="button" className={smallButton} disabled={busy || Boolean(review) || chosen === 0} onClick={() => setGroup(group, false)}>
                     Select None
                   </button>
                 </div>
@@ -433,7 +320,7 @@ export function SendStep({
                           <input
                             type="checkbox"
                             checked={can && selected.has(c.id)}
-                            disabled={busy || !can}
+                            disabled={busy || !can || Boolean(review)}
                             onChange={(event) =>
                               setSelected((current) => {
                                 const next = new Set(current);
@@ -512,7 +399,7 @@ export function SendStep({
         ) : (
           <>
         <div className="flex flex-wrap items-end gap-sm">
-            <button type="button" className={primaryButton} disabled={busy || problems.length > 0 || urlDirty || notLive} onClick={reviewNow}>
+            <button type="button" className={primaryButton} disabled={busy || problems.length > 0 || notLive} onClick={reviewNow}>
               Send Now
             </button>
             <label className={labelClass}>
@@ -523,7 +410,7 @@ export function SendStep({
               Time (Los Angeles)
               <input type="time" className={fieldClass} value={when.time} disabled={busy} onChange={(e) => setWhen({ ...when, time: e.target.value })} />
             </label>
-            <button type="button" className={smallButton} disabled={busy || problems.length > 0 || urlDirty || notLive || !when.date} onClick={reviewSchedule}>
+            <button type="button" className={smallButton} disabled={busy || problems.length > 0 || notLive || !when.date} onClick={reviewSchedule}>
               Schedule
             </button>
           </div>

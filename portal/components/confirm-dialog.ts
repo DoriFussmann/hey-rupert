@@ -11,12 +11,21 @@
 //
 // Enter or the confirm button answers yes; Escape, Cancel or a click outside
 // answers no. One dialog at a time: a second call waits for the first.
+//
+// `cautious: true` (the final send and schedule confirmations) focuses Cancel
+// first, ignores Enter, Space and clicks on the confirm button for the first
+// 800 ms, and takes Enter as yes only while the confirm button has focus.
+// Rules in lib/confirm-keys.ts.
+
+import { confirmClickCounts, confirmKeyAction, initialFocus } from "@/lib/confirm-keys";
+
+type ConfirmOptions = { confirmLabel?: string; cancelLabel?: string; cautious?: boolean };
 
 const CONFIRM_LABEL = /\b(delete|remove|discard|cancels)\b/i;
 
 let queue: Promise<unknown> = Promise.resolve();
 
-export function askConfirm(message: string, options: { confirmLabel?: string; cancelLabel?: string } = {}): Promise<boolean> {
+export function askConfirm(message: string, options: ConfirmOptions = {}): Promise<boolean> {
   if (typeof document === "undefined") return Promise.resolve(false);
   const run = () => show(message, options);
   const next = queue.then(run, run);
@@ -24,7 +33,7 @@ export function askConfirm(message: string, options: { confirmLabel?: string; ca
   return next;
 }
 
-function show(message: string, options: { confirmLabel?: string; cancelLabel?: string }): Promise<boolean> {
+function show(message: string, options: ConfirmOptions): Promise<boolean> {
   return new Promise<boolean>((resolve) => {
     const previous = document.activeElement as HTMLElement | null;
     const danger = CONFIRM_LABEL.test(message);
@@ -73,27 +82,29 @@ function show(message: string, options: { confirmLabel?: string; cancelLabel?: s
       previous?.focus?.();
       resolve(answer);
     };
+    const cautious = options.cautious === true;
+    // performance.now(): a monotonic clock, so a system clock change cannot shorten the guard.
+    const openedAt = performance.now();
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        finish(false);
-      } else if (event.key === "Enter") {
-        event.preventDefault();
-        finish(document.activeElement !== cancel);
-      } else if (event.key === "Tab") {
-        // Keep focus on the two buttons.
-        event.preventDefault();
-        (document.activeElement === ok ? cancel : ok).focus();
-      }
+      const focus = document.activeElement === ok ? "ok" : document.activeElement === cancel ? "cancel" : "other";
+      const action = confirmKeyAction({ key: event.key, cautious, elapsedMs: performance.now() - openedAt, focus, repeat: event.repeat });
+      if (action === "pass") return;
+      event.preventDefault();
+      if (action === "yes") finish(true);
+      else if (action === "no") finish(false);
+      // Keep focus on the two buttons.
+      else if (action === "focus-next") (document.activeElement === ok ? cancel : ok).focus();
     };
 
-    ok.addEventListener("click", () => finish(true));
+    ok.addEventListener("click", () => {
+      if (confirmClickCounts(cautious, performance.now() - openedAt)) finish(true);
+    });
     cancel.addEventListener("click", () => finish(false));
     overlay.addEventListener("mousedown", (event) => {
       if (event.target === overlay) finish(false);
     });
     document.addEventListener("keydown", onKey, true);
     document.body.append(overlay);
-    ok.focus();
+    (initialFocus(cautious) === "cancel" ? cancel : ok).focus();
   });
 }

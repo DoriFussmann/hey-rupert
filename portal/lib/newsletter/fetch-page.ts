@@ -379,6 +379,19 @@ export function pageTitle(html: string): string {
   return tidy(decodeEntities(raw.replace(/\s+/g, " "))).slice(0, 300);
 }
 
+/** The text of a page's first <h1>, tags stripped and entities decoded; "" when it has none. Linear. */
+export function pageH1(html: string): string {
+  const lower = html.slice(0, 400_000).toLowerCase();
+  let at = lower.indexOf("<h1");
+  while (at !== -1 && !/[\s>]/.test(lower[at + 3] ?? "")) at = lower.indexOf("<h1", at + 3);
+  if (at === -1) return "";
+  const open = lower.indexOf(">", at);
+  if (open === -1) return "";
+  const close = lower.indexOf("</h1", open);
+  const raw = html.slice(open + 1, close === -1 ? open + 1 + 600 : Math.min(close, open + 1 + 2000));
+  return tidy(decodeEntities(raw.replace(/<[^>]*>/g, " ").replace(/\s+/g, " "))).slice(0, 300);
+}
+
 export type FeedItem = { title: string; link: string };
 
 export function between(block: string, lowerBlock: string, tag: string): string | null {
@@ -506,7 +519,12 @@ export type FetchOptions = {
 
 export type FetchResult =
   | { ok: true; body: string; kind: ContentKind; finalUrl: string; truncated: boolean }
-  | { ok: false; reason: string; /** The site answered, and turned this reader away (a login wall or a block on automated readers). */ refused?: boolean };
+  | {
+      ok: false;
+      reason: string;
+      /** The site answered, and turned this reader away (a login wall or a block on automated readers). */ refused?: boolean;
+      /** The HTTP status when the site answered with an error (absent for timeouts, DNS failures and the like). */ status?: number;
+    };
 
 type Response = { status: number; headers: http.IncomingHttpHeaders; stream: http.IncomingMessage };
 
@@ -608,7 +626,7 @@ export async function fetchPublic(raw: string, options: FetchOptions = {}): Prom
         res.stream.resume();
         res.stream.destroy();
         const refused = [401, 403, 429, 503].includes(res.status);
-        return { ok: false, ...(refused ? { refused } : {}), reason: res.status === 401 || res.status === 403 ? "The site refused to show the page (it needs a login or blocks automated readers)." : res.status === 404 ? "The page was not found." : `The site answered with an error (${res.status}).` };
+        return { ok: false, status: res.status, ...(refused ? { refused } : {}), reason: res.status === 401 || res.status === 403 ? "The site refused to show the page (it needs a login or blocks automated readers)." : res.status === 404 ? "The page was not found." : `The site answered with an error (${res.status}).` };
       }
       const kind = contentKind(res.headers["content-type"]);
       if (!kind) {

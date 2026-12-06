@@ -4,8 +4,12 @@ import { useEffect, useState } from "react";
 import { saveIssueDraft } from "@/app/admin/newsletter-write-actions";
 import { fieldClass, labelClass, primaryButton, smallButton, type Message } from "@/app/admin/newsletter/styles";
 import { SitePreview } from "./site-preview";
+import { RangeCount, SiteRulesChecklist } from "./site-rules-ui";
+import { SITE_RULES, sentenceCount } from "@/lib/newsletter/site-rules";
 import { MarkdownBody } from "@/components/markdown-body";
 import { splitTables, type MdTable } from "@/lib/newsletter/md-table";
+import { previewText } from "@/lib/newsletter/preview-guard";
+import { PreviewBoundary } from "./preview-boundary";
 import { ARTICLE_URL, LIMITS, wordCount, type IssueArticle, type IssueEmail, type IssueLinkedin, type NewsletterIssue } from "@/lib/newsletter/write";
 
 type ArticleForm = Omit<IssueArticle, "keywords" | "tags"> & { keywords: string; tags: string };
@@ -20,6 +24,7 @@ const EMPTY_ARTICLE: IssueArticle = {
   body_md: "",
   faqs: [],
   key_takeaways: [],
+  where_things_stand: "",
   target_keyword: "",
   keywords: [],
   tags: [],
@@ -30,7 +35,7 @@ const EMPTY_ARTICLE: IssueArticle = {
 function toForm(issue: NewsletterIssue): Form {
   const article = issue.article ?? EMPTY_ARTICLE;
   return {
-    article: { ...article, key_takeaways: article.key_takeaways ?? [], keywords: article.keywords.join(", "), tags: article.tags.join(", ") },
+    article: { ...article, key_takeaways: article.key_takeaways ?? [], where_things_stand: article.where_things_stand ?? "", keywords: article.keywords.join(", "), tags: article.tags.join(", ") },
     email: issue.email ?? { subject: "", preview: "", body_md: "" },
     linkedin: issue.linkedin ?? { profile: "", page: "" },
   };
@@ -133,12 +138,16 @@ function PreviewTable({ table }: { table: MdTable }) {
 /** The newsletter preview: markdown as everywhere else, with its tables drawn as tables. */
 function DraftPreview({ content }: { content: string }) {
   if (!content.trim()) return <MarkdownBody content={content} emptyLabel="Nothing to preview yet." />;
+  // Capped and checked before the renderer sees it (it can hang or overflow on pathological text), and a render error stays inside the preview.
+  const safe = previewText(content);
+  if (!safe.ok) return <p className="text-body-sm text-body">{safe.message}</p>;
   return (
-    <>
-      {splitTables(content).map((segment, i) =>
+    <PreviewBoundary resetKey={content}>
+      {splitTables(safe.text).map((segment, i) =>
         segment.kind === "table" ? <PreviewTable key={i} table={segment.table} /> : <MarkdownBody key={i} content={segment.text} emptyLabel="" />,
       )}
-    </>
+      {safe.cut ? <p className="mt-sm text-body-sm text-muted">The preview stops at {safe.text.length.toLocaleString("en-US")} characters, the saved limit.</p> : null}
+    </PreviewBoundary>
   );
 }
 
@@ -309,14 +318,15 @@ export function DraftEditor({ issue, busy, onIssue, onDirty }: { issue: Newslett
 
       {tab === "article" && articleView === "edit" ? (
         <div className="grid gap-md">
+          <SiteRulesChecklist article={toPayload(form).article} />
           <label className={labelClass}>
             Title
-            <Count value={a.title} max={LIMITS.title} />
+            <RangeCount value={a.title} min={SITE_RULES.title.min} max={SITE_RULES.title.max} />
             <input className={fieldClass} value={a.title} disabled={locked} onChange={(event) => setArticle({ title: event.target.value })} />
           </label>
           <label className={labelClass}>
             Description
-            <Count value={a.description} max={LIMITS.description} />
+            <RangeCount value={a.description} min={SITE_RULES.description.min} max={SITE_RULES.description.max} />
             <textarea className={`${fieldClass} min-h-[60px] resize-y`} value={a.description} disabled={locked} onChange={(event) => setArticle({ description: event.target.value })} />
           </label>
           <label className={labelClass}>
@@ -330,6 +340,23 @@ export function DraftEditor({ issue, busy, onIssue, onDirty }: { issue: Newslett
             <textarea className={`${fieldClass} min-h-[80px] resize-y`} value={a.short_answer} disabled={locked} onChange={(event) => setArticle({ short_answer: event.target.value })} />
           </label>
           <MarkdownField label="Body" value={a.body_md} onChange={(body_md) => setArticle({ body_md })} max={LIMITS.body_md} aim="700 to 1,100" disabled={locked} />
+          <label className={labelClass}>
+            Where Things Stand
+            <span className="ml-xs normal-case tracking-normal text-muted">
+              {sentenceCount(a.where_things_stand)} {sentenceCount(a.where_things_stand) === 1 ? "sentence" : "sentences"} (aim {SITE_RULES.where_things_stand.minSentences} to {SITE_RULES.where_things_stand.maxSentences})
+            </span>
+            <Count value={a.where_things_stand} max={LIMITS.where_things_stand} />
+            <textarea
+              className={`${fieldClass} min-h-[90px] resize-y`}
+              value={a.where_things_stand}
+              disabled={locked}
+              placeholder="As of December 2026, ..."
+              onChange={(event) => setArticle({ where_things_stand: event.target.value })}
+            />
+            <span className="mt-xs block normal-case tracking-normal text-body-sm text-muted">
+              Where the subject stands today, with dates and figures from your points. Starts with &quot;As of &lt;Month Year&gt;&quot;. No opinion, no advice. Shown after the body, before Key Takeaways.
+            </span>
+          </label>
 
           <div>
             <p className={labelClass}>FAQs</p>

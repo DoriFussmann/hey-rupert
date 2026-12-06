@@ -1,6 +1,6 @@
 // Tests only: an in-memory stand-in for the Supabase query-builder calls the
-// newsletter's send and contact code makes, with the same unique and
-// foreign-key rules as supabase/newsletter_send.sql. Nothing here talks to
+// newsletter's send, contact and push code makes, with the same unique and
+// foreign-key rules as supabase/newsletter_send.sql and newsletter_push.sql. Nothing here talks to
 // a network. Imported by the *.test.ts files next to it, never by the app.
 
 export type Row = Record<string, unknown>;
@@ -13,6 +13,7 @@ const UNIQUE: Record<string, string[][]> = {
   newsletter_feedback: [["issue_id", "contact_id"]],
   newsletter_contacts: [["token"], ["email"]],
   newsletter_settings: [["key"]],
+  newsletter_exports: [["token_hash"]],
 };
 
 /** Rows that point at a contact and stop it from being deleted (on delete restrict). */
@@ -99,6 +100,10 @@ export class Query implements PromiseLike<Result> {
   }
   gte(col: string, value: unknown) {
     this.filters.push((row) => read(row, col) !== null && read(row, col) !== undefined && compare(read(row, col), value) >= 0);
+    return this;
+  }
+  gt(col: string, value: unknown) {
+    this.filters.push((row) => read(row, col) !== null && read(row, col) !== undefined && compare(read(row, col), value) > 0);
     return this;
   }
   lt(col: string, value: unknown) {

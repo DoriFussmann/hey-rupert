@@ -26,7 +26,7 @@ test("pages and admin stay private", () => {
   }
 });
 
-test("the newsletter's four public links get through, and nothing else under /api/newsletter", () => {
+test("the newsletter's four public links get through, and nothing else under /api/newsletter but the export", () => {
   for (const path of ["/api/newsletter/subscribe", "/api/newsletter/confirm", "/api/newsletter/unsubscribe", "/api/newsletter/feedback"]) {
     assert.equal(isPublicPath(path), true, path);
   }
@@ -42,6 +42,13 @@ test("the newsletter's four public links get through, and nothing else under /ap
     "/admin/newsletter",
     "/admin/newsletter/issues/1",
   ]) {
+    assert.equal(isPublicPath(path), false, path);
+  }
+});
+
+test("the newsletter export for Night Ventures gets through on its exact path only", () => {
+  assert.equal(isPublicPath("/api/newsletter/export"), true);
+  for (const path of ["/api/newsletter/export/", "/api/newsletter/export/x", "/api/newsletter/exports", "/api/newsletter/exportx", "/api/newsletter/export.json", "/api/newsletter/Export", "/admin/newsletter/export"]) {
     assert.equal(isPublicPath(path), false, path);
   }
 });

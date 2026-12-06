@@ -44,7 +44,7 @@ export function IssuesSection({ issues, error }: { issues: IssueSummary[]; error
       <div className="flex flex-wrap items-start justify-between gap-sm border-b border-border px-lg py-lg">
         <div>
           <h2 className="text-h4">Issues</h2>
-          <p className="mt-xs text-body-sm text-muted">Each issue starts from a link, some text or a PDF. You check the points that matter, add your view, edit the draft, then send the email. Publishing the article to the site comes in a later step.</p>
+          <p className="mt-xs text-body-sm text-muted">Each issue starts from a link, some text or a PDF. You check the points that matter, add your view, edit the draft, push it to Night Ventures to publish it on the site, then send the email.</p>
         </div>
         <button type="button" className={primaryButton} onClick={start} disabled={pending || Boolean(error)}>
           {pending ? "Starting…" : "New Issue"}
