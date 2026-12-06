@@ -241,7 +241,7 @@ test("summary email preview: per client, held clients named, watches listed, and
   });
   assert.equal(email.subject, "Weekly Readiness · week of Dec 7 · 1 client ready, 1 held out");
   assert.ok(email.text.startsWith(email.subject));
-  assert.match(email.text, /Argentl\n- Sending days: 5\n- Required 120 · verified 120 · swapped 3\n- Watch: Copy: words differ/);
+  assert.match(email.text, /Argentl\n- Sending days: 5\n- To add 120 · verified 120 · swapped 3\n- Watch: Copy: words differ/);
   assert.match(email.text, /Held out of this week: Dex World\./);
   assert.match(email.text, /The push to Instantly \(steps 17 and 18\) isn't available yet/);
   assert.ok(email.text.trimEnd().endsWith("Open: https://portal.example/admin/readiness?week=2026-12-07"));

@@ -53,3 +53,19 @@ export function federalHolidayOn(day: string): string | null {
   if (!Number.isFinite(year)) return null;
   return federalHolidays(year).get(day) ?? null;
 }
+
+/** The reason shown when Weekly Readiness turned a client's day off. */
+export const OFF_BY_READINESS = "Off this week (Weekly Readiness)";
+
+/**
+ * Whether a weekday sends nothing for a client, and why: the one rule the live jobs ask (the
+ * holiday guard's pause, the evening push, the same-day Swap, the client's Next 5 Sending Days).
+ * `sending` is the client's confirmed Weekly Readiness choice for that day (step 3): false makes
+ * it an off day like a holiday; true makes a holiday a normal sending day for that client. With no
+ * choice (undefined or null) it is exactly federalHolidayOn(day).
+ */
+export function offDayFor(day: string, sending?: boolean | null): string | null {
+  if (sending === false) return OFF_BY_READINESS;
+  if (sending === true) return null;
+  return federalHolidayOn(day);
+}

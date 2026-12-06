@@ -19,8 +19,8 @@ export const GUIDED_STEPS = [
   { n: 2, group: "A", title: "Clients in scope" },
   { n: 3, group: "A", title: "Sending days and pace" },
   { n: 4, group: "A", title: "Capacity" },
-  { n: 5, group: "B", title: "What's already in Instantly" },
-  { n: 6, group: "B", title: "New leads required" },
+  { n: 5, group: "B", title: "Already loaded" },
+  { n: 6, group: "B", title: "Leads to add" },
   { n: 7, group: "B", title: "The lead list" },
   { n: 8, group: "C", title: "Web check" },
   { n: 9, group: "C", title: "Hunter check" },
@@ -241,19 +241,23 @@ export function requiredOf(input: { slots: number; unsent: number; waiting: numb
   return { ...input, required, shortfall: Math.max(0, required - input.available) };
 }
 
+/**
+ * Step 6, "Leads to add": To add against Approved and waiting (only those the queue can give this
+ * week) → Short by. Short by more than 0 is a problem.
+ */
 export function requiredCell(r: Required): Cell {
   const held = r.waiting - r.available;
-  const line = `${r.slots} slots for new leads, ${r.unsent} already in Instantly unsent: ${r.required} required. ${r.waiting} approved and waiting${held > 0 ? `, ${held} of them held by the second-contact delay or a repeated address` : ""}.`;
-  if (r.shortfall > 0) return cell("problem", `${r.shortfall} short`, `${line} ${r.shortfall} short: approve more investors, or hold the client out of this week.`);
-  if (r.required === 0) return cell("ok", "0", `${line} No new leads needed.`);
+  const line = `To add ${r.required}; approved and waiting ${r.available}${held > 0 ? ` (${r.waiting} approved, ${held} of them held by the second-contact delay or a repeated address)` : ""}.`;
+  if (r.shortfall > 0) return cell("problem", `${r.shortfall} short`, `${line} Short by ${r.shortfall}: approve more investors, or hold the client out of this week.`);
+  if (r.required === 0) return cell("ok", "0", `${line} The week is already full: nothing to add.`);
   return cell("ok", String(r.required), line);
 }
 
 /** Step 11: verified against required; short is a problem. */
 export function finalCell(input: { required: number; verified: number }): Cell {
-  if (input.required === 0) return cell("na", "None needed", "No new leads needed this week.");
-  if (input.verified < input.required) return cell("problem", `${input.verified} / ${input.required}`, `${input.verified} of ${input.required} required leads are verified: ${input.required - input.verified} short. Re-do the checks, approve more investors, or hold the client out.`);
-  return cell("ok", `${input.verified} / ${input.required}`, `All ${input.required} required leads are verified.`);
+  if (input.required === 0) return cell("na", "None to add", "The week is already full: nothing to add.");
+  if (input.verified < input.required) return cell("problem", `${input.verified} / ${input.required}`, `${input.verified} of the ${input.required} to add are verified: short by ${input.required - input.verified}. Re-do the checks, approve more investors, or hold the client out.`);
+  return cell("ok", `${input.verified} / ${input.required}`, `All ${input.required} to add are verified.`);
 }
 
 /**
@@ -388,7 +392,7 @@ export function summaryEmail(input: { weekStart: string; clients: SummaryClient[
   if (input.updated) parts.push("This replaces the summary sent earlier for this week: a step was re-done since.");
   const num = (n: number | null) => (n == null ? "–" : String(n));
   for (const c of active) {
-    const lines = [`${c.company}`, `- Sending days: ${c.sendingDays}`, `- Required ${num(c.required)} · verified ${num(c.verified)} · swapped ${num(c.swapped)}`];
+    const lines = [`${c.company}`, `- Sending days: ${c.sendingDays}`, `- To add ${num(c.required)} · verified ${num(c.verified)} · swapped ${num(c.swapped)}`];
     if (input.pushAvailable) lines.push(c.pushed == null ? "- Not pushed this week" : `- Pushed to Instantly: ${c.pushed}${c.pushedByDay ? ` (planned ${c.pushedByDay}; Instantly decides the real day)` : ""}`);
     for (const w of c.watches) lines.push(`- Watch: ${w}`);
     parts.push(lines.join("\n"));
@@ -488,7 +492,7 @@ export function byDayText(days: readonly string[]) {
 }
 
 export type PushNumbers = {
-  /** New leads the week can still take (the plan's slots left). */
+  /** New-lead slots the week still has (the plan's slots left). */
   limit: number;
   /** Verified, unpushed leads of the week's list in line to go. */
   ready: number;
@@ -505,7 +509,7 @@ export type PushNumbers = {
 
 /** Step 17's cell for one client: a failure or a held-back lead is a problem; a short week a watch. */
 export function pushCell(n: PushNumbers): Cell {
-  const line = `${n.pushed} pushed now, ${n.already} already in Instantly, ${n.limit} slots this week. Each lead has a planned day; Instantly decides the real day within its daily limit.`;
+  const line = `${n.pushed} pushed now, ${n.already} already loaded, ${n.limit} new-lead slots left. Each lead has a planned day; Instantly decides the real day within its daily limit.`;
   if (n.error) return cell("problem", "Failed", `${n.error} ${line} Re-do pushes only what isn't in Instantly yet.`);
   if (n.held.length) return cell("problem", `${n.held.length} held`, `Held back: ${n.held.slice(0, 3).join("; ")}. ${line}`);
   if (n.failedRecheck?.length) return cell("problem", `${n.failedRecheck.length} failed`, `Not pushed, failed the re-check: ${n.failedRecheck.slice(0, 3).join("; ")}. Re-do step 10 to Swap them (or the nightly run will). ${line}`);
@@ -552,4 +556,154 @@ export function selectWeekLeads<T extends { id: string; send_check: "pass" | "fa
     else push.push(m);
   }
   return { push, failed };
+}
+
+// ---------------------------------------------------------------------------
+// The page: which steps compute on their own, and the weeks offered (CEO, 2026-12-05 evening)
+
+/** Steps that spend money or write to Instantly: they start only on their own button. */
+export const STARTED_STEPS: Record<number, string> = { 8: "Start web check", 9: "Start Hunter check", 10: "Start Swaps", 17: "Push to Instantly" };
+/** Every other available step only reads or computes: it runs by itself when it opens. */
+export const isAutoStep = (n: number) => isAvailable(n) && !(n in STARTED_STEPS);
+
+/**
+ * Whether the page computes a step by itself now: an auto step, ready to run (every earlier step
+ * confirmed, not run yet), not already tried since the page opened it (so an error doesn't loop:
+ * it shows with a Retry), and nothing else running.
+ */
+export function shouldAutoCompute(input: { n: number; status: StepStatus; tried: boolean; busy: boolean; locked: boolean }) {
+  return isAutoStep(input.n) && input.status === "ready" && !input.tried && !input.busy && !input.locked;
+}
+
+/**
+ * The weeks the admin may work on: this week (on a weekday only; nothing earlier), next week and
+ * the week after. The default stays next week.
+ */
+export function allowedWeeks(today: string) {
+  const base = weekChoices(today);
+  const next = targetWeekStart(today);
+  const after = addDays(next, 7);
+  return { default: base.default, choices: [...base.choices, { weekStart: after, label: "Week after" }] };
+}
+
+// ---------------------------------------------------------------------------
+// Steps 2 and 3: the clients-by-days tables
+
+/** Step 2: whether a client sends on each day of the week, before any choice: a holiday or a day before its start doesn't. */
+export function scopeDays(weekStart: string, sendStartDay: string | null) {
+  return weekCalendar(weekStart).map((d) => {
+    if (sendStartDay && d.day < sendStartDay) return { day: d.day, sending: false, reason: `Before the campaign starts (${dayLabel(sendStartDay)})` };
+    if (d.holiday) return { day: d.day, sending: false, reason: d.holiday };
+    return { day: d.day, sending: true, reason: null as string | null };
+  });
+}
+
+/** Step 3: one client's day as the table shows it. `cap` is the pace that day would have if it sends. */
+export type PaceCell = { day: string; cap: number; warmup: boolean; defaultSending: boolean; offReason: string | null; locked: boolean };
+
+/** Choices: client id → day → sending. Only days the admin changed are stored. */
+export type DayChoices = Record<string, Record<string, boolean>>;
+
+/** A cell is checked when the admin chose so, else by default. A day before the start can't send (Instantly's start date). */
+export function isChecked(cell: PaceCell, choice: boolean | undefined) {
+  if (cell.locked) return false;
+  return choice ?? cell.defaultSending;
+}
+
+/** Totals over checked cells: per client, per day, and the grand total. */
+export function paceTotals(rows: { clientId: string; cells: PaceCell[] }[], choices: DayChoices) {
+  const perClient: Record<string, number> = {};
+  const perDay: Record<string, number> = {};
+  let total = 0;
+  for (const row of rows) {
+    let sum = 0;
+    for (const c of row.cells) {
+      if (!isChecked(c, choices[row.clientId]?.[c.day])) continue;
+      sum += c.cap;
+      perDay[c.day] = (perDay[c.day] ?? 0) + c.cap;
+    }
+    perClient[row.clientId] = sum;
+    total += sum;
+  }
+  return { perClient, perDay, total };
+}
+
+/** What Confirm stores for the live jobs: only cells whose choice differs from the default (and can send). */
+export function overridesFrom(rows: { clientId: string; cells: PaceCell[] }[], choices: DayChoices) {
+  const out: { clientId: string; day: string; sending: boolean }[] = [];
+  for (const row of rows) {
+    for (const c of row.cells) {
+      const choice = choices[row.clientId]?.[c.day];
+      if (choice === undefined || c.locked || choice === c.defaultSending) continue;
+      out.push({ clientId: row.clientId, day: c.day, sending: choice });
+    }
+  }
+  return out;
+}
+
+/** The plan's per-day choice for one client from its confirmed choices (weekPlan's `sendingOn`). */
+export function sendingOnFrom(choices: Record<string, boolean> | undefined) {
+  return choices && Object.keys(choices).length ? (day: string) => choices[day] : undefined;
+}
+
+// ---------------------------------------------------------------------------
+// Step 5: what is already loaded in Instantly, and whether it matches Rupert's record
+
+export type LeadItem = { email: string; status: number; emailed: boolean };
+
+/**
+ * Instantly's leads list page (POST /leads/list), lead by lead, read defensively. A lead counts as
+ * emailed when Instantly shows any sign of a send: a last-contact time, a step executed (in
+ * status_summary.lastStep or the flat last_step_timestamp_executed), or a status other than active
+ * (completed, bounced, unsubscribed, skipped, paused). Null: not the shape expected.
+ */
+export function readLeadItems(raw: unknown): { items: LeadItem[]; next: string | null } | null {
+  if (!raw || typeof raw !== "object" || !Array.isArray((raw as { items?: unknown }).items)) return null;
+  const items: LeadItem[] = [];
+  for (const item of (raw as { items: unknown[] }).items) {
+    if (!item || typeof item !== "object") return null;
+    const v = item as Record<string, unknown>;
+    if (typeof v.status !== "number") return null;
+    const last = v.status_summary && typeof v.status_summary === "object" ? (v.status_summary as Record<string, unknown>).lastStep : null;
+    const stepped = Boolean(last && typeof last === "object" && (last as Record<string, unknown>).timestamp_executed) || Boolean(v.last_step_timestamp_executed);
+    items.push({ email: typeof v.email === "string" ? v.email.trim().toLowerCase() : "", status: v.status, emailed: v.status !== 1 || Boolean(v.timestamp_last_contact) || stepped });
+  }
+  const nextRaw = (raw as { next_starting_after?: unknown }).next_starting_after;
+  return { items, next: typeof nextRaw === "string" && nextRaw ? nextRaw : null };
+}
+
+/**
+ * Rupert's record against Instantly's, by address, across all of a client's campaigns (retired ones
+ * too: what went there stays there). Rupert never removes a lead from Instantly, so every address
+ * Rupert pushed should be there: each pushed contact's current address, plus the old address a
+ * bounce's correction left behind. Two contacts with one address are one lead.
+ */
+export function reconcileLeads(input: { instantly: string[]; rupert: string[]; cap?: number }) {
+  const norm = (list: string[]) => new Set(list.map((e) => e.trim().toLowerCase()).filter(Boolean));
+  const inst = norm(input.instantly);
+  const rup = norm(input.rupert);
+  const onlyInstantly = Array.from(inst).filter((e) => !rup.has(e)).sort();
+  const onlyRupert = Array.from(rup).filter((e) => !inst.has(e)).sort();
+  const cap = input.cap ?? 20;
+  return {
+    matches: onlyInstantly.length === 0 && onlyRupert.length === 0,
+    instantlyCount: inst.size,
+    rupertCount: rup.size,
+    onlyInstantly: { count: onlyInstantly.length, sample: onlyInstantly.slice(0, cap) },
+    onlyRupert: { count: onlyRupert.length, sample: onlyRupert.slice(0, cap) },
+  };
+}
+
+/** Step 5's cell for one client: a mismatch is a watch (amber), never a problem. */
+export function loadedCell(input: { loadedNotEmailed: number; inInstantly: number | null; reconcile: ReturnType<typeof reconcileLeads> | null; error?: string | null; testMode?: boolean }): Cell {
+  const head = `${input.loadedNotEmailed} loaded and not yet emailed: they take next week's first slots.`;
+  if (input.inInstantly == null || !input.reconcile) return cell("watch", String(input.loadedNotEmailed), `${head} Instantly's leads couldn't be read${input.error ? `: ${input.error}` : "."}`);
+  if (input.testMode) return cell("ok", String(input.loadedNotEmailed), `${head} Test mode: addresses are test aliases, not compared.`);
+  const r = input.reconcile;
+  if (r.matches) return cell("ok", String(input.loadedNotEmailed), `${head} ${input.inInstantly} leads in Instantly, matching Rupert's record.`);
+  return cell(
+    "watch",
+    String(input.loadedNotEmailed),
+    `${head} Doesn't match Rupert's record: ${r.onlyInstantly.count} in Instantly but not in Rupert, ${r.onlyRupert.count} in Rupert but not in Instantly (see the detail).`,
+  );
 }

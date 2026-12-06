@@ -3,9 +3,9 @@
 import { getAuthContext } from "@/lib/auth";
 import { isServiceRoleConfigured } from "@/lib/env";
 import { EASTERN, localDate } from "@/lib/outreach/live";
-import { isStepNo, stageOf, weekChoices } from "@/lib/outreach/readiness-flow";
+import { allowedWeeks, isStepNo, stageOf } from "@/lib/outreach/readiness-flow";
 import { kickReadinessStage } from "@/lib/outreach/readiness-kick";
-import { confirmGuidedStep, holdClient, nightlyGate, readinessRunInProgress, runGuidedStep, type ActionResult } from "@/lib/outreach/readiness-server";
+import { confirmGuidedStep, holdClient, nightlyGate, readinessRunInProgress, runGuidedStep, setDayChoice, startOver, type ActionResult } from "@/lib/outreach/readiness-server";
 import { createServiceClient } from "@/lib/supabase/admin";
 
 // The guided Weekly Readiness page's buttons. Every check of order and state is on the server
@@ -17,8 +17,8 @@ async function guard(weekStart: unknown) {
   const { user, role } = await getAuthContext();
   if (!user || role !== "admin") return { ok: false as const, error: "You do not have permission to do that." };
   if (!isServiceRoleConfigured()) return { ok: false as const, error: "Service role key is not configured." };
-  // Only the weeks the page offers: next week, and this week on a weekday.
-  if (!weekChoices(localDate(Date.now(), EASTERN)).choices.some((c) => c.weekStart === weekStart)) return { ok: false as const, error: "That week can't be worked on now." };
+  // Only the weeks the page offers: this week (on a weekday), next week and the week after.
+  if (!allowedWeeks(localDate(Date.now(), EASTERN)).choices.some((c) => c.weekStart === weekStart)) return { ok: false as const, error: "That week can't be worked on now." };
   return { ok: true as const, supabase: createServiceClient(), by: user.email ?? null };
 }
 
@@ -58,4 +58,19 @@ export async function holdClientAction(weekStart: string, clientId: string, hold
   if (!g.ok) return g;
   if (!UUID.test(String(clientId))) return { ok: false, error: "Unknown client." };
   return holdClient(g.supabase, { weekStart, clientId, hold: Boolean(hold) });
+}
+
+/** Step 3: check or uncheck one client's day (stored; applies to sending only once step 3 is confirmed). */
+export async function setDayChoiceAction(weekStart: string, clientId: string, day: string, sending: boolean): Promise<ActionResult> {
+  const g = await guard(weekStart);
+  if (!g.ok) return g;
+  if (!UUID.test(String(clientId))) return { ok: false, error: "Unknown client." };
+  return setDayChoice(g.supabase, { weekStart, clientId, day: String(day), sending: Boolean(sending) });
+}
+
+/** Step 1: start the week over (refused once any client's week is pushed). */
+export async function startOverAction(weekStart: string): Promise<ActionResult> {
+  const g = await guard(weekStart);
+  if (!g.ok) return g;
+  return startOver(g.supabase, { weekStart });
 }

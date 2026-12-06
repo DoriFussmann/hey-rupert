@@ -1,0 +1,386 @@
+"use client";
+
+import Link from "next/link";
+import { Fragment, useState } from "react";
+import { StateIcon } from "@/app/admin/war-room/state-icon";
+import { dayLabel, dayShort, monthDay, type StepResult } from "@/lib/outreach/readiness";
+import { isChecked, paceTotals, scopeDays, stepKey, weekCalendar, type DayChoices, type PaceCell, type Required } from "@/lib/outreach/readiness-flow";
+import type { GuidedView } from "@/lib/outreach/readiness-server";
+
+// The clients-by-days tables and the math tables of the guided Weekly Readiness page (steps 1 to 6).
+// One row per client; numbers in mono, right-aligned under right-aligned headers.
+
+export const th = "px-sm py-xs text-left text-label font-medium uppercase tracking-label text-secondary";
+export const thr = `${th} text-right`;
+const thc = `${th} text-center`;
+export const td = "border-t border-border px-sm py-xs";
+export const num = "border-t border-border px-sm py-xs text-right font-mono text-[13px] text-heading";
+const op = "border-t border-border px-[2px] py-xs text-center font-mono text-[13px] text-secondary";
+
+type Client = GuidedView["clients"][number];
+const resultOf = (view: GuidedView, clientId: string, n: number): StepResult | undefined => view.results[clientId]?.[stepKey(n)];
+const dataOf = <T,>(view: GuidedView, clientId: string, n: number) => resultOf(view, clientId, n)?.data as T | undefined;
+const startLine = (c: Client, weekStart: string) => (c.startDay && c.startDay >= weekStart ? `Starts ${dayLabel(c.startDay)}` : "Live");
+
+function Computing() {
+  return <p className="text-body-sm text-secondary">Computing…</p>;
+}
+
+/** The week as its five dates. */
+export function WeekTiles({ weekStart }: { weekStart: string }) {
+  return (
+    <div className="grid grid-cols-5 gap-xs">
+      {weekCalendar(weekStart).map((d) => (
+        <div key={d.day} className={`rounded-md border border-border px-sm py-sm text-center ${d.holiday ? "bg-background text-secondary" : "bg-primary-tint/50 text-heading"}`} title={d.holiday ?? undefined}>
+          <div className="text-[15px]">{dayLabel(d.day)}</div>
+          <div className="min-h-[16px] text-[11px] leading-tight">{d.holiday ?? ""}</div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Step 1: the week, with arrows to the other weeks allowed. */
+export function Step1({ view, weekNav }: { view: GuidedView; weekNav: { prev: { weekStart: string; label: string } | null; next: { weekStart: string; label: string } | null } }) {
+  const arrow = "rounded-md border border-border px-sm py-xs text-body-sm text-secondary hover:text-heading";
+  return (
+    <div>
+      <div className="mb-sm flex items-center justify-between gap-sm">
+        {weekNav.prev ? (
+          <Link href={`/admin/readiness?week=${weekNav.prev.weekStart}&step=1`} prefetch={false} className={arrow} aria-label={`Previous week: ${weekNav.prev.label}`}>
+            ‹ {weekNav.prev.label}
+          </Link>
+        ) : (
+          <span />
+        )}
+        <span className="text-body-sm text-heading">
+          {monthDay(view.weekStart)} – {monthDay(weekCalendar(view.weekStart)[4].day)}
+        </span>
+        {weekNav.next ? (
+          <Link href={`/admin/readiness?week=${weekNav.next.weekStart}&step=1`} prefetch={false} className={arrow} aria-label={`Next week: ${weekNav.next.label}`}>
+            {weekNav.next.label} ›
+          </Link>
+        ) : (
+          <span />
+        )}
+      </div>
+      <WeekTiles weekStart={view.weekStart} />
+    </div>
+  );
+}
+
+function DayHead({ weekStart }: { weekStart: string }) {
+  return (
+    <>
+      {weekCalendar(weekStart).map((d) => (
+        <th key={d.day} className={thc} title={d.holiday ?? undefined}>
+          {dayShort(d.day)} {new Date(`${d.day}T12:00:00Z`).getUTCDate()}
+        </th>
+      ))}
+    </>
+  );
+}
+
+/** Step 2: one row per client: its status, whether it sends each day, and its Hold-out toggle. */
+export function Step2({ view, busy, onHold }: { view: GuidedView; busy: boolean; onHold: (clientId: string, company: string, hold: boolean) => void }) {
+  if (view.clients.length === 0) return <p className="text-body-sm text-secondary">No campaign is live.</p>;
+  return (
+    <table className="w-full border-collapse text-[13px]">
+      <thead>
+        <tr>
+          <th className={th}>Client</th>
+          <th className={th}>Status</th>
+          <DayHead weekStart={view.weekStart} />
+          <th className={thc}>Hold Out</th>
+        </tr>
+      </thead>
+      <tbody>
+        {view.clients.map((c) => (
+          <tr key={c.id} className={c.held ? "text-muted" : ""}>
+            <td className={`${td} font-medium ${c.held ? "line-through" : "text-heading"}`}>{c.company}</td>
+            <td className={`${td} whitespace-nowrap text-secondary`}>{startLine(c, view.weekStart)}</td>
+            {scopeDays(view.weekStart, c.startDay).map((d) => (
+              <td key={d.day} className={`${td} text-center`} title={d.reason ?? "Sends"}>
+                {d.sending ? <span aria-label="Sends" className="inline-block h-[8px] w-[8px] rounded-full bg-primary" /> : <span className="text-[11px] text-secondary">off</span>}
+              </td>
+            ))}
+            <td className={`${td} text-center`}>
+              <input type="checkbox" aria-label={`Hold ${c.company} out of this week`} checked={c.held} disabled={busy} onChange={(e) => onHold(c.id, c.company, e.target.checked)} />
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function WarmupIcon() {
+  return (
+    <svg role="img" aria-label="Warm-up" width="12" height="12" viewBox="0 0 12 12" className="inline-block align-[-1px]">
+      <title>Warm-up</title>
+      <path d="M6 1c1.6 2 3 3.4 3 5.4A3 3 0 0 1 6 11a3 3 0 0 1-3-4.6C3.7 5 5 4.2 6 1z" fill="#C07C2A" />
+    </svg>
+  );
+}
+
+/**
+ * Step 3: a checkbox per client and day, with the emails that day would send (15 or 30, warm-up
+ * marked). Totals over checked days: per client, per day and in all.
+ */
+export function Step3({ view, busy, onDayChoice }: { view: GuidedView; busy: boolean; onDayChoice: (clientId: string, day: string, sending: boolean) => void }) {
+  const active = view.clients.filter((c) => !c.held);
+  const rows = active.map((c) => ({ clientId: c.id, cells: dataOf<{ cells?: PaceCell[] }>(view, c.id, 3)?.cells ?? [] }));
+  if (rows.every((r) => r.cells.length === 0)) return <Computing />;
+  const choices = ((view.weekResults["3"] as { choices?: DayChoices } | undefined)?.choices ?? {}) as DayChoices;
+  const totals = paceTotals(rows, choices);
+  const frozen = busy || Boolean(view.flow.confirmed[3]);
+  const days = weekCalendar(view.weekStart);
+  return (
+    <table className="w-full border-collapse text-[13px]">
+      <thead>
+        <tr>
+          <th className={th}>Client</th>
+          <DayHead weekStart={view.weekStart} />
+          <th className={thr}>Total</th>
+        </tr>
+      </thead>
+      <tbody>
+        {active.map((c, i) => (
+          <tr key={c.id}>
+            <td className={`${td} font-medium text-heading`}>{c.company}</td>
+            {days.map((d) => {
+              const cell = rows[i].cells.find((x) => x.day === d.day);
+              if (!cell) return <td key={d.day} className={`${td} text-center text-muted`}>—</td>;
+              const checked = isChecked(cell, choices[c.id]?.[d.day]);
+              const title = cell.locked ? "Before the campaign starts: Instantly won't send" : cell.offReason && !checked ? `Off by default: ${cell.offReason}` : cell.offReason ? `${cell.offReason}: sending anyway` : undefined;
+              return (
+                <td key={d.day} className={`${td} whitespace-nowrap text-center`} title={title}>
+                  <label className="inline-flex items-center gap-[4px]">
+                    <input type="checkbox" aria-label={`${c.company} sends on ${dayLabel(d.day)}`} checked={checked} disabled={frozen || cell.locked} onChange={(e) => onDayChoice(c.id, d.day, e.target.checked)} />
+                    <span className={`font-mono ${checked ? "text-heading" : "text-muted line-through"}`}>{cell.cap}</span>
+                    {cell.warmup ? <WarmupIcon /> : null}
+                  </label>
+                </td>
+              );
+            })}
+            <td className={num}>{totals.perClient[c.id] ?? 0}</td>
+          </tr>
+        ))}
+        <tr>
+          <td className={`${td} text-label uppercase tracking-label text-secondary`}>All clients</td>
+          {days.map((d) => (
+            <td key={d.day} className={`${num} text-center`}>
+              {totals.perDay[d.day] ?? 0}
+            </td>
+          ))}
+          <td className={`${num} font-medium`}>{totals.total}</td>
+        </tr>
+      </tbody>
+    </table>
+  );
+}
+
+/** Step 4: the week's sends per client: follow-ups and new-lead slots. */
+export function Step4({ view }: { view: GuidedView }) {
+  const rows = view.clients.filter((c) => !c.held).map((c) => ({ c, d: dataOf<{ totalSends: number; followups: number; slots: number }>(view, c.id, 4) }));
+  if (rows.every((r) => !r.d)) return <Computing />;
+  const sum = (k: "totalSends" | "followups" | "slots") => rows.reduce((n, r) => n + (r.d?.[k] ?? 0), 0);
+  return (
+    <table className="w-full border-collapse text-[13px]">
+      <thead>
+        <tr>
+          <th className={th}>Client</th>
+          <th className={thr}>Follow-Ups</th>
+          <th className={thr}>New-Lead Slots</th>
+          <th className={thr}>Total Sends</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map(({ c, d }) => (
+          <tr key={c.id}>
+            <td className={`${td} font-medium text-heading`}>{c.company}</td>
+            <td className={num}>{d?.followups ?? "—"}</td>
+            <td className={num}>{d?.slots ?? "—"}</td>
+            <td className={num}>{d?.totalSends ?? "—"}</td>
+          </tr>
+        ))}
+        <tr>
+          <td className={`${td} text-label uppercase tracking-label text-secondary`}>All clients</td>
+          <td className={num}>{sum("followups")}</td>
+          <td className={num}>{sum("slots")}</td>
+          <td className={num}>{sum("totalSends")}</td>
+        </tr>
+      </tbody>
+    </table>
+  );
+}
+
+type Step5Data = {
+  slots: number;
+  alreadyLoaded: number;
+  toAdd: number;
+  instantlyNotEmailed?: number | null;
+  inInstantly?: number | null;
+  testMode?: boolean;
+  reconcile?: { matches: boolean; instantlyCount: number; rupertCount: number; onlyInstantly: { count: number; sample: string[] }; onlyRupert: { count: number; sample: string[] } } | null;
+  campaigns?: { id: string; label: string; inInstantly: number | null; notEmailed: number | null; rupert: number; rupertNotEmailed: number; error: string | null }[];
+};
+
+/** Step 5: New-lead slots − Already loaded = To add, one row per client; the Instantly match in a detail row. */
+export function Step5({ view }: { view: GuidedView }) {
+  const [open, setOpen] = useState<string | null>(null);
+  const rows = view.clients.filter((c) => !c.held).map((c) => ({ c, r: resultOf(view, c.id, 5), d: dataOf<Step5Data>(view, c.id, 5) }));
+  if (rows.every((x) => !x.d)) return <Computing />;
+  const sum = (k: "slots" | "alreadyLoaded" | "toAdd") => rows.reduce((n, x) => n + (x.d?.[k] ?? 0), 0);
+  return (
+    <table className="w-full border-collapse text-[13px]">
+      <thead>
+        <tr>
+          <th className={th}>Client</th>
+          <th className={thr}>New-Lead Slots</th>
+          <th className={thc} aria-label="minus">−</th>
+          <th className={thr}>Already Loaded</th>
+          <th className={thc} aria-label="equals">=</th>
+          <th className={thr}>To Add</th>
+          <th className={thc}>Matches Instantly</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map(({ c, r, d }) => (
+          <Fragment key={c.id}>
+            <tr>
+              <td className={`${td} font-medium text-heading`}>
+                <button type="button" aria-expanded={open === c.id} onClick={() => setOpen(open === c.id ? null : c.id)} className="text-left">
+                  {open === c.id ? "▾" : "▸"} {c.company}
+                </button>
+              </td>
+              <td className={num}>{d?.slots ?? "—"}</td>
+              <td className={op}>−</td>
+              <td className={num}>{d?.alreadyLoaded ?? "—"}</td>
+              <td className={op}>=</td>
+              <td className={num}>
+                {d ? d.toAdd : "—"}
+                {d && d.toAdd === 0 ? <span className="block text-[11px] font-sans text-secondary">week already full</span> : null}
+              </td>
+              <td className={`${td} text-center`} title={r?.detail}>
+                {r ? <StateIcon state={r.state === "ok" ? "ok" : r.state === "na" ? "na" : "watch"} size={16} /> : null}
+              </td>
+            </tr>
+            {open === c.id && d ? (
+              <tr>
+                <td colSpan={7} className="border-t border-border bg-background px-md py-sm text-[12px]">
+                  <p className="text-body">{r?.detail}</p>
+                  <p className="mt-xs text-secondary">
+                    &quot;Already loaded&quot; is Rupert&apos;s record (pushed, first email not gone yet): the number every later step subtracts. Instantly&apos;s own count of leads not yet emailed:{" "}
+                    <span className="font-mono text-heading">{d.instantlyNotEmailed ?? "?"}</span>.
+                  </p>
+                  {d.campaigns?.length ? (
+                    <table className="mt-sm w-full border-collapse">
+                      <thead>
+                        <tr>
+                          <th className={th}>Campaign</th>
+                          <th className={thr}>In Instantly</th>
+                          <th className={thr}>Not Yet Emailed (Instantly)</th>
+                          <th className={thr}>Pushed (Rupert)</th>
+                          <th className={thr}>Not Yet Emailed (Rupert)</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {d.campaigns.map((x) => (
+                          <tr key={x.id}>
+                            <td className={td}>
+                              {x.label}
+                              {x.error ? <span className="block text-error">{x.error}</span> : null}
+                            </td>
+                            <td className={num}>{x.inInstantly ?? "?"}</td>
+                            <td className={num}>{x.notEmailed ?? "?"}</td>
+                            <td className={num}>{x.rupert}</td>
+                            <td className={num}>{x.rupertNotEmailed}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  ) : null}
+                  {d.reconcile && !d.reconcile.matches ? (
+                    <div className="mt-sm grid gap-sm md:grid-cols-2">
+                      {(
+                        [
+                          ["In Instantly, not in Rupert", d.reconcile.onlyInstantly],
+                          ["In Rupert, not in Instantly", d.reconcile.onlyRupert],
+                        ] as const
+                      ).map(([title, list]) => (
+                        <div key={title}>
+                          <p className="text-label uppercase tracking-label text-secondary">
+                            {title} <span className="font-mono">({list.count})</span>
+                          </p>
+                          <ul className="mt-[2px] font-mono text-[11px] text-body">
+                            {list.sample.map((e) => (
+                              <li key={e}>{e}</li>
+                            ))}
+                            {list.count > list.sample.length ? <li className="text-secondary">and {list.count - list.sample.length} more</li> : null}
+                          </ul>
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
+                </td>
+              </tr>
+            ) : null}
+          </Fragment>
+        ))}
+        <tr>
+          <td className={`${td} text-label uppercase tracking-label text-secondary`}>All clients</td>
+          <td className={num}>{sum("slots")}</td>
+          <td className={op}>−</td>
+          <td className={num}>{sum("alreadyLoaded")}</td>
+          <td className={op}>=</td>
+          <td className={num}>{sum("toAdd")}</td>
+          <td className={td} />
+        </tr>
+      </tbody>
+    </table>
+  );
+}
+
+/** Step 6: To add against Approved and waiting → Short by (red above 0). */
+export function Step6({ view }: { view: GuidedView }) {
+  const rows = view.clients.filter((c) => !c.held).map((c) => ({ c, d: dataOf<Required>(view, c.id, 6) }));
+  if (rows.every((x) => !x.d)) return <Computing />;
+  const sum = (f: (r: Required) => number) => rows.reduce((n, x) => n + (x.d ? f(x.d) : 0), 0);
+  return (
+    <table className="w-full border-collapse text-[13px]">
+      <thead>
+        <tr>
+          <th className={th}>Client</th>
+          <th className={thr}>To Add</th>
+          <th className={thc} aria-label="against">{"vs"}</th>
+          <th className={thr}>Approved and Waiting</th>
+          <th className={thc} aria-label="gives">→</th>
+          <th className={thr}>Short By</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map(({ c, d }) => (
+          <tr key={c.id}>
+            <td className={`${td} font-medium text-heading`}>{c.company}</td>
+            <td className={num}>{d?.required ?? "—"}</td>
+            <td className={op}>vs</td>
+            <td className={num} title={d && d.waiting > d.available ? `${d.waiting} approved; ${d.waiting - d.available} held by the second-contact delay or a repeated address` : undefined}>
+              {d?.available ?? "—"}
+            </td>
+            <td className={op}>→</td>
+            <td className={`${num} ${d && d.shortfall > 0 ? "text-error" : ""}`}>{d?.shortfall ?? "—"}</td>
+          </tr>
+        ))}
+        <tr>
+          <td className={`${td} text-label uppercase tracking-label text-secondary`}>All clients</td>
+          <td className={num}>{sum((r) => r.required)}</td>
+          <td className={op}>vs</td>
+          <td className={num}>{sum((r) => r.available)}</td>
+          <td className={op}>→</td>
+          <td className={`${num} ${sum((r) => r.shortfall) > 0 ? "text-error" : ""}`}>{sum((r) => r.shortfall)}</td>
+        </tr>
+      </tbody>
+    </table>
+  );
+}

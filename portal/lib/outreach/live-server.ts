@@ -24,7 +24,8 @@ import { advanceStage } from "@/lib/kickoff";
 import { ensureContactGroups, loadCampaignState, loadGroupCopy, rebuildAfterCopyConfirmed } from "@/lib/outreach/campaign-server";
 import { groupCampaignName, groupEmails, groupLeadFor, groupSequenceSteps, matchesGroup } from "@/lib/outreach/group-campaign";
 import { asSourceBucket, BUCKET_LABEL, SOURCE_BUCKETS, type SourceBucket, type SourceGroupCopy } from "@/lib/outreach/source-copy";
-import { federalHolidayOn } from "@/lib/outreach/holidays";
+import { offDayFor } from "@/lib/outreach/holidays";
+import { loadDayChoices } from "@/lib/outreach/sending-days-server";
 import { appPasswordFailure, checkAppPasswordForm, type AppPasswordInput, sameInbox } from "@/lib/outreach/inbox-connect";
 import {
   launchStage,
@@ -1493,7 +1494,9 @@ export async function pushSwapToday(supabase: ServiceClient, clientId: string): 
   if (row.value.paused_at || row.value.holiday_paused_at) return { ok: true, value: { pushed: 0, reason: "paused" } };
   const settings = row.value.settings;
   const today = localDate(Date.now(), settings.timezone);
-  if (federalHolidayOn(today) || !sameDaySwapOpen(Date.now(), settings)) {
+  // A federal holiday, or a day Weekly Readiness turned off for this client (offDayFor; no choice: exactly the holiday rule).
+  const choices = await loadDayChoices(supabase, [today], [clientId]);
+  if (offDayFor(today, choices.get(clientId)?.get(today)) || !sameDaySwapOpen(Date.now(), settings)) {
     return { ok: true, value: { pushed: 0, reason: "outside today's window: first in the next morning's batch" } };
   }
   const all = await loadOutreachMessages(supabase, clientId);
@@ -1559,7 +1562,8 @@ export async function runDueWaves(supabase: ServiceClient) {
     // contacts for a federal holiday (the campaign is paused that day).
     const day = firstEmailDay(new Date().toISOString(), settings);
     const realClient = !(await isTestPilot(supabase, String(row.client_id)));
-    if (realClient && federalHolidayOn(day)) continue;
+    // A federal holiday, or a day Weekly Readiness turned off for this client; a holiday it turned on sends.
+    if (realClient && offDayFor(day, (await loadDayChoices(supabase, [day], [String(row.client_id)])).get(String(row.client_id))?.get(day))) continue;
     // That day's email cap in Instantly: the ramp, then full pace (never more than 30).
     const week = campaignWeek(localDate(String(row.live_at), settings.timezone), day);
     // Each group campaign, and the inbox itself (which holds the total across them), at this week's cap.
@@ -1609,7 +1613,10 @@ export async function runHolidayGuard(supabase: ServiceClient, now = Date.now())
     const clientId = String(row.client_id);
     if (ids.length === 0 || (await isTestPilot(supabase, clientId))) continue;
     const settings = asLiveSettings(row.settings);
-    const holiday = federalHolidayOn(localDate(now, settings.timezone));
+    // A federal holiday pauses the client's campaigns for the day; so does a day Weekly Readiness turned
+    // off for this client, and a holiday it turned on doesn't (offDayFor; no choice: the holiday rule).
+    const today = localDate(now, settings.timezone);
+    const holiday = offDayFor(today, (await loadDayChoices(supabase, [today], [clientId])).get(clientId)?.get(today));
     if (holiday && !row.paused_at && !row.holiday_paused_at) {
       const result = await forEachCampaign(ids, (id) => pauseCampaign(id));
       if (!result.ok) {
@@ -1756,12 +1763,17 @@ export async function loadUpcoming(
   const r = row.value;
   if (!r.live_at) return { ok: true, value: null };
   const tz = r.settings.timezone;
+  const today = localDate(Date.now(), tz);
+  // Days Weekly Readiness turned off (or a holiday it turned on) for this client, in the next three weeks.
+  const ahead = Array.from({ length: 21 }, (_, i) => addDays(today, i));
+  const choices = (await loadDayChoices(supabase, ahead, [clientId])).get(clientId);
   const days = upcomingDays(messages.value, {
     settings: r.settings,
-    today: localDate(Date.now(), tz),
+    today,
     liveDay: localDate(r.live_at, tz),
     wave2Released: Boolean(r.wave2_pushed_at),
     followupsPerContact: emailsPerContact(messages.value) - 1,
+    ...(choices?.size ? { sendingOn: (day: string) => choices.get(day) } : {}),
   });
   const left = messages.value.filter((m) => m.slot === "active" && !m.pushed_at && isApproved(m)).length;
   return { ok: true, value: { days, paused: Boolean(r.paused_at), timezone: tz, left } };
