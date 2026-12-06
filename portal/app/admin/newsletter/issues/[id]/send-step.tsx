@@ -26,6 +26,8 @@ import {
 import { uncertainNote, type RunResult } from "@/lib/newsletter/send-run";
 import { PORTAL_URL } from "@/lib/portal-url";
 import type { NewsletterIssue } from "@/lib/newsletter/write";
+import { ProgressMeter } from "@/app/admin/newsletter/progress";
+import { STAGES, type Stage } from "@/lib/newsletter/progress";
 import { StepLayout } from "./flow-ui";
 
 const laTime = (iso: string) =>
@@ -70,6 +72,7 @@ export function SendStep({
   const [articleUrl, setArticleUrl] = useState(state.article_url ?? "");
   const [savedUrl, setSavedUrl] = useState(state.article_url);
   const [message, setMessage] = useState<Message | null>(null);
+  const [working, setWorking] = useState<Stage[] | null>(null);
   const [showText, setShowText] = useState(false);
   const [when, setWhen] = useState({ date: "", time: "08:00" });
 
@@ -118,8 +121,9 @@ export function SendStep({
   const left = contactsLeft(state.contacts, state.recipients).length;
   const hasScheduledRows = state.recipients.some((r) => r.status === "scheduled");
 
-  async function act<T>(work: () => Promise<T>, after: (result: T) => Message) {
+  async function act<T>(work: () => Promise<T>, after: (result: T) => Message, stages: Stage[] | null = null) {
     setBusy(true);
+    setWorking(stages);
     setMessage(null);
     try {
       const result = await work();
@@ -129,6 +133,7 @@ export function SendStep({
       setMessage({ kind: "error", text: err instanceof Error ? err.message : "That didn't go through. Try again." });
     } finally {
       setBusy(false);
+      setWorking(null);
     }
   }
 
@@ -152,6 +157,7 @@ export function SendStep({
     await act(
       () => sendIssueTest(issue.id),
       (result) => (result.ok ? { kind: "ok", text: `Test sent to ${result.to.join(", ")}.` } : { kind: "error", text: result.error }),
+      STAGES.testSend(),
     );
   }
 
@@ -161,6 +167,7 @@ export function SendStep({
     await act(
       () => sendIssueNow(issue.id, Array.from(selected)),
       (result) => (result.ok ? runSummary(result, false) : { kind: "error", text: result.error }),
+      STAGES.send(n, false),
     );
   }
 
@@ -175,6 +182,7 @@ export function SendStep({
     await act(
       () => scheduleIssue(issue.id, Array.from(selected), at.toISOString()),
       (result) => (result.ok ? runSummary(result, true) : { kind: "error", text: result.error }),
+      STAGES.send(n, true),
     );
   }
 
@@ -351,6 +359,7 @@ export function SendStep({
         <p className="text-body-sm text-muted">
           Up to {MAX_RECIPIENTS} people per click, about two emails a second. Scheduling can be up to 30 days ahead. If a send stops before everyone is reached, click again. After the issue is sent you can send it again to people who have not had it, such as new subscribers: nobody gets it twice.
         </p>
+        <ProgressMeter stages={working} />
         <Status message={message} />
       </div>
     </section>

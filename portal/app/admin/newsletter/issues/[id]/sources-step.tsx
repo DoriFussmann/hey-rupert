@@ -1,5 +1,7 @@
 "use client";
 
+import { ProgressMeter } from "@/app/admin/newsletter/progress";
+import { STAGES, type Stage } from "@/lib/newsletter/progress";
 import { useEffect, useRef, useState } from "react";
 import { saveIssuePoints, studyIssueSources, updateIssueSources } from "@/app/admin/newsletter-write-actions";
 import { fieldClass, labelClass, primaryButton, smallButton, type Message } from "@/app/admin/newsletter/styles";
@@ -303,6 +305,8 @@ export function SourcesStep({
     return result.issue;
   }
 
+  const [working, setWorking] = useState<Stage[] | null>(null);
+
   async function run(work: () => Promise<void>, start: string) {
     setBusy(true);
     setMessage({ kind: "ok", text: start });
@@ -312,6 +316,7 @@ export function SourcesStep({
       setMessage({ kind: "error", text: err instanceof Error ? err.message : "That didn't go through. Try again." });
     } finally {
       setBusy(false);
+      setWorking(null);
     }
   }
 
@@ -325,6 +330,8 @@ export function SourcesStep({
     await run(async () => {
       setNotes([]);
       setAudienceNote("");
+      // New PDFs are read while the sources are saved, so the meter starts here.
+      setWorking(STAGES.study(submitted.filter((source) => source.kind === "link").length, files.length));
       const saved = await saveSources();
       if (!saved) return;
       setMessage({ kind: "ok", text: "Reading and studying the sources. This can take a minute or two." });
@@ -484,6 +491,7 @@ export function SourcesStep({
 
   const right = (
     <>
+      <ProgressMeter stages={working} />
       <Panel title="What Was Read" description="Each source as it was read. Links are read when you study the sources.">
         {issue.inputs.length === 0 ? <p className="text-body-sm text-muted">Nothing yet. Add a source on the left.</p> : null}
         <ul className="grid gap-xs">

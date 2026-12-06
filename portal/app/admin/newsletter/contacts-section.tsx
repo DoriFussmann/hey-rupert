@@ -3,7 +3,9 @@
 import { useMemo, useState } from "react";
 import { addNewsletterContact, setContactStatus, syncNewsletterContacts, updateNewsletterContact } from "@/app/admin/newsletter-send-actions";
 import { cardClass, fieldClass, labelClass, primaryButton, smallButton, type Message } from "@/app/admin/newsletter/styles";
+import { ProgressMeter } from "@/app/admin/newsletter/progress";
 import { askConfirm } from "@/components/confirm-dialog";
+import { STAGES, type Stage } from "@/lib/newsletter/progress";
 import {
   CONTACT_STATUSES,
   CONTACT_TAGS,
@@ -133,6 +135,7 @@ function ContactRow({ contact, busy, run }: { contact: NewsletterContact; busy: 
 
 export function ContactsSection({ contacts, error, cut = false }: { contacts: NewsletterContact[]; error: string | null; cut?: boolean }) {
   const [busy, setBusy] = useState(false);
+  const [working, setWorking] = useState<Stage[] | null>(null);
   const [message, setMessage] = useState<Message | null>(null);
   const [filter, setFilter] = useState("");
   const [adding, setAdding] = useState({ email: "", name: "", tags: [] as ContactTag[] });
@@ -166,6 +169,7 @@ export function ContactsSection({ contacts, error, cut = false }: { contacts: Ne
 
   async function sync() {
     setBusy(true);
+    setWorking(STAGES.sync());
     setMessage(null);
     try {
       const result = await syncNewsletterContacts();
@@ -178,6 +182,7 @@ export function ContactsSection({ contacts, error, cut = false }: { contacts: Ne
       setMessage({ kind: "error", text: err instanceof Error ? err.message : "That didn't go through. Try again." });
     } finally {
       setBusy(false);
+      setWorking(null);
     }
   }
 
@@ -242,6 +247,7 @@ export function ContactsSection({ contacts, error, cut = false }: { contacts: Ne
               onChange={(e) => setFilter(e.target.value)}
               aria-label="Filter contacts"
             />
+            <ProgressMeter stages={working} />
             <Status message={message} />
           </div>
           {contacts.length === 0 ? (

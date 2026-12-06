@@ -7,7 +7,7 @@ import {
   saveDefaultSources,
   updateNewsletterSource,
 } from "@/app/admin/newsletter-actions";
-import { ScanButton, ScanResultView, type ScanState } from "@/app/admin/newsletter/scan-control";
+import { ScanButton, ScanProgress, ScanResultView, type ScanState } from "@/app/admin/newsletter/scan-control";
 import { cardClass, fieldClass, labelClass, primaryButton, smallButton, type Message } from "@/app/admin/newsletter/styles";
 import { askConfirm } from "@/components/confirm-dialog";
 import type { NewsletterSource } from "@/lib/newsletter/core";
@@ -198,6 +198,7 @@ export function SourcesSection({ sources, areDefaults, scan }: { sources: Newsle
         <p className="mt-xs text-body-sm text-muted">
           The sites to watch for newsletter topics. A scan reads each site that is turned on: its feed when it has one, otherwise the headlines on its page.
         </p>
+        <ScanProgress scan={scan} where="sources" sources={sources.filter((source) => source.enabled).length} />
         <ScanResultView scan={scan} where="sources" />
       </div>
       {areDefaults ? (

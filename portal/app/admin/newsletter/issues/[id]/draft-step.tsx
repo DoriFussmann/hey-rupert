@@ -1,5 +1,7 @@
 "use client";
 
+import { ProgressMeter } from "@/app/admin/newsletter/progress";
+import { STAGES, type Stage } from "@/lib/newsletter/progress";
 import { useEffect, useState } from "react";
 import { writeIssueDraft } from "@/app/admin/newsletter-write-actions";
 import { primaryButton, smallButton, type Message } from "@/app/admin/newsletter/styles";
@@ -36,6 +38,7 @@ export function DraftStep({
 }) {
   const [message, setMessage] = useState<Message | null>(null);
   const [notes, setNotes] = useState<string[]>([]);
+  const [working, setWorking] = useState<Stage[] | null>(null);
   const [version, setVersion] = useState(0);
   const [editorDirty, setEditorDirty] = useState(false);
   const drafted = hasDraft(issue);
@@ -54,6 +57,7 @@ export function DraftStep({
       if (!(await askConfirm(question, { confirmLabel: "Write Again" }))) return;
     }
     setBusy(true);
+    setWorking(STAGES.draft());
     setNotes([]);
     setMessage({ kind: "ok", text: "Writing the draft. This takes a minute or two." });
     try {
@@ -71,6 +75,7 @@ export function DraftStep({
       setMessage({ kind: "error", text: err instanceof Error ? err.message : "That didn't go through. Try again." });
     } finally {
       setBusy(false);
+      setWorking(null);
     }
   }
 
@@ -144,5 +149,16 @@ export function DraftStep({
     <Panel title="The Draft" description="The article for the site, the email that links to it, and two LinkedIn posts appear here after Write the Draft." />
   );
 
-  return <StepLayout left={left} right={right} sticky />;
+  return (
+    <StepLayout
+      left={left}
+      right={
+        <>
+          <ProgressMeter stages={working} />
+          {right}
+        </>
+      }
+      sticky
+    />
+  );
 }

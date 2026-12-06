@@ -1,8 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { scanForTopics } from "@/app/admin/newsletter-actions";
 import { primaryButton } from "@/app/admin/newsletter/styles";
+import { ProgressMeter } from "@/app/admin/newsletter/progress";
+import { STAGES } from "@/lib/newsletter/progress";
 import type { ScanResult } from "@/lib/newsletter/scan";
 
 export type Where = "ideas" | "sources";
@@ -37,13 +39,18 @@ export function useScan(): ScanState {
 
 export function ScanButton({ scan, where }: { scan: ScanState; where: Where }) {
   return (
-    <div className="flex flex-wrap items-center gap-sm">
-      <button type="button" className={primaryButton} disabled={scan.pending} onClick={() => scan.run(where)}>
-        {scan.pending && scan.where === where ? "Scanning…" : "Scan for Potential Topics"}
-      </button>
-      {scan.pending && scan.where === where ? <p className="text-body-sm text-muted">Scanning… this can take a minute or two</p> : null}
-    </div>
+    <button type="button" className={primaryButton} disabled={scan.pending} onClick={() => scan.run(where)}>
+      {scan.pending && scan.where === where ? "Scanning…" : "Scan for Potential Topics"}
+    </button>
   );
+}
+
+/** The preloader for a running scan, shown where its result will appear. */
+export function ScanProgress({ scan, where, sources = 0 }: { scan: ScanState; where: Where; sources?: number }) {
+  const mine = scan.pending && scan.where === where;
+  // One list for the whole scan, so the meter does not restart on each render.
+  const stages = useMemo(() => (mine ? STAGES.scan(sources) : null), [mine, sources]);
+  return <ProgressMeter stages={stages} className="mx-lg my-md" />;
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
