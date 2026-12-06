@@ -13,6 +13,7 @@ import {
   addDays,
   asLiveSettings,
   campaignWeek,
+  paceStartOf,
   isWeekendDay,
   localDate,
   sendingPlan,
@@ -29,7 +30,10 @@ export type CampaignData = {
   clientId: string;
   liveAt: string;
   launchDay: string;
+  /** The client's first sending day (live.ts paceStartOf): the pace counts its sending days from here. */
+  paceStart: string;
   today: string;
+  /** Reporting week (weekdays from the launch day, as the charts have always counted); not the pace. */
   currentWeek: number;
   settings: LiveSettings;
   pausedAt: string | null;
@@ -113,6 +117,7 @@ export async function loadCampaignData(supabase: ServiceClient, clientId: string
       clientId,
       liveAt: String(live.live_at),
       launchDay,
+      paceStart: paceStartOf({ liveAt: String(live.live_at), sendStartDay: live.send_start_day ? String(live.send_start_day) : null, settings }) ?? launchDay,
       today,
       currentWeek: campaignWeek(launchDay, today),
       settings,
@@ -159,7 +164,8 @@ export async function loadCampaignData(supabase: ServiceClient, clientId: string
       plan: sendingPlan({
         total: activeTotal,
         settings,
-        launchDay,
+        // The plan's weeks are the pace's: 5 sending days each from the first sending day.
+        launchDay: paceStartOf({ liveAt: String(live.live_at), sendStartDay: live.send_start_day ? String(live.send_start_day) : null, settings }) ?? launchDay,
         today,
         followups,
         tiers: [1, 2, 3, 4].map((tier) => ({

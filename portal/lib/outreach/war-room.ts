@@ -3,7 +3,7 @@
 // says nothing; anything else says what to look at. Pure module: the rules
 // only, no loading. Data comes from war-room-server.ts.
 
-import { addDays, capForWeek, campaignWeek, firstDayOf, followupDaysFor, isWeekendDay, type LiveSettings, type PacedContact } from "./live.ts";
+import { addDays, capForWeek, firstDayOf, followupDaysFor, isWeekendDay, paceStartFromDay, paceWeek, type LiveSettings, type PacedContact } from "./live.ts";
 import { federalHolidayOn } from "./holidays.ts";
 
 export type CellState = "ok" | "watch" | "problem" | "pending" | "na";
@@ -273,6 +273,8 @@ export function weekAhead(input: {
   queued: number;
   /** The send day the next evening push fills (presend.ts targetSendDay): days before it get no more new investors. */
   nextPushDay: string;
+  /** The client's first sending day (live.ts paceStartOf). Absent: worked out from launchDay. */
+  paceStart?: string | null;
   /** Weekly Readiness's day choice for this client (true: sends, even on a holiday; false: off). Absent: weekdays that aren't holidays. */
   sendingOn?: (day: string) => boolean | null | undefined;
 }): WeekDay[] {
@@ -295,7 +297,8 @@ export function weekAhead(input: {
     const sending = choice ?? (!isWeekendDay(day) && !holiday);
     if (!sending) return { day, sending, holiday, cap: 0, firsts: 0, loaded: 0, followups: 0 };
     if (input.sendStartDay && day < input.sendStartDay) return { day, sending: false, holiday: null, before: true, cap: 0, firsts: 0, loaded: 0, followups: 0 };
-    const cap = capForWeek(settings, campaignWeek(input.launchDay, day));
+    // The pace: the starting pace for the client's first 10 sending days (holidays don't count), then full pace.
+    const cap = capForWeek(settings, paceWeek(input.paceStart ?? paceStartFromDay(input.launchDay), day));
     const followups = due.get(day) ?? 0;
     const here = loaded.get(day) ?? 0;
     // A day whose evening push already ran keeps what it has; later days are filled from the line.
@@ -352,7 +355,7 @@ export function comingUp(input: { company: string; week: WeekDay[]; remaining: n
   const items: AttentionItem[] = [];
   const sending = input.week.filter((d) => d.sending);
   for (const d of input.week) if (d.holiday) items.push({ level: "soon", who: input.company, what: `${dayLabel(d.day)}: no sending, ${d.holiday}.`, href: input.href });
-  // The first day the cap changes: the end of the warm-up.
+  // The first day the cap changes: the end of the starting pace (first 10 sending days).
   for (let i = 1; i < sending.length; i += 1) {
     if (sending[i].cap !== sending[i - 1].cap) {
       items.push({ level: "soon", who: input.company, what: `${dayLabel(sending[i].day)}: steps ${sending[i].cap > sending[i - 1].cap ? "up" : "down"} from ${sending[i - 1].cap} to ${sending[i].cap} emails a day.`, href: input.href });

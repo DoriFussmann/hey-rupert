@@ -114,17 +114,18 @@ export function Step2({ view, busy, onHold }: { view: GuidedView; busy: boolean;
   );
 }
 
-function WarmupIcon() {
+/** The starting pace (a client's first 10 sending days at 15 a day). Not Instantly's warm-up. */
+function StartingPaceIcon({ hint }: { hint: string }) {
   return (
-    <svg role="img" aria-label="Warm-up" width="12" height="12" viewBox="0 0 12 12" className="inline-block align-[-1px]">
-      <title>Warm-up</title>
+    <svg role="img" aria-label={hint} width="12" height="12" viewBox="0 0 12 12" className="inline-block">
+      <title>{hint}</title>
       <path d="M6 1c1.6 2 3 3.4 3 5.4A3 3 0 0 1 6 11a3 3 0 0 1-3-4.6C3.7 5 5 4.2 6 1z" fill="#C07C2A" />
     </svg>
   );
 }
 
 /**
- * Step 3: a checkbox per client and day, with the emails that day would send (15 or 30, warm-up
+ * Step 3: a checkbox per client and day, with the emails that day would send (15 or 30, starting pace
  * marked). Totals over checked days: per client, per day and in all.
  */
 export function Step3({ view, busy, onDayChoice }: { view: GuidedView; busy: boolean; onDayChoice: (clientId: string, day: string, sending: boolean) => void }) {
@@ -165,10 +166,11 @@ export function Step3({ view, busy, onDayChoice }: { view: GuidedView; busy: boo
                       : undefined;
               return (
                 <td key={d.day} className={`${td} whitespace-nowrap text-center`} title={title}>
-                  <label className="inline-flex items-center gap-[4px]">
+                  {/* Fixed columns: [checkbox][number][icon slot], so boxes and numbers line up down the table. */}
+                  <label className="inline-grid grid-cols-[16px_22px_14px] items-center gap-[4px]">
                     <input type="checkbox" aria-label={`${c.company} sends on ${dayLabel(d.day)}`} checked={checked} disabled={frozen || cell.locked || cell.tooLate} onChange={(e) => onDayChoice(c.id, d.day, e.target.checked)} />
-                    <span className={`font-mono ${checked ? "text-heading" : "text-muted line-through"}`}>{cell.cap}</span>
-                    {cell.warmup ? <WarmupIcon /> : null}
+                    <span className={`text-right font-mono ${checked ? "text-heading" : "text-muted line-through"}`}>{cell.cap}</span>
+                    <span className="flex justify-center">{cell.warmup ? <StartingPaceIcon hint={cell.paceHint ?? "Starting pace"} /> : null}</span>
                   </label>
                 </td>
               );
@@ -191,6 +193,7 @@ export function Step3({ view, busy, onDayChoice }: { view: GuidedView; busy: boo
 }
 
 /** Step 4: the week's sends per client: follow-ups and new-lead slots. */
+/** Step 4, Emails this week: per client, the week's emails less the follow-ups already due gives the room for new leads. */
 export function Step4({ view }: { view: GuidedView }) {
   const rows = view.clients.filter((c) => !c.held).map((c) => ({ c, d: dataOf<{ totalSends: number; followups: number; slots: number }>(view, c.id, 4) }));
   if (rows.every((r) => !r.d)) return <Computing />;
@@ -200,25 +203,31 @@ export function Step4({ view }: { view: GuidedView }) {
       <thead>
         <tr>
           <th className={th}>Client</th>
+          <th className={thr}>Emails This Week</th>
+          <th className={thc} aria-label="minus">{"−"}</th>
           <th className={thr}>Follow-Ups</th>
+          <th className={thc} aria-label="equals">{"="}</th>
           <th className={thr}>New-Lead Slots</th>
-          <th className={thr}>Total Sends</th>
         </tr>
       </thead>
       <tbody>
         {rows.map(({ c, d }) => (
           <tr key={c.id}>
             <td className={`${td} font-medium text-heading`}>{c.company}</td>
-            <td className={num}>{d?.followups ?? "—"}</td>
-            <td className={num}>{d?.slots ?? "—"}</td>
             <td className={num}>{d?.totalSends ?? "—"}</td>
+            <td className={op}>−</td>
+            <td className={num}>{d?.followups ?? "—"}</td>
+            <td className={op}>=</td>
+            <td className={num}>{d?.slots ?? "—"}</td>
           </tr>
         ))}
         <tr>
           <td className={`${td} text-label uppercase tracking-label text-secondary`}>All clients</td>
-          <td className={num}>{sum("followups")}</td>
-          <td className={num}>{sum("slots")}</td>
           <td className={num}>{sum("totalSends")}</td>
+          <td className={op}>−</td>
+          <td className={num}>{sum("followups")}</td>
+          <td className={op}>=</td>
+          <td className={num}>{sum("slots")}</td>
         </tr>
       </tbody>
     </table>

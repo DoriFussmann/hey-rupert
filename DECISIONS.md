@@ -213,3 +213,12 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
 - **Decided (CEO):** steps 8, 9 and 10 become one step, "Email verification", on the same table as the lead list: Verify all goes name by name, client by client; each client collapses to a one-line panel when done. The step card's button sits on the right of its title row.
 - **Decided (Claude):** an orchestration and display change only: the web, Hunter and Swap stages and their writes are unchanged (`runCheckStage`). Batches of four; within a client, Hunter and Swaps for the batch already web-checked go before the next names. Internal ids stay (8 = Email verification; 9 and 10 retired and confirmed with 8) so stored weeks keep their meaning; shown numbers are contiguous. A Swap's replacement is checked inside the Swap as before, so it appears with its result rather than stage by stage.
 
+## 2026-12-06 · Starting pace: the first 10 sending days at 15
+- **Decided (CEO):** every client's first 10 sending days are 15 a day, then 30. Holidays and weekends don't count toward the ten. It is not Instantly's warm-up, and it is never called "Warm-up": it is "Starting pace". Step 4 is renamed "Emails this week" (Emails this week − Follow-ups = New-lead slots); the lead tables show two leads per row on wide screens.
+- **Decided (Claude):**
+  - One pure rule in `live.ts` (`paceStartOf`, `sendingDayNumber`, `paceWeek`, `paceWeekOf`); `ramp` entries are blocks of 5 sending days, so `capForWeek` and every call site keep their shape. The pinned `checkCampaign` changed by one line, on purpose, with its pin.
+  - Without `send_start_day`, the first sending day is Activate's rule applied to `live_at`, so no backfill is needed.
+  - Analytics reporting weeks stay calendar weeks from launch (changing them would move past charts); the client's plan weeks are 5 sending days.
+  - Step 3's day choices are not counted toward the ten (not every cap site can read them consistently; open work).
+  - Internal names stay (`warmup` on the stored step-3 cell, `capacityOf`, the matching tool's `warmup` fields); only what people read changed. Instantly's warm-up (toggle, inbox health score) and the legal templates are untouched.
+- **Rejected:** counting calendar weeks from launch (the old rule; it gave a Friday launch one sending day of its first "week"); naming it after the warm-up.

@@ -8,8 +8,6 @@ import type { GuidedView } from "@/lib/outreach/readiness-server";
 // The week's lead table, shared by step 7 (the list) and Email verification (the same rows, with the
 // check running down the Verified column, client by client). Read-only.
 
-const th = "px-sm py-xs text-left text-label font-medium uppercase tracking-label text-secondary";
-const td = "border-t border-border px-sm py-xs";
 
 const TONE: Record<LeadProgress["tone"], string> = {
   ok: "text-[#2F5A3F]",
@@ -33,48 +31,79 @@ function Status({ p }: { p: LeadProgress }) {
   );
 }
 
+// One lead cell: [#][name over fund][address][Verified]. Fixed columns so the cells line up down each column.
+const cellGrid = "grid grid-cols-[28px_minmax(0,1fr)_minmax(0,1.15fr)_128px] items-start gap-x-sm";
+const hd = "py-xs text-left text-label font-medium uppercase tracking-label text-secondary";
+
+function Header({ className = "" }: { className?: string }) {
+  return (
+    <div className={`${cellGrid} px-sm ${className}`} aria-hidden>
+      <span className={hd}>#</span>
+      <span className={hd}>Name / Fund</span>
+      <span className={hd}>Address</span>
+      <span className={hd}>Verified</span>
+    </div>
+  );
+}
+
+/** Truncated with the full text on hover. */
+function Clip({ text, className = "" }: { text: string; className?: string }) {
+  return (
+    <span className={`block truncate ${className}`} title={text}>
+      {text}
+    </span>
+  );
+}
+
+function LeadCell({ l, p }: { l: LeadRow; p: LeadProgress | null }) {
+  const out = l.swapState === "swapped" || l.swapState === "out";
+  const r = l.swapState === "swapped" ? l.replacement : null;
+  return (
+    <li className="border-t border-border px-sm py-xs text-[13px]">
+      <div className={cellGrid}>
+        <span className="font-mono text-[12px] text-secondary">{l.position + 1}</span>
+        <span className="min-w-0">
+          <Clip text={l.person} className={out ? "text-secondary line-through" : "text-heading"} />
+          <Clip text={l.fund} className="text-[12px] text-secondary" />
+        </span>
+        <Clip text={l.email} className={`font-mono text-[12px] ${out ? "text-secondary line-through" : ""}`} />
+        <span className="min-w-0">{p ? <Status p={p} /> : verifiedLabel(l, Date.now())}</span>
+      </div>
+      {/* The replacement a Swap brought in, in the same cell under the struck-through lead (it went through the web and Hunter checks). */}
+      {r ? (
+        <div className={`${cellGrid} mt-xs rounded-sm bg-background/60 py-[2px]`}>
+          <span className="font-mono text-[12px] text-secondary">↳</span>
+          <span className="min-w-0">
+            <Clip text={r.person} className="text-heading" />
+            <Clip text={l.fund} className="text-[12px] text-secondary" />
+          </span>
+          <Clip text={r.email} className="font-mono text-[12px]" />
+          <span className="min-w-0">
+            <Status p={r.pass ? { label: `Verified · ${r.how === "hunter" ? "Hunter" : r.how === "web" ? "web" : "Swap"}`, tone: "ok", detail: r.reason } : { label: "Not verified", tone: "error", detail: r.reason }} />
+          </span>
+        </div>
+      ) : null}
+    </li>
+  );
+}
+
+/**
+ * The leads, two to a row on wide screens (1 | 2, then 3 | 4: left to right, then down) and one
+ * column on narrow ones. The header repeats over each column.
+ */
 function Rows({ rows, progress }: { rows: LeadRow[]; progress: ((l: LeadRow) => LeadProgress) | null }) {
   return (
-    <table className="mt-xs w-full border-collapse text-[13px]">
-      <thead>
-        <tr>
-          {["#", "Name", "Fund", "Address", "Verified"].map((h) => (
-            <th key={h} className={th}>
-              {h}
-            </th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
-        {rows.flatMap((l) => {
-          const p = progress ? progress(l) : null;
-          const out = l.swapState === "swapped" || l.swapState === "out";
-          const main = (
-            <tr key={l.messageId}>
-              <td className={`${td} font-mono text-[12px] text-secondary`}>{l.position + 1}</td>
-              <td className={`${td} ${out ? "text-secondary line-through" : ""}`}>{l.person}</td>
-              <td className={`${td} ${out ? "text-secondary" : ""}`}>{l.fund}</td>
-              <td className={`${td} font-mono text-[12px] ${out ? "text-secondary line-through" : ""}`}>{l.email}</td>
-              <td className={td}>{p ? <Status p={p} /> : verifiedLabel(l, Date.now())}</td>
-            </tr>
-          );
-          // The replacement a Swap brought in, directly beneath (it went through the web and Hunter checks).
-          const swapIn =
-            l.swapState === "swapped" && l.replacement ? (
-              <tr key={`${l.messageId}-in`} className="bg-background/60">
-                <td className={`${td} font-mono text-[12px] text-secondary`}>↳</td>
-                <td className={td}>{l.replacement.person}</td>
-                <td className={td}>{l.fund}</td>
-                <td className={`${td} font-mono text-[12px]`}>{l.replacement.email}</td>
-                <td className={td}>
-                  <Status p={l.replacement.pass ? { label: `Verified · ${l.replacement.how === "hunter" ? "Hunter" : l.replacement.how === "web" ? "web" : "Swap"}`, tone: "ok", detail: l.replacement.reason } : { label: "Not verified", tone: "error", detail: l.replacement.reason }} />
-                </td>
-              </tr>
-            ) : null;
-          return swapIn ? [main, swapIn] : [main];
-        })}
-      </tbody>
-    </table>
+    <div className="mt-xs">
+      <div className="grid grid-cols-1 gap-x-lg xl:grid-cols-2">
+        <Header />
+        {rows.length > 1 ? <Header className="hidden xl:grid" /> : null}
+      </div>
+      <ul aria-label="Leads" className="grid grid-cols-1 gap-x-lg xl:grid-cols-2">
+        {rows.map((l) => (
+          <LeadCell key={l.messageId} l={l} p={progress ? progress(l) : null} />
+        ))}
+      </ul>
+    </div>
   );
 }
 
