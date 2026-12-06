@@ -770,7 +770,9 @@ export function fixedDayBlock(input: {
   settingsFor: (clientId: string) => { timezone: string; to: string };
 }): string | null {
   if (!input.step3Confirmed) return null;
-  const fixed = input.rows.filter((r) => dayTooLate(r.day, input.now, input.settingsFor(r.clientId))).sort((a, b) => a.day.localeCompare(b.day));
+  // A day that has passed can no longer flip, so it stops blocking (held until noon UTC the next day, to be safe).
+  const notPassed = new Date(input.now - 12 * 3_600_000).toISOString().slice(0, 10);
+  const fixed = input.rows.filter((r) => r.day >= notPassed && dayTooLate(r.day, input.now, input.settingsFor(r.clientId))).sort((a, b) => a.day.localeCompare(b.day));
   if (!fixed.length) return null;
   const r = fixed[0];
   const weekday = new Intl.DateTimeFormat("en-US", { weekday: "long", timeZone: "UTC" }).format(new Date(`${r.day}T12:00:00Z`));
