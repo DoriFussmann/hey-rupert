@@ -362,14 +362,14 @@ export function campaignCell(input: {
 /** The copy check: the War Room's (confirmed by the client) and, per campaign, whether Instantly's words match Rupert's. */
 export function copyStepCell(input: {
   confirmed: Cell;
-  campaigns: { label: string; words: { state: "match" | "differ" | "na" | "unread"; differ?: number[]; note?: string } }[];
+  campaigns: { label: string; words: { state: "match" | "differ" | "na" | "unread"; differ?: number[]; note?: string; /** "email 1: Missing address" (copy-diff.ts). */ issues?: string; /** Emails that differ only in formatting (information). */ formatting?: number } }[];
 }): Cell {
   if (input.confirmed.state === "problem") return input.confirmed;
   const differ = input.campaigns.filter((c) => c.words.state === "differ");
   const unread = input.campaigns.filter((c) => c.words.state === "unread");
   const na = input.campaigns.filter((c) => c.words.state === "na");
   if (differ.length) {
-    return cell("watch", "Words differ", `Instantly's text differs from Rupert's in ${differ.map((c) => `${c.label} (email ${c.words.differ?.join(", ") ?? "?"})`).join(", ")}. Formatting is ignored; the words don't match.`);
+    return cell("watch", "Words differ", `Instantly's text differs from Rupert's in ${differ.map((c) => `${c.label} (${c.words.issues ?? `email ${c.words.differ?.join(", ") ?? "?"}`})`).join(", ")}.`);
   }
   if (unread.length) return cell("watch", "Unreadable", `Instantly's text couldn't be read for ${unread.map((c) => c.label).join(", ")}${unread[0].words.note ? `: ${unread[0].words.note}` : "."}`);
   if (input.confirmed.state !== "ok" && input.confirmed.state !== "na") return input.confirmed;
@@ -377,7 +377,9 @@ export function copyStepCell(input: {
   const naNote = na.length ? ` Words not compared for ${na.map((c) => `${c.label}${c.words.note ? ` (${c.words.note})` : ""}`).join(", ")}.` : "";
   // Nothing was compared: not "all good", only nothing to judge.
   if (matched.length === 0) return cell("na", input.confirmed.value, `${input.confirmed.detail}${naNote || " No Instantly campaign to compare the words with."}`);
-  return cell("ok", input.confirmed.value, `${input.confirmed.detail} Instantly's words match Rupert's in ${plural(matched.length, "campaign")}.${naNote}`);
+  const formatting = matched.reduce((n, c) => n + (c.words.formatting ?? 0), 0);
+  const formatNote = formatting ? ` ${plural(formatting, "email")} differ${formatting === 1 ? "s" : ""} only in formatting.` : "";
+  return cell("ok", input.confirmed.value, `${input.confirmed.detail} Instantly's words match Rupert's in ${plural(matched.length, "campaign")}.${formatNote}${naNote}`);
 }
 
 // ---------------------------------------------------------------------------

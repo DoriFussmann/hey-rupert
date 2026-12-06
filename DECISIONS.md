@@ -232,3 +232,9 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
   - Stored on `readiness_leads`: `kind` and `replaces_message_id` (new, additive). The "not reached" reason is the failed lead's existing `reason`; the list is derived, not stored. Pipeline exhaustion is kept on the week.
   - Errored leads are retried, not replaced. Step 17's selection is unchanged: replacements are on the week's list, so they are included like Swaps.
 - **Rejected:** reusing id 9 or 10 (stored weeks have them confirmed with 8); letting spares absorb failures (the CEO's rule); replacing errored leads (they may pass on retry).
+
+## 2026-12-06 · Copy step: both sides, the difference named, panels
+- **Decided (CEO):** the Copy step's clients in collapsed panels whose title says the issue; inside, what differs side by side with the kind of issue named.
+- **Decided (Claude):** both sides stored per email (Rupert's expected HTML and text, Instantly's first active variant; all variants compared). The footer pieces come from `expectedGroupSequences` (the opt-out line and postal address it appends), not hard-coded. "Formatting differs" is information (same words, links and variables; different lines, lists or emphasis) and keeps the step ok. Read-only toward Instantly; nothing is fixed from here.
+- **Reading of production's "Words differ":** Rupert's email 1 ends with the opt-out line and then the client's postal address (`groupSequenceSteps`); Instantly's stored email 1 ends at the opt-out line, so the address is the likely difference (to confirm on the first re-read).
+

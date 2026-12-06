@@ -5,6 +5,7 @@ import { StateIcon } from "@/app/admin/war-room/state-icon";
 import { dayShort, type StepResult } from "@/lib/outreach/readiness";
 import { bounceKpi, countsIn, displayNo, REPLACE_STEP, stepKey, stepTitle, type BounceKpi } from "@/lib/outreach/readiness-flow";
 import { FinalList, Step1, Step2, Step3, Step4, Step5, Step6 } from "@/app/admin/readiness/step-tables";
+import { CopyPanels } from "@/app/admin/readiness/copy-panels";
 import { LeadList, ReplaceTables, VerifyTables } from "@/app/admin/readiness/lead-table";
 import type { GuidedView } from "@/lib/outreach/readiness-server";
 
@@ -250,24 +251,8 @@ export function StepView({
       );
     case 16:
       return (
-        <Frame n={16} view={view} note="Confirmed by the client in Rupert, and Instantly's words and links match Rupert's (formatting ignored). Instantly's HTML is kept for the formatting fix.">
-          <ClientCells
-            n={16}
-            view={view}
-            extra={(c) => {
-              const d = dataOf<{ campaigns?: { id: string | null; label: string; differ: number[] | null; note: string | null }[] }>(view, c.id, 16);
-              if (!d?.campaigns?.length) return null;
-              return (
-                <ul className="mt-xs text-[12px] text-secondary">
-                  {d.campaigns.map((x) => (
-                    <li key={`${x.id}-${x.label}`}>
-                      {x.label}: {x.note ? x.note : x.differ?.length ? `email ${x.differ.join(", ")} differ` : "words and links match"}
-                    </li>
-                  ))}
-                </ul>
-              );
-            }}
-          />
+        <Frame n={16} view={view} note="Confirmed by the client in Rupert, and Instantly's emails against Rupert's, email by email: open a client to see what differs, side by side. Formatting alone is information, not a warning.">
+          <CopyPanels view={view} />
         </Frame>
       );
     case 17: {

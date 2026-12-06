@@ -12,12 +12,12 @@ import { loadDecisions } from "@/lib/match/corrections-server";
 import { emailKey } from "@/lib/match/verify";
 import { classifyLeadsDetailed, runCheckStage, type StageLead, type StageResult } from "@/lib/outreach/presend-server";
 import { PORTAL_URL } from "@/lib/portal-url";
+import { compareCampaignCopy, isWarning, warningEmails, type EmailCompare } from "@/lib/outreach/copy-diff";
 import { asSourceBucket, BUCKET_LABEL, SOURCE_BUCKETS, type SourceBucket } from "@/lib/outreach/source-copy";
 import { loadWarRoom, type WarRoom } from "@/lib/outreach/war-room-server";
 import type { Cell, CellState } from "@/lib/outreach/war-room";
 import {
   campaignCell,
-  compareCopy,
   copyStepCell,
   dayLabel,
   readCampaign,
@@ -523,7 +523,8 @@ async function copyStep(supabase: ServiceClient, ctx: Context, shared: Shared): 
   const expected = await expectedGroupSequences(supabase, ctx.client.id);
   if (!expected.ok) return stamp({ state: "watch", value: "Unknown", detail: `Rupert's copy couldn't be read: ${expected.error}` });
   const campaigns: Parameters<typeof copyStepCell>[0]["campaigns"] = [];
-  const stored: { id: string | null; label: string; differ: number[] | null; note: string | null; instantlySteps: CampaignRead["steps"] | null }[] = [];
+  // Both sides are stored per email (Rupert's expected HTML and text, Instantly's first active variant), with what differs.
+  const stored: { id: string | null; label: string; differ: number[] | null; note: string | null; emails?: EmailCompare[]; instantlySteps: CampaignRead["steps"] | null }[] = [];
   for (const id of ctx.campaignIds) {
     const label = ctx.labels.get(id) ?? "Campaign";
     const bucket = ctx.buckets.get(id);
@@ -546,15 +547,19 @@ async function copyStep(supabase: ServiceClient, ctx: Context, shared: Shared): 
       stored.push({ id, label, differ: null, note, instantlySteps: read.steps });
       continue;
     }
-    const differ = compareCopy(group.steps, read.steps);
-    campaigns.push({ label, words: differ.length ? { state: "differ", differ } : { state: "match" } });
-    stored.push({ id, label, differ, note: null, instantlySteps: read.steps });
+    const emails = compareCampaignCopy(group.steps, read.steps, group.footer);
+    const warn = warningEmails(emails);
+    const differ = warn.map((e) => e.n);
+    const issues = warn.map((e) => `email ${e.n}: ${e.labels.filter(isWarning).join(", ")}`).join("; ");
+    const formatting = emails.filter((e) => e.labels.includes("Formatting differs")).length;
+    campaigns.push({ label, words: differ.length ? { state: "differ", differ, issues } : { state: "match", formatting } });
+    stored.push({ id, label, differ, note: null, emails, instantlySteps: read.steps });
   }
   // A copy group with text in Rupert but no campaign in Instantly yet.
   for (const g of expected.value.filter((x) => !x.campaignId || !ctx.campaignIds.includes(x.campaignId))) {
     const note = "no running Instantly campaign for this group";
     campaigns.push({ label: g.label, words: { state: "unread", note } });
-    stored.push({ id: g.campaignId, label: g.label, differ: null, note, instantlySteps: null });
+    stored.push({ id: g.campaignId, label: g.label, differ: null, note, emails: compareCampaignCopy(g.steps, [], g.footer), instantlySteps: null });
   }
   // Instantly's raw step HTML is kept as fixtures for the formatting fix.
   return stamp(copyStepCell({ confirmed: cells.copy, campaigns }), { campaigns: stored });
