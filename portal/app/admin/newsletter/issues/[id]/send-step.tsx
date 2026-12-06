@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import { cancelIssueSchedule, saveIssueArticleUrl, scheduleIssue, sendIssueNow, sendIssueTest } from "@/app/admin/newsletter-send-actions";
+import { cancelIssueSchedule, checkIssueArticleLive, saveIssueArticleUrl, scheduleIssue, sendIssueNow, sendIssueTest } from "@/app/admin/newsletter-send-actions";
 import { cardClass, fieldClass, labelClass, primaryButton, smallButton, type Message } from "@/app/admin/newsletter/styles";
 import { askConfirm } from "@/components/confirm-dialog";
 import {
@@ -23,6 +23,7 @@ import {
   type SendSettings,
   type SendState,
 } from "@/lib/newsletter/send";
+import { NOT_LIVE_REFUSAL, NOT_LIVE_STATUS, PUBLISHING_NOTE, effectiveAddress } from "@/lib/newsletter/article-address";
 import { uncertainNote, type RunResult } from "@/lib/newsletter/send-run";
 import { PORTAL_URL } from "@/lib/portal-url";
 import type { NewsletterIssue } from "@/lib/newsletter/write";
@@ -53,6 +54,9 @@ function runSummary(result: Extract<RunResult, { ok: true }>, scheduled: boolean
   return { kind: result.failed || result.remaining ? "error" : "ok", text: parts.join(" ") };
 }
 
+/** Whether the letter is on the site: not asked yet, being asked, answered, or the question failed. */
+type Live = { kind: "unchecked" | "checking" | "live" | "not_live" | "error"; reason: string };
+
 type Group = { key: string; label: string; contacts: NewsletterContact[] };
 
 export function SendStep({
@@ -71,10 +75,35 @@ export function SendStep({
   const router = useRouter();
   const [articleUrl, setArticleUrl] = useState(state.article_url ?? "");
   const [savedUrl, setSavedUrl] = useState(state.article_url);
+  const [changing, setChanging] = useState(false);
+  const [live, setLive] = useState<Live>({ kind: "unchecked", reason: "" });
   const [message, setMessage] = useState<Message | null>(null);
   const [working, setWorking] = useState<Stage[] | null>(null);
+  // The review of a send that has been asked for and not yet confirmed.
+  const [review, setReview] = useState<{ mode: "now" | "schedule"; at: string | null; ids: string[] } | null>(null);
+  const [reviewChecked, setReviewChecked] = useState(false);
   const [showText, setShowText] = useState(false);
   const [when, setWhen] = useState({ date: "", time: "08:00" });
+
+  // The address: the one saved by hand when there is one, otherwise the one worked out from the slug.
+  const address = effectiveAddress(savedUrl, issue.article?.slug);
+
+  async function checkLive() {
+    setLive({ kind: "checking", reason: "" });
+    try {
+      const result = await checkIssueArticleLive(issue.id);
+      if (!result.ok) setLive({ kind: "error", reason: result.error });
+      else setLive({ kind: result.live ? "live" : "not_live", reason: result.reason });
+    } catch (err) {
+      setLive({ kind: "error", reason: err instanceof Error ? err.message : "That didn't go through. Try again." });
+    }
+  }
+
+  // Step 4 opens with a check, so the status is there without a click.
+  useEffect(() => {
+    void checkLive();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // The default schedule is worked out in the browser, after the first render, so server and browser agree.
   useEffect(() => {
@@ -103,10 +132,12 @@ export function SendStep({
     return list.filter((g) => g.contacts.length > 0);
   }, [state.contacts]);
 
-  const sendIssueShape = { id: issue.id, email: issue.email, article_url: savedUrl, sent_at: state.sent_at, scheduled_for: state.scheduled_for };
+  const sendIssueShape = { id: issue.id, email: issue.email, article_url: address?.url ?? null, sent_at: state.sent_at, scheduled_for: state.scheduled_for };
   const problems = sendProblems({ issue: sendIssueShape, settings, recipients: selected.size, baseUrl: PORTAL_URL });
   const testProblems = sendProblems({ issue: sendIssueShape, settings, recipients: 1, baseUrl: PORTAL_URL, test: true });
-  const urlDirty = articleUrl.trim() !== (savedUrl ?? "");
+  const urlDirty = changing && articleUrl.trim() !== (savedUrl ?? "");
+  // Send Now and Schedule wait for the letter to be on the site; a test does not.
+  const notLive = live.kind !== "live";
 
   const preview = useMemo(() => {
     try {
@@ -115,7 +146,7 @@ export function SendStep({
       return { ok: false as const, error: err instanceof Error ? err.message : String(err) };
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [issue.id, issue.email, savedUrl, settings]);
+  }, [issue.id, issue.email, address?.url, settings]);
 
   const scheduledAhead = state.scheduled_for && Date.parse(state.scheduled_for) > Date.now();
   const left = contactsLeft(state.contacts, state.recipients).length;
@@ -148,7 +179,24 @@ export function SendStep({
       (result) => {
         if (!result.ok) return { kind: "error", text: result.error };
         setSavedUrl(result.article_url);
+        setArticleUrl(result.article_url ?? "");
+        setChanging(false);
+        void checkLive();
         return { kind: "ok", text: "Saved." };
+      },
+    );
+  }
+
+  async function useStandardAddress() {
+    await act(
+      () => saveIssueArticleUrl(issue.id, ""),
+      (result) => {
+        if (!result.ok) return { kind: "error", text: result.error };
+        setSavedUrl(null);
+        setArticleUrl("");
+        setChanging(false);
+        void checkLive();
+        return { kind: "ok", text: "Using the address from the slug." };
       },
     );
   }
@@ -161,28 +209,41 @@ export function SendStep({
     );
   }
 
-  async function sendNow() {
-    const n = selected.size;
-    if (!(await askConfirm(`Send this issue now to ${n} ${n === 1 ? "person" : "people"}? This cannot be undone.`, { confirmLabel: `Send to ${n}` }))) return;
-    await act(
-      () => sendIssueNow(issue.id, Array.from(selected)),
-      (result) => (result.ok ? runSummary(result, false) : { kind: "error", text: result.error }),
-      STAGES.send(n, false),
-    );
+  /** First confirmation: open the review of exactly what will go out and to whom. Nothing is sent here. */
+  function reviewNow() {
+    setMessage(null);
+    setReviewChecked(false);
+    setReview({ mode: "now", at: null, ids: Array.from(selected) });
   }
 
-  async function schedule() {
+  function reviewSchedule() {
     const at = zonedToUtc(when.date, when.time, SEND_TIME_ZONE);
     if (!at) {
       setMessage({ kind: "error", text: "Choose a date and time." });
       return;
     }
-    const n = selected.size;
-    if (!(await askConfirm(`Schedule this issue for ${laTime(at.toISOString())} (Los Angeles time) to ${n} ${n === 1 ? "person" : "people"}?`, { confirmLabel: `Schedule for ${n}` }))) return;
+    setMessage(null);
+    setReviewChecked(false);
+    setReview({ mode: "schedule", at: at.toISOString(), ids: Array.from(selected) });
+  }
+
+  /** Second confirmation: the final yes. Only then does the request go to the server, carrying both. */
+  async function confirmAndSend() {
+    if (!review || !reviewChecked) return;
+    const n = review.ids.length;
+    const people = `${n} ${n === 1 ? "person" : "people"}`;
+    const question =
+      review.mode === "now"
+        ? `Final confirmation. Send "${issue.email?.subject ?? ""}" to ${people} now? This cannot be undone.`
+        : `Final confirmation. Schedule "${issue.email?.subject ?? ""}" for ${laTime(review.at!)} (Los Angeles time) to ${people}?`;
+    if (!(await askConfirm(question, { confirmLabel: review.mode === "now" ? `Yes, Send to ${n}` : `Yes, Schedule for ${n}`, cancelLabel: "Go Back" }))) return;
+    const confirmed = { reviewed: true, final: true, count: n };
+    const pending = review;
+    setReview(null);
     await act(
-      () => scheduleIssue(issue.id, Array.from(selected), at.toISOString()),
-      (result) => (result.ok ? runSummary(result, true) : { kind: "error", text: result.error }),
-      STAGES.send(n, true),
+      () => (pending.mode === "now" ? sendIssueNow(issue.id, pending.ids, confirmed) : scheduleIssue(issue.id, pending.ids, pending.at!, confirmed)),
+      (result) => (result.ok ? runSummary(result, pending.mode === "schedule") : { kind: "error", text: result.error }),
+      STAGES.send(n, pending.mode === "schedule"),
     );
   }
 
@@ -246,25 +307,84 @@ export function SendStep({
           </button>
         </div>
       ) : null}
-      <div>
-        <label className={labelClass}>
-          The Article&apos;s Web Address
-          <input
-            className={fieldClass}
-            value={articleUrl}
-            maxLength={2000}
-            disabled={busy}
-            placeholder="https://www.heyrupert.com/articles/…"
-            onChange={(event) => setArticleUrl(event.target.value)}
-          />
-        </label>
-        <p className="mt-xs text-body-sm text-muted">Where the article lives on heyrupert.com. It fills in {"{{article_url}}"} in the email and the ending.</p>
-        <div className="mt-sm flex flex-wrap items-center gap-sm">
-          <button type="button" className={smallButton} disabled={busy || !urlDirty} onClick={saveUrl}>
-            Save Address
+      <div className="grid gap-sm">
+        <p className={labelClass}>The Article&apos;s Web Address</p>
+        {changing ? (
+          <div>
+            <input
+              className={fieldClass}
+              aria-label="The article's web address"
+              value={articleUrl}
+              maxLength={2000}
+              disabled={busy}
+              placeholder="https://www.heyrupert.com/articles/…"
+              onChange={(event) => setArticleUrl(event.target.value)}
+            />
+            <p className="mt-xs text-body-sm text-muted">Only if the letter is published at a different address than its slug gives.</p>
+            <div className="mt-sm flex flex-wrap items-center gap-sm">
+              <button type="button" className={smallButton} disabled={busy || !urlDirty} onClick={saveUrl}>
+                Save Address
+              </button>
+              {savedUrl ? (
+                <button type="button" className={smallButton} disabled={busy} onClick={useStandardAddress}>
+                  Use the Address From the Slug
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className={smallButton}
+                disabled={busy}
+                onClick={() => {
+                  setArticleUrl(savedUrl ?? "");
+                  setChanging(false);
+                }}
+              >
+                Cancel
+              </button>
+              {urlDirty ? <span className="text-body-sm text-muted">Not saved yet.</span> : null}
+            </div>
+          </div>
+        ) : (
+          <p className="text-body-sm text-body">
+            {address ? <span className="break-all font-mono">{address.url}</span> : <span className="text-muted">None yet. The draft needs a slug (Draft, Article).</span>}{" "}
+            <button
+              type="button"
+              className="text-primary underline disabled:opacity-40"
+              disabled={busy}
+              onClick={() => {
+                setArticleUrl(savedUrl ?? address?.url ?? "");
+                setChanging(true);
+              }}
+            >
+              Change
+            </button>
+          </p>
+        )}
+        <div className="flex flex-wrap items-center gap-sm" aria-live="polite">
+          <button type="button" className={smallButton} disabled={busy || live.kind === "checking" || urlDirty} onClick={checkLive}>
+            {live.kind === "checking" ? "Checking…" : "Check if It Is Live"}
           </button>
-          {urlDirty ? <span className="text-body-sm text-muted">Not saved yet.</span> : null}
+          {live.kind === "live" ? (
+            <span className="text-body-sm text-success">
+              Live on the site.{" "}
+              {address ? (
+                <a href={address.url} target="_blank" rel="noopener noreferrer" className="underline">
+                  Open the letter
+                </a>
+              ) : null}
+            </span>
+          ) : live.kind === "not_live" ? (
+            <span className="text-body-sm text-warning">{NOT_LIVE_STATUS}</span>
+          ) : live.kind === "error" ? (
+            <span role="alert" className="text-body-sm text-error">
+              {live.reason}
+            </span>
+          ) : live.kind === "checking" ? (
+            <span className="text-body-sm text-muted">Checking the site…</span>
+          ) : null}
         </div>
+        {live.kind === "not_live" && live.reason ? <p className="text-body-sm text-muted">What the check found: {live.reason}</p> : null}
+        <p className="text-body-sm text-muted">{PUBLISHING_NOTE}</p>
       </div>
       {otherProblems.length > 0 ? (
         <ul className="grid gap-xs rounded-md border border-border bg-background p-sm text-body-sm text-body">
@@ -340,25 +460,78 @@ export function SendStep({
       </div>
       <div className="grid gap-sm">
         {recipientProblem && state.contacts.length > 0 ? <p className="text-body-sm text-muted">{recipientProblem}</p> : null}
+        {notLive ? <p className="text-body-sm text-muted">{NOT_LIVE_REFUSAL}</p> : null}
+        {review ? (
+          <div className="grid gap-sm rounded-lg border border-primary bg-primary-tint p-md" role="group" aria-label="Review before sending">
+            <p className="text-body font-medium text-heading">Review Before {review.mode === "now" ? "Sending" : "Scheduling"}</p>
+            <dl className="grid gap-xs text-body-sm text-body">
+              <div>
+                <dt className="text-muted">Subject</dt>
+                <dd>{issue.email?.subject}</dd>
+              </div>
+              <div>
+                <dt className="text-muted">From</dt>
+                <dd>{settings.from_name}</dd>
+              </div>
+              <div>
+                <dt className="text-muted">When</dt>
+                <dd>{review.mode === "now" ? "Now, as soon as you confirm" : `${laTime(review.at!)} (Los Angeles time)`}</dd>
+              </div>
+              <div>
+                <dt className="text-muted">
+                  To {review.ids.length} {review.ids.length === 1 ? "person" : "people"}
+                </dt>
+                <dd>
+                  <ul className="mt-xs max-h-[180px] overflow-y-auto rounded-md border border-border bg-surface p-sm">
+                    {state.contacts
+                      .filter((c) => review.ids.includes(c.id))
+                      .map((c) => (
+                        <li key={c.id}>
+                          {c.email}
+                          {c.name ? ` (${c.name})` : ""}
+                        </li>
+                      ))}
+                  </ul>
+                </dd>
+              </div>
+            </dl>
+            <label className="flex items-start gap-xs text-body-sm text-body">
+              <input type="checkbox" className="mt-[3px]" checked={reviewChecked} disabled={busy} onChange={(e) => setReviewChecked(e.target.checked)} />
+              <span>I have read the test email, and this list is who should get it.</span>
+            </label>
+            <div className="flex flex-wrap gap-sm">
+              <button type="button" className={primaryButton} disabled={busy || !reviewChecked} onClick={confirmAndSend}>
+                {review.mode === "now" ? `Confirm and Send to ${review.ids.length}` : `Confirm and Schedule for ${review.ids.length}`}
+              </button>
+              <button type="button" className={smallButton} disabled={busy} onClick={() => setReview(null)}>
+                Back
+              </button>
+            </div>
+            <p className="text-body-sm text-muted">Nothing is sent yet. One more confirmation follows.</p>
+          </div>
+        ) : (
+          <>
         <div className="flex flex-wrap items-end gap-sm">
-          <button type="button" className={primaryButton} disabled={busy || problems.length > 0 || urlDirty} onClick={sendNow}>
-            Send Now
-          </button>
-          <label className={labelClass}>
-            Date
-            <input type="date" className={fieldClass} value={when.date} disabled={busy} onChange={(e) => setWhen({ ...when, date: e.target.value })} />
-          </label>
-          <label className={labelClass}>
-            Time (Los Angeles)
-            <input type="time" className={fieldClass} value={when.time} disabled={busy} onChange={(e) => setWhen({ ...when, time: e.target.value })} />
-          </label>
-          <button type="button" className={smallButton} disabled={busy || problems.length > 0 || urlDirty || !when.date} onClick={schedule}>
-            Schedule
-          </button>
-        </div>
-        <p className="text-body-sm text-muted">
-          Up to {MAX_RECIPIENTS} people per click, about two emails a second. Scheduling can be up to 30 days ahead. If a send stops before everyone is reached, click again. After the issue is sent you can send it again to people who have not had it, such as new subscribers: nobody gets it twice.
-        </p>
+            <button type="button" className={primaryButton} disabled={busy || problems.length > 0 || urlDirty || notLive} onClick={reviewNow}>
+              Send Now
+            </button>
+            <label className={labelClass}>
+              Date
+              <input type="date" className={fieldClass} value={when.date} disabled={busy} onChange={(e) => setWhen({ ...when, date: e.target.value })} />
+            </label>
+            <label className={labelClass}>
+              Time (Los Angeles)
+              <input type="time" className={fieldClass} value={when.time} disabled={busy} onChange={(e) => setWhen({ ...when, time: e.target.value })} />
+            </label>
+            <button type="button" className={smallButton} disabled={busy || problems.length > 0 || urlDirty || notLive || !when.date} onClick={reviewSchedule}>
+              Schedule
+            </button>
+          </div>
+          <p className="text-body-sm text-muted">
+            Up to {MAX_RECIPIENTS} people per click, about two emails a second. Scheduling can be up to 30 days ahead. If a send stops before everyone is reached, click again. After the issue is sent you can send it again to people who have not had it, such as new subscribers: nobody gets it twice.
+          </p>
+          </>
+        )}
         <ProgressMeter stages={working} />
         <Status message={message} />
       </div>

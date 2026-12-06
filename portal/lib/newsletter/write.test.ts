@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { parseFeedItems } from "./fetch-page.ts";
 import {
   ARTICLE_URL,
+  DRAFT_TOOL,
   NEWSLETTER_ANGLES_PROMPT,
   NEWSLETTER_DRAFT_PROMPT,
   NEWSLETTER_PDF_TEXT_PROMPT,
@@ -425,4 +426,77 @@ test("keywordOverlap finds the site article already about a keyword", () => {
   assert.equal(keywordOverlap("investors outside your sector", site), null);
   assert.equal(keywordOverlap("investor thesis fit", site), null);
   assert.equal(keywordOverlap("", site), null);
+});
+
+test("parseDraft cleans Key Takeaways: caps, duplicates, links, house style, and notes a short list", () => {
+  const long = `${"A takeaway that runs on and on. ".repeat(10)}`;
+  const out = parseDraft(
+    draft({
+      article: {
+        key_takeaways: [
+          "- Raise from funds that already invest at your stage!",
+          "Raise from funds that already invest at your stage!",
+          "See [a rumor](https://rumors.example.com/x) before you write — then decide.",
+          "Read [YC](https://www.ycombinator.com/blog/batch/) first.",
+          "",
+          long,
+          "A sixth one.",
+          "A seventh one.",
+        ],
+      },
+    }),
+    ALLOWED,
+  );
+  assert.ok(out.ok);
+  if (!out.ok) return;
+  const t = out.article.key_takeaways;
+  assert.equal(t.length, 5);
+  assert.equal(t[0], "Raise from funds that already invest at your stage.");
+  assert.equal(t[1], "See a rumor before you write, then decide.");
+  assert.equal(t[2], "Read [YC](https://www.ycombinator.com/blog/batch/) first.");
+  assert.ok(t.every((x) => x.length <= 160 && !x.includes("!") && !x.includes("\u2014")));
+  assert.ok(t.some((x) => x.length > 100));
+  assert.ok(!out.notes.some((n) => /Key Takeaway/.test(n)));
+  assert.ok(out.notes.some((n) => /link or web address.* taken out|link.*taken out/.test(n)));
+});
+
+test("parseDraft notes fewer than 3 Key Takeaways, and missing ones are an empty list, not an error", () => {
+  const few = parseDraft(draft({ article: { key_takeaways: ["Only one."] } }), ALLOWED);
+  assert.ok(few.ok);
+  if (!few.ok) return;
+  assert.deepEqual(few.article.key_takeaways, ["Only one."]);
+  assert.ok(few.notes.some((n) => /Only 1 Key Takeaway came back/.test(n)));
+  const none = parseDraft(draft(), ALLOWED);
+  assert.ok(none.ok);
+  if (!none.ok) return;
+  assert.deepEqual(none.article.key_takeaways, []);
+  assert.ok(none.notes.some((n) => /Only 0 Key Takeaways came back/.test(n)));
+  const notAList = parseDraft(draft({ article: { key_takeaways: "one string" } }), ALLOWED);
+  assert.ok(notAList.ok);
+  if (notAList.ok) assert.deepEqual(notAList.article.key_takeaways, []);
+});
+
+test("Key Takeaways are in the output schema, the fixed request text and the manual-edit checks", () => {
+  const article = DRAFT_TOOL.input_schema.properties.article;
+  assert.equal(article.properties.key_takeaways.type, "array");
+  assert.equal(article.properties.key_takeaways.minItems, 3);
+  assert.equal(article.properties.key_takeaways.maxItems, 5);
+  assert.ok(article.required.includes("key_takeaways"));
+  const fixed = draftFixed("Plain voice.");
+  assert.match(fixed, /article\.key_takeaways is 3 to 5 bullets/);
+  assert.match(fixed, /at most 160 characters/);
+  assert.ok(!NEWSLETTER_DRAFT_PROMPT.includes("key_takeaways"), "the managed prompt text is not changed");
+  const parsed = parseDraft(draft(), ALLOWED);
+  assert.ok(parsed.ok);
+  if (!parsed.ok) return;
+  const base = { ...parsed.article, key_takeaways: ["One.", "Two.", "Three."] };
+  assert.deepEqual(issueProblems({ article: base }), []);
+  assert.ok(issueProblems({ article: { ...base, key_takeaways: Array(6).fill("x").map((x, i) => `${x}${i}`) } }).some((p) => /Keep it to 5 Key Takeaways/.test(p)));
+  assert.ok(issueProblems({ article: { ...base, key_takeaways: ["x".repeat(161)] } }).some((p) => /Key Takeaway 1 to 160/.test(p)));
+  assert.ok(issueProblems({ article: { ...base, key_takeaways: ["", "ok"] } }).some((p) => /Key Takeaway 1 is empty/.test(p)));
+  // A draft saved before this existed has no key_takeaways: no problem, and it reads as an empty list.
+  const { key_takeaways: _gone, ...old } = base;
+  void _gone;
+  assert.deepEqual(issueProblems({ article: old }), []);
+  assert.deepEqual(asArticle({ ...old, title: "T", body_md: "B" })?.key_takeaways, []);
 });

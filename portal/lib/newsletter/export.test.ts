@@ -72,6 +72,7 @@ test("a full issue has every part, and source text is quoted", () => {
       short_answer: "Short answer here.",
       body_md: "## Why does it matter?\n\nBody.",
       faqs: [{ question: "Q one?", answer: "A one." }],
+      key_takeaways: ["Check a fund's stage before you write.", "Ask for one clear next step."],
       target_keyword: "yc batch",
       keywords: ["yc batch", "seed"],
       tags: ["fundraising"],
@@ -101,6 +102,7 @@ test("a full issue has every part, and source text is quoted", () => {
     "### The Short Answer\n\nShort answer here.",
     "## Why does it matter?",
     "**Q one?**\n\nA one.",
+    "### Key Takeaways\n\n- Check a fund's stage before you write.\n- Ask for one clear next step.",
     "- [X](https://www.heyrupert.com/articles/x/)",
     "- **Subject:** The subject",
     "Email body {{article_url}}",
@@ -114,4 +116,25 @@ test("a full issue has every part, and source text is quoted", () => {
   // A source that could not be read has no text section.
   assert.doesNotMatch(md, /### Source 2/);
   assert.equal(issueFileName({ id: base.id, article: { slug: "what-the-batch-tells-you" } as NewsletterIssue["article"] }), "newsletter-what-the-batch-tells-you.md");
+});
+
+test("issueMarkdown handles a draft made before Key Takeaways existed", () => {
+  const md = issueMarkdown({
+    id: "i1",
+    audience: "Founders",
+    inputs: [],
+    points: [],
+    view: "",
+    data_ideas: [],
+    step: 3,
+    angles: [],
+    chosen_angle: null,
+    status: "draft",
+    article: { title: "Old", description: "", slug: "old", short_answer: "", body_md: "Body", faqs: [], target_keyword: "", keywords: [], tags: [], internal_links: [], external_links: [] },
+    email: null,
+    linkedin: null,
+    created_at: "2026-12-01",
+    updated_at: "2026-12-01",
+  } as unknown as NewsletterIssue);
+  assert.ok(md.includes("### Key Takeaways\n\nNone."));
 });

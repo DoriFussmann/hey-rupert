@@ -603,6 +603,8 @@ export type IssueArticle = {
   short_answer: string;
   body_md: string;
   faqs: Faq[];
+  /** 3 to 5 one-sentence bullets for the box near the end of the article. Drafts made before this existed have none. */
+  key_takeaways: string[];
   target_keyword: string;
   keywords: string[];
   tags: string[];
@@ -652,6 +654,8 @@ export const LIMITS = {
   short_answer: 700,
   body_md: 20_000,
   faqs: 5,
+  key_takeaways: 5,
+  key_takeaway: 160,
   question: 200,
   answer: 1200,
   target_keyword: 100,
@@ -712,6 +716,13 @@ export const DRAFT_TOOL = {
             maxItems: 5,
             items: { type: "object", properties: { question: { type: "string" }, answer: { type: "string" } }, required: ["question", "answer"] },
           },
+          key_takeaways: {
+            type: "array",
+            items: { type: "string" },
+            minItems: 3,
+            maxItems: 5,
+            description: "3 to 5 bullets, each one complete sentence of at most 160 characters: something the reader should remember or do, drawn from the letter's own argument, no new facts.",
+          },
           target_keyword: { type: "string" },
           keywords: { type: "array", items: { type: "string" }, minItems: 3, maxItems: 6 },
           tags: { type: "array", items: { type: "string" }, minItems: 3, maxItems: 5 },
@@ -725,7 +736,7 @@ export const DRAFT_TOOL = {
             items: { type: "object", properties: { label: { type: "string" }, url: { type: "string" } }, required: ["label", "url"] },
           },
         },
-        required: ["title", "description", "slug", "short_answer", "body_md", "faqs", "target_keyword", "keywords", "tags", "internal_links", "external_links"],
+        required: ["title", "description", "slug", "short_answer", "body_md", "faqs", "key_takeaways", "target_keyword", "keywords", "tags", "internal_links", "external_links"],
       },
       email: {
         type: "object",
@@ -768,6 +779,7 @@ export function draftFixed(voice: string): string {
 Call ${DRAFT_TOOL.name} with article, email and linkedin.
 - article.title at most ${LIMITS.title} characters; article.description at most ${LIMITS.description}; article.slug lowercase words joined by hyphens.
 - article.body_md is markdown with ## and ### headings only, never a single #. It does not repeat The Short Answer or the FAQs.
+- article.key_takeaways is 3 to 5 bullets for the Key Takeaways box shown near the end of the article. Each is one complete sentence of at most ${LIMITS.key_takeaway} characters, something the reader should remember or do, drawn from the letter's own argument. No new facts, numbers or links in them, and no bullet that repeats another.
 - internal_links only from the list of heyrupert.com articles in the request, with the exact URL. If there is no list, leave it empty.
 - external_links and links in the body only to the exact URLs given with the sources (and the heyrupert.com list).
 - email.subject at most ${LIMITS.subject} characters; email.preview at most ${LIMITS.preview}. email.body_md links to the article only with the placeholder ${ARTICLE_URL}, and does not include the standard ending: it is added when the email is sent.
@@ -855,6 +867,7 @@ export function asArticle(raw: unknown): IssueArticle | null {
     short_answer: trimTo(str(v.short_answer), LIMITS.short_answer),
     body_md: body,
     faqs: faqList(v.faqs),
+    key_takeaways: stringList(v.key_takeaways, LIMITS.key_takeaways, LIMITS.key_takeaway),
     target_keyword: trimTo(str(v.target_keyword), LIMITS.target_keyword),
     keywords: stringList(v.keywords, LIMITS.keywords, LIMITS.keyword),
     tags: stringList(v.tags, LIMITS.tags, LIMITS.tag),
@@ -979,6 +992,12 @@ export function parseDraft(raw: unknown, allowed: { siteArticles: SiteArticle[];
   if (taken) notes.push(`The target keyword "${targetKeyword}" is already the topic of "${taken.title}" on the site. Two articles after the same phrase compete: pick a narrower keyword for this one.`);
   const faqs = faqList(a.faqs, (text) => clean(houseStyle(text)));
   if (faqs.length < 3) notes.push(`Only ${faqs.length} FAQ${faqs.length === 1 ? "" : "s"} came back; the aim is 3 to 5.`);
+  const takeaways = stringList(
+    (Array.isArray(a.key_takeaways) ? a.key_takeaways : []).map((t) => clean(houseStyle(trimTo(str(t).replace(/^[-*•]\s*/, ""), LIMITS.key_takeaway)))),
+    LIMITS.key_takeaways,
+    LIMITS.key_takeaway,
+  );
+  if (takeaways.length < 3) notes.push(`Only ${takeaways.length} Key Takeaway${takeaways.length === 1 ? "" : "s"} came back; the aim is 3 to 5. Add some in the Article tab.`);
 
   const article: IssueArticle = {
     title,
@@ -987,6 +1006,7 @@ export function parseDraft(raw: unknown, allowed: { siteArticles: SiteArticle[];
     short_answer: shortAnswer,
     body_md: body.trim(),
     faqs,
+    key_takeaways: takeaways,
     target_keyword: targetKeyword,
     keywords,
     tags: stringList(a.tags, LIMITS.tags, LIMITS.tag).map((t) => t.toLowerCase()),
@@ -1070,6 +1090,13 @@ export function issueProblems(raw: { article?: unknown; email?: unknown; linkedi
       if (!q || !ans) problems.push(`FAQ ${i + 1} needs a question and an answer.`);
       over(`question of FAQ ${i + 1}`, q, LIMITS.question);
       over(`answer of FAQ ${i + 1}`, ans, LIMITS.answer);
+    });
+    const takeaways = Array.isArray(a.key_takeaways) ? a.key_takeaways : [];
+    if (takeaways.length > LIMITS.key_takeaways) problems.push(`Keep it to ${LIMITS.key_takeaways} Key Takeaways.`);
+    takeaways.forEach((t, i) => {
+      const text = str(t);
+      if (!text) problems.push(`Key Takeaway ${i + 1} is empty. Fill it in or remove it.`);
+      over(`Key Takeaway ${i + 1}`, text, LIMITS.key_takeaway);
     });
     over("target keyword", str(a.target_keyword), LIMITS.target_keyword);
     if (Array.isArray(a.keywords) && a.keywords.length > LIMITS.keywords) problems.push(`Keep it to ${LIMITS.keywords} keywords.`);

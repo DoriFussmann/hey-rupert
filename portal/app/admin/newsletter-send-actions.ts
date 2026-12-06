@@ -1,5 +1,6 @@
 "use server";
 
+import { confirmationProblem, type SendConfirmation } from "@/lib/newsletter/send-confirm";
 import { revalidatePath } from "next/cache";
 import { getAuthContext } from "@/lib/auth";
 import { isServiceRoleConfigured } from "@/lib/env";
@@ -8,6 +9,8 @@ import type { CancelResult, RunResult } from "@/lib/newsletter/send-run";
 import {
   addContact,
   cancelScheduled,
+  checkArticleLive,
+  type LiveCheck,
   saveArticleUrl,
   sendIssue,
   sendTest,
@@ -96,6 +99,14 @@ export async function saveIssueArticleUrl(issueId: string, url: string): Promise
   return { ok: true, article_url: value || null };
 }
 
+/** Whether the letter is on heyrupert.com yet: reads its address (saved by hand, else from the slug) and compares the page's title with the letter's. Admin only. */
+export async function checkIssueArticleLive(issueId: string): Promise<Result<LiveCheck>> {
+  const g = await guard();
+  if (!g.ok) return g;
+  if (!ID.test(String(issueId))) return { ok: false, error: "Unknown issue." };
+  return checkArticleLive(g.supabase, issueId);
+}
+
 /** The issue to the admin addresses only. */
 export async function sendIssueTest(issueId: string): Promise<Result<{ to: string[] }>> {
   const g = await guard();
@@ -104,13 +115,20 @@ export async function sendIssueTest(issueId: string): Promise<Result<{ to: strin
   return sendTest(g.supabase, issueId);
 }
 
-/** Sends the issue now to the chosen contacts who are subscribed. A second call continues where a stopped one left off. */
-export async function sendIssueNow(issueId: string, contactIds: string[]): Promise<RunResult> {
+// Nothing goes to real people without two separate confirmations by the admin
+// (CEO, 2026-12-05): the review of who gets it, then the final yes. The
+// action itself checks for both, and that the number confirmed is the number
+// about to be sent to, so no other caller can skip them.
+
+/** Sends the issue now to the chosen contacts who are subscribed. Refused while the letter is not on the site (checked in sendIssue). A second call continues where a stopped one left off. */
+export async function sendIssueNow(issueId: string, contactIds: string[], confirmed: SendConfirmation): Promise<RunResult> {
   const g = await guard();
   if (!g.ok) return g;
   if (!ID.test(String(issueId))) return { ok: false, error: "Unknown issue." };
   const list = ids(contactIds);
   if (!list) return { ok: false, error: "Unknown recipients. Reload the page." };
+  const unconfirmed = confirmationProblem(confirmed, list.length);
+  if (unconfirmed) return { ok: false, error: unconfirmed };
   try {
     return await sendIssue(g.supabase, issueId, list);
   } finally {
@@ -119,12 +137,14 @@ export async function sendIssueNow(issueId: string, contactIds: string[]): Promi
 }
 
 /** Schedules the issue through Resend for `at` (ISO time, within 30 days). */
-export async function scheduleIssue(issueId: string, contactIds: string[], at: string): Promise<RunResult> {
+export async function scheduleIssue(issueId: string, contactIds: string[], at: string, confirmed: SendConfirmation): Promise<RunResult> {
   const g = await guard();
   if (!g.ok) return g;
   if (!ID.test(String(issueId))) return { ok: false, error: "Unknown issue." };
   const list = ids(contactIds);
   if (!list) return { ok: false, error: "Unknown recipients. Reload the page." };
+  const unconfirmed = confirmationProblem(confirmed, list.length);
+  if (unconfirmed) return { ok: false, error: unconfirmed };
   if (typeof at !== "string" || !at) return { ok: false, error: "Choose a date and time." };
   try {
     return await sendIssue(g.supabase, issueId, list, { scheduledFor: at });
