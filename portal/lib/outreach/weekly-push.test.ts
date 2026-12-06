@@ -160,8 +160,8 @@ test("firstDayOf: the three shapes, and a stale planned day after a bounce", () 
 });
 
 test("weekly push chunks: 50 at a time with skip-if-in-campaign; today's push exactly as before", () => {
-  assert.deepEqual(pushChunking({ weekly: true }), { size: 50, skipIfInCampaign: true });
-  assert.deepEqual(pushChunking({ weekly: true, skipIfInCampaign: false }), { size: 50, skipIfInCampaign: true });
+  assert.deepEqual(pushChunking({ weekly: true }), { size: 50, skipIfInCampaign: false });
+  assert.deepEqual(pushChunking({ weekly: true, skipIfInCampaign: true }), { size: 50, skipIfInCampaign: false }, "never Instantly's flag: it skips an address in ANY campaign of the workspace");
   assert.deepEqual(pushChunking({ weekly: false }), { size: 1000, skipIfInCampaign: false });
   assert.deepEqual(pushChunking({ weekly: false, skipIfInCampaign: true }), { size: 1000, skipIfInCampaign: true });
 });

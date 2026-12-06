@@ -519,7 +519,10 @@ export function firstDayOf(c: { pushed_at?: string | null; planned_send_day?: st
  * after a timeout (Instantly took the leads, the record didn't follow) adds no one twice.
  */
 export function pushChunking(input: { weekly: boolean; skipIfInCampaign?: boolean }) {
-  return input.weekly ? { size: 50, skipIfInCampaign: true } : { size: 1000, skipIfInCampaign: Boolean(input.skipIfInCampaign) };
+  // Never Instantly's skip flag for the weekly push: `skip_if_in_campaign` skips an address that is in
+  // ANY campaign of the workspace, so an investor already in another client's campaign was silently
+  // left out (2026-12-06: 19 of 54 leads). The weekly push reads the campaign's own leads instead.
+  return input.weekly ? { size: 50, skipIfInCampaign: false } : { size: 1000, skipIfInCampaign: Boolean(input.skipIfInCampaign) };
 }
 
 /**
