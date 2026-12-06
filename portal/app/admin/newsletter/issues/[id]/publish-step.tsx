@@ -195,9 +195,10 @@ export function PublishStep({
         <div className="grid gap-xs">
           <p className={labelClass}>In Night Ventures</p>
           <ol className="grid gap-xs text-body-sm text-body">
-            <li>1. Click Import.</li>
-            <li>2. Use Fix &amp; Publish Drafts: it makes the image and publishes.</li>
-            <li>3. Come back here.</li>
+            <li>1. Click Get the letter.</li>
+            <li>2. Check the Related Pillar, then click Import. The image is made for you; it takes about a minute.</li>
+            <li>3. Click Open it, read the letter, then click Publish.</li>
+            <li>4. Come back here and check it is live.</li>
           </ol>
         </div>
 
