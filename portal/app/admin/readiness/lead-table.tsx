@@ -177,7 +177,7 @@ function Rows({ rows, progress, only, slots }: { rows: LeadRow[]; progress: ((l:
 }
 
 /** One client's panel: a one-line header (state, name, numbers) that opens and closes the leads under it. Shared by steps 7, 8 and Replacements. */
-function ClientPanel({ company, state, summary, open, onToggle, children }: { company: string; state: CellState; summary: ReactNode; open: boolean; onToggle: () => void; children: ReactNode }) {
+export function ClientPanel({ company, state, summary, open, onToggle, children }: { company: string; state: CellState; summary: ReactNode; open: boolean; onToggle: () => void; children: ReactNode }) {
   return (
     <div className="rounded-md border border-border">
       <button type="button" aria-expanded={open} onClick={onToggle} className="flex w-full flex-wrap items-center gap-x-sm gap-y-[2px] px-md py-sm text-left text-[13px]">
@@ -192,7 +192,7 @@ function ClientPanel({ company, state, summary, open, onToggle, children }: { co
 }
 
 /** Which panels are open: `defaultOpen` until the admin toggles one. */
-function usePanels(defaultOpen: string | null) {
+export function usePanels(defaultOpen: string | null) {
   const [toggled, setToggled] = useState<Record<string, boolean>>({});
   const isOpen = (id: string) => toggled[id] ?? id === defaultOpen;
   const toggle = (id: string) => setToggled((prev) => ({ ...prev, [id]: !(prev[id] ?? id === defaultOpen) }));

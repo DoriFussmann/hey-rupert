@@ -1085,7 +1085,7 @@ export async function ensureAllGroupCampaigns(supabase: ServiceClient, clientId:
 export async function expectedGroupSequences(
   supabase: ServiceClient,
   clientId: string,
-): Promise<Result<{ bucket: SourceBucket; label: string; campaignId: string | null; steps: { subject: string; body: string }[] }[]>> {
+): Promise<Result<{ bucket: SourceBucket; label: string; campaignId: string | null; steps: { subject: string; body: string }[]; footer: { optOutLine: string; postalAddress: string } }[]>> {
   const [row, messages, testMode, groups] = await Promise.all([
     loadLiveRow(supabase, clientId),
     loadOutreachMessages(supabase, clientId),
@@ -1095,7 +1095,7 @@ export async function expectedGroupSequences(
   if (!row.ok) return row;
   if (!messages.ok) return messages;
   const [optOut, postalAddress] = await Promise.all([optOutLine(supabase, clientId), postalAddressOf(supabase, clientId)]);
-  const out: { bucket: SourceBucket; label: string; campaignId: string | null; steps: { subject: string; body: string }[] }[] = [];
+  const out: { bucket: SourceBucket; label: string; campaignId: string | null; steps: { subject: string; body: string }[]; footer: { optOutLine: string; postalAddress: string } }[] = [];
   for (const bucket of SOURCE_BUCKETS) {
     const group = groups.get(bucket);
     if (!group || groupEmails(group).length === 0) continue;
@@ -1111,6 +1111,8 @@ export async function expectedGroupSequences(
       label: BUCKET_LABEL[bucket],
       campaignId: row.value.group_campaigns[bucket]?.id ?? null,
       steps: steps.map((s) => ({ subject: s.variants?.[0]?.subject ?? "", body: s.variants?.[0]?.body ?? "" })),
+      // The footer pieces groupSequenceSteps appends (opt-out line; postal address under email 1), so the Copy step can name a missing one.
+      footer: { optOutLine: optOut, postalAddress },
     });
   }
   return { ok: true, value: out };
