@@ -178,3 +178,6 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
   - Day choices (D2) extend the one holiday rule (`offDayFor`) used by the holiday guard, the evening push, the same-day Swap and the client's Next 5 Sending Days; the pinned nightly check is unchanged (its target day is listed as a gap). No Instantly schedule change is needed: holidays already work by pause and resume. A day before the start can't be turned on (Instantly's start date).
   - The summary email's line now reads "To add … · verified … · swapped …" (the one pre-existing test line changed for it).
 
+## 2026-12-05 (late) · Day choices made safe for live clients (review)
+- **Decided (Claude):** the live jobs' read is authoritative: a stored day choice counts only while its week has step 3 confirmed and its client isn't held; deletes stay as clean-up (retried, reported). A day is fixed once its leads are loaded (on or before the day the next evening push loads: from 5 pm ET the day before; Monday all weekend) and keeps what was in force. Once any client's week is pushed, the days are fixed (no re-do of steps 1 to 3, no choice changes, no bringing a client back). Holding a client clears its choices.
+

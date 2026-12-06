@@ -4,7 +4,7 @@ import Link from "next/link";
 import { Fragment, useState } from "react";
 import { StateIcon } from "@/app/admin/war-room/state-icon";
 import { dayLabel, dayShort, monthDay, type StepResult } from "@/lib/outreach/readiness";
-import { isChecked, paceTotals, scopeDays, stepKey, weekCalendar, type DayChoices, type PaceCell, type Required } from "@/lib/outreach/readiness-flow";
+import { TOO_LATE, isChecked, paceTotals, scopeDays, stepKey, weekCalendar, type DayChoices, type PaceCell, type Required } from "@/lib/outreach/readiness-flow";
 import type { GuidedView } from "@/lib/outreach/readiness-server";
 
 // The clients-by-days tables and the math tables of the guided Weekly Readiness page (steps 1 to 6).
@@ -132,8 +132,9 @@ export function Step3({ view, busy, onDayChoice }: { view: GuidedView; busy: boo
   const rows = active.map((c) => ({ clientId: c.id, cells: dataOf<{ cells?: PaceCell[] }>(view, c.id, 3)?.cells ?? [] }));
   if (rows.every((r) => r.cells.length === 0)) return <Computing />;
   const choices = ((view.weekResults["3"] as { choices?: DayChoices } | undefined)?.choices ?? {}) as DayChoices;
-  const totals = paceTotals(rows, choices);
-  const frozen = busy || Boolean(view.flow.confirmed[3]);
+  const confirmed = Boolean(view.flow.confirmed[3]);
+  const totals = paceTotals(rows, choices, confirmed);
+  const frozen = busy || confirmed;
   const days = weekCalendar(view.weekStart);
   return (
     <table className="w-full border-collapse text-[13px]">
@@ -151,12 +152,21 @@ export function Step3({ view, busy, onDayChoice }: { view: GuidedView; busy: boo
             {days.map((d) => {
               const cell = rows[i].cells.find((x) => x.day === d.day);
               if (!cell) return <td key={d.day} className={`${td} text-center text-muted`}>—</td>;
-              const checked = isChecked(cell, choices[c.id]?.[d.day]);
-              const title = cell.locked ? "Before the campaign starts: Instantly won't send" : cell.offReason && !checked ? `Off by default: ${cell.offReason}` : cell.offReason ? `${cell.offReason}: sending anyway` : undefined;
+              const choice = choices[c.id]?.[d.day];
+              const checked = isChecked(cell, choice, confirmed ? choice : undefined);
+              const title = cell.locked
+                ? "Before the campaign starts: Instantly won't send"
+                : cell.tooLate
+                  ? TOO_LATE
+                  : cell.offReason && !checked
+                    ? `Off by default: ${cell.offReason}`
+                    : cell.offReason
+                      ? `${cell.offReason}: sending anyway`
+                      : undefined;
               return (
                 <td key={d.day} className={`${td} whitespace-nowrap text-center`} title={title}>
                   <label className="inline-flex items-center gap-[4px]">
-                    <input type="checkbox" aria-label={`${c.company} sends on ${dayLabel(d.day)}`} checked={checked} disabled={frozen || cell.locked} onChange={(e) => onDayChoice(c.id, d.day, e.target.checked)} />
+                    <input type="checkbox" aria-label={`${c.company} sends on ${dayLabel(d.day)}`} checked={checked} disabled={frozen || cell.locked || cell.tooLate} onChange={(e) => onDayChoice(c.id, d.day, e.target.checked)} />
                     <span className={`font-mono ${checked ? "text-heading" : "text-muted line-through"}`}>{cell.cap}</span>
                     {cell.warmup ? <WarmupIcon /> : null}
                   </label>

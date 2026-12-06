@@ -6,7 +6,7 @@
 // stages' progress and the summary email. Loading and running: readiness-server.ts.
 // Step 17 pushes the week to Instantly (the only step that writes there); 18 checks it landed.
 
-import { addDays } from "./live.ts";
+import { addDays, firstEmailDay } from "./live.ts";
 import { federalHolidayOn } from "./holidays.ts";
 import { currentWeekStart, dayLabel, monthDay, targetWeekStart, type StepResult, type WeekPlan } from "./readiness.ts";
 import type { Cell, CellState } from "./war-room.ts";
@@ -598,27 +598,50 @@ export function scopeDays(weekStart: string, sendStartDay: string | null) {
   });
 }
 
-/** Step 3: one client's day as the table shows it. `cap` is the pace that day would have if it sends. */
-export type PaceCell = { day: string; cap: number; warmup: boolean; defaultSending: boolean; offReason: string | null; locked: boolean };
+/**
+ * Step 3: one client's day as the table shows it. `cap` is the pace that day would have if it sends.
+ * `locked`: before the campaign's start (it can't send). `tooLate`: its leads are already loaded
+ * (dayTooLate), so it can't be changed any more.
+ */
+export type PaceCell = { day: string; cap: number; warmup: boolean; defaultSending: boolean; offReason: string | null; locked: boolean; tooLate?: boolean };
+
+/** The tooltip on a day that can no longer be changed. */
+export const TOO_LATE = "Too late to change: this day's leads are already loaded (the evening push before a sending day loads it; from 5 pm the day before, and all weekend for Monday, the day is fixed).";
+
+/**
+ * Whether a day of step 3 is too late to change: on or before the day the next evening push loads
+ * (live.ts firstEmailDay of now: today while the sending window is open, the next weekday after it
+ * closes or at the weekend). Its leads are loaded, and the holiday guard may already have run.
+ * Saturday afternoon: Monday is fixed (Friday evening's push loaded it), Tuesday on can change.
+ */
+export function dayTooLate(day: string, now: number, settings: { timezone: string; to: string }) {
+  return day <= firstEmailDay(new Date(now).toISOString(), settings);
+}
 
 /** Choices: client id → day → sending. Only days the admin changed are stored. */
 export type DayChoices = Record<string, Record<string, boolean>>;
 
-/** A cell is checked when the admin chose so, else by default. A day before the start can't send (Instantly's start date). */
-export function isChecked(cell: PaceCell, choice: boolean | undefined) {
+/**
+ * A cell is checked when the admin chose so, else by default. A day before the start can't send
+ * (Instantly's start date); a day that is too late keeps what was in force (`inForce`: the stored
+ * choice from an earlier confirmation, if any).
+ */
+export function isChecked(cell: PaceCell, choice: boolean | undefined, inForce?: boolean) {
   if (cell.locked) return false;
+  if (cell.tooLate) return inForce ?? cell.defaultSending;
   return choice ?? cell.defaultSending;
 }
 
-/** Totals over checked cells: per client, per day, and the grand total. */
-export function paceTotals(rows: { clientId: string; cells: PaceCell[] }[], choices: DayChoices) {
+/** Totals over checked cells: per client, per day, and the grand total. `confirmed`: step 3 is confirmed, so a too-late day's stored choice is the one in force. */
+export function paceTotals(rows: { clientId: string; cells: PaceCell[] }[], choices: DayChoices, confirmed = false) {
   const perClient: Record<string, number> = {};
   const perDay: Record<string, number> = {};
   let total = 0;
   for (const row of rows) {
     let sum = 0;
     for (const c of row.cells) {
-      if (!isChecked(c, choices[row.clientId]?.[c.day])) continue;
+      const choice = choices[row.clientId]?.[c.day];
+      if (!isChecked(c, choice, confirmed ? choice : undefined)) continue;
       sum += c.cap;
       perDay[c.day] = (perDay[c.day] ?? 0) + c.cap;
     }
@@ -634,7 +657,8 @@ export function overridesFrom(rows: { clientId: string; cells: PaceCell[] }[], c
   for (const row of rows) {
     for (const c of row.cells) {
       const choice = choices[row.clientId]?.[c.day];
-      if (choice === undefined || c.locked || choice === c.defaultSending) continue;
+      // A day too late to change never gets a new row: it keeps what was in force before.
+      if (choice === undefined || c.locked || c.tooLate || choice === c.defaultSending) continue;
       out.push({ clientId: row.clientId, day: c.day, sending: choice });
     }
   }
@@ -707,3 +731,27 @@ export function loadedCell(input: { loadedNotEmailed: number; inInstantly: numbe
     `${head} Doesn't match Rupert's record: ${r.onlyInstantly.count} in Instantly but not in Rupert, ${r.onlyRupert.count} in Rupert but not in Instantly (see the detail).`,
   );
 }
+
+// ---------------------------------------------------------------------------
+// Which stored day choices the live jobs honour
+
+/**
+ * The live jobs' read of step 3's day choices, made authoritative: a stored row counts only if its
+ * week has step 3 confirmed now and its client isn't held out of that week. Anything else (a row a
+ * failed clean-up left behind, a week un-confirmed since, a held client) is ignored. A week whose
+ * state couldn't be read gives nothing (no choices: the jobs behave as before).
+ */
+export function honouredChoices(
+  rows: { clientId: string; day: string; weekStart: string; sending: boolean }[],
+  weeks: Map<string, { step3Confirmed: boolean; held: string[] }>,
+): Map<string, Map<string, boolean>> {
+  const out = new Map<string, Map<string, boolean>>();
+  for (const r of rows) {
+    const week = weeks.get(r.weekStart);
+    if (!week || !week.step3Confirmed || week.held.includes(r.clientId)) continue;
+    if (!out.has(r.clientId)) out.set(r.clientId, new Map());
+    out.get(r.clientId)!.set(r.day, r.sending);
+  }
+  return out;
+}
+
