@@ -46,6 +46,7 @@ import {
   GUIDED_STEPS,
   leadPrep,
   isReplacementRow,
+  bounceKpis,
   pickReplacements,
   replacementCap,
   prepCell,
@@ -641,8 +642,11 @@ async function clientStep(supabase: ServiceClient, n: number, ctx: Context, shar
       return stamp((await warRoomCells(shared, ctx.client.id)).inbox);
     case 13:
       return inboxHealthStep(ctx);
-    case 14:
-      return stamp((await warRoomCells(shared, ctx.client.id)).bounce);
+    case 14: {
+      // The step's colour is the last 7 days (is it happening now); the since-launch rate sits beside it.
+      const cells = await warRoomCells(shared, ctx.client.id);
+      return stamp(cells.bounce, bounceKpis(cells.bounce.detail, cells.delivery.detail));
+    }
     case 15:
       return campaignStep(ctx, shared);
     case 16:
