@@ -7,7 +7,7 @@ import { isApproved } from "@/lib/outreach/core";
 import { loadOutreachMessages, type OutreachMessageView } from "@/lib/outreach/core-server";
 import { addDays, asLiveSettings, dripQueue, startingPaceHint } from "@/lib/outreach/live";
 import { activeCampaignIdsOf, campaignIdsOf, expectedGroupSequences, pushWeek } from "@/lib/outreach/live-server";
-import { heldPassFailure, pushInstant, spareFor, targetSendDay, type DeliveryProof } from "@/lib/outreach/presend";
+import { heldPassFailure, spareFor, targetSendDay, type DeliveryProof } from "@/lib/outreach/presend";
 import { loadDecisions } from "@/lib/match/corrections-server";
 import { emailKey } from "@/lib/match/verify";
 import { classifyLeadsDetailed, runCheckStage, type StageLead, type StageResult } from "@/lib/outreach/presend-server";
@@ -419,9 +419,9 @@ function contextFor(supabase: ServiceClient, client: ScopeClient, weekStart: str
     const paused = Boolean(client.campaign.paused_at);
     // Waiting: the War Room's count (approved, not in Instantly, not failed by the check).
     const waiting = m.filter((x) => x.slot === "active" && !x.pushed_at && isApproved(x) && x.send_check !== "fail").length;
-    // Available: what the queue can actually give the week, as of its last push (the verify step walks the same queue).
-    const lastDay = addDays(weekStart, 4);
-    const available = dripQueue(m, { delayDays: d.settings.wave2_delay_days, releasedEarly: Boolean(client.campaign.wave2_pushed_at), limit: 0, now: pushInstant(lastDay) }).filter(
+    // Available: what the queue can give TODAY, the same queue the push reads (CEO, 2026-12-06: the week is
+    // filled on push day; a second contact still inside its delay isn't counted, the next fund is taken).
+    const available = dripQueue(m, { delayDays: d.settings.wave2_delay_days, releasedEarly: Boolean(client.campaign.wave2_pushed_at), limit: 0 }).filter(
       (x) => x.send_check !== "fail",
     ).length;
     const result = weekPlan({
@@ -586,9 +586,13 @@ function statesFor(results: Map<string, Record<string, StepResult>>, clients: Sc
   return Object.fromEntries(clients.map((c) => [c.id, results.get(c.id)?.[stepKey(n)]?.state]));
 }
 
-/** The week's last sending day's push: the queue the lead list and the final count read. */
+/**
+ * The queue as it stands now: what the lead list, the replacements and the push all read, so a lead
+ * that is listed and verified can be pushed the same day. A fund's second contact still inside its
+ * delay is not in it; it comes up in a later week (CEO, 2026-12-06: no topping up during the week).
+ */
 const queueFor = (messages: OutreachMessageView[], ctx: Context, d: CampaignData) =>
-  dripQueue(messages, { delayDays: d.settings.wave2_delay_days, releasedEarly: Boolean(ctx.client.campaign.wave2_pushed_at), limit: 0, now: pushInstant(addDays(ctx.weekStart, 4)) }).filter(
+  dripQueue(messages, { delayDays: d.settings.wave2_delay_days, releasedEarly: Boolean(ctx.client.campaign.wave2_pushed_at), limit: 0 }).filter(
     (m) => m.send_check !== "fail",
   );
 

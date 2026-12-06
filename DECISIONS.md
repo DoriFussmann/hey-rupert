@@ -238,3 +238,7 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
 - **Decided (Claude):** both sides stored per email (Rupert's expected HTML and text, Instantly's first active variant; all variants compared). The footer pieces come from `expectedGroupSequences` (the opt-out line and postal address it appends), not hard-coded. "Formatting differs" is information (same words, links and variables; different lines, lists or emphasis) and keeps the step ok. Read-only toward Instantly; nothing is fixed from here.
 - **Reading of production's "Words differ":** Rupert's email 1 ends with the opt-out line and then the client's postal address (`groupSequenceSteps`); Instantly's stored email 1 ends at the opt-out line, so the address is the likely difference (to confirm on the first re-read).
 
+## 2026-12-06 · The week is filled on push day; no topping up during the week
+- **Decided (CEO):** "The point of the weekly is there should be no daily maintenance." If the week is short on Sunday, it is fixed on Sunday.
+- **What changed:** the lead list, the plan's "available" count and the replacements now read the queue as it stands today, the same queue the push reads (they used to look ahead to Friday's push). A fund's second contact still inside its delay is not listed; the next fund is taken, and the second contact comes up in a later week.
+- **Why:** Dex World showed Final List green with 38 ready and then pushed 22 of 29, because 16 listed leads were second contacts not yet released.
