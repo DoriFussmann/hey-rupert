@@ -46,6 +46,7 @@ import {
   GUIDED_STEPS,
   leadPrep,
   isReplacementRow,
+  ALERT_ONLY_STEPS,
   bounceKpis,
   pickReplacements,
   replacementCap,
@@ -1543,7 +1544,7 @@ async function buildSummary(supabase: ServiceClient, weekStart: string, flow: Fl
     const watches: string[] = [];
     for (const { n } of GUIDED_STEPS.filter((st) => stepOrder(st.n) >= stepOrder(3) && stepOrder(st.n) <= stepOrder(16))) {
       const res = r[stepKey(n)];
-      if (isAvailable(n) && flow.confirmed[n] && res?.state === "watch") watches.push(`${stepTitle(n)}: ${res.detail}`);
+      if (isAvailable(n) && flow.confirmed[n] && (res?.state === "watch" || (res?.state === "problem" && ALERT_ONLY_STEPS.has(n)))) watches.push(`${stepTitle(n)}: ${res.detail}`);
     }
     const final = r[stepKey(11)]?.data as (FinalRow & { notReached?: FundNotReached[] }) | undefined;
     const push = r[stepKey(17)]?.data as { weekPushed?: number; byDay?: string } | undefined;

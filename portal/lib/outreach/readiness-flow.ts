@@ -161,6 +161,12 @@ export type ClientStates = Record<string, CellState | undefined>;
  * for it, and none of them has a problem. Watch and n/a don't block. `states` lists every client in
  * scope (undefined: no result); `names` names them for the message.
  */
+/**
+ * Steps whose red is an alert, not a block (CEO, 2026-12-06): a past bounce rate can't be fixed by
+ * re-doing the step, so it is shown, carried into the summary email, and Confirm stays open.
+ */
+export const ALERT_ONLY_STEPS: ReadonlySet<number> = new Set([14]);
+
 export function canConfirm(flow: FlowState, n: number, input: { states: ClientStates; complete: boolean; names?: Record<string, string> }): Gate {
   const run = canRun(flow, n);
   if (!run.ok) return run;
@@ -169,7 +175,7 @@ export function canConfirm(flow: FlowState, n: number, input: { states: ClientSt
   if (!input.complete) return { ok: false, reason: "This step hasn't finished yet." };
   const missing = Object.entries(input.states).filter(([id, state]) => !state && !flow.held.includes(id));
   if (missing.length) return { ok: false, reason: `Not run for ${missing.map(([id]) => input.names?.[id] ?? "a client").join(", ")}: re-do the step.` };
-  const blocked = Object.entries(input.states).filter(([id, state]) => state === "problem" && !flow.held.includes(id));
+  const blocked = ALERT_ONLY_STEPS.has(n) ? [] : Object.entries(input.states).filter(([id, state]) => state === "problem" && !flow.held.includes(id));
   if (blocked.length) return { ok: false, reason: `${blocked.length === 1 ? "A client has" : `${blocked.length} clients have`} a problem: fix it and re-do the step, or hold the client out of this week.` };
   return { ok: true };
 }
