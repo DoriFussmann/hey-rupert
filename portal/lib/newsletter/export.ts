@@ -93,6 +93,8 @@ export function issueMarkdown(issue: NewsletterIssue): string {
     out.push(article.body_md || "(empty)");
     out.push("### FAQs");
     out.push(article.faqs.length > 0 ? article.faqs.map((f) => `**${f.question}**\n\n${f.answer}`).join("\n\n") : "None.");
+    out.push("### Key Takeaways");
+    out.push((article.key_takeaways ?? []).length > 0 ? (article.key_takeaways ?? []).map((t) => `- ${t}`).join("\n") : "None.");
     out.push("### Internal Links");
     out.push(article.internal_links.length > 0 ? article.internal_links.map((l) => `- [${l.anchor}](${l.url})`).join("\n") : "None.");
     out.push("### External Links");

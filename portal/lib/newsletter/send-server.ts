@@ -4,6 +4,8 @@ import { adminAddresses, cancelScheduledEmail, sendEmail } from "@/lib/email";
 import { plainEmailHtml } from "@/lib/email-html";
 import { PORTAL_URL } from "@/lib/portal-url";
 import type { createServiceClient } from "@/lib/supabase/admin";
+import { NOT_LIVE_REFUSAL, TEST_NOT_LIVE_LINE, effectiveAddress, titlesMatch } from "./article-address.ts";
+import { readPage } from "./fetch-page.ts";
 import {
   SEND_TABLES_MISSING,
   loadSendIssue,
@@ -32,6 +34,7 @@ import {
   asTags,
   buildIssueEmail,
   confirmUrl,
+  isArticleUrl,
   issueStats,
   recipientRows,
   sendProblems,
@@ -44,6 +47,7 @@ import {
   type SendRow,
   type SendState,
 } from "./send.ts";
+import { asArticle } from "./write.ts";
 
 // The server side of the newsletter's Send step: contacts (sync from Clients
 // and Prospects, add, edit), the test send, sending and scheduling an issue,
@@ -120,10 +124,41 @@ export async function setContactStatus(supabase: ServiceClient, id: string, stat
 // ---------------------------------------------------------------------------
 // Sending
 
-/** The issue to the admin addresses only, as "[Test] …", with links that answer "this was a test". Nothing is recorded. */
+/** Where the letter lives on the site and whether it is there yet. `url` is null when there is no address to check. */
+export type LiveCheck = { url: string | null; source: "saved" | "derived" | null; live: boolean; reason: string };
+
+/**
+ * Reads the letter's address (the one saved by hand, else the one from its
+ * slug) through the safe reader and says whether the page is there: it
+ * answers, stays on heyrupert.com, and its title or H1 holds the letter's
+ * title, compared loosely. Only ever requests a heyrupert.com address.
+ */
+export async function checkArticleLive(supabase: ServiceClient, issueId: string): Promise<Result<LiveCheck>> {
+  const { data, error } = await supabase.from("newsletter_issues").select("article, article_url").eq("id", issueId).maybeSingle();
+  if (error) return { ok: false, error: sendErrorMessage(error) };
+  if (!data) return { ok: false, error: "Issue not found." };
+  const article = asArticle(data.article);
+  const address = effectiveAddress(typeof data.article_url === "string" ? data.article_url : null, article?.slug);
+  if (!address) return { ok: true, url: null, source: null, live: false, reason: "The draft has no slug yet, so the address is not known." };
+  const base = { url: address.url, source: address.source };
+  if (!isArticleUrl(address.url)) return { ok: true, ...base, live: false, reason: "The address must be on heyrupert.com." };
+  const page = await readPage(address.url);
+  if (!page.ok) return { ok: true, ...base, live: false, reason: page.reason };
+  if (!isArticleUrl(page.finalUrl)) return { ok: true, ...base, live: false, reason: "The address leads away from heyrupert.com." };
+  if (!titlesMatch(article?.title ?? "", page.title, page.text)) return { ok: true, ...base, live: false, reason: "A page is there, but its title is not this letter's." };
+  return { ok: true, ...base, live: true, reason: "" };
+}
+
+/** The issue to the admin addresses only, as "[Test] …", with links that answer "this was a test". Nothing is recorded. A letter that is not on the site yet says so in a line at the top. */
 export async function sendTest(supabase: ServiceClient, issueId: string): Promise<Result<{ to: string[] }>> {
   const loaded = await loadSendIssue(supabase, issueId);
   if (!loaded.ok) return loaded;
+  // The address comes from the slug when none was saved by hand (nothing is saved for a test).
+  const check = await checkArticleLive(supabase, issueId);
+  if (check.ok && check.url && !loaded.issue.article_url) loaded.issue.article_url = check.url;
+  if (loaded.issue.email && !(check.ok && check.live)) {
+    loaded.issue.email = { ...loaded.issue.email, body_md: `${TEST_NOT_LIVE_LINE}\n\n${loaded.issue.email.body_md}` };
+  }
   const settings = await loadSendSettings(supabase);
   if (!settings.ok) return settings;
   const problems = sendProblems({ issue: loaded.issue, settings: settings.settings, recipients: 1, baseUrl: PORTAL_URL, test: true });
@@ -136,6 +171,15 @@ export async function sendTest(supabase: ServiceClient, issueId: string): Promis
 }
 
 export async function sendIssue(supabase: ServiceClient, issueId: string, contactIds: string[], options: { scheduledFor?: string } = {}): Promise<RunResult> {
+  // One extra precondition, ahead of the send run: the letter must be on the site, or the link in the email would be broken.
+  const check = await checkArticleLive(supabase, issueId);
+  if (!check.ok) return check;
+  if (!check.live) return { ok: false, error: NOT_LIVE_REFUSAL };
+  // Live at the address derived from the slug: save it, so the run (which reads the saved address) and the email use it.
+  if (check.source === "derived" && check.url) {
+    const saved = await saveArticleUrl(supabase, issueId, check.url);
+    if (!saved.ok) return saved;
+  }
   return runSendIssue(supabase, issueId, contactIds, { send: realSend, baseUrl: PORTAL_URL, ...(options.scheduledFor !== undefined ? { scheduledFor: options.scheduledFor } : {}) });
 }
 

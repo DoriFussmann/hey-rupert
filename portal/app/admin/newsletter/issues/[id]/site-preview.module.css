@@ -1,0 +1,402 @@
+/*
+ * "As on the Site" preview: a close copy of how a letter looks on heyrupert.com.
+ * Every rule sits under .page or .frame, so nothing reaches the admin.
+ *
+ * Copied by hand (re-sync when the site's design changes) from:
+ *   site/src/styles/global.css (hey-rupert at a1d0971, 2026-12-05):
+ *     base (html, h1-h4, a), .type-h1/.type-h2/.type-label/.type-body-sm,
+ *     .article-body (h2, h3, p, ul, ol, a, blockquote, table),
+ *     .key-takeaways and .short-answer (the green card), .rule, .faq-list and .faq-item
+ *   site/tailwind.config.mjs: colours, spacing, font sizes
+ *   site/src/components/ArticleHeader.astro, Breadcrumbs.astro, FaqBlock.astro
+ *   node_modules/seo-core v1.12.0 (the version site/package.json pins):
+ *     src/lib/short-answer.ts and src/lib/key-takeaways.ts (what wraps the two cards),
+ *     src/lib/formatDate.ts (date format)
+ * Not copied: the fixed header and footer, the table of contents, the share menu,
+ * the author box, the hero image, and the FAQ open/close animation.
+ * The site's breakpoints are viewport media queries; here they are container
+ * queries on the frame, so the Phone and Desktop widths behave like the real ones.
+ */
+
+.frame {
+  container-type: inline-size;
+  width: 100%;
+  margin-inline: auto;
+  border: 1px solid #e4e2de;
+  border-radius: 8px;
+  background: #f6f8f5;
+  overflow: hidden;
+}
+
+.page {
+  padding: 24px 16px 40px;
+  font-family: Inter, -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+  font-weight: 400;
+  color: #2d2d2d;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  overflow-wrap: break-word;
+  line-height: 1.7;
+  text-align: left;
+}
+
+.page strong,
+.page b {
+  font-weight: 500;
+}
+
+.page a {
+  color: #7a5c28;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.18em;
+}
+
+.page a:hover {
+  color: #11111f;
+}
+
+/* Header: breadcrumb, label, H1, byline */
+
+.crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 14px;
+  line-height: 1.6;
+  color: #5c5c5c;
+}
+
+.crumbs li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+}
+
+.crumbSep {
+  color: #7a5c28;
+}
+
+.crumbHere {
+  color: #2d2d2d;
+}
+
+.header {
+  margin: 24px 0 40px;
+}
+
+.label {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #5c5c5c;
+}
+
+.h1 {
+  margin: 8px 0 0;
+  font-size: 2rem;
+  line-height: 1.2;
+  font-weight: 300;
+  letter-spacing: -0.02em;
+  color: #1a1a2e;
+  text-wrap: balance;
+}
+
+.noTitle {
+  color: #5c5c5c;
+}
+
+.byline {
+  margin: 16px 0 0;
+  font-size: 14px;
+  line-height: 1.6;
+  color: #5c5c5c;
+}
+
+/* The two green cards: The Short Answer and Key Takeaways */
+
+.card {
+  margin: 40px 0;
+  padding: 32px 32px 24px;
+  border-radius: 8px;
+  background: linear-gradient(90deg, #eaf3ee 0%, #eef4f3 100%);
+  border: 1px solid #a9d6c3;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.06);
+}
+
+.cardTitle {
+  margin: 0 0 12px;
+  font-size: 12px;
+  line-height: 1.4;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #12806a;
+}
+
+.shortAnswer {
+  padding-bottom: 32px;
+}
+
+.shortAnswer p {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.6;
+  color: #2d2d2d;
+}
+
+.shortAnswer p + p {
+  margin-top: 12px;
+}
+
+.takeaways {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.takeaways li {
+  position: relative;
+  margin: 0;
+  padding: 12px 0 12px 32px;
+  border-top: 1px solid rgba(18, 128, 106, 0.18);
+  font-size: 16px;
+  line-height: 1.6;
+  color: #2d2d2d;
+}
+
+.takeaways li:first-child {
+  border-top: 0;
+}
+
+.takeaways li::before {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 20px;
+  width: 13px;
+  height: 7px;
+  border-left: 2px solid #12806a;
+  border-bottom: 2px solid #12806a;
+  transform: rotate(-45deg);
+}
+
+.takeaways p {
+  margin: 0;
+}
+
+/* The article body (the markdown of the draft), as .article-body styles it */
+
+.body > h1,
+.body > h2 {
+  margin: 40px 0 16px;
+  font-size: 28px;
+  line-height: 1.3;
+  font-weight: 400;
+  color: #1a1a2e;
+  text-wrap: balance;
+}
+
+.body > h3,
+.body > h4 {
+  margin: 24px 0 8px;
+  font-size: 20px;
+  line-height: 1.4;
+  font-weight: 500;
+  color: #1a1a2e;
+  text-wrap: balance;
+}
+
+.body > p,
+.body > ul,
+.body > ol {
+  margin: 0 0 16px;
+  font-size: 16px;
+  line-height: 1.7;
+  color: #2d2d2d;
+}
+
+.body > ul,
+.body > ol {
+  padding-left: 24px;
+}
+
+.body > ul {
+  list-style: disc;
+}
+
+.body > ol {
+  list-style: decimal;
+}
+
+.body > ul > li,
+.body > ol > li {
+  margin-bottom: 6px;
+  padding-left: 4px;
+}
+
+.body > ul > li::marker,
+.body > ol > li::marker {
+  color: #7a5c28;
+}
+
+.body > blockquote {
+  margin: 24px 0;
+  padding-left: 16px;
+  border-left: 1px solid #b5935a;
+  font-weight: 300;
+  font-size: 18px;
+  line-height: 1.7;
+  color: #1a1a2e;
+}
+
+.body > blockquote p {
+  margin: 0 0 8px;
+}
+
+.body > hr {
+  margin: 24px 0;
+  border: 0;
+  border-top: 1px solid #e4e2de;
+}
+
+.body code {
+  font-family: "IBM Plex Mono", "Courier New", monospace;
+  font-size: 0.9em;
+}
+
+.body > pre {
+  margin: 0 0 16px;
+  padding: 16px;
+  overflow-x: auto;
+  border: 1px solid #e4e2de;
+  border-radius: 8px;
+  background: #ffffff;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+/* Tables: ruled rows, a dark rule under the header, scroll on small screens */
+
+.tableScroll {
+  width: 100%;
+  margin: 24px 0;
+  overflow-x: auto;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+  line-height: 1.5;
+  color: #2d2d2d;
+}
+
+.table th,
+.table td {
+  padding: 8px 16px;
+  border-bottom: 1px solid #e4e2de;
+  text-align: left;
+  vertical-align: top;
+}
+
+.table th {
+  font-weight: 500;
+  color: #1a1a2e;
+  border-bottom-color: #1a1a2e;
+}
+
+.table td:last-child {
+  font-variant-numeric: tabular-nums;
+}
+
+.table p {
+  margin: 0;
+}
+
+/* FAQs, as the site's FaqBlock shows them (closed until opened) */
+
+.faqs {
+  margin-top: 64px;
+  padding-top: 40px;
+  border-top: 1px solid #e4e2de;
+}
+
+.faqTitle {
+  margin: 0;
+  font-size: 28px;
+  line-height: 1.3;
+  font-weight: 400;
+  color: #1a1a2e;
+}
+
+.faqList {
+  margin-top: 24px;
+  border-top: 1px solid #e4e2de;
+}
+
+.faq {
+  border-bottom: 1px solid #e4e2de;
+}
+
+.faq summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 44px;
+  padding: 16px 0;
+  cursor: pointer;
+  list-style: none;
+  font-size: 16px;
+  line-height: 1.5;
+  font-weight: 500;
+  color: #1a1a2e;
+}
+
+.faq summary::-webkit-details-marker {
+  display: none;
+}
+
+.faq summary::after {
+  content: "+";
+  flex-shrink: 0;
+  color: #b5935a;
+  font-weight: 400;
+  font-size: 1.25rem;
+  line-height: 1;
+  transition: transform 320ms ease;
+}
+
+.faq[open] summary::after {
+  transform: rotate(45deg);
+}
+
+.faq p {
+  margin: 0;
+  padding-bottom: 24px;
+  font-size: 16px;
+  line-height: 1.7;
+  color: #2d2d2d;
+}
+
+/* The site's 768px breakpoint, measured on the frame */
+
+@container (min-width: 768px) {
+  .page {
+    padding: 40px 24px 64px;
+  }
+
+  .h1 {
+    font-size: 2.5rem;
+  }
+}
