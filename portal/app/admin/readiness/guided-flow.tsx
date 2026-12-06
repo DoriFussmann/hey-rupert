@@ -138,7 +138,9 @@ export function GuidedFlow({ view, choices, initialStep }: { view: GuidedView; c
     const loses = redoLoses(flow, n);
     const laterRan = Object.keys(flow.ran).map(Number).filter((k) => stepOrder(k) > stepOrder(n));
     // Step 17 writes to Instantly: always asked first.
-    if (n === 17 || loses.length || laterRan.length || flow.ran[n]) setWarning({ kind: "redo", n, loses: inFlowOrder(Array.from(new Set([...loses, ...laterRan, n]))) });
+    // Refreshing a read-only step that nothing later depends on yet loses nothing: no question asked.
+    const harmless = isAutoStep(n) && loses.length === 0 && laterRan.length === 0;
+    if (!harmless && (n === 17 || loses.length || laterRan.length || flow.ran[n])) setWarning({ kind: "redo", n, loses: inFlowOrder(Array.from(new Set([...loses, ...laterRan, n]))) });
     else void run(n);
   };
 
@@ -153,6 +155,19 @@ export function GuidedFlow({ view, choices, initialStep }: { view: GuidedView; c
     // run is stable enough for this: it only reads the current week and step.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoKey, selected, status, busy, view.lock]);
+  // The sending-side checks (inbox, bounce rate, campaign, copy) are pure reads of the moment: when one
+  // is opened unconfirmed with nothing run after it, it is read again, once per page load, so the admin
+  // never looks at a stale result.
+  const freshKey = `${autoKey}:fresh`;
+  const laterRanNow = Object.keys(flow.ran).map(Number).some((k) => stepOrder(k) > stepOrder(selected));
+  useEffect(() => {
+    if (![12, 13, 14, 15, 16].includes(selected)) return;
+    if (!flow.ran[selected] || flow.confirmed[selected] || laterRanNow || busy || view.lock != null) return;
+    if (tried.current.has(freshKey) || tried.current.has(autoKey)) return;
+    tried.current.add(freshKey);
+    void run(selected);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [freshKey, selected, busy, view.lock, laterRanNow]);
   const autoFailed = isAutoStep(selected) && status === "ready" && tried.current.has(autoKey) && !busy;
   const retry = () => {
     tried.current.delete(autoKey);

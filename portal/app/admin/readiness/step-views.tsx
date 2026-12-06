@@ -199,7 +199,7 @@ export function StepView({
                       </span>
                     </td>
                     <td className={`${td} text-right`}>{r ? kpi(d.recent) : "—"}</td>
-                    <td className={`${td} text-right`}>{!r ? "—" : old ? <span className="text-secondary">Refresh to see</span> : kpi(d.total)}</td>
+                    <td className={`${td} text-right`}>{!r ? "—" : old ? <span className="text-secondary">Loading…</span> : kpi(d.total)}</td>
                   </tr>
                 );
               })}
