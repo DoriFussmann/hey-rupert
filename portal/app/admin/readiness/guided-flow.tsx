@@ -1,18 +1,20 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { confirmStepAction, continueStageAction, holdClientAction, runStepAction } from "@/app/admin/readiness-actions";
+import { confirmStepAction, continueStageAction, holdClientAction, runStepAction, setDayChoiceAction, startOverAction } from "@/app/admin/readiness-actions";
 import { StepView } from "@/app/admin/readiness/step-views";
 import { StateIcon } from "@/app/admin/war-room/state-icon";
 import { monthDay } from "@/lib/outreach/readiness";
 import {
   GROUPS,
   GUIDED_STEPS,
+  STARTED_STEPS,
   canConfirm,
   chunkDecision,
+  isAutoStep,
   isAvailable,
+  shouldAutoCompute,
   redoLoses,
   stageComplete,
   stageOf,
@@ -50,8 +52,10 @@ export function GuidedFlow({ view, choices, initialStep }: { view: GuidedView; c
   const router = useRouter();
   const [selected, setSelected] = useState(initialStep);
   const [busy, setBusy] = useState<string | null>(null);
-  const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
-  const [warning, setWarning] = useState<{ kind: "redo"; n: number; loses: number[] } | { kind: "unhold"; clientId: string; company: string } | null>(null);
+  const [message, setMessage] = useState<{ kind: "ok" | "note" | "error"; text: string } | null>(null);
+  const [warning, setWarning] = useState<{ kind: "redo"; n: number; loses: number[] } | { kind: "unhold"; clientId: string; company: string } | { kind: "startOver" } | null>(null);
+  // Auto steps computed since the page opened them (so an error shows a Retry instead of looping).
+  const tried = useRef(new Set<string>());
   const lastKick = useRef(0);
   // During the nightly check's window the page waits until this time before asking again.
   const [blockedUntil, setBlockedUntil] = useState<number | null>(view.nightly?.retryAt ?? null);
@@ -96,14 +100,16 @@ export function GuidedFlow({ view, choices, initialStep }: { view: GuidedView; c
     });
   }, [decision, runningStage, view, weekStart]);
 
-  async function act(key: string, fn: () => Promise<{ ok: true } | { ok: false; error: string }>, done?: string, onOk?: () => void) {
+  async function act(key: string, fn: () => Promise<{ ok: true; note?: string } | { ok: false; error: string }>, done?: string, onOk?: () => void) {
     setBusy(key);
     setMessage(null);
     setWarning(null);
     try {
       const res = await fn();
       if (res.ok) {
-        if (done) setMessage({ kind: "ok", text: done });
+        // Saved, with something to know (a choice that couldn't apply, a clean-up that failed): shown, not an error.
+        if (res.note) setMessage({ kind: "note", text: res.note });
+        else if (done) setMessage({ kind: "ok", text: done });
         onOk?.();
         router.refresh();
       } else setMessage({ kind: "error", text: res.error });
@@ -127,30 +133,40 @@ export function GuidedFlow({ view, choices, initialStep }: { view: GuidedView; c
   };
 
   const status = statusOf(selected);
+  // An auto step's "generation": the last confirmation before it, so it computes again after an earlier step is redone.
+  const previous = GUIDED_STEPS.filter((st) => st.n < selected && isAvailable(st.n)).pop();
+  const autoKey = `${weekStart}:${selected}:${previous ? flow.confirmed[previous.n]?.at ?? "" : ""}`;
+  useEffect(() => {
+    if (!shouldAutoCompute({ n: selected, status, tried: tried.current.has(autoKey), busy: Boolean(busy), locked: view.lock != null })) return;
+    tried.current.add(autoKey);
+    void run(selected);
+    // run is stable enough for this: it only reads the current week and step.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoKey, selected, status, busy, view.lock]);
+  const autoFailed = isAutoStep(selected) && status === "ready" && tried.current.has(autoKey) && !busy;
+  const retry = () => {
+    tried.current.delete(autoKey);
+    void run(selected);
+  };
+  const onHold = (clientId: string, company: string, hold: boolean) =>
+    hold ? act(`hold-${clientId}`, () => holdClientAction(weekStart, clientId, true)) : setWarning({ kind: "unhold", clientId, company });
+  const onDayChoice = (clientId: string, day: string, sending: boolean) => act(`day-${clientId}-${day}`, () => setDayChoiceAction(weekStart, clientId, day, sending));
+  const weekIndex = choices.findIndex((c) => c.weekStart === weekStart);
   const gate = canConfirm(flow, selected, { states: view.clientStates[selected] ?? {}, complete: complete(selected), names: Object.fromEntries(view.clients.map((c) => [c.id, c.company])) });
-  const canRunNow = status === "ready" || status === "needs_you" || status === "confirmed" || status === "running";
   const locked = Boolean(busy) || view.lock != null;
+
+  const confirm = () =>
+    act(`confirm-${selected}`, () => confirmStepAction(weekStart, selected), selected === 19 ? "Sent to the admin address." : undefined, () => {
+      // Confirmed: on to the next step.
+      const next = GUIDED_STEPS.find((st) => st.n > selected && isAvailable(st.n));
+      if (next) setSelected(next.n);
+    });
 
   return (
     <div className="grid gap-lg lg:grid-cols-3">
       <aside aria-label="Steps" className="min-w-0 lg:col-span-1">
         <p className="text-label uppercase tracking-label text-secondary">Weekly Readiness</p>
         <h1 className="mt-xs text-h2 font-light">Week of {monthDay(weekStart)}</h1>
-        {choices.length > 1 ? (
-          <nav aria-label="Week" className="mt-sm inline-flex rounded-full border border-border bg-surface p-[3px] text-body-sm">
-            {choices.map((c) => (
-              <Link
-                key={c.weekStart}
-                href={`/admin/readiness?week=${c.weekStart}`}
-                prefetch={false}
-                aria-current={c.weekStart === weekStart ? "page" : undefined}
-                className={`rounded-full px-md py-[3px] ${c.weekStart === weekStart ? "bg-primary-tint text-[#2F5A3F]" : "text-secondary hover:text-heading"}`}
-              >
-                {c.label}
-              </Link>
-            ))}
-          </nav>
-        ) : null}
 
         {view.errors.length ? (
           <p role="alert" className="mt-md text-body-sm text-error">
@@ -163,33 +179,53 @@ export function GuidedFlow({ view, choices, initialStep }: { view: GuidedView; c
             <span className="font-mono text-secondary">{selected}</span> {stepTitle(selected)}
           </h2>
           <p className="mt-xs text-[13px] text-secondary">
-            {STATUS_TEXT[status]}
-            {flow.ran[selected] ? ` · run ${when(flow.ran[selected].at)}${flow.ran[selected].by ? ` by ${flow.ran[selected].by}` : ""}` : ""}
+            {busy === `run-${selected}` ? (STARTED_STEPS[selected] ? "Starting…" : "Computing…") : STATUS_TEXT[status]}
             {flow.confirmed[selected] ? ` · confirmed ${when(flow.confirmed[selected].at)}${flow.confirmed[selected].by ? ` by ${flow.confirmed[selected].by}` : ""}` : ""}
           </p>
           {status === "unavailable" ? (
             <p className="mt-sm text-body-sm text-secondary">Not available.</p>
           ) : status === "locked" ? (
             <p className="mt-sm text-body-sm text-secondary">Confirm the steps before this one first.</p>
-          ) : (
+          ) : STARTED_STEPS[selected] ? (
+            // Steps that spend money or write: an explicit, named start; Re-do once started.
             <div className="mt-sm flex flex-wrap items-center gap-sm">
-              <button type="button" className={flow.ran[selected] ? button : primary} disabled={locked || !canRunNow} onClick={() => askRun(selected)}>
-                {busy === `run-${selected}` ? (selected === 17 ? "Pushing…" : "Running…") : flow.ran[selected] ? "Re-do" : selected === 19 ? "Build preview" : selected === 17 ? "Push" : "Run"}
-              </button>
-              <button
-                type="button"
-                className={primary}
-                disabled={locked || !gate.ok || status === "confirmed"}
-                onClick={() =>
-                  act(`confirm-${selected}`, () => confirmStepAction(weekStart, selected), selected === 19 ? "Sent to the admin address." : undefined, () => {
-                    // Confirmed: on to the next step.
-                    const next = GUIDED_STEPS.find((st) => st.n > selected && isAvailable(st.n));
-                    if (next) setSelected(next.n);
-                  })
-                }
-              >
-                {busy === `confirm-${selected}` ? "Confirming…" : selected === 19 ? "Confirm and send" : "Confirm"}
-              </button>
+              {!flow.ran[selected] ? (
+                <button type="button" className={primary} disabled={locked} onClick={() => askRun(selected)}>
+                  {busy === `run-${selected}` ? "Starting…" : STARTED_STEPS[selected]}
+                </button>
+              ) : (
+                <button type="button" className={button} disabled={locked} onClick={() => askRun(selected)}>
+                  Re-do
+                </button>
+              )}
+              {status !== "confirmed" ? (
+                <button type="button" className={primary} disabled={locked || !gate.ok} onClick={() => confirm()}>
+                  {busy === `confirm-${selected}` ? "Confirming…" : "Confirm"}
+                </button>
+              ) : null}
+            </div>
+          ) : (
+            // Steps that only read or compute: they ran by themselves; Confirm, or refresh / change.
+            <div className="mt-sm flex flex-wrap items-center gap-md">
+              {status !== "confirmed" ? (
+                <button type="button" className={primary} disabled={locked || !gate.ok} onClick={() => confirm()}>
+                  {busy === `confirm-${selected}` ? (selected === 19 ? "Sending…" : "Confirming…") : selected === 19 ? "Send summary" : "Confirm"}
+                </button>
+              ) : null}
+              {autoFailed ? (
+                <button type="button" className={button} disabled={locked} onClick={retry}>
+                  Retry
+                </button>
+              ) : flow.ran[selected] ? (
+                <button type="button" className="text-[13px] text-secondary underline-offset-2 hover:text-heading hover:underline disabled:opacity-40" disabled={locked} onClick={() => askRun(selected)}>
+                  {status === "confirmed" ? "Change" : "Refresh"}
+                </button>
+              ) : null}
+              {selected === 1 ? (
+                <button type="button" className="text-[13px] text-secondary underline-offset-2 hover:text-heading hover:underline disabled:opacity-40" disabled={locked} onClick={() => setWarning({ kind: "startOver" })}>
+                  Start over
+                </button>
+              ) : null}
             </div>
           )}
           {status !== "unavailable" && status !== "locked" && status !== "confirmed" && !gate.ok && flow.ran[selected] ? <p className="mt-sm text-[13px] text-[#7A4E10]">{gate.reason}</p> : null}
@@ -200,20 +236,20 @@ export function GuidedFlow({ view, choices, initialStep }: { view: GuidedView; c
               {(view.weekResults[`chunk${selected}`] as { errors?: string[] } | undefined)?.errors?.length ? ` ${(view.weekResults[`chunk${selected}`] as { errors: string[] }).errors[0]}` : ""}
             </p>
           ) : null}
-          {view.nightly && [7, 8, 9, 10, 11].includes(selected) ? <p className="mt-sm text-[13px] text-[#7A4E10]">{view.nightly.reason} The page picks up again on its own.</p> : null}
+          {view.nightly && [7, 8, 9, 10, 11, 17].includes(selected) ? <p className="mt-sm text-[13px] text-[#7A4E10]">{view.nightly.reason} The page picks up again on its own.</p> : null}
           {warning?.kind === "redo" ? (
             <div role="alertdialog" aria-label="Re-do this step" className="mt-sm rounded-md border border-warning/40 bg-background p-sm text-[13px]">
               <p className="text-heading">
                 {warning.n === 17 && !flow.ran[17]
                   ? "This pushes the week's verified leads to Instantly, for every client not held out. A push can't be undone."
-                  : `Re-doing step ${warning.n} clears its result${warning.loses.filter((k) => k !== warning.n).length ? ` and steps ${warning.loses.filter((k) => k !== warning.n).join(", ")}` : ""}: they need to run and be confirmed again.`}
+                  : `${isAutoStep(warning.n) ? "Computing" : "Re-doing"} step ${warning.n} again clears ${warning.loses.filter((k) => k !== warning.n).length ? `steps ${warning.loses.filter((k) => k !== warning.n).join(", ")}` : "its confirmation"}: they need to be confirmed again.`}
                 {stageOf(warning.n) ? " Leads that already passed are not checked again." : ""}
                 {warning.n === 17 && flow.ran[17] ? " Only leads not in Instantly yet are pushed; nothing goes twice." : ""}
                 {warning.n < 17 && flow.ran[17] ? " Leads already pushed stay in Instantly: a push can't be undone. Running step 17 again pushes only what isn't in yet." : ""}
               </p>
               <div className="mt-sm flex gap-sm">
                 <button type="button" className={primary} onClick={() => run(warning.n)}>
-                  {warning.n === 17 && !flow.ran[17] ? "Push to Instantly" : `Re-do step ${warning.n}`}
+                  {warning.n === 17 && !flow.ran[17] ? "Push to Instantly" : isAutoStep(warning.n) ? "Go ahead" : `Re-do step ${warning.n}`}
                 </button>
                 <button type="button" className={button} onClick={() => setWarning(null)}>
                   Cancel
@@ -221,68 +257,19 @@ export function GuidedFlow({ view, choices, initialStep }: { view: GuidedView; c
               </div>
             </div>
           ) : null}
-          {message ? (
-            <p role={message.kind === "error" ? "alert" : "status"} className={`mt-sm text-[13px] ${message.kind === "error" ? "text-error" : "text-secondary"}`}>
-              {message.text}
-            </p>
+          {warning?.kind === "startOver" ? (
+            <div role="alertdialog" aria-label="Start over" className="mt-sm rounded-md border border-warning/40 bg-background p-sm text-[13px]">
+              <p className="text-heading">Start this week over? Every step is un-confirmed and computed again. Held clients and the day choices stay.</p>
+              <div className="mt-sm flex gap-sm">
+                <button type="button" className={primary} onClick={() => act("startOver", () => startOverAction(weekStart), undefined, () => setSelected(1))}>
+                  Start over
+                </button>
+                <button type="button" className={button} onClick={() => setWarning(null)}>
+                  Cancel
+                </button>
+              </div>
+            </div>
           ) : null}
-        </section>
-
-        <ol className="mt-md rounded-card border border-border bg-surface py-xs">
-          {Object.keys(GROUPS).map((g) => (
-            <li key={g}>
-              <p className="px-md pb-[2px] pt-sm text-label uppercase tracking-label text-muted">
-                {g}. {GROUPS[g]}
-              </p>
-              <ol>
-                {GUIDED_STEPS.filter((st) => st.group === g).map((st) => {
-                  const s = statusOf(st.n);
-                  const isSel = st.n === selected;
-                  return (
-                    <li key={st.n}>
-                      <button
-                        type="button"
-                        onClick={() => setSelected(st.n)}
-                        aria-current={isSel ? "step" : undefined}
-                        className={`flex w-full items-center gap-sm px-md py-[6px] text-left text-body-sm ${isSel ? "bg-background" : "hover:bg-background"} ${s === "locked" || s === "unavailable" ? "text-muted" : "text-heading"}`}
-                      >
-                        <span className="w-[22px] flex-none font-mono text-[12px] text-secondary">{st.n}</span>
-                        <span className="min-w-0 flex-1 truncate">{st.title}</span>
-                        <span className="inline-flex flex-none items-center gap-xs text-[12px] text-secondary">
-                          {s === "confirmed" && flow.confirmed[st.n] ? when(flow.confirmed[st.n].at) : STATUS_TEXT[s]}
-                          <StateIcon state={s === "needs_you" && view.states[st.n] === "problem" ? "problem" : STATUS_ICON[s]} size={14} />
-                        </span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ol>
-            </li>
-          ))}
-        </ol>
-
-        <section aria-label="Hold clients out" className="mt-md rounded-card border border-border bg-surface p-md">
-          <h2 className="text-h4">Clients This Week</h2>
-          <p className="mt-xs text-[12px] text-secondary">Hold a client out of this week to take it out of every later step, so it can&apos;t block the others.</p>
-          {view.clients.length === 0 ? <p className="mt-sm text-body-sm text-secondary">No campaign is live.</p> : null}
-          <ul className="mt-sm grid gap-xs">
-            {view.clients.map((c) => (
-              <li key={c.id} className="flex items-center justify-between gap-sm text-body-sm">
-                <span className={c.held ? "text-muted line-through" : "text-heading"}>{c.company}</span>
-                <label className="inline-flex items-center gap-xs text-[12px] text-secondary">
-                  <input
-                    type="checkbox"
-                    checked={c.held}
-                    disabled={Boolean(busy)}
-                    onChange={(e) =>
-                      e.target.checked ? act(`hold-${c.id}`, () => holdClientAction(weekStart, c.id, true)) : setWarning({ kind: "unhold", clientId: c.id, company: c.company })
-                    }
-                  />
-                  Hold out
-                </label>
-              </li>
-            ))}
-          </ul>
           {warning?.kind === "unhold" ? (
             <div role="alertdialog" aria-label="Bring the client back" className="mt-sm rounded-md border border-warning/40 bg-background p-sm text-[13px]">
               <p className="text-heading">Bringing {warning.company} back clears steps 3 onward for everyone: none of them covered it.</p>
@@ -296,11 +283,56 @@ export function GuidedFlow({ view, choices, initialStep }: { view: GuidedView; c
               </div>
             </div>
           ) : null}
+          {message ? (
+            <p role={message.kind === "error" ? "alert" : "status"} className={`mt-sm text-[13px] ${message.kind === "error" ? "text-error" : message.kind === "note" ? "text-[#7A4E10]" : "text-secondary"}`}>
+              {message.text}
+            </p>
+          ) : null}
         </section>
+
+        <ol className="mt-md rounded-card border border-border bg-surface py-xs">
+          {Object.keys(GROUPS).map((g) => (
+            <li key={g}>
+              <p className="px-md pb-[2px] pt-sm text-label uppercase tracking-label text-muted">
+                {g}. {GROUPS[g]}
+              </p>
+              <ol>
+                {GUIDED_STEPS.filter((st) => st.group === g).map((st) => {
+                  const st2 = statusOf(st.n);
+                  const isSel = st.n === selected;
+                  return (
+                    <li key={st.n}>
+                      <button
+                        type="button"
+                        onClick={() => setSelected(st.n)}
+                        aria-current={isSel ? "step" : undefined}
+                        className={`flex w-full items-center gap-sm px-md py-[6px] text-left text-body-sm ${isSel ? "bg-background" : "hover:bg-background"} ${st2 === "locked" || st2 === "unavailable" ? "text-muted" : "text-heading"}`}
+                      >
+                        <span className="w-[22px] flex-none font-mono text-[12px] text-secondary">{st.n}</span>
+                        <span className="min-w-0 flex-1 truncate">{st.title}</span>
+                        <span className="inline-flex flex-none items-center gap-xs text-[12px] text-secondary">
+                          {st2 === "confirmed" && flow.confirmed[st.n] ? when(flow.confirmed[st.n].at) : STATUS_TEXT[st2]}
+                          <StateIcon state={st2 === "needs_you" && view.states[st.n] === "problem" ? "problem" : STATUS_ICON[st2]} size={14} />
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ol>
+            </li>
+          ))}
+        </ol>
       </aside>
 
       <section aria-label={`Step ${selected} result`} className="min-w-0 lg:col-span-2">
-        <StepView n={selected} view={view} />
+        <StepView
+          n={selected}
+          view={view}
+          busy={Boolean(busy) || view.lock != null}
+          onHold={onHold}
+          onDayChoice={onDayChoice}
+          weekNav={{ prev: weekIndex > 0 ? choices[weekIndex - 1] : null, next: weekIndex >= 0 && weekIndex < choices.length - 1 ? choices[weekIndex + 1] : null }}
+        />
       </section>
     </div>
   );

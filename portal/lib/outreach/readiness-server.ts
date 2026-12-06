@@ -5,8 +5,8 @@ import { getAccount, getCampaign, getWarmupAnalytics, isInstantlyConfigured, lis
 import { loadCampaignData, type CampaignData } from "@/lib/outreach/analytics-server";
 import { isApproved } from "@/lib/outreach/core";
 import { loadOutreachMessages, type OutreachMessageView } from "@/lib/outreach/core-server";
-import { addDays, dripQueue } from "@/lib/outreach/live";
-import { activeCampaignIdsOf, expectedGroupSequences, pushWeek } from "@/lib/outreach/live-server";
+import { addDays, asLiveSettings, dripQueue } from "@/lib/outreach/live";
+import { activeCampaignIdsOf, campaignIdsOf, expectedGroupSequences, pushWeek } from "@/lib/outreach/live-server";
 import { heldPassFailure, pushInstant, spareFor, targetSendDay, type DeliveryProof } from "@/lib/outreach/presend";
 import { loadDecisions } from "@/lib/match/corrections-server";
 import { emailKey } from "@/lib/match/verify";
@@ -20,7 +20,6 @@ import {
   compareCopy,
   copyStepCell,
   dayLabel,
-  instantlyCell,
   readCampaign,
   readLeadsPage,
   runInProgress,
@@ -29,7 +28,6 @@ import {
   verifyBudget,
   weekPlan,
   type CampaignRead,
-  type InstantlyCampaignCheck,
   type LeadCounts,
   type RunRecord,
   type StepResult,
@@ -53,7 +51,6 @@ import {
   inboxHealthCell,
   isAvailable,
   paceCell,
-  paceDays,
   redoStageRows,
   requiredCell,
   requiredOf,
@@ -74,6 +71,19 @@ import {
   type Stage,
   type SummaryClient,
   byDayText,
+  dayTooLate,
+  fixedDayBlock,
+  tooLateChoices,
+  TOO_LATE,
+  loadedCell,
+  overridesFrom,
+  readLeadItems,
+  reconcileLeads,
+  scopeDays,
+  sendingOnFrom,
+  type DayChoices,
+  type LeadItem,
+  type PaceCell,
   selectWeekLeads,
   landedCell,
   plannedDays,
@@ -152,7 +162,15 @@ async function saveClientStep(supabase: ServiceClient, weekStart: string, client
   return error ? error.message : null;
 }
 
-export type WeekRecord = { flow: FlowState; results: Record<string, unknown>; version: number; summarySentAt: string | null; summarySends: number };
+export type WeekRecord = {
+  flow: FlowState;
+  results: Record<string, unknown>;
+  version: number;
+  summarySentAt: string | null;
+  summarySends: number;
+  /** Set by changeWeek when the change was saved but clearing step 3's old day choices failed (they no longer apply). */
+  cleanupError?: string;
+};
 
 export async function loadWeek(supabase: ServiceClient, weekStart: string): Promise<Result<WeekRecord & { exists: boolean }>> {
   const { data, error } = await supabase.from("readiness_weeks").select("confirmed, ran, held, results, version, summary_sent_at, summary_sends").eq("week_start", weekStart).maybeSingle();
@@ -211,10 +229,74 @@ async function changeWeek(
       .eq("version", loaded.value.version)
       .select("week_start");
     if (error) return { ok: false, error: error.message };
-    if (data && data.length) return { ok: true, value: { ...next, version: loaded.value.version + 1, summarySentAt: unconfirms19 ? null : next.summarySentAt } };
+    if (data && data.length) {
+      // Step 3 no longer confirmed: its day choices stop applying to the live jobs.
+      // (The live jobs already ignore them: loadDayChoices honours a row only while step 3 is confirmed.
+      // This is clean-up, tried twice; a failure is reported, the change itself stands.)
+      let cleanupError: string | undefined;
+      if (loaded.value.flow.confirmed["3"] && !next.flow.confirmed["3"]) cleanupError = (await dropDayChoices(supabase, weekStart)) ?? undefined;
+      return { ok: true, value: { ...next, version: loaded.value.version + 1, summarySentAt: unconfirms19 ? null : next.summarySentAt, ...(cleanupError ? { cleanupError } : {}) } };
+    }
   }
   return { ok: false, error: "Someone else changed this week at the same moment. Try again." };
 }
+
+/** Deletes a week's stored day choices (all, or one client's, or all but days too late to change), retried once. Returns the error if both tries failed. */
+async function dropDayChoices(supabase: ServiceClient, weekStart: string, filter?: { clientId: string; afterDay?: string }): Promise<string | null> {
+  let last: string | null = null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    let q = supabase.from("readiness_day_overrides").delete().eq("week_start", weekStart);
+    if (filter) q = q.eq("client_id", filter.clientId);
+    if (filter?.afterDay) q = q.gt("day", filter.afterDay);
+    const { error } = await q;
+    if (!error) return null;
+    last = error.message;
+  }
+  return last;
+}
+
+/** Whether any client's week has been pushed to Instantly (the days are fixed from then on). */
+async function weekPushed(supabase: ServiceClient, weekStart: string): Promise<{ pushed: boolean; error?: string }> {
+  const { data, error } = await supabase.from("readiness_pushes").select("client_id").eq("week_start", weekStart).gt("pushed_count", 0).limit(1);
+  if (error) return { pushed: true, error: `Couldn't check whether the week was pushed (${error.message}), so nothing was changed. Try again.` };
+  return { pushed: Boolean(data?.length) };
+}
+
+/**
+ * Why re-opening the week's days (or holding `holding`) must wait: a pushed week, or a confirmed,
+ * honoured day choice that is already set (readiness-flow.ts fixedDayBlock). Fails closed: a read
+ * error refuses. Null: allowed.
+ */
+async function daysReopenBlock(supabase: ServiceClient, weekStart: string, week: WeekRecord, opts: { holding?: string; ignorePushed?: boolean } = {}): Promise<string | null> {
+  if (!opts.ignorePushed) {
+    const pushed = await weekPushed(supabase, weekStart);
+    if (pushed.error) return pushed.error;
+    if (pushed.pushed) return DAYS_FIXED;
+  }
+  if (!week.flow.confirmed["3"]) return null;
+  const { data, error } = await supabase.from("readiness_day_overrides").select("client_id, day, sending").eq("week_start", weekStart);
+  if (error) return `Couldn't check the confirmed day choices (${error.message}), so nothing was changed. Try again.`;
+  const rows = ((data ?? []) as { client_id: unknown; day: unknown; sending: unknown }[])
+    .map((r) => ({ clientId: String(r.client_id), day: String(r.day).slice(0, 10), sending: r.sending === true }))
+    .filter((r) => !week.flow.held.includes(r.clientId) && (!opts.holding || r.clientId === opts.holding));
+  if (!rows.length) return null;
+  const ids = Array.from(new Set(rows.map((r) => r.clientId)));
+  const [{ data: campaigns, error: cError }, { data: clients }] = await Promise.all([
+    supabase.from("outreach_campaigns").select("client_id, settings").in("client_id", ids),
+    supabase.from("clients").select("id, company_name").in("id", ids),
+  ]);
+  if (cError) return `Couldn't read the clients' settings (${cError.message}), so nothing was changed. Try again.`;
+  const settings = new Map(((campaigns ?? []) as Row[]).map((c) => [String(c.client_id), asLiveSettings(c.settings)]));
+  const names = new Map(((clients ?? []) as Row[]).map((c) => [String(c.id), String(c.company_name ?? "A client")]));
+  return fixedDayBlock({
+    step3Confirmed: true,
+    rows: rows.map((r) => ({ ...r, company: names.get(r.clientId) ?? "A client" })),
+    now: Date.now(),
+    settingsFor: (id) => settings.get(id) ?? asLiveSettings(null),
+  });
+}
+
+const DAYS_FIXED = "Days are fixed once the week is pushed: a lead already planned for a day would be left on a day that no longer sends.";
 
 /** Whether the nightly Web & Hunter Check is running now (a `presend` run under 15 minutes old, not finished). */
 async function presendRunning(supabase: ServiceClient, now = Date.now()) {
@@ -287,7 +369,7 @@ function memo<T>(load: () => Promise<T>): () => Promise<T> {
   return () => (value ??= load());
 }
 
-function contextFor(supabase: ServiceClient, client: ScopeClient, weekStart: string, now: number): Context {
+function contextFor(supabase: ServiceClient, client: ScopeClient, weekStart: string, now: number, choices?: Record<string, boolean>): Context {
   const groups = (client.campaign.group_campaigns && typeof client.campaign.group_campaigns === "object" ? client.campaign.group_campaigns : {}) as Record<string, { id?: unknown }>;
   const campaignIds = activeCampaignIdsOf(client.campaign);
   const buckets = new Map<string, SourceBucket>();
@@ -328,6 +410,8 @@ function contextFor(supabase: ServiceClient, client: ScopeClient, weekStart: str
       available,
       nextPushDay: targetSendDay(now, d.settings.timezone),
       paused,
+      // Step 3's confirmed day choices: an unchecked day sends nothing, a checked holiday sends.
+      sendingOn: sendingOnFrom(choices),
     });
     return { plan: result, paused, sendStartDay: d.sendStartDay, launchDay: d.launchDay };
   });
@@ -392,16 +476,6 @@ function rupertRecord(messages: OutreachMessageView[], ctx: Context, id: string)
   return { pushed: pushed + leftBehind, waitingToSend };
 }
 
-async function instantlyStep(ctx: Context): Promise<StepResult> {
-  if (!isInstantlyConfigured()) return stamp({ state: "watch", value: "Unknown", detail: "Instantly is not configured here, so its leads couldn't be read." });
-  const [messages, { plan }] = await Promise.all([ctx.messages(), ctx.plan()]);
-  const checks: InstantlyCampaignCheck[] = [];
-  for (const id of ctx.campaignIds) {
-    const { counts, error } = await countLeads(id);
-    checks.push({ id, label: ctx.labels.get(id) ?? "Campaign", leads: counts, error, ...rupertRecord(messages, ctx, id) });
-  }
-  return stamp(instantlyCell(checks), { campaigns: checks, plannedLoaded: plan.loaded, loadedByDay: plan.days.map((d) => ({ day: d.day, loaded: d.loaded })) });
-}
 
 async function campaignStep(ctx: Context, shared: Shared): Promise<StepResult> {
   const [cells, { plan }, d] = await Promise.all([warRoomCells(shared, ctx.client.id), ctx.plan(), ctx.data()]);
@@ -501,18 +575,16 @@ async function clientStep(supabase: ServiceClient, n: number, ctx: Context, shar
   };
   switch (n) {
     case 2:
-      return stamp({ state: "ok", value: startLine(), detail: `${ctx.client.company}: ${startLine()}.` });
-    case 3: {
-      const { plan, paused } = await ctx.plan();
-      return stamp(paceCell(plan, paused), { days: paceDays(plan), pace: plan.pace, sendingDays: plan.sendingDays, label: sendingDaysLabel(plan), startsOn: plan.startsOn });
-    }
+      return stamp({ state: "ok", value: startLine(), detail: startLine() }, { days: scopeDays(ctx.weekStart, s(ctx.client.campaign.send_start_day)) });
+    case 3:
+      return paceStep(ctx);
     case 4: {
       const { plan } = await ctx.plan();
       const cap = capacityOf(plan);
-      return stamp({ state: "ok", value: String(cap.totalSends), detail: `${cap.totalSends} sends: ${cap.followups} follow-ups due, ${cap.slots} slots for new leads.` }, cap);
+      return stamp({ state: "ok", value: String(cap.totalSends), detail: `${cap.totalSends} sends: ${cap.followups} follow-ups, ${cap.slots} new-lead slots.` }, cap);
     }
     case 5:
-      return instantlyStep(ctx);
+      return loadedStep(ctx);
     case 6: {
       const r = await requiredFor(ctx);
       return stamp(requiredCell(r), r);
@@ -588,11 +660,112 @@ async function leadListStep(supabase: ServiceClient, ctx: Context, stored: Recor
   const toCheck = rows.length - verifiedBefore;
   const c: Cell =
     required === 0
-      ? { state: "na", value: "None", detail: "No new leads needed this week." }
+      ? { state: "na", value: "None", detail: "The week is already full: nothing to add." }
       : rows.length < required
-        ? { state: "problem", value: `${rows.length} / ${required}`, detail: `Only ${rows.length} leads are in line for the ${required} required.` }
-        : { state: "ok", value: String(rows.length), detail: `${rows.length} leads (${required} required + ${rows.length - required} spares). ${verifiedBefore} verified in the last 180 days: not re-checked. ${toCheck} to check.` };
+        ? { state: "problem", value: `${rows.length} / ${required}`, detail: `Only ${rows.length} leads are in line for the ${required} to add.` }
+        : { state: "ok", value: String(rows.length), detail: `${rows.length} leads (${required} to add + ${rows.length - required} spares). ${verifiedBefore} verified in the last 180 days: not re-checked. ${toCheck} to check.` };
   return stamp(c, { required, spares: rows.length - required, listed: rows.length, verifiedBefore, toCheck });
+}
+
+/**
+ * Step 3: the week's days for one client, each with the pace it has if it sends (15 / 30, warm-up
+ * or not), whether it sends by default (a holiday doesn't), and whether it can send at all (a day
+ * before the campaign's start can't: Instantly's start date holds it).
+ */
+async function paceStep(ctx: Context): Promise<StepResult> {
+  const [{ plan, paused }, d, messages] = await Promise.all([ctx.plan(), ctx.data(), ctx.messages()]);
+  // The same week with every weekday sending: the pace a day would have if the admin checks it.
+  const every = weekPlan({
+    weekStart: ctx.weekStart,
+    launchDay: d.launchDay,
+    sendStartDay: d.sendStartDay,
+    settings: d.settings,
+    followups: d.followups,
+    contacts: messages,
+    waiting: 0,
+    nextPushDay: targetSendDay(ctx.now, d.settings.timezone),
+    sendingOn: () => true,
+  });
+  const cells: PaceCell[] = plan.days.map((day, i) => {
+    const cap = every.days[i].cap;
+    return {
+      day: day.day,
+      cap,
+      warmup: cap > 0 && cap < d.settings.daily_limit,
+      defaultSending: day.sending,
+      offReason: day.sending ? null : day.before ? "Before the campaign starts" : day.holiday ?? "Off",
+      locked: Boolean(every.days[i].before),
+      tooLate: dayTooLate(day.day, ctx.now, d.settings),
+    };
+  });
+  return stamp(paceCell(plan, paused), { cells, pace: plan.pace, sendingDays: plan.sendingDays, label: sendingDaysLabel(plan), startsOn: plan.startsOn, settings: { timezone: d.settings.timezone, to: d.settings.to } });
+}
+
+/**
+ * Step 5, "Already loaded": New-lead slots − Already loaded = To add. Already loaded is Rupert's
+ * record (pushed, first email not gone yet), the number every later step subtracts. In the detail:
+ * Instantly's own count of leads not yet emailed, per campaign, and the address-by-address match of
+ * Rupert's record against Instantly (all campaigns, retired ones too). A mismatch is amber only.
+ */
+async function loadedStep(ctx: Context): Promise<StepResult> {
+  const [{ plan }, messages, d] = await Promise.all([ctx.plan(), ctx.messages(), ctx.data()]);
+  const slots = capacityOf(plan).slots;
+  const alreadyLoaded = unsentOf(messages);
+  const toAdd = Math.max(0, slots - alreadyLoaded);
+  const math = { slots, alreadyLoaded, toAdd };
+  if (!isInstantlyConfigured()) return stamp(loadedCell({ loadedNotEmailed: alreadyLoaded, inInstantly: null, reconcile: null, error: "Instantly is not configured here." }), math);
+  const all = campaignIdsOf(ctx.client.campaign);
+  const campaigns: { id: string; label: string; retired: boolean; inInstantly: number | null; notEmailed: number | null; rupert: number; rupertNotEmailed: number; error: string | null }[] = [];
+  const instantlyEmails: string[] = [];
+  let instantlyNotEmailed = 0;
+  let readError: string | null = null;
+  for (const id of all) {
+    const read = await readCampaignLeads(id);
+    const record = rupertRecord(messages, ctx, id);
+    const retired = !ctx.campaignIds.includes(id);
+    if (!read.items) readError = readError ?? read.error;
+    else {
+      instantlyEmails.push(...read.items.map((l) => l.email));
+      if (!retired) instantlyNotEmailed += read.items.filter((l) => !l.emailed).length;
+    }
+    campaigns.push({
+      id,
+      label: `${ctx.labels.get(id) ?? "Campaign"}${retired ? " (retired)" : ""}`,
+      retired,
+      inInstantly: read.items ? read.items.length : null,
+      notEmailed: read.items ? read.items.filter((l) => !l.emailed).length : null,
+      rupert: record.pushed,
+      rupertNotEmailed: record.waitingToSend,
+      error: read.error,
+    });
+  }
+  // Every address Rupert put in Instantly: each pushed contact's address, and the old one a bounce's correction left behind.
+  const rupertEmails = messages.flatMap((m) => [
+    ...(m.pushed_at ? [m.person.email] : []),
+    ...(m.bounce && (m.bounce.action === "new_address" || m.bounce.prev_action === "new_address") && m.bounce.email ? [m.bounce.email] : []),
+  ]);
+  const reconcile = readError ? null : reconcileLeads({ instantly: instantlyEmails, rupert: rupertEmails });
+  const testMode = Boolean(d.settings.redirect_to_test_inbox);
+  return stamp(
+    loadedCell({ loadedNotEmailed: alreadyLoaded, inInstantly: readError ? null : new Set(instantlyEmails.filter(Boolean)).size, reconcile, error: readError, testMode }),
+    { ...math, instantlyNotEmailed: readError ? null : instantlyNotEmailed, inInstantly: readError ? null : new Set(instantlyEmails.filter(Boolean)).size, reconcile, campaigns, testMode },
+  );
+}
+
+/** Every lead of one campaign, read defensively. */
+async function readCampaignLeads(id: string): Promise<{ items: LeadItem[] | null; error: string | null }> {
+  let cursor: string | null = null;
+  const items: LeadItem[] = [];
+  for (let page = 0; page < MAX_LEAD_PAGES; page += 1) {
+    const res = await listCampaignLeads(id, cursor);
+    if (!res.ok) return { items: null, error: res.error };
+    const read = readLeadItems(res.value);
+    if (!read) return { items: null, error: "Instantly's leads list wasn't in the expected shape" };
+    items.push(...read.items);
+    if (!read.next || read.items.length === 0) return { items, error: null };
+    cursor = read.next;
+  }
+  return { items: null, error: `more than ${MAX_LEAD_PAGES * 100} leads; not all were read` };
 }
 
 /** Step 13: Instantly's warm-up health score and landing rate for the inbox (read-only). */
@@ -607,7 +780,54 @@ async function inboxHealthStep(ctx: Context): Promise<StepResult> {
   return stamp(inboxHealthCell({ email, score, landed, error }), { email, score, landed });
 }
 
-export type ActionResult = { ok: true } | { ok: false; error: string };
+/** `note`: saved, with something the admin should know (a clean-up that failed, a choice that couldn't apply). */
+export type ActionResult = { ok: true; note?: string } | { ok: false; error: string };
+
+/** The note for a change that was saved but whose clean-up of old day choices failed. */
+const cleanupNote = (w: { cleanupError?: string }) =>
+  w.cleanupError ? `Saved. Step 3's old day choices couldn't be cleared (${w.cleanupError}); they no longer apply to sending, so nothing is needed now.` : undefined;
+const savedResult = (w: { cleanupError?: string }): ActionResult => (cleanupNote(w) ? { ok: true, note: cleanupNote(w) } : { ok: true });
+
+/** Step 3's day choices as the admin set them (stored on the week, applied only once step 3 is confirmed). */
+const choicesOf = (week: Pick<WeekRecord, "results">): DayChoices => ((week.results["3"] as { choices?: DayChoices } | undefined)?.choices ?? {});
+/** The choices that apply: only while step 3 is confirmed. */
+const confirmedChoices = (week: Pick<WeekRecord, "results" | "flow">): DayChoices => (week.flow.confirmed["3"] ? choicesOf(week) : {});
+
+/** Step 3: the admin checks or unchecks one client's day. Only while step 3 isn't confirmed. */
+export async function setDayChoice(supabase: ServiceClient, input: { weekStart: string; clientId: string; day: string; sending: boolean }): Promise<ActionResult> {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.day) || input.day < input.weekStart || input.day > addDays(input.weekStart, 4)) return { ok: false, error: "That day isn't in this week." };
+  const pushed = await weekPushed(supabase, input.weekStart);
+  if (pushed.error) return { ok: false, error: pushed.error };
+  if (pushed.pushed) return { ok: false, error: DAYS_FIXED };
+  const { data: campaign } = await supabase.from("outreach_campaigns").select("settings").eq("client_id", input.clientId).maybeSingle();
+  const settings = asLiveSettings(campaign?.settings);
+  if (dayTooLate(input.day, Date.now(), settings)) return { ok: false, error: TOO_LATE };
+  const saved = await changeWeek(supabase, input.weekStart, (w) => {
+    if (!canRun(w.flow, 3).ok) return { refused: "Confirm the steps before step 3 first." };
+    if (w.flow.confirmed["3"]) return { refused: "Step 3 is confirmed: re-do it to change the days." };
+    const prev = (w.results["3"] as Record<string, unknown> | undefined) ?? {};
+    const choices = { ...choicesOf(w) };
+    choices[input.clientId] = { ...(choices[input.clientId] ?? {}), [input.day]: input.sending };
+    return { ...w, results: { ...w.results, "3": { ...prev, choices } } };
+  });
+  return saved.ok ? savedResult(saved.value) : saved;
+}
+
+/**
+ * Start over: every step of the week un-confirmed and un-run (held clients and step 3's choices
+ * stay). Refused once any client's week has been pushed: the push can't be undone.
+ */
+export async function startOver(supabase: ServiceClient, input: { weekStart: string }): Promise<ActionResult> {
+  const pushed = await weekPushed(supabase, input.weekStart);
+  if (pushed.error) return { ok: false, error: pushed.error };
+  if (pushed.pushed) return { ok: false, error: "A client's week is already pushed to Instantly, and a push can't be undone: re-do single steps instead." };
+  const week = await loadWeek(supabase, input.weekStart);
+  if (!week.ok) return week;
+  const blocked = await daysReopenBlock(supabase, input.weekStart, week.value, { ignorePushed: true });
+  if (blocked) return { ok: false, error: blocked };
+  const saved = await changeWeek(supabase, input.weekStart, (w) => ({ ...w, flow: { ...w.flow, confirmed: {}, ran: {} } }));
+  return saved.ok ? savedResult(saved.value) : saved;
+}
 
 /** The clients a later step covers: in scope and not held out. */
 async function activeClients(supabase: ServiceClient, flow: FlowState) {
@@ -631,6 +851,11 @@ export async function runGuidedStep(supabase: ServiceClient, input: { weekStart:
   if (!week.ok) return week;
   const gate = canRun(week.value.flow, input.n);
   if (!gate.ok) return { ok: false, error: gate.reason };
+  // Running steps 1 to 3 again un-confirms step 3, whose days are fixed once the week is pushed.
+  if (input.n <= 3 && week.value.flow.confirmed["3"]) {
+    const blocked = await daysReopenBlock(supabase, input.weekStart, week.value);
+    if (blocked) return { ok: false, error: blocked };
+  }
   const busy = await readinessRunInProgress(supabase);
   if (busy) return { ok: false, error: "A check is running. Wait for it to finish, then try again." };
   if (LEAD_STEPS.includes(input.n)) {
@@ -691,7 +916,7 @@ export async function runGuidedStep(supabase: ServiceClient, input: { weekStart:
     const shared: Shared = { warRoom: memo(() => loadWarRoom(supabase)) };
     // Step 2 lists every client in scope (the Hold toggles are there); later steps cover the active ones.
     for (const client of input.n === 2 ? scope.clients : active) {
-      const ctx = contextFor(supabase, client, input.weekStart, Date.now());
+      const ctx = contextFor(supabase, client, input.weekStart, Date.now(), input.n > 3 ? confirmedChoices(week.value)[client.id] : undefined);
       let res: StepResult;
       try {
         // Step 17 is the only step that writes to Instantly.
@@ -707,7 +932,7 @@ export async function runGuidedStep(supabase: ServiceClient, input: { weekStart:
     errors.length ? { ...w, results: release(w) } : { ...w, results: { ...release(w), ...results }, flow: afterRun(w.flow, input.n, mark) },
   );
   if (errors.length) return { ok: false, error: `Not saved: ${errors.join("; ")}` };
-  return saved.ok ? { ok: true } : saved;
+  return saved.ok ? savedResult(saved.value) : saved;
 }
 
 /** Whether a step's run is complete: a lead stage is complete when no active lead waits in it. */
@@ -746,7 +971,7 @@ export async function confirmGuidedStep(supabase: ServiceClient, input: { weekSt
     const staleClaim = !week.value.flow.confirmed["19"] && week.value.summarySentAt !== null && Date.now() - Date.parse(week.value.summarySentAt) > 2 * 60_000;
     if (staleClaim) {
       const saved = await changeWeek(supabase, input.weekStart, (w) => ({ ...w, flow: afterConfirm(w.flow, input.n, mark) }));
-      return saved.ok ? { ok: true } : saved;
+      return saved.ok ? savedResult(saved.value) : saved;
     }
     if (!send.ok) return { ok: false, error: send.reason };
     const { data: claim, error: claimError } = await supabase.from("readiness_weeks").update({ summary_sent_at: mark.at }).eq("week_start", input.weekStart).is("summary_sent_at", null).select("week_start");
@@ -762,17 +987,78 @@ export async function confirmGuidedStep(supabase: ServiceClient, input: { weekSt
   }
   const extra: Record<string, unknown> = input.n === 19 ? { "19": { ...(week.value.results["19"] as object), sentAt: mark.at, sentBy: input.by } } : {};
   const saved = await changeWeek(supabase, input.weekStart, (w) => ({ ...w, results: { ...w.results, ...extra }, flow: afterConfirm(w.flow, input.n, mark) }));
-  return saved.ok ? { ok: true } : saved;
+  if (saved.ok && input.n === 3) {
+    // Step 3 confirmed: its day choices now apply to the live jobs (only days that differ from the
+    // default). A day already too late to change (its leads are loaded) keeps its default: its choice
+    // is dropped and named to the admin. Every row of the week is replaced, so any row present now
+    // is a leftover (a day already set can't be un-confirmed away: daysReopenBlock).
+    const now = Date.now();
+    const rows = scope.clients
+      .filter((c) => !saved.value.flow.held.includes(c.id))
+      .map((c) => {
+        const data = results.get(c.id)?.[stepKey(3)]?.data as { cells?: PaceCell[]; settings?: { timezone: string; to: string } } | undefined;
+        const settings = data?.settings ?? { timezone: "America/Detroit", to: "17:00" };
+        return { clientId: c.id, company: c.company, cells: (data?.cells ?? []).map((cell) => ({ ...cell, tooLate: dayTooLate(cell.day, now, settings) })) };
+      });
+    const all = choicesOf(saved.value);
+    const dropped = rows.flatMap((r) => tooLateChoices(r.cells, all[r.clientId]).map((d) => ({ ...d, company: r.company })));
+    const settled: DayChoices = {};
+    for (const r of rows) {
+      const mine = { ...(all[r.clientId] ?? {}) };
+      for (const cell of r.cells.filter((c) => c.tooLate)) delete mine[cell.day];
+      settled[r.clientId] = mine;
+    }
+    const overrides = overridesFrom(rows, settled);
+    const rollback = async (why: string): Promise<ActionResult> => {
+      const back = await changeWeek(supabase, input.weekStart, (w) => ({ ...w, flow: { ...w.flow, confirmed: Object.fromEntries(Object.entries(w.flow.confirmed).filter(([k]) => k !== "3")) } }));
+      return back.ok
+        ? { ok: false, error: `${why} Step 3 is back to unconfirmed, so nothing applies; try Confirm again.` }
+        : { ok: false, error: `${why} Step 3 couldn't be set back to unconfirmed either (${back.error}): the plan may not match sending. Re-do step 3 now.` };
+    };
+    // The plan reads the stored choices: store them as they will apply.
+    const stored = await changeWeek(supabase, input.weekStart, (w) => ({ ...w, results: { ...w.results, "3": { ...((w.results["3"] as object) ?? {}), choices: { ...choicesOf(w), ...settled } } } }));
+    if (!stored.ok) return rollback(`The day choices couldn't be stored (${stored.error}).`);
+    for (const r of rows) {
+      const failed = await dropDayChoices(supabase, input.weekStart, { clientId: r.clientId });
+      if (failed) return rollback(`Old day choices couldn't be replaced (${failed}).`);
+    }
+    if (overrides.length) {
+      const { error: addError } = await supabase
+        .from("readiness_day_overrides")
+        .upsert(overrides.map((o) => ({ client_id: o.clientId, day: o.day, week_start: input.weekStart, sending: o.sending })), { onConflict: "client_id,day" });
+      if (addError) return rollback(`The day choices couldn't be saved for sending (${addError.message}).`);
+    }
+    if (dropped.length) {
+      const day = (d: string) => new Intl.DateTimeFormat("en-US", { weekday: "long", timeZone: "UTC" }).format(new Date(`${d}T12:00:00Z`));
+      return { ok: true, note: `Confirmed. ${dropped.map((d) => `${d.company}: ${day(d.day)} was already set and stays ${d.stays ? "on" : "off"}`).join("; ")}.` };
+    }
+  }
+  return saved.ok ? savedResult(saved.value) : saved;
 }
 
 /** Hold a client out of this week, or bring it back (which un-confirms every step after 2). Not once its week is pushed. */
 export async function holdClient(supabase: ServiceClient, input: { weekStart: string; clientId: string; hold: boolean }): Promise<ActionResult> {
   const scope = await readinessScope(supabase);
   if (!scope.clients.some((c) => c.id === input.clientId)) return { ok: false, error: "That client isn't in scope for this week." };
-  const { data: pushed } = await supabase.from("readiness_pushes").select("pushed_count").eq("week_start", input.weekStart).eq("client_id", input.clientId).maybeSingle();
+  const { data: pushed, error: pushedError } = await supabase.from("readiness_pushes").select("pushed_count").eq("week_start", input.weekStart).eq("client_id", input.clientId).maybeSingle();
+  if (pushedError) return { ok: false, error: `Couldn't check whether this client's week was pushed (${pushedError.message}), so nothing was changed. Try again.` };
   if (Number(pushed?.pushed_count ?? 0) > 0) return { ok: false, error: "This client's week is already pushed to Instantly: it can't be held out or brought back now." };
+  const week = await loadWeek(supabase, input.weekStart);
+  if (!week.ok) return week;
+  // Bringing a client back un-confirms step 3; holding one takes its choices out of force. Neither may
+  // flip a day that is already set, and bringing back waits once any client's week is pushed.
+  const blocked = input.hold
+    ? await daysReopenBlock(supabase, input.weekStart, week.value, { holding: input.clientId, ignorePushed: true })
+    : await daysReopenBlock(supabase, input.weekStart, week.value);
+  if (blocked) return { ok: false, error: blocked };
   const saved = await changeWeek(supabase, input.weekStart, (w) => ({ ...w, flow: setHold(w.flow, input.clientId, input.hold) }));
-  return saved.ok ? { ok: true } : saved;
+  if (!saved.ok) return saved;
+  if (input.hold) {
+    // A held client's day choices stop applying (the live jobs ignore them already); tidy its rows.
+    const failed = await dropDayChoices(supabase, input.weekStart, { clientId: input.clientId });
+    if (failed) return { ok: true, note: `Held out. Its old day choices couldn't be cleared (${failed}); they no longer apply to sending, so nothing is needed now.` };
+  }
+  return savedResult(saved.value);
 }
 
 // ---------------------------------------------------------------------------
@@ -1011,7 +1297,8 @@ async function pushStep(supabase: ServiceClient, ctx: Context, stored: Record<st
 /** Step 18: Instantly's lead count per campaign against step 5's count plus what Rupert pushed since. */
 async function landedStep(ctx: Context, stored: Record<string, StepResult>): Promise<StepResult> {
   if (!isInstantlyConfigured()) return stamp({ state: "watch", value: "Unknown", detail: "Instantly is not configured here, so its leads couldn't be read." });
-  const before = ((stored[stepKey(5)]?.data as { campaigns?: InstantlyCampaignCheck[] } | undefined)?.campaigns ?? []) as InstantlyCampaignCheck[];
+  // Step 5's per-campaign numbers: Instantly's count then, and Rupert's record then.
+  const before = (stored[stepKey(5)]?.data as { campaigns?: { id: string; inInstantly: number | null; rupert: number }[] } | undefined)?.campaigns ?? [];
   const step17 = (stored[stepKey(17)]?.data as { perCampaign?: Record<string, number> } | undefined)?.perCampaign ?? {};
   const messages = await ctx.messages();
   const campaigns: LandedCampaign[] = [];
@@ -1021,7 +1308,7 @@ async function landedStep(ctx: Context, stored: Record<string, StepResult>): Pro
     const nowRecord = rupertRecord(messages, ctx, id);
     const { counts, error } = await countLeads(id);
     // Expected: what Instantly had at step 5, plus everything Rupert pushed to it since (this push included).
-    const expected = (then?.leads?.total ?? nowRecord.pushed) + (nowRecord.pushed - (then?.pushed ?? nowRecord.pushed));
+    const expected = (then?.inInstantly ?? nowRecord.pushed) + (nowRecord.pushed - (then?.rupert ?? nowRecord.pushed));
     campaigns.push({ label, expected, actual: counts?.total ?? null, error, pushedByStep17: step17[label] ?? 0 });
   }
   return stamp(landedCell(campaigns), { campaigns });
@@ -1081,7 +1368,7 @@ export async function loadGuidedView(supabase: ServiceClient, weekStart: string)
   if (canRun(flow, 17).ok && !flow.ran[17]) {
     for (const client of scope.clients.filter((c) => !flow.held.includes(c.id))) {
       try {
-        const pick = await weekSelection(supabase, contextFor(supabase, client, weekStart, Date.now()), results.get(client.id) ?? {});
+        const pick = await weekSelection(supabase, contextFor(supabase, client, weekStart, Date.now(), week.ok ? confirmedChoices(week.value)[client.id] : undefined), results.get(client.id) ?? {});
         pushPreview[client.id] = { limit: pick.limit, already: pick.already, leads: pick.preview, failedRecheck: pick.failedRecheck };
       } catch (err) {
         pushPreview[client.id] = { limit: 0, already: 0, leads: [], error: err instanceof Error ? err.message : String(err) };

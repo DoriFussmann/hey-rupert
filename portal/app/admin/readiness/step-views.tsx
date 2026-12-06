@@ -2,14 +2,17 @@
 
 import type { ReactNode } from "react";
 import { StateIcon } from "@/app/admin/war-room/state-icon";
-import { dayShort, type InstantlyCampaignCheck, type StepResult } from "@/lib/outreach/readiness";
-import { costOf, stageOf, stageProgress, stepKey, stepTitle, weekCalendar, type LeadRow, type Required, type Stage } from "@/lib/outreach/readiness-flow";
+import { dayShort, type StepResult } from "@/lib/outreach/readiness";
+import { costOf, stageOf, stageProgress, stepKey, stepTitle, type LeadRow, type Stage } from "@/lib/outreach/readiness-flow";
+import { Step1, Step2, Step3, Step4, Step5, Step6 } from "@/app/admin/readiness/step-tables";
 import type { GuidedView } from "@/lib/outreach/readiness-server";
 
 // The right side of the guided Weekly Readiness page: the selected step's result. Read-only.
 
 const card = "rounded-card border border-border bg-surface";
 const th = "px-sm py-xs text-left text-label font-medium uppercase tracking-label text-secondary";
+/** A header over right-aligned numbers is right-aligned too. */
+const thr = `${th} text-right`;
 const td = "border-t border-border px-sm py-xs";
 const num = "border-t border-border px-sm py-xs text-right font-mono text-[13px] text-heading";
 
@@ -34,22 +37,9 @@ function Frame({ n, view, children, note }: { n: number; view: GuidedView; child
 }
 
 function NotRun() {
-  return <p className="text-body-sm text-secondary">Not run yet for this week. Run it from the left when it opens.</p>;
+  return <p className="text-body-sm text-secondary">Not computed yet for this week: it computes on its own once the steps before it are confirmed.</p>;
 }
 
-function Calendar({ weekStart }: { weekStart: string }) {
-  return (
-    <div className="grid grid-cols-5 gap-xs">
-      {weekCalendar(weekStart).map((d) => (
-        <div key={d.day} className={`rounded-md border border-border px-sm py-sm text-center ${d.holiday ? "bg-background text-secondary" : "bg-primary-tint/50 text-heading"}`}>
-          <div className="text-label uppercase tracking-label text-secondary">{dayShort(d.day)}</div>
-          <div className="font-mono text-[18px]">{new Date(`${d.day}T12:00:00Z`).getUTCDate()}</div>
-          <div className="min-h-[16px] text-[11px] leading-tight">{d.holiday ?? ""}</div>
-        </div>
-      ))}
-    </div>
-  );
-}
 
 function HeldTag({ client }: { client: Client }) {
   return client.held ? <span className="ml-xs rounded-full bg-background px-sm text-[11px] text-secondary">Held out</span> : null;
@@ -207,175 +197,58 @@ function StageLive({ n, view }: { n: number; view: GuidedView }) {
   );
 }
 
-export function StepView({ n, view }: { n: number; view: GuidedView }) {
-  const w = view.weekStart;
-  const days = weekCalendar(w);
+export function StepView({
+  n,
+  view,
+  busy,
+  onHold,
+  onDayChoice,
+  weekNav,
+}: {
+  n: number;
+  view: GuidedView;
+  busy: boolean;
+  onHold: (clientId: string, company: string, hold: boolean) => void;
+  onDayChoice: (clientId: string, day: string, sending: boolean) => void;
+  weekNav: { prev: { weekStart: string; label: string } | null; next: { weekStart: string; label: string } | null };
+}) {
   switch (n) {
     case 1:
       return (
-        <Frame n={1} view={view} note="Monday to Friday. A federal holiday sends nothing.">
-          <Calendar weekStart={w} />
+        <Frame n={1} view={view}>
+          <Step1 view={view} weekNav={weekNav} />
         </Frame>
       );
     case 2:
       return (
-        <Frame n={2} view={view} note="Live clients, and those whose campaign starts this week. Hold a client out on the left.">
-          <Calendar weekStart={w} />
-          <div className="mt-md">
-            <ClientCells n={2} view={view} />
-          </div>
+        <Frame n={2} view={view}>
+          <Step2 view={view} busy={busy} onHold={onHold} />
         </Frame>
       );
     case 3:
       return (
-        <Frame n={3} view={view} note="Emails a day per client: 15 in the warm-up weeks, then 30. Off on a holiday or before the campaign starts.">
-          <Calendar weekStart={w} />
-          <table className="mt-sm w-full table-fixed border-collapse text-[13px]">
-            <tbody>
-              {view.clients.map((c) => {
-                const d = dataOf<{ days: { day: string; cap: number; off: string | null }[] }>(view, c.id, 3);
-                return (
-                  <tr key={c.id} className={c.held ? "opacity-60" : ""}>
-                    <th scope="row" className="w-0 whitespace-nowrap border-t border-border py-xs pr-sm text-left font-medium text-heading">
-                      {c.company}
-                      <HeldTag client={c} />
-                    </th>
-                    {days.map((day) => {
-                      const x = d?.days.find((y) => y.day === day.day);
-                      return (
-                        <td key={day.day} className="border-t border-border px-xs py-xs text-center">
-                          {!x ? <span className="text-muted">—</span> : x.off ? <span className="text-[11px] text-secondary">{x.off}</span> : <span className="font-mono text-heading">{x.cap}</span>}
-                        </td>
-                      );
-                    })}
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+        <Frame n={3} view={view} note={view.flow.confirmed[3] ? "Confirmed: these days apply to sending. Change them to edit." : "Uncheck a day to send nothing that day (as on a holiday); check a holiday to send anyway. Applies once confirmed."}>
+          <Step3 view={view} busy={busy} onDayChoice={onDayChoice} />
         </Frame>
       );
-    case 4: {
-      const rows = view.clients.map((c) => ({ c, d: dataOf<{ totalSends: number; followups: number; slots: number }>(view, c.id, 4) }));
-      const active = rows.filter((r) => !r.c.held && r.d);
-      const sum = (k: "totalSends" | "followups" | "slots") => active.reduce((n2, r) => n2 + (r.d?.[k] ?? 0), 0);
+    case 4:
       return (
         <Frame n={4} view={view}>
-          {rows.every((r) => !r.d) ? (
-            <NotRun />
-          ) : (
-            <table className="w-full border-collapse text-[13px]">
-              <thead>
-                <tr>
-                  <th className={th}>Client</th>
-                  <th className={`${th} text-right`}>Total Sends</th>
-                  <th className={`${th} text-right`}>Follow-Ups Due</th>
-                  <th className={`${th} text-right`}>Slots for New Leads</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map(({ c, d }) => (
-                  <tr key={c.id} className={c.held ? "opacity-60" : ""}>
-                    <td className={td}>
-                      {c.company}
-                      <HeldTag client={c} />
-                    </td>
-                    <td className={num}>{d?.totalSends ?? "—"}</td>
-                    <td className={num}>{d?.followups ?? "—"}</td>
-                    <td className={num}>{d?.slots ?? "—"}</td>
-                  </tr>
-                ))}
-                <tr>
-                  <td className={`${td} text-label uppercase tracking-label text-secondary`}>All clients</td>
-                  <td className={num}>{sum("totalSends")}</td>
-                  <td className={num}>{sum("followups")}</td>
-                  <td className={num}>{sum("slots")}</td>
-                </tr>
-              </tbody>
-            </table>
-          )}
+          <Step4 view={view} />
         </Frame>
       );
-    }
     case 5:
       return (
-        <Frame n={5} view={view} note="Leads in each Instantly campaign against Rupert's record. A mismatch is a watch with both numbers.">
-          <ClientCells
-            n={5}
-            view={view}
-            extra={(c) => {
-              const d = dataOf<{ campaigns?: InstantlyCampaignCheck[] }>(view, c.id, 5);
-              if (!d?.campaigns?.length) return null;
-              return (
-                <table className="mt-xs w-full border-collapse text-[12px]">
-                  <thead>
-                    <tr>
-                      {["Campaign", "In Instantly", "Unsent", "Rupert: pushed", "Rupert: unsent"].map((h) => (
-                        <th key={h} className={th}>
-                          {h}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {d.campaigns.map((x) => (
-                      <tr key={x.id}>
-                        <td className={td}>{x.label}</td>
-                        <td className={num}>{x.leads ? x.leads.total : "?"}</td>
-                        <td className={num}>{x.leads ? x.leads.notContacted : "?"}</td>
-                        <td className={num}>{x.pushed}</td>
-                        <td className={num}>{x.waitingToSend}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              );
-            }}
-          />
+        <Frame n={5} view={view} note="Leads already loaded take the week's first slots, so we add fewer.">
+          <Step5 view={view} />
         </Frame>
       );
-    case 6: {
-      const rows = view.clients.map((c) => ({ c, r: resultOf(view, c.id, 6), d: dataOf<Required>(view, c.id, 6) }));
+    case 6:
       return (
-        <Frame n={6} view={view} note="Slots for new leads minus leads already in Instantly and unsent. A shortfall blocks Confirm: approve more investors or hold the client out.">
-          {rows.every((x) => !x.d) ? (
-            <NotRun />
-          ) : (
-            <table className="w-full border-collapse text-[13px]">
-              <thead>
-                <tr>
-                  <th className={th}>Client</th>
-                  {["Slots", "Unsent", "Required", "Waiting", "Available", "Shortfall"].map((h) => (
-                    <th key={h} className={`${th} text-right`}>
-                      {h}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map(({ c, r, d }) => (
-                  <tr key={c.id} className={c.held ? "opacity-60" : ""}>
-                    <td className={td}>
-                      <span className="inline-flex items-center gap-xs">
-                        <StateIcon state={r?.state ?? "pending"} size={14} />
-                        {c.company}
-                      </span>
-                      <HeldTag client={c} />
-                    </td>
-                    <td className={num}>{d?.slots ?? "—"}</td>
-                    <td className={num}>{d?.unsent ?? "—"}</td>
-                    <td className={num}>{d?.required ?? "—"}</td>
-                    <td className={num}>{d?.waiting ?? "—"}</td>
-                    <td className={num}>{d?.available ?? "—"}</td>
-                    <td className={`${num} ${d && d.shortfall > 0 ? "text-error" : ""}`}>{d?.shortfall ?? "—"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
+        <Frame n={6} view={view}>
+          <Step6 view={view} />
         </Frame>
       );
-    }
     case 7: {
       const verifiedBefore = view.leads.filter((l) => l.verifiedBefore && !view.flow.held.includes(l.clientId)).length;
       return (
@@ -473,7 +346,7 @@ export function StepView({ n, view }: { n: number; view: GuidedView }) {
                   <thead>
                     <tr>
                       {["Campaign", "Status", "Window", "Timezone", "Daily limit"].map((h) => (
-                        <th key={h} className={th}>
+                        <th key={h} className={h === "Daily limit" ? thr : th}>
                           {h}
                         </th>
                       ))}
@@ -617,7 +490,7 @@ export function StepView({ n, view }: { n: number; view: GuidedView }) {
                   <thead>
                     <tr>
                       {["Campaign", "Expected", "In Instantly", "From this push"].map((h) => (
-                        <th key={h} className={th}>
+                        <th key={h} className={h === "Campaign" ? th : thr}>
                           {h}
                         </th>
                       ))}

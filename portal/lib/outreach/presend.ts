@@ -20,13 +20,14 @@
 
 import { emailConfirmed, VERIFY_FRESH_DAYS, type CheckSteps } from "../match/verify.ts";
 import { validButFormatDiffers } from "./bounce.ts";
-import { federalHolidayOn } from "./holidays.ts";
+import { federalHolidayOn, offDayFor } from "./holidays.ts";
 import {
   addDays,
   campaignWeek,
   capForWeek,
   dripQueue,
   followupDaysFor,
+  isWeekendDay,
   localDate,
   newInvestorRoom,
   type LiveSettings,
@@ -284,12 +285,22 @@ export function upcomingDays<T extends QueueMessage & PacedContact>(
     wave2Released: boolean;
     followupsPerContact: number;
     count?: number;
+    /** The client's confirmed Weekly Readiness choice for a day (holidays.ts offDayFor). Absent: Business Days as before. */
+    sendingOn?: (day: string) => boolean | undefined;
   },
 ): UpcomingDay[] {
   const { settings } = options;
   const sim: T[] = messages.map((m) => ({ ...m }));
   const days: UpcomingDay[] = [];
-  let day = isBusinessDay(options.today) ? options.today : nextBusinessDay(options.today);
+  const sendingOn = options.sendingOn;
+  const sends = sendingOn ? (d: string) => !isWeekendDay(d) && !offDayFor(d, sendingOn(d)) : isBusinessDay;
+  const after = (d: string) => {
+    let next = d;
+    do next = addDays(next, 1);
+    while (!sends(next));
+    return next;
+  };
+  let day = sends(options.today) ? options.today : after(options.today);
   for (let i = 0; i < (options.count ?? 5); i += 1) {
     const cap = capForWeek(settings, campaignWeek(options.liveDay, day));
     const room = newInvestorRoom(sim, day, settings, cap, options.followupsPerContact);
@@ -314,7 +325,7 @@ export function upcomingDays<T extends QueueMessage & PacedContact>(
     }
     const unique = Array.from(new Set(fundsToday.filter(Boolean)));
     days.push({ day, firsts, followups, funds: unique.slice(0, 4), fundCount: unique.length });
-    day = nextBusinessDay(day);
+    day = after(day);
   }
   return days;
 }
