@@ -212,7 +212,7 @@ test("the step: a new internal id after Email verification, shown as 9; Final li
   assert.equal(afterRun(all, 8, AT).confirmed["20"], undefined);
   const redo20 = afterRun(all, 20, AT);
   assert.ok(redo20.confirmed["8"]);
-  assert.equal(redo20.confirmed["11"], undefined, "Final list needs Replacements again");
+  assert.equal(redo20.confirmed["11"], undefined, "Final List needs Replacements again");
   assert.ok(canConfirm(redo20, 20, { states: { dex: "ok" }, complete: true }).ok);
   assert.equal(canConfirm(redo20, 20, { states: { dex: "ok" }, complete: false }).ok, false, "not while replacements are being checked");
   assert.equal(currentStep(afterConfirm(redo20, 20, AT)), 11);
@@ -240,9 +240,9 @@ test("in-flight: a week with Email verification and Final list already confirmed
   assert.equal(w.confirmed["11"], undefined);
   assert.equal(w.confirmed["12"], undefined);
   assert.equal(w.ran["13"], undefined, "run but unconfirmed later steps are taken back too");
-  assert.ok(w.confirmed["8"], "Email verification stays confirmed");
+  assert.ok(w.confirmed["8"], "Email Verification stays confirmed");
   assert.equal(stepStatus(w, 11, { complete: true }), "locked");
-  assert.equal(w.notice, "Replacements is a new step after Email verification: steps 10, 11, 12 were taken back and need doing again after it.");
+  assert.equal(w.notice, "Replacements is a new step after Email Verification: steps 10, 11, 12 were taken back and need doing again after it.");
   // Once Replacements has run, nothing is taken back any more.
   const later = asFlow({ confirmed: marks([...range(1, 10), 11]), ran: marks([...range(1, 10), 20]) });
   assert.equal(later.notice, undefined);

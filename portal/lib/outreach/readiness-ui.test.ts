@@ -44,8 +44,8 @@ test("only the steps that spend money or write have a start button; the rest com
   assert.equal(shouldAutoCompute({ ...base, busy: true }), false);
   assert.equal(shouldAutoCompute({ ...base, locked: true }), false);
   assert.equal(shouldAutoCompute({ ...base, n: 8 }), false, "never starts a paid check");
-  assert.equal(stepTitle(5), "Already loaded");
-  assert.equal(stepTitle(6), "Leads to add");
+  assert.equal(stepTitle(5), "Already Loaded");
+  assert.equal(stepTitle(6), "Leads to Add");
 });
 
 test("weeks offered: this week on a weekday, next week and the week after; nothing earlier", () => {

@@ -199,7 +199,7 @@ export function GuidedFlow({ view, choices, initialStep }: { view: GuidedView; c
     });
 
   return (
-    <div className="grid gap-lg lg:grid-cols-3">
+    <div className="grid gap-lg lg:grid-cols-4">
       <aside aria-label="Steps" className="min-w-0 lg:col-span-1">
         <p className="text-label uppercase tracking-label text-secondary">Weekly Readiness</p>
         <h1 className="mt-xs text-h2 font-light">Week of {monthDay(weekStart)}</h1>
@@ -367,7 +367,7 @@ export function GuidedFlow({ view, choices, initialStep }: { view: GuidedView; c
         </ol>
       </aside>
 
-      <section aria-label={`Step ${selected} result`} className="min-w-0 lg:col-span-2">
+      <section aria-label={`Step ${selected} result`} className="min-w-0 lg:col-span-3">
         <StepView
           n={selected}
           view={view}
