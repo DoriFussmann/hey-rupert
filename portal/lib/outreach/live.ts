@@ -522,7 +522,9 @@ export function pushChunking(input: { weekly: boolean; skipIfInCampaign?: boolea
   // Never Instantly's skip flag for the weekly push: `skip_if_in_campaign` skips an address that is in
   // ANY campaign of the workspace, so an investor already in another client's campaign was silently
   // left out (2026-12-06: 19 of 54 leads). The weekly push reads the campaign's own leads instead.
-  return input.weekly ? { size: 50, skipIfInCampaign: false } : { size: 1000, skipIfInCampaign: Boolean(input.skipIfInCampaign) };
+  // The same holds for the same-day Swap push, which asked for the flag until 2026-12-06: no caller
+  // gets it any more. `skipIfInCampaign` on the push now means "read this campaign's leads first".
+  return { size: input.weekly ? 50 : 1000, skipIfInCampaign: false };
 }
 
 /**

@@ -258,7 +258,7 @@ test("summary email preview: per client, held clients named, watches listed, and
   // The lead-prep words (CEO, 2026-12-06): swapped and replaced are not inside "verified"; then the funds not reached.
   assert.match(
     email.text,
-    /Argentl\n- Sending days: 5\n- Ready 33 of 33 \(To add 25 \+ 8 spares\): verified as listed 28 · swapped 2 · replaced 3\n- Funds not reached this week:\n  · Acme Ventures \(Ann Lee\): Bounced before\. No one else at this fund to Swap in\.\n- Watch: Copy: words differ/,
+    /Argentl\n- Sending days: 5\n- Last lead-prep run: ready 33 of 33 \(to add 25 \+ 8 spares\): verified as listed 28 · swapped 2 · replaced 3\n- Funds not reached this week:\n  · Acme Ventures \(Ann Lee\): Bounced before\. No one else at this fund to Swap in\.\n- Watch: Copy: words differ/,
   );
   assert.match(email.text, /Held out of this week: Dex World\./);
   assert.match(email.text, /The push to Instantly \(steps 17 and 18\) isn't available yet/);

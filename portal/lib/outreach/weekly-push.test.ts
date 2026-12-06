@@ -137,7 +137,7 @@ test("summary email: the push result per client, and no 'not available' line", (
       { company: "Dayroom", held: false, sendingDays: "5", required: 0, verified: 0, swapped: 0, watches: [], pushed: null },
     ],
   });
-  assert.match(email.text, /Argentl[\s\S]*- Pushed to Instantly: 150 \(planned Mon 30, Tue 30, Wed 30, Thu 30, Fri 30; Instantly decides the real day\)/);
+  assert.match(email.text, /Argentl[\s\S]*- In Instantly for the week: 150 new leads \(planned Mon 30, Tue 30, Wed 30, Thu 30, Fri 30; Instantly decides the real day\)/);
   assert.match(email.text, /Dayroom[\s\S]*- Not pushed this week/);
   assert.doesNotMatch(email.text, /isn't available yet/);
 });
@@ -163,7 +163,7 @@ test("weekly push chunks: 50 at a time with skip-if-in-campaign; today's push ex
   assert.deepEqual(pushChunking({ weekly: true }), { size: 50, skipIfInCampaign: false });
   assert.deepEqual(pushChunking({ weekly: true, skipIfInCampaign: true }), { size: 50, skipIfInCampaign: false }, "never Instantly's flag: it skips an address in ANY campaign of the workspace");
   assert.deepEqual(pushChunking({ weekly: false }), { size: 1000, skipIfInCampaign: false });
-  assert.deepEqual(pushChunking({ weekly: false, skipIfInCampaign: true }), { size: 1000, skipIfInCampaign: true });
+  assert.deepEqual(pushChunking({ weekly: false, skipIfInCampaign: true }), { size: 1000, skipIfInCampaign: false }, "the same-day Swap push no longer gets Instantly's flag either");
 });
 
 test("step 17's pick: listed and Swap replacements, verified and not in Instantly; re-check failures aren't pushed and take no place", () => {

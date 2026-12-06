@@ -462,12 +462,18 @@ export function summaryEmail(input: { weekStart: string; clients: SummaryClient[
     const lines = [
       `${c.company}`,
       `- Sending days: ${c.sendingDays}`,
-      p
-        ? `- Ready ${p.ready} of ${p.target} (To add ${p.toAdd} + ${p.spares} spares): verified as listed ${p.asListed} · swapped ${p.swapped} · replaced ${p.replaced}${p.shortBy ? ` · short by ${p.shortBy}` : ""}`
-        : `- Lead prep: ${num(null)}`,
     ];
+    // The week first: what is in Instantly for it. Then the last lead-prep run, labelled as such (after a
+    // top-up it covers only the leads added in that run, not the whole week).
+    if (input.pushAvailable) lines.push(c.pushed == null ? "- Not pushed this week" : `- In Instantly for the week: ${c.pushed} new ${c.pushed === 1 ? "lead" : "leads"}${c.pushedByDay ? ` (planned ${c.pushedByDay}; Instantly decides the real day)` : ""}`);
+    lines.push(
+      !p
+        ? `- Lead prep: ${num(null)}`
+        : p.target === 0
+          ? "- Last lead-prep run: nothing to add, the week was already full"
+          : `- Last lead-prep run: ready ${p.ready} of ${p.target} (to add ${p.toAdd} + ${p.spares} spares): verified as listed ${p.asListed} · swapped ${p.swapped} · replaced ${p.replaced}${p.shortBy ? ` · short by ${p.shortBy}` : ""}`,
+    );
     if (c.notReached?.length) lines.push("- Funds not reached this week:", ...c.notReached.map((f) => `  · ${f.fund} (${f.person}): ${f.reason}`));
-    if (input.pushAvailable) lines.push(c.pushed == null ? "- Not pushed this week" : `- Pushed to Instantly: ${c.pushed}${c.pushedByDay ? ` (planned ${c.pushedByDay}; Instantly decides the real day)` : ""}`);
     for (const w of c.watches) lines.push(`- Watch: ${w}`);
     parts.push(lines.join("\n"));
   }
@@ -805,7 +811,7 @@ export function reconcileLeads(input: { instantly: string[]; rupert: string[]; c
 
 /** Step 5's cell for one client: a mismatch is a watch (amber), never a problem. */
 export function loadedCell(input: { loadedNotEmailed: number; inInstantly: number | null; reconcile: ReturnType<typeof reconcileLeads> | null; error?: string | null; testMode?: boolean }): Cell {
-  const head = `${input.loadedNotEmailed} loaded and not yet emailed: they take next week's first slots.`;
+  const head = `${input.loadedNotEmailed} loaded and not yet emailed: they take the week's first slots.`;
   if (input.inInstantly == null || !input.reconcile) return cell("watch", String(input.loadedNotEmailed), `${head} Instantly's leads couldn't be read${input.error ? `: ${input.error}` : "."}`);
   if (input.testMode) return cell("ok", String(input.loadedNotEmailed), `${head} Test mode: addresses are test aliases, not compared.`);
   const r = input.reconcile;
