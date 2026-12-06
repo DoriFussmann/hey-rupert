@@ -223,7 +223,8 @@ test("the sending plan reaches everyone, marks the current week, then follow-ups
   const plan = sendingPlan({ total: 300, settings: DEFAULT_LIVE_SETTINGS, launchDay: "2026-11-02", today: "2026-11-17" });
   assert.equal(plan.reduce((n, w) => n + w.newInvestors, 0), 300);
   assert.deepEqual(plan.slice(0, 3).map((w) => [w.phase, w.cap, w.status]), [
-    ["Warm-up", 15, "done"],
+    // "Starting pace", not "Warm-up" (CEO 2026-12-06): the 15/day phase is not Instantly's warm-up.
+    ["Starting pace", 15, "done"],
     // Follow-ups go 7 calendar days (5 business days) after the first email and
     // come first, so week 2 is week 1's follow-ups.
     ["Follow-ups only", 15, "done"],

@@ -23,8 +23,9 @@ import { validButFormatDiffers } from "./bounce.ts";
 import { federalHolidayOn, offDayFor } from "./holidays.ts";
 import {
   addDays,
-  campaignWeek,
   capForWeek,
+  paceStartFromDay,
+  paceWeek,
   dripQueue,
   followupDaysFor,
   isWeekendDay,
@@ -287,6 +288,8 @@ export function upcomingDays<T extends QueueMessage & PacedContact>(
     count?: number;
     /** The client's confirmed Weekly Readiness choice for a day (holidays.ts offDayFor). Absent: Business Days as before. */
     sendingOn?: (day: string) => boolean | undefined;
+    /** The client's first sending day (live.ts paceStartOf), for the pace. Absent: worked out from liveDay. */
+    paceStart?: string | null;
   },
 ): UpcomingDay[] {
   const { settings } = options;
@@ -302,7 +305,7 @@ export function upcomingDays<T extends QueueMessage & PacedContact>(
   };
   let day = sends(options.today) ? options.today : after(options.today);
   for (let i = 0; i < (options.count ?? 5); i += 1) {
-    const cap = capForWeek(settings, campaignWeek(options.liveDay, day));
+    const cap = capForWeek(settings, paceWeek(options.paceStart ?? paceStartFromDay(options.liveDay), day));
     const room = newInvestorRoom(sim, day, settings, cap, options.followupsPerContact);
     // Only days after today get new investors here: today's were added by this morning's push.
     const taken = day === options.today ? [] : dripQueue(sim, { delayDays: settings.wave2_delay_days, releasedEarly: options.wave2Released, limit: room, now: pushInstant(day) });

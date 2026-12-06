@@ -18,7 +18,7 @@ export const GUIDED_STEPS = [
   { n: 1, group: "A", title: "Week" },
   { n: 2, group: "A", title: "Clients in scope" },
   { n: 3, group: "A", title: "Sending days and pace" },
-  { n: 4, group: "A", title: "Capacity" },
+  { n: 4, group: "A", title: "Emails this week" },
   { n: 5, group: "B", title: "Already loaded" },
   { n: 6, group: "B", title: "Leads to add" },
   { n: 7, group: "B", title: "The lead list" },
@@ -624,7 +624,18 @@ export function scopeDays(weekStart: string, sendStartDay: string | null) {
  * `locked`: before the campaign's start (it can't send). `tooLate`: its leads are already loaded
  * (dayTooLate), so it can't be changed any more.
  */
-export type PaceCell = { day: string; cap: number; warmup: boolean; defaultSending: boolean; offReason: string | null; locked: boolean; tooLate?: boolean };
+export type PaceCell = {
+  day: string;
+  cap: number;
+  /** At the starting pace (the client's first 10 sending days; not Instantly's warm-up). Kept under its old name for stored weeks. */
+  warmup: boolean;
+  /** "Starting pace · day 7 of 10". */
+  paceHint?: string | null;
+  defaultSending: boolean;
+  offReason: string | null;
+  locked: boolean;
+  tooLate?: boolean;
+};
 
 /** The tooltip on a day that can no longer be changed. */
 export const TOO_LATE = "Too late to change: this day's leads are already loaded (the evening push before a sending day loads it; from 5 pm the day before, and all weekend for Monday, the day is fixed).";

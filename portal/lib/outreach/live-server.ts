@@ -56,8 +56,9 @@ import {
   FALLBACK_OPT_OUT_LINE,
   testAddress,
   addDays,
-  campaignWeek,
   capForWeek,
+  paceStartOf,
+  paceWeekOf,
   localDate,
   MAX_DAILY_EMAILS,
   newInvestorRoom,
@@ -276,7 +277,7 @@ function nextBatchOf(messages: OutreachMessageView[], r: LiveRow, now = Date.now
   const settings = r.settings;
   const tz = settings.timezone;
   const day = targetSendDay(now, tz);
-  const week = r.live_at ? campaignWeek(localDate(r.live_at, tz), day) : 1;
+  const week = paceWeekOf(r, settings, day);
   const cap = capForWeek(settings, week);
   const room = newInvestorRoom(messages, day, settings, cap, emailsPerContact(messages) - 1, r.send_start_day);
   const queue = dripQueue(messages, { delayDays: settings.wave2_delay_days, releasedEarly: Boolean(r.wave2_pushed_at), limit: 0, now: pushInstant(day) });
@@ -318,7 +319,7 @@ export type LiveState = {
   counts: { funds: number; wave1: number; wave2: number; pushed: number; waiting: number };
   /** Pre-send email check, for contacts not yet in Instantly: passed, failed (moved out), not checked yet. */
   presend: { passed: number; failed: number; unchecked: number; lastAt: string | null };
-  /** The next send day's batch: its size (warm-up or full pace) and how much of it passed the pre-send check. */
+  /** The next send day's batch: its size (starting pace or full pace) and how much of it passed the pre-send check. */
   nextBatch: NextBatch;
   /** Setup step 4: pushed to the client (with the invoice and an email), and confirmed when live. */
   step: { version: number; pushedAt: string | null; emailedAt: string | null; status: string } | null;
@@ -413,7 +414,7 @@ export async function loadLiveState(supabase: ServiceClient, clientId: string): 
     total,
     tiers,
     settings: r.settings,
-    launchDay: r.live_at ? localDate(r.live_at, r.settings.timezone) : nextWeekday(addDays(today, 1)),
+    launchDay: paceStartOf({ liveAt: r.live_at, sendStartDay: r.send_start_day, settings: r.settings }) ?? nextWeekday(addDays(today, 1)),
     today: r.live_at ? today : null,
     followups: perContact - 1,
   });
@@ -847,7 +848,7 @@ async function ensureGroupCampaign(
   if (!ctx.row.inbox_email) return { ok: false, error: "No inbox connected." };
   const settings = ctx.row.settings;
   const tz = settings.timezone;
-  const week = ctx.row.live_at ? campaignWeek(localDate(ctx.row.live_at, tz), localDate(Date.now(), tz)) : 1;
+  const week = paceWeekOf(ctx.row, settings, localDate(Date.now(), tz));
   const name = groupCampaignName(await companyName(supabase, clientId), bucket, ctx.testMode || ctx.redirected);
   const created = await createCampaign(
     campaignBody(name, ctx.row.inbox_email, { ...settings, daily_limit: capForWeek(settings, week) }, {
@@ -920,11 +921,10 @@ async function pushBatchDetailed(
   const settings = row.value.settings;
   // Today's room under this week's email cap (the ramp, then full pace; never
   // above 30): follow-ups due today and first emails already added come first.
-  const tz = settings.timezone;
   // The day these contacts' first emails go out: today in the sending window, the next weekday
   // after it closes (the evening push).
   const today = firstEmailDay(new Date().toISOString(), settings);
-  const week = row.value.live_at ? campaignWeek(localDate(row.value.live_at, tz), today) : 1;
+  const week = paceWeekOf(row.value, settings, today);
   const followups = emailsPerContact(messages.value) - 1;
   const room = newInvestorRoom(messages.value, today, settings, capForWeek(settings, week), followups, row.value.send_start_day, options.freeBouncedFirsts);
   // A test run's contact limit (test runs only): never more than that many contacts in Instantly.
@@ -1519,7 +1519,7 @@ export async function pushSwapToday(supabase: ServiceClient, clientId: string): 
         (!m.pushed_at && m.bounce?.action === "new_address" && m.bounce.at && localDate(m.bounce.at, tz) === today),
     ).length;
     if (freed > 0) {
-      const week = campaignWeek(localDate(row.value.live_at, settings.timezone), today);
+      const week = paceWeekOf(row.value, settings, today);
       const limit = Math.min(MAX_DAILY_EMAILS + freed, capForWeek(settings, week) + freed);
       await forEachCampaign(activeCampaignIdsOf(row.value), (id) => updateCampaign(id, { daily_limit: limit }));
       if (row.value.inbox_email) await updateAccount(String(row.value.inbox_email), { daily_limit: limit });
@@ -1548,7 +1548,7 @@ export async function pushNewlyApproved(supabase: ServiceClient, clientId: strin
 export async function runDueWaves(supabase: ServiceClient) {
   const { data, error } = await supabase
     .from("outreach_campaigns")
-    .select("client_id, live_at, settings, paused_at, instantly_campaign_id, instantly_campaign_ids, group_campaigns, retired_campaign_ids, inbox_email")
+    .select("client_id, live_at, send_start_day, settings, paused_at, instantly_campaign_id, instantly_campaign_ids, group_campaigns, retired_campaign_ids, inbox_email")
     .not("live_at", "is", null);
   if (error) return { started: 0, added: 0, errors: [tableError(error.message, error.code)] };
   let started = 0;
@@ -1564,8 +1564,8 @@ export async function runDueWaves(supabase: ServiceClient) {
     const realClient = !(await isTestPilot(supabase, String(row.client_id)));
     // A federal holiday, or a day Weekly Readiness turned off for this client; a holiday it turned on sends.
     if (realClient && offDayFor(day, (await loadDayChoices(supabase, [day], [String(row.client_id)])).get(String(row.client_id))?.get(day))) continue;
-    // That day's email cap in Instantly: the ramp, then full pace (never more than 30).
-    const week = campaignWeek(localDate(String(row.live_at), settings.timezone), day);
+    // That day's email cap in Instantly: the starting pace for the first 10 sending days, then full pace (never more than 30).
+    const week = paceWeekOf(row, settings, day);
     // Each group campaign, and the inbox itself (which holds the total across them), at this week's cap.
     const cap = capForWeek(settings, week);
     const limited = await forEachCampaign(activeCampaignIdsOf(row), (id) => updateCampaign(id, { daily_limit: cap }));
@@ -1771,6 +1771,7 @@ export async function loadUpcoming(
     settings: r.settings,
     today,
     liveDay: localDate(r.live_at, tz),
+    paceStart: paceStartOf({ liveAt: r.live_at, sendStartDay: r.send_start_day, settings: r.settings }),
     wave2Released: Boolean(r.wave2_pushed_at),
     followupsPerContact: emailsPerContact(messages.value) - 1,
     ...(choices?.size ? { sendingOn: (day: string) => choices.get(day) } : {}),

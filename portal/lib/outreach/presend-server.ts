@@ -24,10 +24,9 @@ import { emailsHash } from "@/lib/outreach/core";
 import { loadOutreachMessages, type OutreachMessageView } from "@/lib/outreach/core-server";
 import {
   asLiveSettings,
-  campaignWeek,
   capForWeek,
+  paceWeekOf,
   dripQueue,
-  localDate,
   newInvestorRoom,
 } from "@/lib/outreach/live";
 import {
@@ -551,7 +550,7 @@ async function checkCampaign(
       break;
     }
     const messages = loaded.value;
-    const week = row.live_at ? campaignWeek(localDate(String(row.live_at), tz), day) : 1;
+    const week = paceWeekOf(row, settings, day);
     const room = ahead ? Math.max(0, ahead.room) : newInvestorRoom(messages, day, settings, capForWeek(settings, week), emailsPerContact(messages) - 1, row.send_start_day ? String(row.send_start_day) : null);
     const pushed = messages.filter((m) => m.pushed_at).length;
     const redirect = settings.redirect_to_test_inbox;

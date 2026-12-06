@@ -7,6 +7,7 @@ import { optOutFor } from "./copy.ts";
 import { isApproved, type CoreMessage } from "./core.ts";
 import { waveOf } from "./campaign.ts";
 import { interleaveByTier } from "./mix.ts";
+import { federalHolidayOn } from "./holidays.ts";
 
 // ---------------------------------------------------------------------------
 // Sending settings
@@ -71,7 +72,7 @@ export const DEFAULT_LIVE_SETTINGS: LiveSettings = {
   followup_days: [7, 7],
   wave2_delay_days: 3,
   track_opens: true,
-  // The warm-up in the Service Order: up to 15 a day for the first 10 business days.
+  // The starting pace (Service Order 4.2): up to 15 a day for the first 10 sending days, in blocks of 5 sending days. Not Instantly's warm-up.
   ramp: [15, 15],
   test_recipient: "",
   redirect_to_test_inbox: false,
@@ -376,7 +377,70 @@ export function weekRange(launchDay: string, week: number) {
   return { start, end: addWeekdays(start, 4) };
 }
 
-/** The email cap (first emails and follow-ups) in a campaign week: the ramp, then full pace, never above 30. */
+// ---------------------------------------------------------------------------
+// The pace (CEO, 2026-12-06): the first 10 SENDING days of every client are at the starting pace
+// (15 a day), then full pace (30). A sending day is a weekday that isn't a federal holiday, on or
+// after the client's first sending day; a holiday doesn't count in the ten, and the launch day
+// counts only if emails went out that day. `ramp` keeps its meaning in blocks of 5 sending days
+// ([15, 15] = 10 days at 15). This has nothing to do with Instantly's warm-up (the inbox feature).
+
+/** Days per ramp block: each `ramp` entry covers this many sending days. */
+export const PACE_BLOCK_DAYS = 5;
+
+/** A day that sends: a weekday that isn't a federal holiday. */
+export const isPaceDay = (day: string) => !isWeekendDay(day) && !federalHolidayOn(day);
+
+/** The sending day on or after `day`. */
+export function sendingDayFrom(day: string) {
+  let d = day;
+  while (!isPaceDay(d)) d = addDays(d, 1);
+  return d;
+}
+
+/**
+ * The client's first sending day: the campaign's start day in Instantly (send_start_day, set by
+ * Activate) when there is one; otherwise Activate's own rule applied to when it went live: that day
+ * if it went live on a sending day before the sending window opened, else the next sending day.
+ */
+export function paceStartOf(input: { liveAt: string | null; sendStartDay?: string | null; settings: { timezone: string; from: string } }): string | null {
+  if (input.sendStartDay) return input.sendStartDay;
+  if (!input.liveAt) return null;
+  const day = localDate(input.liveAt, input.settings.timezone);
+  if (isPaceDay(day) && clockIn(input.liveAt, input.settings.timezone) < input.settings.from) return day;
+  return sendingDayFrom(addDays(day, 1));
+}
+
+/** The sending day number of `day` for a client whose first sending day is `start`: 1 on the first, counting only sending days. 0 before it. */
+export function sendingDayNumber(start: string, day: string) {
+  if (day < start) return 0;
+  let n = 0;
+  for (let d = start; d <= day; d = addDays(d, 1)) if (isPaceDay(d)) n += 1;
+  return n;
+}
+
+/** The pace block (1-based) a day falls in: the first 5 sending days are block 1, the next 5 block 2… Before the start: block 1. */
+export function paceWeek(start: string, day: string) {
+  return Math.max(1, Math.ceil(sendingDayNumber(start, day) / PACE_BLOCK_DAYS));
+}
+
+/** The pace block for a campaign row (live_at, send_start_day): what every cap is read from. */
+export function paceWeekOf(row: { live_at?: unknown; send_start_day?: unknown }, settings: { timezone: string; from: string }, day: string) {
+  const start = paceStartOf({ liveAt: row.live_at ? String(row.live_at) : null, sendStartDay: row.send_start_day ? String(row.send_start_day) : null, settings });
+  return start ? paceWeek(start, day) : 1;
+}
+
+/** The first sending day from a launch day alone (no time of day known): that day if it sends, else the next sending day. */
+export const paceStartFromDay = (launchDay: string) => sendingDayFrom(launchDay);
+
+/** "Starting pace · day 7 of 10" for a day at the starting pace; null at full pace. */
+export function startingPaceHint(settings: Pick<LiveSettings, "ramp" | "daily_limit">, start: string, day: string) {
+  const n = sendingDayNumber(start, day);
+  const days = settings.ramp.length * PACE_BLOCK_DAYS;
+  if (n < 1 || n > days || capForWeek(settings, paceWeek(start, day)) >= Math.min(MAX_DAILY_EMAILS, settings.daily_limit)) return null;
+  return `Starting pace · day ${n} of ${days}`;
+}
+
+/** The email cap (first emails and follow-ups) in a pace block (or campaign week): the ramp, then full pace, never above 30. */
 export function capForWeek(settings: Pick<LiveSettings, "ramp" | "daily_limit">, week: number) {
   const cap = week >= 1 && week <= settings.ramp.length ? settings.ramp[week - 1] : settings.daily_limit;
   return Math.max(0, Math.min(MAX_DAILY_EMAILS, cap));
@@ -510,7 +574,7 @@ export function sameDaySwapOpen(now: number, settings: { timezone: string; from:
   return clock >= settings.from && clock < cutoffText;
 }
 
-export type PlanPhase = "Warm-up" | "Ramp-up" | "Full pace" | "Follow-ups only";
+export type PlanPhase = "Starting pace" | "Ramp-up" | "Full pace" | "Follow-ups only";
 
 export type PlanWeek = {
   week: number;
@@ -544,11 +608,13 @@ export function proportional(total: number, counts: number[]) {
 }
 
 /**
- * The week-by-week sending plan for `total` contacts from `launchDay`. Each
- * weekday sends at most that week's cap; follow-ups due go first and new
- * investors fill the rest. Each investor is assumed to get every follow-up
- * (`followups`), so the plan is the slower case. `today` marks the current
- * week (or, before launch, the first week as next).
+ * The week-by-week sending plan for `total` contacts from the first sending day (`launchDay`: the
+ * client's first sending day, or the launch day, moved to the next sending day). A plan week is 5
+ * sending days (a federal holiday isn't one), so week 1 and 2 are the starting pace's 10 days. Each
+ * sending day sends at most that week's cap; follow-ups due go first (one due on a holiday goes the
+ * next sending day) and new investors fill the rest. Each investor is assumed to get every follow-up
+ * (`followups`), so the plan is the slower case. `today` marks the current week (or, before launch,
+ * the first week as next).
  */
 export function sendingPlan(input: {
   total: number;
@@ -564,20 +630,27 @@ export function sendingPlan(input: {
   const tiers = (input.tiers ?? []).filter((t) => t.count > 0);
   let cumulative = 0;
   let cumulativeByTier = tiers.map(() => 0);
-  const start = nextWeekday(input.launchDay);
+  const start = paceStartFromDay(input.launchDay);
   const due = new Map<string, number>();
   let remaining = Math.max(0, Math.floor(input.total));
   let backlog = 0;
   const weeks: PlanWeek[] = [];
-  const currentWeek = input.today ? campaignWeek(start, input.today) : 0;
   let day = start;
+  // Follow-ups due on days that don't send (a weekend, a holiday) join the next sending day.
+  let counted = addDays(start, -1);
   for (let w = 1; w <= 52; w += 1) {
     const cap = capForWeek(settings, w);
     let newInvestors = 0;
     let emails = 0;
-    for (let i = 0; i < 5; i += 1, day = addWeekdays(day, 1)) {
-      backlog += due.get(day) ?? 0;
-      due.delete(day);
+    const weekStart = day;
+    let weekEnd = day;
+    for (let i = 0; i < PACE_BLOCK_DAYS; i += 1, day = sendingDayFrom(addDays(day, 1))) {
+      for (let d = addDays(counted, 1); d <= day; d = addDays(d, 1)) {
+        backlog += due.get(d) ?? 0;
+        due.delete(d);
+      }
+      counted = day;
+      weekEnd = day;
       const fresh = Math.min(remaining, Math.max(0, cap - backlog));
       remaining -= fresh;
       newInvestors += fresh;
@@ -589,15 +662,21 @@ export function sendingPlan(input: {
       emails += sent;
     }
     if (newInvestors === 0 && emails === 0) break;
-    const range = weekRange(start, w);
-    const phase: PlanPhase = newInvestors === 0 ? "Follow-ups only" : w <= settings.ramp.length ? (cap === capForWeek(settings, 1) ? "Warm-up" : "Ramp-up") : "Full pace";
-    const status = !input.today ? (w === 1 ? "next" : "planned") : w < currentWeek ? "done" : w === currentWeek ? "current" : "planned";
+    const range = { start: weekStart, end: weekEnd };
+    const phase: PlanPhase = newInvestors === 0 ? "Follow-ups only" : w <= settings.ramp.length ? (cap === capForWeek(settings, 1) ? "Starting pace" : "Ramp-up") : "Full pace";
+    const status: PlanWeek["status"] = !input.today ? (w === 1 ? "next" : "planned") : "planned";
     cumulative += newInvestors;
     const nextByTier = proportional(cumulative, tiers.map((t) => t.count));
     const byTier = tiers.map((t, i) => ({ label: t.label, count: nextByTier[i] - cumulativeByTier[i] })).filter((t) => t.count > 0);
     cumulativeByTier = nextByTier;
     weeks.push({ week: w, ...range, phase, cap, newInvestors, emails, byTier, status });
     if (remaining === 0 && due.size === 0 && backlog === 0) break;
+  }
+  // The current week: the last one that has started by today (week 1 before the first sending day).
+  if (input.today) {
+    const today = input.today;
+    const current = Math.max(1, weeks.filter((x) => x.start <= today).length);
+    for (const x of weeks) x.status = x.week < current ? "done" : x.week === current ? "current" : "planned";
   }
   return weeks;
 }

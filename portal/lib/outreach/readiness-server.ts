@@ -5,7 +5,7 @@ import { getAccount, getCampaign, getWarmupAnalytics, isInstantlyConfigured, lis
 import { loadCampaignData, type CampaignData } from "@/lib/outreach/analytics-server";
 import { isApproved } from "@/lib/outreach/core";
 import { loadOutreachMessages, type OutreachMessageView } from "@/lib/outreach/core-server";
-import { addDays, asLiveSettings, dripQueue } from "@/lib/outreach/live";
+import { addDays, asLiveSettings, dripQueue, startingPaceHint } from "@/lib/outreach/live";
 import { activeCampaignIdsOf, campaignIdsOf, expectedGroupSequences, pushWeek } from "@/lib/outreach/live-server";
 import { heldPassFailure, pushInstant, spareFor, targetSendDay, type DeliveryProof } from "@/lib/outreach/presend";
 import { loadDecisions } from "@/lib/match/corrections-server";
@@ -405,6 +405,7 @@ function contextFor(supabase: ServiceClient, client: ScopeClient, weekStart: str
     const result = weekPlan({
       weekStart,
       launchDay: d.launchDay,
+      paceStart: d.paceStart,
       sendStartDay: d.sendStartDay,
       settings: d.settings,
       followups: d.followups,
@@ -584,7 +585,7 @@ async function clientStep(supabase: ServiceClient, n: number, ctx: Context, shar
     case 4: {
       const { plan } = await ctx.plan();
       const cap = capacityOf(plan);
-      return stamp({ state: "ok", value: String(cap.totalSends), detail: `${cap.totalSends} sends: ${cap.followups} follow-ups, ${cap.slots} new-lead slots.` }, cap);
+      return stamp({ state: "ok", value: String(cap.totalSends), detail: `${cap.totalSends} emails this week − ${cap.followups} follow-ups = ${cap.slots} new-lead slots.` }, cap);
     }
     case 5:
       return loadedStep(ctx);
@@ -672,7 +673,7 @@ async function leadListStep(supabase: ServiceClient, ctx: Context, stored: Recor
 }
 
 /**
- * Step 3: the week's days for one client, each with the pace it has if it sends (15 / 30, warm-up
+ * Step 3: the week's days for one client, each with the pace it has if it sends (15 / 30, starting pace
  * or not), whether it sends by default (a holiday doesn't), and whether it can send at all (a day
  * before the campaign's start can't: Instantly's start date holds it).
  */
@@ -682,6 +683,7 @@ async function paceStep(ctx: Context): Promise<StepResult> {
   const every = weekPlan({
     weekStart: ctx.weekStart,
     launchDay: d.launchDay,
+    paceStart: d.paceStart,
     sendStartDay: d.sendStartDay,
     settings: d.settings,
     followups: d.followups,
@@ -695,7 +697,9 @@ async function paceStep(ctx: Context): Promise<StepResult> {
     return {
       day: day.day,
       cap,
-      warmup: cap > 0 && cap < d.settings.daily_limit,
+      // The starting pace (the client's first 10 sending days), with its day number: not Instantly's warm-up.
+      warmup: Boolean(startingPaceHint(d.settings, d.paceStart, day.day)),
+      paceHint: startingPaceHint(d.settings, d.paceStart, day.day),
       defaultSending: day.sending,
       offReason: day.sending ? null : day.before ? "Before the campaign starts" : day.holiday ?? "Off",
       locked: Boolean(every.days[i].before),

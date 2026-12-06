@@ -7,7 +7,7 @@ import { CLAIM_NOTE } from "@/lib/outreach/bounce";
 import { loadOutreachMessages, type OutreachMessageView } from "@/lib/outreach/core-server";
 import { isApproved } from "@/lib/outreach/core";
 import { federalHolidayOn } from "@/lib/outreach/holidays";
-import { EASTERN, addDays, campaignWeek, capForWeek, clockIn, firstDayOf, isWeekendDay, localDate, newInvestorRoom, weekdaysBetween } from "@/lib/outreach/live";
+import { EASTERN, addDays, capForWeek, clockIn, firstDayOf, isWeekendDay, localDate, newInvestorRoom, paceWeek, weekdaysBetween } from "@/lib/outreach/live";
 import { activeCampaignIdsOf } from "@/lib/outreach/live-server";
 import { targetSendDay } from "@/lib/outreach/presend";
 import {
@@ -157,7 +157,7 @@ function liveClient(input: {
   const remaining = waiting.length;
 
   const nextPushDay = targetSendDay(now, tz);
-  const week = weekAhead({ today, launchDay: data.launchDay, sendStartDay: data.sendStartDay, settings, followups: data.followups, contacts: messages, queued: paused ? 0 : remaining, nextPushDay });
+  const week = weekAhead({ today, launchDay: data.launchDay, paceStart: data.paceStart, sendStartDay: data.sendStartDay, settings, followups: data.followups, contacts: messages, queued: paused ? 0 : remaining, nextPushDay });
   const todayDay = week[0];
   const next = week.slice(1).find((d) => d.sending) ?? null;
 
@@ -172,7 +172,7 @@ function liveClient(input: {
   const bouncedIds = new Set(bouncedToday.map((m) => m.id));
   const swapsToday = messages.filter((m) => m.replaces_message_id && bouncedIds.has(m.replaces_message_id) && m.pushed_at && firstDayOf(m, settings) === today).length;
   // The same sum as the Day done email (daily-summary-server.ts), so the two never disagree.
-  const todayCap = capForWeek(settings, campaignWeek(data.launchDay, today));
+  const todayCap = capForWeek(settings, paceWeek(data.paceStart, today));
   const planned = todayDay.sending ? Math.max(0, todayCap - newInvestorRoom(messages, today, settings, todayCap, data.followups, data.sendStartDay) - swapsToday) : 0;
   const unhandled = bouncedToday.filter((m) => !m.bounce || m.bounce.note === CLAIM_NOTE).length;
 

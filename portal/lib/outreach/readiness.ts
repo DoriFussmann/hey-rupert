@@ -138,6 +138,8 @@ export function weekPlan(input: {
   nextPushDay: string;
   /** Paused: no new investors are planned. */
   paused?: boolean;
+  /** The client's first sending day (live.ts paceStartOf), for the pace. Absent: worked out from launchDay. */
+  paceStart?: string | null;
   /** The client's confirmed day choices (step 3): true sends (a holiday too), false is off. Absent: as before. */
   sendingOn?: (day: string) => boolean | null | undefined;
 }): WeekPlan {
@@ -150,6 +152,7 @@ export function weekPlan(input: {
     contacts: input.contacts,
     nextPushDay: input.nextPushDay,
     ...(input.sendingOn ? { sendingOn: input.sendingOn } : {}),
+    ...(input.paceStart ? { paceStart: input.paceStart } : {}),
   };
   const waiting = Math.max(0, input.waiting);
   const available = Math.max(0, Math.min(waiting, input.available ?? waiting));

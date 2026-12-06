@@ -64,7 +64,7 @@ test("2. warm-up: ramps evenly from the first week's percentage to full (10, 20,
   // From 0%: week 1 sends nothing, week 2 half.
   assert.equal(schedule(inputs({ warmupWeeks: 2, warmupPercent: 0 })).capacity, full.capacity - 5 * 30 - 5 * 15);
   assert.ok(warm.firms < full.firms);
-  assert.ok(warm.bottlenecks.some((note) => note.startsWith("Warm-up")));
+  assert.ok(warm.bottlenecks.some((note) => note.startsWith("Starting pace")));
 });
 
 test("3. inboxes, sending limits and sending days scale the capacity", () => {
@@ -117,7 +117,7 @@ test("13. invalid inputs and boundaries", () => {
   assert.ok(inputProblems(inputs({ inboxes: 0 })).some((p) => p.startsWith("Sending inboxes")));
   assert.ok(inputProblems(inputs({ inboxes: 1.5 })).some((p) => p.includes("whole number")));
   assert.ok(inputProblems(inputs({ months: Number.NaN })).some((p) => p.includes("enter a number")));
-  assert.ok(inputProblems(inputs({ warmupWeeks: 5, months: 1 })).some((p) => p.includes("warm-up lasts")));
+  assert.ok(inputProblems(inputs({ warmupWeeks: 5, months: 1 })).some((p) => p.includes("starting pace lasts")));
   assert.ok(inputProblems(inputs({ contactsPerFirm: 5, emailsPerInboxPerDay: 4 })).some((p) => p.includes("same day")));
   assert.ok(inputProblems(inputs({ months: 1, followUps: 5, followUpDelayDays: 7 })).some((p) => p.includes("sequence takes")));
   assert.throws(() => schedule(inputs({ inboxes: -1 })));

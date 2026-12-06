@@ -387,7 +387,7 @@ export function ThePlan({
                 onChange={(e) => setBoxes({ ...boxes, [key]: e.target.value })}
               />
               <span className="mt-xs block text-body-sm text-muted">
-                {key === "warmupPercent" && warmupPerDay !== null ? `= ${n(warmupPerDay)} emails a day during the warm-up. ` : ""}
+                {key === "warmupPercent" && warmupPerDay !== null ? `= ${n(warmupPerDay)} emails a day at the starting pace. ` : ""}
                 {PLAN_LIMITS[key].hint ?? ""}
               </span>
             </label>
