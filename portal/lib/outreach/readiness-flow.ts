@@ -291,6 +291,8 @@ export type LeadRow = {
   email: string;
   /** Verified before this week's checks (a pass, or a check under 180 days old): never re-checked. */
   verifiedBefore: boolean;
+  /** When a verified lead's address was last shown to work (null when no date is on record). */
+  verifiedAt?: string | null;
   webState: WebState | null;
   hunterState: HunterState | null;
   swapState: SwapState | null;
@@ -782,4 +784,13 @@ export function fixedDayBlock(input: {
 /** At Confirm, choices on days already too late are dropped (they keep their default): which ones, in words. */
 export function tooLateChoices(cells: PaceCell[], choices: Record<string, boolean> | undefined) {
   return cells.filter((c) => c.tooLate && !c.locked && choices?.[c.day] !== undefined && choices[c.day] !== c.defaultSending).map((c) => ({ day: c.day, stays: c.defaultSending }));
+}
+
+/** Step 7's Verified column: "No", or "Yes" with how long ago (checks are good for 180 days). */
+export function verifiedLabel(lead: { verifiedBefore: boolean; verifiedAt?: string | null }, now: number): string {
+  if (!lead.verifiedBefore) return "No";
+  const t = lead.verifiedAt ? Date.parse(lead.verifiedAt) : NaN;
+  if (!Number.isFinite(t)) return "Yes";
+  const days = Math.max(0, Math.floor((now - t) / 86_400_000));
+  return days === 0 ? "Yes · today" : `Yes · ${days} ${days === 1 ? "day" : "days"}`;
 }

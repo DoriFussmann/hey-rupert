@@ -10,7 +10,7 @@ import { activeCampaignIdsOf, campaignIdsOf, expectedGroupSequences, pushWeek } 
 import { heldPassFailure, pushInstant, spareFor, targetSendDay, type DeliveryProof } from "@/lib/outreach/presend";
 import { loadDecisions } from "@/lib/match/corrections-server";
 import { emailKey } from "@/lib/match/verify";
-import { classifyLeads, runCheckStage, type StageLead, type StageResult } from "@/lib/outreach/presend-server";
+import { classifyLeadsDetailed, runCheckStage, type StageLead, type StageResult } from "@/lib/outreach/presend-server";
 import { PORTAL_URL } from "@/lib/portal-url";
 import { asSourceBucket, BUCKET_LABEL, SOURCE_BUCKETS, type SourceBucket } from "@/lib/outreach/source-copy";
 import { loadWarRoom, type WarRoom } from "@/lib/outreach/war-room-server";
@@ -324,6 +324,7 @@ function leadFromRow(row: Row): LeadRow & { webSteps: unknown; lookup: boolean; 
     fund: String(row.fund ?? ""),
     email: String(row.email ?? ""),
     verifiedBefore: row.verified_before === true,
+    verifiedAt: row.verified_at ? String(row.verified_at) : null,
     webState: (s(row.web_state) as LeadRow["webState"]) ?? null,
     hunterState: (s(row.hunter_state) as LeadRow["hunterState"]) ?? null,
     swapState: (s(row.swap_state) as LeadRow["swapState"]) ?? null,
@@ -635,7 +636,7 @@ async function leadListStep(supabase: ServiceClient, ctx: Context, stored: Recor
   const [messages, d] = await Promise.all([ctx.messages(), ctx.data()]);
   const spares = spareFor(required);
   const list = queueFor(messages, ctx, d).slice(0, required + spares);
-  const classes = await classifyLeads(supabase, ctx.client.id, list);
+  const classes = await classifyLeadsDetailed(supabase, ctx.client.id, list);
   if (!classes.ok) throw new Error(classes.error);
   const { error: delError } = await supabase.from("readiness_leads").delete().eq("week_start", ctx.weekStart).eq("client_id", ctx.client.id);
   if (delError) throw new Error(delError.message);
@@ -647,7 +648,8 @@ async function leadListStep(supabase: ServiceClient, ctx: Context, stored: Recor
     person: m.person.name,
     fund: m.fund_name,
     email: m.person.email,
-    verified_before: classes.value.get(m.id) === "verified",
+    verified_before: classes.value.get(m.id)?.kind === "verified",
+    verified_at: classes.value.get(m.id)?.verifiedAt ?? null,
     // Every lead enters the web stage; one verified before only gets the cheap re-check there (no search).
     web_state: "pending",
     updated_at: new Date().toISOString(),
@@ -1383,7 +1385,7 @@ export async function loadGuidedView(supabase: ServiceClient, weekStart: string)
     clients: scope.clients.map((c) => ({ id: c.id, company: c.company, startDay: s(c.campaign.send_start_day), held: flow.held.includes(c.id) })),
     results: Object.fromEntries(scope.clients.map((c) => [c.id, results.get(c.id) ?? {}])) as Record<string, Record<string, StepResult>>,
     // The page doesn't need the held web steps.
-    leads: leads.leads.map((l): LeadRow => ({ clientId: l.clientId, messageId: l.messageId, position: l.position, person: l.person, fund: l.fund, email: l.email, verifiedBefore: l.verifiedBefore, webState: l.webState, hunterState: l.hunterState, swapState: l.swapState, reason: l.reason, how: l.how, replacement: l.replacement, cost: l.cost, updatedAt: l.updatedAt })),
+    leads: leads.leads.map((l): LeadRow => ({ clientId: l.clientId, messageId: l.messageId, position: l.position, person: l.person, fund: l.fund, email: l.email, verifiedBefore: l.verifiedBefore, verifiedAt: l.verifiedAt, webState: l.webState, hunterState: l.hunterState, swapState: l.swapState, reason: l.reason, how: l.how, replacement: l.replacement, cost: l.cost, updatedAt: l.updatedAt })),
     clientStates,
     states,
     lock: busy ? { job: busy.job, startedAt: busy.started_at } : null,

@@ -66,3 +66,6 @@ create table if not exists public.readiness_leads (
 );
 create index if not exists readiness_leads_week_client on public.readiness_leads (week_start, client_id, position);
 alter table public.readiness_leads enable row level security;
+
+-- Step 7 shows how long ago a lead was verified (2026-12-06).
+alter table public.readiness_leads add column if not exists verified_at timestamptz;

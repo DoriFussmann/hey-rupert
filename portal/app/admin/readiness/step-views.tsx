@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 import { StateIcon } from "@/app/admin/war-room/state-icon";
 import { dayShort, type StepResult } from "@/lib/outreach/readiness";
-import { costOf, stageOf, stageProgress, stepKey, stepTitle, type LeadRow, type Stage } from "@/lib/outreach/readiness-flow";
+import { costOf, stageOf, stageProgress, stepKey, stepTitle, verifiedLabel, type LeadRow, type Stage } from "@/lib/outreach/readiness-flow";
 import { Step1, Step2, Step3, Step4, Step5, Step6 } from "@/app/admin/readiness/step-tables";
 import type { GuidedView } from "@/lib/outreach/readiness-server";
 
@@ -289,7 +289,7 @@ export function StepView({
                             <td className={td}>{l.person}</td>
                             <td className={td}>{l.fund}</td>
                             <td className={`${td} font-mono text-[12px]`}>{l.email}</td>
-                            <td className={td}>{l.verifiedBefore ? "Yes, not re-checked" : "To check"}</td>
+                            <td className={td}>{verifiedLabel(l, Date.now())}</td>
                           </tr>
                         ))}
                       </tbody>
