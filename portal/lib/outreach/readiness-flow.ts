@@ -22,7 +22,7 @@ export const GUIDED_STEPS = [
   { n: 5, group: "B", title: "Already loaded" },
   { n: 6, group: "B", title: "Leads to add" },
   { n: 7, group: "B", title: "The lead list" },
-  { n: 8, group: "C", title: "Web check" },
+  { n: 8, group: "C", title: "Email verification" },
   { n: 9, group: "C", title: "Hunter check" },
   { n: 10, group: "C", title: "Swaps" },
   { n: 11, group: "C", title: "Final list" },
@@ -40,8 +40,12 @@ export const GROUPS: Record<string, string> = { A: "Set up the week", B: "How ma
 
 export type StepNo = (typeof GUIDED_STEPS)[number]["n"];
 
-/** Steps listed but not available. None since Part B (the push, 2026-12-05). */
-export const UNAVAILABLE_STEPS: readonly number[] = [];
+/**
+ * Retired steps: the old Hunter check (9) and Swaps (10), merged into Email verification (8) on
+ * 2026-12-06. Their internal ids stay so stored weeks keep their meaning; they are never shown,
+ * never run and never required (confirming 8 confirms them).
+ */
+export const UNAVAILABLE_STEPS: readonly number[] = [9, 10];
 /** The lead stages: they run in chunks until every lead in them is done. */
 export const STAGE_STEPS = { 8: "web", 9: "hunter", 10: "swap" } as const;
 export type Stage = (typeof STAGE_STEPS)[keyof typeof STAGE_STEPS];
@@ -52,6 +56,11 @@ export function isStepNo(value: unknown): value is StepNo {
 
 export const stepTitle = (n: number) => GUIDED_STEPS.find((s) => s.n === n)?.title ?? `Step ${n}`;
 export const isAvailable = (n: number) => isStepNo(n) && !UNAVAILABLE_STEPS.includes(n);
+/** The number the page shows: steps counted without the retired ones (1 to 17). Internal ids don't change. */
+export const displayNo = (n: number) => {
+  const i = GUIDED_STEPS.filter((s) => isAvailable(s.n)).findIndex((s) => s.n === n);
+  return i >= 0 ? i + 1 : n;
+};
 export const stageOf = (n: number): Stage | null => (n in STAGE_STEPS ? STAGE_STEPS[n as keyof typeof STAGE_STEPS] : null);
 /** Per-client results are stored under this key in weekly_readiness.steps. */
 export const stepKey = (n: number) => `s${n}`;
@@ -81,8 +90,16 @@ export function asFlow(value: { confirmed?: unknown; ran?: unknown; held?: unkno
     }
     return out;
   };
+  const confirmed = marks(value?.confirmed);
+  // A week stored before Email verification (2026-12-06): old step 8 (Web check) confirmed alone
+  // isn't the new step confirmed; it is only when 9 and 10 were too (or the admin confirms the new step).
+  if (confirmed["8"] && !(confirmed["9"] && confirmed["10"])) {
+    delete confirmed["8"];
+    delete confirmed["9"];
+    delete confirmed["10"];
+  }
   return {
-    confirmed: marks(value?.confirmed),
+    confirmed,
     ran: marks(value?.ran),
     held: Array.isArray(value?.held) ? Array.from(new Set((value!.held as unknown[]).map(String))) : [],
   };
@@ -102,7 +119,7 @@ export function canRun(flow: FlowState, n: number): Gate {
   if (!isStepNo(n)) return { ok: false, reason: "Unknown step." };
   if (!isAvailable(n)) return { ok: false, reason: "Not available yet: the push to Instantly comes in a later release." };
   const open = available.filter((m) => m < n && !flow.confirmed[m]);
-  if (open.length) return { ok: false, reason: `Confirm step ${open[0]} (${stepTitle(open[0])}) first.` };
+  if (open.length) return { ok: false, reason: `Confirm step ${displayNo(open[0])} (${stepTitle(open[0])}) first.` };
   return { ok: true };
 }
 
@@ -136,7 +153,9 @@ export function afterRun(flow: FlowState, n: number, mark: Mark): FlowState {
 }
 
 export function afterConfirm(flow: FlowState, n: number, mark: Mark): FlowState {
-  return { ...flow, confirmed: { ...flow.confirmed, [n]: mark } };
+  // Confirming Email verification confirms the retired Hunter check and Swaps with it.
+  const retired = n === VERIFY_STEP ? Object.fromEntries(UNAVAILABLE_STEPS.map((r) => [r, mark])) : {};
+  return { ...flow, confirmed: { ...flow.confirmed, ...retired, [n]: mark } };
 }
 
 /** Steps a re-do of `n` would un-confirm (for the warning). */
@@ -564,7 +583,7 @@ export function selectWeekLeads<T extends { id: string; send_check: "pass" | "fa
 // The page: which steps compute on their own, and the weeks offered (CEO, 2026-12-05 evening)
 
 /** Steps that spend money or write to Instantly: they start only on their own button. */
-export const STARTED_STEPS: Record<number, string> = { 8: "Start web check", 9: "Start Hunter check", 10: "Start Swaps", 17: "Push to Instantly" };
+export const STARTED_STEPS: Record<number, string> = { 8: "Verify all", 17: "Push to Instantly" };
 /** Every other available step only reads or computes: it runs by itself when it opens. */
 export const isAutoStep = (n: number) => isAvailable(n) && !(n in STARTED_STEPS);
 
@@ -793,4 +812,99 @@ export function verifiedLabel(lead: { verifiedBefore: boolean; verifiedAt?: stri
   if (!Number.isFinite(t)) return "Yes";
   const days = Math.max(0, Math.floor((now - t) / 86_400_000));
   return days === 0 ? "Yes · today" : `Yes · ${days} ${days === 1 ? "day" : "days"}`;
+}
+
+// ---------------------------------------------------------------------------
+// Email verification (step 8, CEO 2026-12-06): the web, Hunter and Swap stages run on the lead
+// table, name by name, client by client. The checks themselves are unchanged (runCheckStage).
+
+/** The internal id of Email verification (it was the Web check). */
+export const VERIFY_STEP = 8;
+/** Leads checked together: small enough to read as name by name. */
+export const VERIFY_BATCH = 4;
+
+const pendingIn = (r: LeadRow) => r.webState === "pending" || r.hunterState === "pending" || r.swapState === "pending";
+
+/** Email verification is complete when no active lead waits in any stage. */
+export function verifyComplete(rows: LeadRow[], held: string[] = [], scope?: string[]) {
+  return stageComplete(rows, "web", held, scope) && stageComplete(rows, "hunter", held, scope) && stageComplete(rows, "swap", held, scope);
+}
+
+/**
+ * The next piece of work: the first active client (in the given order) with a lead still waiting;
+ * within it, the leads waiting on Hunter first, then those waiting on a Swap (both come from the
+ * batch already web-checked), and only then the next VERIFY_BATCH names for the web check, by
+ * position. So each batch goes through every stage it needs before the next names start. Null:
+ * nothing left.
+ */
+export function nextVerifyWork(rows: LeadRow[], clientOrder: string[], held: string[] = [], batch = VERIFY_BATCH): { clientId: string; stage: Stage; ids: string[] } | null {
+  for (const clientId of clientOrder) {
+    if (held.includes(clientId)) continue;
+    const mine = rows.filter((r) => r.clientId === clientId).sort((a, b) => a.position - b.position);
+    for (const stage of ["hunter", "swap", "web"] as const) {
+      const ids = mine.filter((r) => stateOf(r, stage) === "pending").slice(0, batch).map((r) => r.messageId);
+      if (ids.length) return { clientId, stage, ids };
+    }
+  }
+  return null;
+}
+
+export type LeadProgress = { label: string; tone: "ok" | "running" | "waiting" | "out" | "error" | "muted"; detail: string | null };
+
+/**
+ * One lead's status in the table's Verified column. `active`: the leads being checked right now
+ * and in which stage (nextVerifyWork while the run is on), so they show "Web…" / "Hunter…" /
+ * "Swapping…". `verifiedBefore`: the "Yes · N days" label for a lead verified in the last 180 days.
+ */
+export function leadProgress(row: LeadRow, active: { ids: string[]; stage: Stage } | null, verifiedBefore: string): LeadProgress {
+  const now = (stage: Stage) => Boolean(active && active.stage === stage && active.ids.includes(row.messageId));
+  if (row.swapState === "swapped") return { label: "Swapped out", tone: "out", detail: row.reason };
+  if (row.swapState === "out") return { label: "No replacement", tone: "error", detail: row.reason };
+  if (row.swapState === "pending") return now("swap") ? { label: "Swapping…", tone: "running", detail: row.reason } : { label: "To Swap", tone: "waiting", detail: row.reason };
+  if (row.swapState === "error" || row.hunterState === "error" || row.webState === "error") return { label: "Error: retry", tone: "error", detail: row.reason };
+  if (row.swapState === "gone" || row.hunterState === "gone" || row.webState === "gone") return { label: "Not in line", tone: "muted", detail: row.reason };
+  if (row.hunterState === "pass") return { label: "Verified · Hunter", tone: "ok", detail: row.reason };
+  if (row.hunterState === "pending") return now("hunter") ? { label: "Hunter…", tone: "running", detail: null } : { label: "Hunter next", tone: "waiting", detail: null };
+  if (row.webState === "pass") return row.verifiedBefore || row.how === "verified" || row.how === "reused" ? { label: verifiedBefore, tone: "ok", detail: row.reason } : { label: "Verified · web", tone: "ok", detail: row.reason };
+  if (row.webState === "pending") {
+    if (row.verifiedBefore) return { label: verifiedBefore, tone: "ok", detail: null };
+    return now("web") ? { label: "Web…", tone: "running", detail: null } : { label: "Waiting", tone: "waiting", detail: null };
+  }
+  return { label: row.verifiedBefore ? verifiedBefore : "No", tone: row.verifiedBefore ? "ok" : "muted", detail: null };
+}
+
+/** A lead that ended verified: passed (web, Hunter or already), or Swapped for a replacement that passed. */
+const endedVerified = (r: LeadRow) => r.webState === "pass" || r.hunterState === "pass" || (r.swapState === "swapped" && r.replacement?.pass !== false);
+
+/** One client's panel once its leads are done: verified (Swaps included), swapped, not verified; short when under To add. */
+export function verifySummary(rows: LeadRow[], toAdd: number) {
+  const done = rows.length > 0 && !rows.some(pendingIn);
+  const verified = rows.filter(endedVerified).length;
+  const swapped = rows.filter((r) => r.swapState === "swapped").length;
+  const notVerified = rows.filter((r) => !pendingIn(r) && !endedVerified(r) && r.webState !== "gone" && r.hunterState !== "gone" && r.swapState !== "gone").length;
+  return { done, total: rows.length, verified, swapped, notVerified, short: done && verified < toAdd };
+}
+
+/** Step 8's cell for one client: still going; short of To add (a problem, as at step 11); errors to retry (a watch); or verified. */
+export function verifyCell(rows: LeadRow[], toAdd: number): Cell {
+  const sum = verifySummary(rows, toAdd);
+  const errors = rows.filter((r) => r.webState === "error" || r.hunterState === "error" || r.swapState === "error").length;
+  const line = `${sum.verified} verified${sum.swapped ? `, ${sum.swapped} swapped` : ""}${sum.notVerified ? `, ${sum.notVerified} not verified` : ""} (to add ${toAdd}).`;
+  if (rows.length === 0) return cell("na", "None", "No lead to verify: nothing to add this week.");
+  if (!sum.done) return cell("pending", `${rows.filter((r) => !pendingIn(r)).length} / ${rows.length}`, `Verifying: ${line}`);
+  if (sum.short) return cell("problem", `${sum.verified} / ${toAdd}`, `${line} Short by ${toAdd - sum.verified}: retry the failed, approve more investors, or hold the client out.`);
+  if (errors) return cell("watch", `${sum.verified} verified`, `${line} ${errors} couldn't be checked: Retry failed.`);
+  return cell("ok", `${sum.verified} verified`, line);
+}
+
+/** Re-do of Email verification: only leads that errored go back to waiting; a lead with a pass (or Swapped) is never touched. */
+export function redoVerifyRows(rows: LeadRow[]): LeadRow[] {
+  return rows.map((r) => {
+    if (r.swapState === "error") return { ...r, swapState: "pending" };
+    // The address changed since the web check (a Hunter error with the web waiting again): the web goes first.
+    if (r.hunterState === "error" && r.webState === "pending") return { ...r, hunterState: null };
+    if (r.hunterState === "error") return { ...r, hunterState: "pending" };
+    if (r.webState === "error") return { ...r, webState: "pending", hunterState: null, swapState: null };
+    return r;
+  });
 }

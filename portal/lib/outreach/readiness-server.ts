@@ -51,13 +51,15 @@ import {
   inboxHealthCell,
   isAvailable,
   paceCell,
-  redoStageRows,
   requiredCell,
   requiredOf,
   setHold,
-  stageCell,
-  stageComplete,
-  stageOf,
+  nextVerifyWork,
+  redoVerifyRows,
+  verifyCell,
+  verifyComplete,
+  verifySummary,
+  VERIFY_STEP,
   stepKey,
   stepTitle,
   summaryEmail,
@@ -865,15 +867,15 @@ export async function runGuidedStep(supabase: ServiceClient, input: { weekStart:
     if (night) return { ok: false, error: night.reason };
   }
   const mark: Mark = { at: new Date().toISOString(), by: input.by };
-  const stage = stageOf(input.n);
   const { scope, active } = await activeClients(supabase, week.value.flow);
   if (scope.error) return { ok: false, error: scope.error };
 
-  if (stage) {
-    // Leads still unresolved go back to waiting in this stage; a lead with a pass is never reset.
+  if (input.n === VERIFY_STEP) {
+    // Verify all (or Re-do): only leads that errored go back to waiting; a lead with a pass is never reset.
+    // The chunks (runStageChunk) then work through whatever waits, client by client, name by name.
     const { leads, error } = await loadLeads(supabase, input.weekStart);
     if (error) return { ok: false, error };
-    const reset = redoStageRows(leads, stage);
+    const reset = redoVerifyRows(leads);
     for (let i = 0; i < leads.length; i += 1) {
       const a = leads[i];
       const b = reset[i];
@@ -887,8 +889,8 @@ export async function runGuidedStep(supabase: ServiceClient, input: { weekStart:
     }
     const saved = await changeWeek(supabase, input.weekStart, (w) => ({ ...w, flow: afterRun(w.flow, input.n, mark) }));
     if (!saved.ok) return saved;
-    await refreshStageCells(supabase, input.weekStart, stage, active.map((c) => c.id));
-    return { ok: true };
+    await refreshVerifyCells(supabase, input.weekStart, active.map((c) => c.id));
+    return savedResult(saved.value);
   }
 
   // One run of a step at a time (a second click, another tab): claimed first, released at the end.
@@ -937,12 +939,11 @@ export async function runGuidedStep(supabase: ServiceClient, input: { weekStart:
   return saved.ok ? savedResult(saved.value) : saved;
 }
 
-/** Whether a step's run is complete: a lead stage is complete when no active lead waits in it. */
+/** Whether a step's run is complete: Email verification is complete when no active lead waits in any stage. */
 async function isComplete(supabase: ServiceClient, weekStart: string, n: number, held: string[], scopeIds: string[]) {
-  const stage = stageOf(n);
-  if (!stage) return true;
+  if (n !== VERIFY_STEP) return true;
   const { leads } = await loadLeads(supabase, weekStart);
-  return stageComplete(leads, stage, held, scopeIds);
+  return verifyComplete(leads, held, scopeIds);
 }
 
 /**
@@ -955,6 +956,9 @@ export async function confirmGuidedStep(supabase: ServiceClient, input: { weekSt
   const week = await loadWeek(supabase, input.weekStart);
   if (!week.ok) return week;
   const scope = await readinessScope(supabase);
+  // Email verification's cells are worked out again first, so Confirm judges the leads as they are now
+  // (a week carried over from the old three steps may hold an older Web check cell).
+  if (input.n === VERIFY_STEP) await refreshVerifyCells(supabase, input.weekStart, scope.clients.filter((c) => !week.value.flow.held.includes(c.id)).map((c) => c.id));
   const results = await loadClientResults(supabase, input.weekStart);
   const scopeIds = scope.clients.map((c) => c.id);
   const gate = canConfirm(week.value.flow, input.n, {
@@ -1067,12 +1071,13 @@ export async function holdClient(supabase: ServiceClient, input: { weekStart: st
 // The lead stages (steps 8 to 10), in chunks
 
 /** Each active client's cell for a lead stage, from its rows. */
-async function refreshStageCells(supabase: ServiceClient, weekStart: string, stage: Stage, clientIds: string[]) {
-  const n = stage === "web" ? 8 : stage === "hunter" ? 9 : 10;
-  const { leads } = await loadLeads(supabase, weekStart);
+/** Each client's Email verification cell, from its leads, against its To add (step 6). */
+async function refreshVerifyCells(supabase: ServiceClient, weekStart: string, clientIds: string[]) {
+  const [{ leads }, results] = await Promise.all([loadLeads(supabase, weekStart), loadClientResults(supabase, weekStart)]);
   for (const id of clientIds) {
     const rows = leads.filter((l) => l.clientId === id);
-    await saveClientStep(supabase, weekStart, id, stepKey(n), stamp(stageCell(rows, stage), { cost: costOf(rows) }));
+    const toAdd = Number((results.get(id)?.[stepKey(6)]?.data as Required | undefined)?.required ?? 0);
+    await saveClientStep(supabase, weekStart, id, stepKey(VERIFY_STEP), stamp(verifyCell(rows, toAdd), { cost: costOf(rows), ...verifySummary(rows, toAdd), toAdd }));
   }
 }
 
@@ -1106,79 +1111,94 @@ function patchFor(stage: Stage, r: StageResult, prevCost: LeadRow["cost"]): Row 
  * starting chunk after chunk.
  */
 export async function runStageChunk(supabase: ServiceClient, input: { weekStart: string; n: number; deadline: number }) {
-  const stage = stageOf(input.n);
-  if (!stage) return { ok: false as const, error: "Not a lead stage." };
+  // Email verification only (old pages may still ask for the retired 9 and 10: the same work).
+  const n = VERIFY_STEP;
   const night = await nightlyGate(supabase);
   if (night) return { ok: false as const, error: night.reason };
   const week = await loadWeek(supabase, input.weekStart);
   if (!week.ok) return week;
   const flow = week.value.flow;
-  if (!canRun(flow, input.n).ok || !flow.ran[input.n] || flow.confirmed[input.n]) return { ok: false as const, error: "This stage isn't running." };
-  const { leads, error } = await loadLeads(supabase, input.weekStart);
-  if (error) return { ok: false as const, error };
+  if (!canRun(flow, n).ok || !flow.ran[n] || flow.confirmed[n]) return { ok: false as const, error: "Email verification isn't running." };
   const { scope, active } = await activeClients(supabase, flow);
   if (scope.error) return { ok: false as const, error: scope.error };
-  const stateKey = stage === "web" ? "webState" : stage === "hunter" ? "hunterState" : "swapState";
-  const column = stateColumn(stage);
   let outOfTime = false;
   let changed = 0;
   const errors: string[] = [];
   const startedAt = new Date().toISOString();
 
   // Clients that left scope (no longer live): their waiting leads are done, as gone.
+  const first = await loadLeads(supabase, input.weekStart);
+  if (first.error) return { ok: false as const, error: first.error };
   const inScope = new Set(scope.clients.map((c) => c.id));
-  for (const l of leads.filter((x) => !inScope.has(x.clientId) && x[stateKey] === "pending")) {
-    const { error: goneError } = await supabase
-      .from("readiness_leads")
-      .update({ [column]: "gone", reason: "The client is no longer live.", updated_at: new Date().toISOString() })
-      .eq("week_start", input.weekStart)
-      .eq("message_id", l.messageId);
-    if (goneError) errors.push(goneError.message);
-    else changed += 1;
+  for (const l of first.leads.filter((x) => !inScope.has(x.clientId))) {
+    for (const stage of ["web", "hunter", "swap"] as const) {
+      const key = stage === "web" ? "webState" : stage === "hunter" ? "hunterState" : "swapState";
+      if (l[key] !== "pending") continue;
+      const { error: goneError } = await supabase
+        .from("readiness_leads")
+        .update({ [stateColumn(stage)]: "gone", reason: "The client is no longer live.", updated_at: new Date().toISOString() })
+        .eq("week_start", input.weekStart)
+        .eq("message_id", l.messageId);
+      if (goneError) errors.push(goneError.message);
+      else changed += 1;
+    }
   }
 
-  for (const client of active) {
-    const waiting = leads.filter((l) => l.clientId === client.id && l[stateKey] === "pending");
-    if (waiting.length === 0) continue;
+  // Client by client, a few names at a time, each batch through every stage it needs (nextVerifyWork).
+  const order = active.map((c) => c.id);
+  const touched = new Set<string>();
+  for (;;) {
     const budgetMs = verifyBudget(input.deadline, Date.now());
     if (budgetMs <= 0) {
       outOfTime = true;
       break;
     }
-    const byId = new Map(waiting.map((l) => [l.messageId, l]));
-    const stageLeads: StageLead[] = waiting.map((l) => ({
-      messageId: l.messageId,
-      webSteps: (l.webSteps as StageLead["webSteps"]) ?? null,
-      reuseMailbox: l.reuseMailbox,
-      lookup: l.lookup,
-      reason: l.reason,
-      checkedEmail: l.email,
-    }));
-    const ran = await runCheckStage(supabase, client.id, stage, stageLeads, {
+    const { leads, error } = await loadLeads(supabase, input.weekStart);
+    if (error) {
+      errors.push(error);
+      break;
+    }
+    const work = nextVerifyWork(leads, order, flow.held);
+    if (!work) break;
+    const stage = work.stage;
+    const column = stateColumn(stage);
+    const byId = new Map(leads.map((l) => [l.messageId, l]));
+    const stageLeads: StageLead[] = work.ids.map((id) => {
+      const l = byId.get(id)!;
+      return { messageId: l.messageId, webSteps: (l.webSteps as StageLead["webSteps"]) ?? null, reuseMailbox: l.reuseMailbox, lookup: l.lookup, reason: l.reason, checkedEmail: l.email };
+    });
+    let batchChanged = 0;
+    const ran = await runCheckStage(supabase, work.clientId, stage, stageLeads, {
       budgetMs,
       onResult: async (r) => {
         const where = (q: ReturnType<ReturnType<ServiceClient["from"]>["update"]>) => q.eq("week_start", input.weekStart).eq("message_id", r.messageId);
         const { error: saveError } = await where(supabase.from("readiness_leads").update(patchFor(stage, r, byId.get(r.messageId)?.cost ?? null)));
         if (!saveError) {
-          changed += 1;
+          batchChanged += 1;
           return;
         }
         // Not saved: the lead is marked an error (done, shown, re-doable) rather than left waiting for ever.
         const { error: markError } = await where(
           supabase.from("readiness_leads").update({ [column]: "error", reason: `Result not saved: ${saveError.message}`.slice(0, 500), updated_at: new Date().toISOString() }),
         );
-        if (!markError) changed += 1;
+        if (!markError) batchChanged += 1;
         throw new Error(`${r.messageId}: result not saved: ${saveError.message}`);
       },
     });
-    errors.push(...ran.errors.map((e) => `${client.company}: ${e}`));
-    await refreshStageCells(supabase, input.weekStart, stage, [client.id]);
+    changed += batchChanged;
+    touched.add(work.clientId);
+    const company = active.find((c) => c.id === work.clientId)?.company ?? "A client";
+    errors.push(...ran.errors.map((e) => `${company}: ${e}`));
+    await refreshVerifyCells(supabase, input.weekStart, [work.clientId]);
     if (ran.outOfTime) {
       outOfTime = true;
       break;
     }
+    // A batch that moved no lead would be asked for again for ever: stop, and let the page show it.
+    if (batchChanged === 0) break;
   }
-  await changeWeek(supabase, input.weekStart, (w) => ({ ...w, results: { ...w.results, [`chunk${input.n}`]: { at: startedAt, changed, errors: errors.slice(0, 5) } } }));
+  if (touched.size === 0) await refreshVerifyCells(supabase, input.weekStart, order);
+  await changeWeek(supabase, input.weekStart, (w) => ({ ...w, results: { ...w.results, [`chunk${n}`]: { at: startedAt, changed, errors: errors.slice(0, 5) } } }));
   return { ok: true as const, outOfTime, changed, errors };
 }
 
@@ -1326,7 +1346,7 @@ async function buildSummary(supabase: ServiceClient, weekStart: string, flow: Fl
     const watches: string[] = [];
     for (let n = 3; n <= 16; n += 1) {
       const res = r[stepKey(n)];
-      if (flow.confirmed[n] && res?.state === "watch") watches.push(`${stepTitle(n)}: ${res.detail}`);
+      if (isAvailable(n) && flow.confirmed[n] && res?.state === "watch") watches.push(`${stepTitle(n)}: ${res.detail}`);
     }
     const final = r[stepKey(11)]?.data as { required?: number; verified?: number; swapped?: number } | undefined;
     const push = r[stepKey(17)]?.data as { weekPushed?: number; byDay?: string } | undefined;

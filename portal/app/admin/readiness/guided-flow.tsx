@@ -16,8 +16,9 @@ import {
   isAvailable,
   shouldAutoCompute,
   redoLoses,
-  stageComplete,
-  stageOf,
+  displayNo,
+  verifyComplete,
+  VERIFY_STEP,
   stepStatus,
   stepTitle,
   type StepStatus,
@@ -46,6 +47,7 @@ const when = (at: string) =>
 
 const button =
   "rounded-md border border-border bg-surface px-md py-sm text-body-sm text-secondary transition-colors duration-hover hover:text-heading disabled:cursor-not-allowed disabled:opacity-40";
+const quiet = "text-[13px] text-secondary underline-offset-2 hover:text-heading hover:underline disabled:opacity-40";
 const primary = "rounded-md bg-primary px-md py-sm text-body-sm text-white transition-colors duration-hover hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-40";
 
 export function GuidedFlow({ view, choices, initialStep }: { view: GuidedView; choices: { weekStart: string; label: string }[]; initialStep: number }) {
@@ -63,12 +65,9 @@ export function GuidedFlow({ view, choices, initialStep }: { view: GuidedView; c
   const { flow, weekStart } = view;
   const scopeIds = view.clients.map((c) => c.id);
 
-  const complete = (n: number) => {
-    const stage = stageOf(n);
-    return stage ? stageComplete(view.leads, stage, flow.held, scopeIds) : true;
-  };
+  const complete = (n: number) => (n === VERIFY_STEP ? verifyComplete(view.leads, flow.held, scopeIds) : true);
   const statusOf = (n: number) => stepStatus(flow, n, { complete: complete(n) });
-  const runningStage = [8, 9, 10].find((n) => statusOf(n) === "running") ?? null;
+  const runningStage = statusOf(VERIFY_STEP) === "running" ? VERIFY_STEP : null;
   const lastChunk = runningStage ? ((view.weekResults[`chunk${runningStage}`] as { at: string; changed: number } | undefined) ?? null) : null;
   const decision = chunkDecision({
     running: runningStage != null,
@@ -121,7 +120,7 @@ export function GuidedFlow({ view, choices, initialStep }: { view: GuidedView; c
   }
 
   const run = (n: number) => {
-    if (stageOf(n)) lastKick.current = Date.now();
+    if (n === VERIFY_STEP) lastKick.current = Date.now();
     return act(`run-${n}`, () => runStepAction(weekStart, n));
   };
   const askRun = (n: number) => {
@@ -175,54 +174,50 @@ export function GuidedFlow({ view, choices, initialStep }: { view: GuidedView; c
         ) : null}
 
         <section aria-label="This step" className="mt-md rounded-card border border-border bg-surface p-md shadow-sm lg:sticky lg:top-md lg:z-10">
-          <h2 className="text-h4">
-            <span className="font-mono text-secondary">{selected}</span> {stepTitle(selected)}
-          </h2>
-          <p className="mt-xs text-[13px] text-secondary">
-            {busy === `run-${selected}` ? (STARTED_STEPS[selected] ? "Starting…" : "Computing…") : STATUS_TEXT[status]}
-            {flow.confirmed[selected] ? ` · confirmed ${when(flow.confirmed[selected].at)}${flow.confirmed[selected].by ? ` by ${flow.confirmed[selected].by}` : ""}` : ""}
-          </p>
-          {status === "unavailable" ? (
-            <p className="mt-sm text-body-sm text-secondary">Not available.</p>
-          ) : status === "locked" ? (
-            <p className="mt-sm text-body-sm text-secondary">Confirm the steps before this one first.</p>
-          ) : STARTED_STEPS[selected] ? (
-            // Steps that spend money or write: an explicit, named start; Re-do once started.
-            <div className="mt-sm flex flex-wrap items-center gap-sm">
-              {!flow.ran[selected] ? (
+          {/* One row: the step and its state on the left, its main action on the right; quiet links beneath. */}
+          <div className="flex items-start justify-between gap-sm">
+            <div className="min-w-0">
+              <h2 className="text-h4">
+                <span className="font-mono text-secondary">{displayNo(selected)}</span> {stepTitle(selected)}
+              </h2>
+              <p className="mt-xs text-[13px] text-secondary">
+                {busy === `run-${selected}` ? (STARTED_STEPS[selected] ? "Starting…" : "Computing…") : STATUS_TEXT[status]}
+                {flow.confirmed[selected] ? ` · confirmed ${when(flow.confirmed[selected].at)}${flow.confirmed[selected].by ? ` by ${flow.confirmed[selected].by}` : ""}` : ""}
+              </p>
+            </div>
+            <div className="flex flex-none items-center gap-xs">
+              {status === "unavailable" || status === "locked" ? null : STARTED_STEPS[selected] && !flow.ran[selected] ? (
                 <button type="button" className={primary} disabled={locked} onClick={() => askRun(selected)}>
                   {busy === `run-${selected}` ? "Starting…" : STARTED_STEPS[selected]}
                 </button>
-              ) : (
-                <button type="button" className={button} disabled={locked} onClick={() => askRun(selected)}>
-                  Re-do
-                </button>
-              )}
-              {status !== "confirmed" ? (
-                <button type="button" className={primary} disabled={locked || !gate.ok} onClick={() => confirm()}>
-                  {busy === `confirm-${selected}` ? "Confirming…" : "Confirm"}
-                </button>
-              ) : null}
-            </div>
-          ) : (
-            // Steps that only read or compute: they ran by themselves; Confirm, or refresh / change.
-            <div className="mt-sm flex flex-wrap items-center gap-md">
-              {status !== "confirmed" ? (
+              ) : status !== "confirmed" ? (
                 <button type="button" className={primary} disabled={locked || !gate.ok} onClick={() => confirm()}>
                   {busy === `confirm-${selected}` ? (selected === 19 ? "Sending…" : "Confirming…") : selected === 19 ? "Send summary" : "Confirm"}
                 </button>
               ) : null}
+            </div>
+          </div>
+          {status === "unavailable" ? (
+            <p className="mt-xs text-body-sm text-secondary">Not available.</p>
+          ) : status === "locked" ? (
+            <p className="mt-xs text-body-sm text-secondary">Confirm the steps before this one first.</p>
+          ) : (
+            <div className="mt-xs flex flex-wrap items-center gap-md">
               {autoFailed ? (
-                <button type="button" className={button} disabled={locked} onClick={retry}>
+                <button type="button" className={quiet} disabled={locked} onClick={retry}>
                   Retry
                 </button>
-              ) : flow.ran[selected] ? (
-                <button type="button" className="text-[13px] text-secondary underline-offset-2 hover:text-heading hover:underline disabled:opacity-40" disabled={locked} onClick={() => askRun(selected)}>
+              ) : STARTED_STEPS[selected] && flow.ran[selected] ? (
+                <button type="button" className={quiet} disabled={locked} onClick={() => askRun(selected)}>
+                  {selected === VERIFY_STEP ? "Retry failed" : "Re-do"}
+                </button>
+              ) : !STARTED_STEPS[selected] && flow.ran[selected] ? (
+                <button type="button" className={quiet} disabled={locked} onClick={() => askRun(selected)}>
                   {status === "confirmed" ? "Change" : "Refresh"}
                 </button>
               ) : null}
               {selected === 1 ? (
-                <button type="button" className="text-[13px] text-secondary underline-offset-2 hover:text-heading hover:underline disabled:opacity-40" disabled={locked} onClick={() => setWarning({ kind: "startOver" })}>
+                <button type="button" className={quiet} disabled={locked} onClick={() => setWarning({ kind: "startOver" })}>
                   Start over
                 </button>
               ) : null}
@@ -236,20 +231,20 @@ export function GuidedFlow({ view, choices, initialStep }: { view: GuidedView; c
               {(view.weekResults[`chunk${selected}`] as { errors?: string[] } | undefined)?.errors?.length ? ` ${(view.weekResults[`chunk${selected}`] as { errors: string[] }).errors[0]}` : ""}
             </p>
           ) : null}
-          {view.nightly && [7, 8, 9, 10, 11, 17].includes(selected) ? <p className="mt-sm text-[13px] text-[#7A4E10]">{view.nightly.reason} The page picks up again on its own.</p> : null}
+          {view.nightly && [7, VERIFY_STEP, 11, 17].includes(selected) ? <p className="mt-sm text-[13px] text-[#7A4E10]">{view.nightly.reason} The page picks up again on its own.</p> : null}
           {warning?.kind === "redo" ? (
             <div role="alertdialog" aria-label="Re-do this step" className="mt-sm rounded-md border border-warning/40 bg-background p-sm text-[13px]">
               <p className="text-heading">
                 {warning.n === 17 && !flow.ran[17]
                   ? "This pushes the week's verified leads to Instantly, for every client not held out. A push can't be undone."
-                  : `${isAutoStep(warning.n) ? "Computing" : "Re-doing"} step ${warning.n} again clears ${warning.loses.filter((k) => k !== warning.n).length ? `steps ${warning.loses.filter((k) => k !== warning.n).join(", ")}` : "its confirmation"}: they need to be confirmed again.`}
-                {stageOf(warning.n) ? " Leads that already passed are not checked again." : ""}
+                  : `${isAutoStep(warning.n) ? "Computing" : "Re-doing"} step ${displayNo(warning.n)} again clears ${warning.loses.filter((k) => k !== warning.n && isAvailable(k)).length ? `steps ${warning.loses.filter((k) => k !== warning.n && isAvailable(k)).map(displayNo).join(", ")}` : "its confirmation"}: they need to be confirmed again.`}
+                {warning.n === VERIFY_STEP ? " Only leads that errored are checked again; a lead that passed never is." : ""}
                 {warning.n === 17 && flow.ran[17] ? " Only leads not in Instantly yet are pushed; nothing goes twice." : ""}
                 {warning.n < 17 && flow.ran[17] ? " Leads already pushed stay in Instantly: a push can't be undone. Running step 17 again pushes only what isn't in yet." : ""}
               </p>
               <div className="mt-sm flex gap-sm">
                 <button type="button" className={primary} onClick={() => run(warning.n)}>
-                  {warning.n === 17 && !flow.ran[17] ? "Push to Instantly" : isAutoStep(warning.n) ? "Go ahead" : `Re-do step ${warning.n}`}
+                  {warning.n === 17 && !flow.ran[17] ? "Push to Instantly" : isAutoStep(warning.n) ? "Go ahead" : warning.n === VERIFY_STEP ? "Retry failed" : `Re-do step ${displayNo(warning.n)}`}
                 </button>
                 <button type="button" className={button} onClick={() => setWarning(null)}>
                   Cancel
@@ -297,7 +292,7 @@ export function GuidedFlow({ view, choices, initialStep }: { view: GuidedView; c
                 {g}. {GROUPS[g]}
               </p>
               <ol>
-                {GUIDED_STEPS.filter((st) => st.group === g).map((st) => {
+                {GUIDED_STEPS.filter((st) => st.group === g && isAvailable(st.n)).map((st) => {
                   const st2 = statusOf(st.n);
                   const isSel = st.n === selected;
                   return (
@@ -308,7 +303,7 @@ export function GuidedFlow({ view, choices, initialStep }: { view: GuidedView; c
                         aria-current={isSel ? "step" : undefined}
                         className={`flex w-full items-center gap-sm px-md py-[6px] text-left text-body-sm ${isSel ? "bg-background" : "hover:bg-background"} ${st2 === "locked" || st2 === "unavailable" ? "text-muted" : "text-heading"}`}
                       >
-                        <span className="w-[22px] flex-none font-mono text-[12px] text-secondary">{st.n}</span>
+                        <span className="w-[22px] flex-none font-mono text-[12px] text-secondary">{displayNo(st.n)}</span>
                         <span className="min-w-0 flex-1 truncate">{st.title}</span>
                         <span className="inline-flex flex-none items-center gap-xs text-[12px] text-secondary">
                           {st2 === "confirmed" && flow.confirmed[st.n] ? when(flow.confirmed[st.n].at) : STATUS_TEXT[st2]}

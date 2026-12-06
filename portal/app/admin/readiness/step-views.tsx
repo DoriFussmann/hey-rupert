@@ -3,8 +3,9 @@
 import type { ReactNode } from "react";
 import { StateIcon } from "@/app/admin/war-room/state-icon";
 import { dayShort, type StepResult } from "@/lib/outreach/readiness";
-import { costOf, stageOf, stageProgress, stepKey, stepTitle, verifiedLabel, type LeadRow, type Stage } from "@/lib/outreach/readiness-flow";
+import { displayNo, stepKey, stepTitle } from "@/lib/outreach/readiness-flow";
 import { Step1, Step2, Step3, Step4, Step5, Step6 } from "@/app/admin/readiness/step-tables";
+import { LeadList, VerifyTables } from "@/app/admin/readiness/lead-table";
 import type { GuidedView } from "@/lib/outreach/readiness-server";
 
 // The right side of the guided Weekly Readiness page: the selected step's result. Read-only.
@@ -26,7 +27,7 @@ function Frame({ n, view, children, note }: { n: number; view: GuidedView; child
     <div className={`${card} p-md`}>
       <div className="flex flex-wrap items-baseline justify-between gap-sm">
         <h2 className="text-h3 font-light">
-          <span className="font-mono text-secondary">{n}</span> {stepTitle(n)}
+          <span className="font-mono text-secondary">{displayNo(n)}</span> {stepTitle(n)}
         </h2>
         {view.flow.ran[n] ? <span className="text-[12px] text-secondary">Result from the last run</span> : null}
       </div>
@@ -67,135 +68,6 @@ function ClientCells({ n, view, extra }: { n: number; view: GuidedView; extra?: 
   );
 }
 
-function Bar({ pct }: { pct: number }) {
-  return (
-    <div className="h-[8px] w-full overflow-hidden rounded-full bg-background" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
-      <div className="h-full rounded-full bg-primary transition-[width] duration-500" style={{ width: `${pct}%` }} />
-    </div>
-  );
-}
-
-const STAGE_LABEL: Record<Stage, string> = { web: "Web check", hunter: "Hunter check", swap: "Swaps" };
-const stateFor = (l: LeadRow, stage: Stage) => (stage === "web" ? l.webState : stage === "hunter" ? l.hunterState : l.swapState);
-
-function StageLive({ n, view }: { n: number; view: GuidedView }) {
-  const stage = stageOf(n)!;
-  const company = new Map(view.clients.map((c) => [c.id, c.company]));
-  const leads = view.leads.filter((l) => !view.flow.held.includes(l.clientId));
-  const prog = stageProgress(leads, stage);
-  const latest = leads
-    .filter((l) => stateFor(l, stage) && stateFor(l, stage) !== "pending")
-    .sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""))
-    .slice(0, 15);
-  const swaps = leads.filter((l) => l.swapState && l.swapState !== "pending");
-  const cost = costOf(leads);
-  const running = view.flow.ran[n] && !view.flow.confirmed[n] && prog.total.done < prog.total.total;
-  if (!view.flow.ran[n] && prog.total.total === 0) return <NotRun />;
-  return (
-    <div className="grid gap-md">
-      <div>
-        <div className="flex items-baseline justify-between text-body-sm">
-          <span className="text-heading">
-            {running ? `Running: ${STAGE_LABEL[stage]}` : STAGE_LABEL[stage]}
-            {view.lock ? <span className="ml-sm text-[12px] text-secondary">checking now…</span> : running ? <span className="ml-sm text-[12px] text-secondary">continues while this page is open</span> : null}
-          </span>
-          <span className="font-mono text-[13px] text-heading">
-            {prog.total.done} of {prog.total.total} · {prog.total.pct}%
-          </span>
-        </div>
-        <div className="mt-xs">
-          <Bar pct={prog.total.pct} />
-        </div>
-        <p className="mt-xs text-[12px] text-secondary">
-          Cost so far: <span className="font-mono">${cost.usd.toFixed(2)}</span>, <span className="font-mono">{cost.searches}</span> searches, <span className="font-mono">{cost.hunter}</span> Hunter credits.
-        </p>
-      </div>
-      <ul className="grid gap-sm">
-        {view.clients
-          .filter((c) => !c.held && prog.byClient[c.id])
-          .map((c) => {
-            const p = prog.byClient[c.id];
-            return (
-              <li key={c.id}>
-                <div className="flex items-baseline justify-between text-[13px]">
-                  <span className="text-heading">{c.company}</span>
-                  <span className="font-mono text-heading">
-                    {p.done} of {p.total} · {p.pct}%
-                  </span>
-                </div>
-                <Bar pct={p.pct} />
-              </li>
-            );
-          })}
-      </ul>
-      <div>
-        <h3 className="text-label uppercase tracking-label text-secondary">Latest Results</h3>
-        {latest.length === 0 ? (
-          <p className="mt-xs text-[13px] text-secondary">No results yet.</p>
-        ) : (
-          <table className="mt-xs w-full border-collapse text-[13px]">
-            <thead>
-              <tr>
-                {["Person", "Fund", "Result", "How"].map((h) => (
-                  <th key={h} className={th}>
-                    {h}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {latest.map((l) => (
-                <tr key={l.messageId}>
-                  <td className={td}>
-                    {l.person}
-                    <span className="block text-[11px] text-secondary">{company.get(l.clientId)}</span>
-                  </td>
-                  <td className={td}>{l.fund}</td>
-                  <td className={td}>
-                    <span className="font-medium">{stateFor(l, stage)}</span>
-                    {l.reason ? <span className="block text-[11px] text-secondary">{l.reason}</span> : null}
-                  </td>
-                  <td className={`${td} font-mono text-[12px]`}>{l.how ?? ""}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </div>
-      <div>
-        <h3 className="text-label uppercase tracking-label text-secondary">Swaps</h3>
-        {swaps.length === 0 ? (
-          <p className="mt-xs text-[13px] text-secondary">No Swaps yet.</p>
-        ) : (
-          <table className="mt-xs w-full border-collapse text-[13px]">
-            <thead>
-              <tr>
-                {["Out", "In", "Reason", "Replacement's check"].map((h) => (
-                  <th key={h} className={th}>
-                    {h}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {swaps.map((l) => (
-                <tr key={l.messageId}>
-                  <td className={td}>
-                    {l.person}
-                    <span className="block text-[11px] text-secondary">{l.fund}</span>
-                  </td>
-                  <td className={td}>{l.swapState === "swapped" && l.replacement ? l.replacement.person : l.swapState === "out" ? "No one left at the fund" : l.swapState}</td>
-                  <td className={td}>{l.reason}</td>
-                  <td className={td}>{l.replacement ? `${l.replacement.pass ? "Passed" : "Failed"} (${l.replacement.how}): ${l.replacement.reason}` : "–"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </div>
-    </div>
-  );
-}
 
 export function StepView({
   n,
@@ -252,66 +124,15 @@ export function StepView({
     case 7: {
       const verifiedBefore = view.leads.filter((l) => l.verifiedBefore && !view.flow.held.includes(l.clientId)).length;
       return (
-        <Frame
-          n={7}
-          view={view}
-          note={view.leads.length ? `${verifiedBefore} of ${view.leads.length} leads were verified in the last 180 days: they are not checked again (only the free re-check for a bounce or a removal).` : "Required plus spares per client, in the order the push takes them."}
-        >
-          {view.leads.length === 0 ? (
-            <ClientCells n={7} view={view} />
-          ) : (
-            view.clients.map((c) => {
-              const mine = view.leads.filter((l) => l.clientId === c.id);
-              const r = resultOf(view, c.id, 7);
-              return (
-                <div key={c.id} className={`mb-md ${c.held ? "opacity-60" : ""}`}>
-                  <div className="flex items-center gap-sm">
-                    <StateIcon state={r?.state ?? "pending"} size={16} />
-                    <h3 className="font-medium text-heading">{c.company}</h3>
-                    <HeldTag client={c} />
-                    <span className="ml-auto text-[12px] text-secondary">{r?.detail}</span>
-                  </div>
-                  {mine.length ? (
-                    <table className="mt-xs w-full border-collapse text-[13px]">
-                      <thead>
-                        <tr>
-                          {["#", "Name", "Fund", "Address", "Verified"].map((h) => (
-                            <th key={h} className={th}>
-                              {h}
-                            </th>
-                          ))}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {mine.map((l) => (
-                          <tr key={l.messageId}>
-                            <td className={`${td} font-mono text-[12px] text-secondary`}>{l.position + 1}</td>
-                            <td className={td}>{l.person}</td>
-                            <td className={td}>{l.fund}</td>
-                            <td className={`${td} font-mono text-[12px]`}>{l.email}</td>
-                            <td className={td}>{verifiedLabel(l, Date.now())}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  ) : null}
-                </div>
-              );
-            })
-          )}
+        <Frame n={7} view={view} note={view.leads.length ? `${verifiedBefore} of ${view.leads.length} leads were verified in the last 180 days: they aren't checked again.` : undefined}>
+          {view.leads.length === 0 ? <ClientCells n={7} view={view} /> : <LeadList view={view} />}
         </Frame>
       );
     }
     case 8:
-    case 9:
-    case 10:
       return (
-        <Frame
-          n={n}
-          view={view}
-          note={n === 8 ? "Every lead without a valid check gets the web search. Leads verified before get only the free re-check." : n === 9 ? "Only leads the web search didn't settle." : "Leads that failed: the next contact at the same fund takes their place, after the same web and Hunter checks."}
-        >
-          <StageLive n={n} view={view} />
+        <Frame n={8} view={view} note={view.flow.ran[8] ? undefined : "Verify all checks the list name by name, client by client: web first, Hunter if needed, and a Swap for a lead that fails both."}>
+          <VerifyTables view={view} />
         </Frame>
       );
     case 11:
