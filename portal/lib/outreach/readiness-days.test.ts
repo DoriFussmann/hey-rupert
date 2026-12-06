@@ -119,3 +119,15 @@ test("bounce step: the last 7 days and since launch, from the War Room cells", a
   assert.deepEqual(k.total, { sent: 280, bounced: 5, rate: "1.8%" });
   assert.deepEqual(bounceKpis("Nothing sent in the last 7 days.", "Nothing sent yet."), { recent: null, total: null });
 });
+
+test("the bounce step's red is an alert: Confirm stays open; other steps still block", async () => {
+  const { canConfirm, asFlow } = await import("./readiness-flow.ts");
+  const mark = { at: "2026-12-06T00:00:00Z", by: "a" };
+  const order = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 20, 11, 12, 13, 14, 15];
+  const upTo = (last: number) => Object.fromEntries(order.slice(0, order.indexOf(last) + 1).map((k) => [String(k), mark]));
+  const before14 = asFlow({ confirmed: upTo(13), ran: { ...upTo(13), "14": mark }, held: [] });
+  const gate = canConfirm(before14, 14, { states: { a: "problem", b: "ok" }, complete: true });
+  assert.ok(gate.ok, gate.ok ? "" : gate.reason);
+  const before13 = asFlow({ confirmed: upTo(12), ran: { ...upTo(12), "13": mark }, held: [] });
+  assert.equal(canConfirm(before13, 13, { states: { a: "problem", b: "ok" }, complete: true }).ok, false);
+});
