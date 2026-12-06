@@ -5,6 +5,7 @@ import type { createServiceClient } from "@/lib/supabase/admin";
 import {
   activateCampaign,
   addLeads,
+  listCampaignLeads,
   createCampaign,
   createWebhook,
   deleteAccount,
@@ -985,32 +986,74 @@ async function pushBatchDetailed(
     if (leads.length === 0) continue;
     const campaign = await ensureGroupCampaign(supabase, clientId, bucket, { ...ctx, group: groups.get(bucket)! });
     if (!campaign.ok) return fail(`${campaign.error}${pushed ? ` ${pushed} contacts were added before this.` : ""}`, pushed, pushed > 0);
-    // The weekly push goes in small chunks, each recorded as it is accepted, and Instantly skips an
-    // address already in the campaign: a retry after a timeout never adds anyone twice (pushChunking).
-    const chunking = pushChunking({ weekly: Boolean(options.explicit), skipIfInCampaign: options.skipIfInCampaign });
+    // The weekly push goes in small chunks, each recorded as it is accepted. A retry after a timeout
+    // never adds anyone twice because the campaign's own leads are read first and an address already
+    // in THIS campaign is recorded, not sent again (pushChunking says why Instantly's flag isn't used).
+    const weekly = Boolean(options.explicit);
+    const chunking = pushChunking({ weekly, skipIfInCampaign: options.skipIfInCampaign });
+    let inCampaign = new Map<string, string | null>();
+    if (weekly) {
+      const read = await campaignLeadEmails(campaign.value);
+      if (!read.ok) return fail(`Couldn't read this campaign's leads in Instantly (${read.error}), so nothing was added to it.${pushed ? ` ${pushed} contacts were added before this.` : ""}`, pushed, pushed > 0);
+      inCampaign = read.value;
+    }
     for (let i = 0; i < leads.length; i += chunking.size) {
-      const chunk = leads.slice(i, i + chunking.size);
-      const added = await addLeads(
-        campaign.value,
-        chunk.map((m) => groupLeadFor(m, bucket, redirect ? testAddress(recipient, m) : undefined)),
-        { skipIfInCampaign: chunking.skipIfInCampaign },
-      );
-      // A failed request may still have added some leads in Instantly: from here on, "touched".
-      if (!added.ok) return fail(`${added.error} ${pushed} contacts were added before this.`, pushed, true);
+      const all = leads.slice(i, i + chunking.size).map((m) => ({ m, lead: groupLeadFor(m, bucket, redirect ? testAddress(recipient, m) : undefined) }));
+      const key = (x: { lead: { email: string } }) => x.lead.email.trim().toLowerCase();
+      const already = weekly ? all.filter((x) => inCampaign.has(key(x))) : [];
+      const chunk = weekly ? all.filter((x) => !inCampaign.has(key(x))) : all;
       const now = new Date().toISOString();
-      const ids = new Map((added.value.created_leads ?? []).map((lead) => [lead.index, lead.id]));
-      for (let index = 0; index < chunk.length; index += 1) {
+      for (const x of already) {
         const { error } = await supabase
           .from("outreach_messages")
-          .update({ pushed_at: now, instantly_lead_id: ids.get(index) ?? null, ...(plannedDay.get(chunk[index].id) ? { planned_send_day: plannedDay.get(chunk[index].id) } : {}) })
-          .eq("id", chunk[index].id);
-        if (error) return fail(tableError(error.message, error.code), pushed + index, true);
+          .update({ pushed_at: now, instantly_lead_id: inCampaign.get(key(x)) ?? null, ...(plannedDay.get(x.m.id) ? { planned_send_day: plannedDay.get(x.m.id) } : {}) })
+          .eq("id", x.m.id);
+        if (error) return fail(tableError(error.message, error.code), pushed, true);
+        pushed += 1;
       }
-      pushed += chunk.length;
+      if (chunk.length === 0) continue;
+      const added = await addLeads(campaign.value, chunk.map((x) => x.lead), { skipIfInCampaign: chunking.skipIfInCampaign });
+      // A failed request may still have added some leads in Instantly: from here on, "touched".
+      if (!added.ok) return fail(`${added.error} ${pushed} contacts were added before this.`, pushed, true);
+      const ids = new Map((added.value.created_leads ?? []).map((lead) => [lead.index, lead.id]));
+      let accepted = 0;
+      for (let index = 0; index < chunk.length; index += 1) {
+        // Weekly: a lead Instantly didn't create is NOT recorded as pushed; it is reported and stays in the queue.
+        if (weekly && !ids.has(index)) {
+          held.push(`${chunk[index].m.person.name} (${chunk[index].m.fund_name}): Instantly did not add this address`);
+          continue;
+        }
+        const { error } = await supabase
+          .from("outreach_messages")
+          .update({ pushed_at: now, instantly_lead_id: ids.get(index) ?? null, ...(plannedDay.get(chunk[index].m.id) ? { planned_send_day: plannedDay.get(chunk[index].m.id) } : {}) })
+          .eq("id", chunk[index].m.id);
+        if (error) return fail(tableError(error.message, error.code), pushed + accepted, true);
+        accepted += 1;
+      }
+      pushed += accepted;
     }
   }
   if (held.length) console.error(`Push for ${clientId}: held back ${held.length}: ${held.join("; ")}`);
   return { ok: true, pushed, held };
+}
+
+/** Every address in one Instantly campaign, with its lead id: the weekly push's guard against adding anyone twice. */
+async function campaignLeadEmails(campaignId: string): Promise<Result<Map<string, string | null>>> {
+  const out = new Map<string, string | null>();
+  let cursor: string | null = null;
+  for (let page = 0; page < 100; page += 1) {
+    const res = await listCampaignLeads(campaignId, cursor);
+    if (!res.ok) return { ok: false, error: res.error };
+    const body = res.value as { items?: unknown; next_starting_after?: unknown } | null;
+    if (!body || !Array.isArray(body.items)) return { ok: false, error: "Instantly's leads list wasn't in the expected shape" };
+    for (const item of body.items as { email?: unknown; id?: unknown }[]) {
+      if (typeof item?.email === "string" && item.email.trim()) out.set(item.email.trim().toLowerCase(), typeof item.id === "string" ? item.id : null);
+    }
+    const next = typeof body.next_starting_after === "string" && body.next_starting_after ? body.next_starting_after : null;
+    if (!next || body.items.length === 0) return { ok: true, value: out };
+    cursor = next;
+  }
+  return { ok: false, error: "more than 10,000 leads in the campaign; not all were read" };
 }
 
 /**
