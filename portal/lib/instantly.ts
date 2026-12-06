@@ -156,7 +156,11 @@ export type AddLeadsResponse = {
   created_leads?: { index: number; id: string; email?: string }[];
 };
 
-/** Up to 1,000 leads per request. `skipIfInCampaign`: Instantly skips an address already in the campaign (a backstop against a double push). */
+/**
+ * Up to 1,000 leads per request. `skipIfInCampaign` sends Instantly's `skip_if_in_campaign`, which skips an address
+ * that is in ANY campaign of the workspace (found 2026-12-06: investors shared between clients were left out).
+ * No caller sets it any more; the pushes read the campaign's own leads instead.
+ */
 export function addLeads(campaignId: string, leads: LeadInput[], options: { skipIfInCampaign?: boolean } = {}) {
   return call<AddLeadsResponse>("POST", "/leads/add", { campaign_id: campaignId, leads, skip_if_in_campaign: Boolean(options.skipIfInCampaign) });
 }

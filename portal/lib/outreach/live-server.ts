@@ -990,9 +990,11 @@ async function pushBatchDetailed(
     // never adds anyone twice because the campaign's own leads are read first and an address already
     // in THIS campaign is recorded, not sent again (pushChunking says why Instantly's flag isn't used).
     const weekly = Boolean(options.explicit);
+    // The weekly push and the same-day Swap push both guard against a double add this way.
+    const guarded = weekly || Boolean(options.skipIfInCampaign);
     const chunking = pushChunking({ weekly, skipIfInCampaign: options.skipIfInCampaign });
     let inCampaign = new Map<string, string | null>();
-    if (weekly) {
+    if (guarded) {
       const read = await campaignLeadEmails(campaign.value);
       if (!read.ok) return fail(`Couldn't read this campaign's leads in Instantly (${read.error}), so nothing was added to it.${pushed ? ` ${pushed} contacts were added before this.` : ""}`, pushed, pushed > 0);
       inCampaign = read.value;
@@ -1000,8 +1002,8 @@ async function pushBatchDetailed(
     for (let i = 0; i < leads.length; i += chunking.size) {
       const all = leads.slice(i, i + chunking.size).map((m) => ({ m, lead: groupLeadFor(m, bucket, redirect ? testAddress(recipient, m) : undefined) }));
       const key = (x: { lead: { email: string } }) => x.lead.email.trim().toLowerCase();
-      const already = weekly ? all.filter((x) => inCampaign.has(key(x))) : [];
-      const chunk = weekly ? all.filter((x) => !inCampaign.has(key(x))) : all;
+      const already = guarded ? all.filter((x) => inCampaign.has(key(x))) : [];
+      const chunk = guarded ? all.filter((x) => !inCampaign.has(key(x))) : all;
       const now = new Date().toISOString();
       for (const x of already) {
         const { error } = await supabase
@@ -1018,8 +1020,8 @@ async function pushBatchDetailed(
       const ids = new Map((added.value.created_leads ?? []).map((lead) => [lead.index, lead.id]));
       let accepted = 0;
       for (let index = 0; index < chunk.length; index += 1) {
-        // Weekly: a lead Instantly didn't create is NOT recorded as pushed; it is reported and stays in the queue.
-        if (weekly && !ids.has(index)) {
+        // Guarded pushes: a lead Instantly didn't create is NOT recorded as pushed; it is reported and stays in the queue.
+        if (guarded && !ids.has(index)) {
           held.push(`${chunk[index].m.person.name} (${chunk[index].m.fund_name}): Instantly did not add this address`);
           continue;
         }
