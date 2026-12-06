@@ -1184,3 +1184,8 @@ export function finalTotals(rows: FinalRow[]): FinalRow {
   const sum = (k: keyof FinalRow) => rows.reduce((n, r) => n + r[k], 0);
   return { toAdd: sum("toAdd"), spares: sum("spares"), target: sum("target"), asListed: sum("asListed"), swapped: sum("swapped"), replaced: sum("replaced"), ready: sum("ready"), shortBy: sum("shortBy") };
 }
+
+/** The most replacements one client can get in a week: half its listed leads, at least 5. Past it the client reads as not replaced. */
+export function replacementCap(listed: number) {
+  return Math.max(5, Math.ceil(Math.max(0, listed) / 2));
+}

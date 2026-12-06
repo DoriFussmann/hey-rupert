@@ -14,4 +14,5 @@
 
 alter table public.readiness_leads add column if not exists kind text;
 alter table public.readiness_leads add column if not exists replaces_message_id uuid;
-create index if not exists readiness_leads_replaces on public.readiness_leads (week_start, replaces_message_id) where replaces_message_id is not null;
+-- Unique: a failed lead gets one replacement, even if two runs pick at the same moment.
+create unique index if not exists readiness_leads_replaces on public.readiness_leads (week_start, replaces_message_id) where replaces_message_id is not null;

@@ -248,3 +248,11 @@ test("in-flight: a week with Email verification and Final list already confirmed
   assert.equal(later.notice, undefined);
   assert.equal(canRun(later, 12).ok, false, "gating still needs Replacements confirmed");
 });
+
+test("replacementCap: half the listed leads, at least 5", async () => {
+  const { replacementCap } = await import("./readiness-flow.ts");
+  assert.equal(replacementCap(38), 19);
+  assert.equal(replacementCap(17), 9);
+  assert.equal(replacementCap(4), 5);
+  assert.equal(replacementCap(0), 5);
+});

@@ -45,7 +45,9 @@ import {
   fundsNotReached,
   GUIDED_STEPS,
   leadPrep,
+  isReplacementRow,
   pickReplacements,
+  replacementCap,
   prepCell,
   replaceCell,
   replaceComplete,
@@ -1204,6 +1206,14 @@ async function topUpReplacements(
       const pick = pickReplacements({ queue: queueFor(messages, ctx, d), taken, takenEmails: new Set(rows.map((r) => r.email.trim().toLowerCase()).filter(Boolean)), need });
       if (pick.exhausted) exhausted[client.id] = true;
       pairs = pick.pairs;
+      // A ceiling per client per week, so a streak of failing replacements can't work through the whole
+      // approved pipeline (each failure is paid for and marked failed for good): half the listed leads, at least 5.
+      const already = rows.filter(isReplacementRow).length;
+      const allowance = replacementCap(rows.length - already) - already;
+      if (pairs.length > allowance) {
+        pairs = pairs.slice(0, Math.max(0, allowance));
+        exhausted[client.id] = true;
+      }
     } catch (err) {
       return { added, exhausted, error: `${client.company}: ${err instanceof Error ? err.message : String(err)}` };
     }
