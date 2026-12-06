@@ -29,6 +29,7 @@ import {
   siteArticlesFromFeed,
   slugify,
   sourcesBlock,
+  toPlainWords,
   trimAtWord,
   trimOutsideLinks,
   trimTo,
@@ -296,8 +297,10 @@ test("parseDraft repairs links, headings, lengths, slug and the article link", (
   assert.match(article.body_md, /^## The Real Question/);
   assert.match(article.body_md, /\[YC\]\(https:\/\/www\.ycombinator\.com\/blog\/batch\/\)/);
   assert.match(article.body_md, / and a rumor and /);
-  assert.match(article.body_md, /\[our guide\]\(https:\/\/heyrupert\.com\/articles\/how-to-find-investors\/\)/);
-  assert.match(article.body_md, /\[relative\]\(\/articles\/pre-seed-funding\/\)/);
+  // Links to site articles are written in the one form Night Ventures publishes: https://www.heyrupert.com/articles/<slug>/.
+  assert.match(article.body_md, /\[our guide\]\(https:\/\/www\.heyrupert\.com\/articles\/how-to-find-investors\/\)/);
+  assert.match(article.body_md, /\[relative\]\(https:\/\/www\.heyrupert\.com\/articles\/pre-seed-funding\/\)/);
+  assert.ok(notes.includes("2 links to site articles were written as the full address (https://www.heyrupert.com/articles/<slug>/), the only form Night Ventures publishes."));
   assert.deepEqual(article.internal_links, [
     { url: "https://www.heyrupert.com/articles/how-to-find-investors/", anchor: "How to find investors" },
     { url: "https://www.heyrupert.com/articles/pre-seed-funding/", anchor: "Pre-Seed Funding" },
@@ -620,7 +623,13 @@ test("the site's rules are in the fixed request text and the output schema; the 
   // The managed prompt still says "at most 70 characters"; the fixed part says it is superseded.
   assert.match(NEWSLETTER_DRAFT_PROMPT, /title: at most 70 characters/);
   assert.match(NEWSLETTER_DRAFT_PROMPT, /tags: 3 to 5/);
-  assert.match(fixed, /replace any other length or count given above for the same field \(such as a title of "at most 70 characters" or "3 to 5" tags\): the stricter rule here wins/);
+  assert.match(fixed, /replace any other length or count given above for the same field \(such as a title of "at most 70 characters", "3 to 5" tags or "3 to 5" FAQs\): the stricter rule here wins/);
+  assert.match(fixed, /article\.faqs: 3 to 4, each with a question and an answer/);
+  assert.match(fixed, /Tags and keywords are plain words only: letters, digits, spaces and hyphens/);
+  assert.match(fixed, /never "<" directly before a letter/);
+  assert.match(fixed, /Links only to http or https addresses \(no mailto:\)/);
+  assert.match(fixed, /are single lines: no line breaks/);
+  assert.equal(DRAFT_TOOL.input_schema.properties.article.properties.faqs.maxItems, 4);
   assert.ok(!NEWSLETTER_DRAFT_PROMPT.includes("where_things_stand"), "the managed prompt text is not changed");
   assert.ok(!fixed.includes("—") && !fixed.includes("!"));
   const article = DRAFT_TOOL.input_schema.properties.article;
@@ -663,4 +672,64 @@ test("Key Takeaways: links are cleaned before the cut, and a cut never leaves ha
   assert.equal(trimOutsideLinks(`Read this first, then ${link}`, 60), "Read this first, then");
   const kept = trimOutsideLinks(`${link} is the source, and more words follow here.`, 90);
   assert.ok(kept.startsWith(`${link} is`) && kept.length <= 90, "a complete link before the cut stays");
+});
+
+test("parser: tags and keywords that are not plain words are rewritten or left out, with a note", () => {
+  assert.equal(toPlainWords("Q&A"), "Q and A");
+  assert.equal(toPlainWords("founder's guide"), "founders guide");
+  assert.equal(toPlainWords("founder\u2019s guide"), "founders guide");
+  assert.equal(toPlainWords("AI/ML funding"), "AI ML funding");
+  assert.equal(toPlainWords("2026"), "");
+  assert.equal(toPlainWords("true"), "");
+  assert.equal(toPlainWords("-seed-"), "seed");
+  const out = parseDraft(siteDraft({ tags: ["Q&A", "founder's guide", "2026", "AI/ML funding", "seed", "vc"], keywords: ["seed funds", "R&D", "100"] }), NO_SITE);
+  assert.ok(out.ok);
+  if (!out.ok) return;
+  assert.deepEqual(out.article.tags, ["q and a", "founders guide", "ai ml funding", "seed", "vc"]);
+  assert.deepEqual(out.article.keywords, ["seed funds", "R and D"]);
+  const note = out.notes.find((n) => n.startsWith("Tags and keywords must be plain words"));
+  assert.ok(note && note.includes('"2026" was left out') && note.includes('"q&a" became "q and a"') && note.includes('"R&D" became "R and D"'), note);
+  assert.ok(!out.notes.some((n) => /Tags must be plain words|Keywords must be plain words/.test(n)), "nothing left for the site rules to refuse");
+});
+
+test("parser: line breaks in single-line fields are joined, and a title changed by house style is noted with its length", () => {
+  const title = "How Seed Founders Should Read the Fund Data \u2014 2027 Rounds";
+  const out = parseDraft(
+    siteDraft({
+      title,
+      description: `Most seed funds now ask for proof before a first meeting.\nHere is what the numbers say, and what to send before you ask an investor for any time.`,
+      key_takeaways: ["One thing\nto remember.", "A second thing to do.", "A third thing to check."],
+      faqs: [
+        { question: "Q1\n?", answer: "A1." },
+        { question: "Q2?", answer: "A2." },
+        { question: "Q3?", answer: "A3." },
+      ],
+    }),
+    NO_SITE,
+  );
+  assert.ok(out.ok);
+  if (!out.ok) return;
+  assert.equal(out.article.title, "How Seed Founders Should Read the Fund Data, 2027 Rounds");
+  assert.ok(out.notes.includes(`House style changed the title (no em dashes or exclamation marks); it is now ${out.article.title.length} characters.`));
+  assert.ok(!out.article.description.includes("\n"));
+  assert.equal(out.article.key_takeaways[0], "One thing to remember.");
+  assert.equal(out.article.faqs[0].question, "Q1 ?");
+  assert.ok(out.notes.includes("3 single-line fields had line breaks; they were joined into one line."), "description, a takeaway and a question");
+  const plain = parseDraft(siteDraft(), NO_SITE);
+  assert.ok(plain.ok && !plain.notes.some((n) => /House style changed the title|joined into one line/.test(n)));
+});
+
+test("parser: relative and bare-domain links to site articles in the Short Answer and Where Things Stand become full addresses", () => {
+  const out = parseDraft(
+    siteDraft({
+      short_answer: "Raise from funds that invest at your stage. See [our guide](/articles/how-to-find-investors/) for more.",
+      where_things_stand: "As of December 2026, the median seed round was $3.1M. See [pre-seed](https://heyrupert.com/articles/pre-seed-funding/).",
+    }),
+    ALLOWED,
+  );
+  assert.ok(out.ok);
+  if (!out.ok) return;
+  assert.match(out.article.short_answer, /\[our guide\]\(https:\/\/www\.heyrupert\.com\/articles\/how-to-find-investors\/\)/);
+  assert.match(out.article.where_things_stand, /\[pre-seed\]\(https:\/\/www\.heyrupert\.com\/articles\/pre-seed-funding\/\)/);
+  assert.ok(!out.notes.some((n) => n.startsWith("Links to heyrupert.com must be full addresses")));
 });

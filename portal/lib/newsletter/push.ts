@@ -42,13 +42,18 @@ export function nightVenturesImportUrl(token: string): string {
 }
 
 /**
- * Whether a request may read the export: no Origin header (a direct request)
- * or exactly TNV's origin. Any other Origin header, an empty one included, is
- * refused before the token is looked at, so it cannot use the token up.
+ * Whether a request may read the export: its Origin header must be exactly
+ * TNV's origin. TNV's page reads the export with a cross-origin fetch, which
+ * always sends it. A missing header (curl, a server), an empty one, "null" or
+ * any other origin is refused before the token is looked at, so it cannot use
+ * the token up.
  */
 export function originAllowed(origin: string | null | undefined): boolean {
-  return origin === null || origin === undefined || origin === TNV_ORIGIN;
+  return origin === TNV_ORIGIN;
 }
+
+/** The answer to HEAD (and the header Next would give other methods): only GET reads, and only GET can use a token up. */
+export const ALLOWED_METHODS = "GET, OPTIONS";
 
 /** Headers on every answer of the export route (GET and OPTIONS, served or refused). No credentials are allowed. */
 export function exportHeaders(): Record<string, string> {

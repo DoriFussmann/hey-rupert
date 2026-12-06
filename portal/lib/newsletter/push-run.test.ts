@@ -214,3 +214,35 @@ test("a database without newsletter_push.sql gets a message naming it", async ()
   assert.deepEqual(await push(db), { ok: false, error: PUSH_MIGRATION_MISSING });
   assert.match(PUSH_MIGRATION_MISSING, /newsletter_push\.sql/);
 });
+
+test("each push removes export rows over a day old (any issue's), and keeps newer ones", async () => {
+  const db = setup();
+  db.tables.newsletter_exports = [
+    { token_hash: "old-used", issue_id: "other", expires_at: at(-25 * 60 * MIN).toISOString(), used_at: at(-25 * 60 * MIN).toISOString(), created_at: at(-25 * 60 * MIN).toISOString() },
+    { token_hash: "old-expired", issue_id: "other", expires_at: at(-24 * 60 * MIN - 1).toISOString(), created_at: at(-24 * 60 * MIN - 11 * MIN).toISOString() },
+    { token_hash: "recent-used", issue_id: "other", expires_at: at(-50 * MIN).toISOString(), used_at: at(-55 * MIN).toISOString(), created_at: at(-60 * MIN).toISOString() },
+  ];
+  const result = await push(db);
+  assert.ok(result.ok);
+  const left = db.tables.newsletter_exports.map((r) => r.token_hash);
+  assert.ok(!left.includes("old-used") && !left.includes("old-expired"));
+  assert.ok(left.includes("recent-used"));
+  assert.equal(left.length, 2);
+  assert.equal(db.tables.newsletter_exports.find((r) => r.token_hash !== "recent-used")?.created_at, T0.toISOString());
+});
+
+test("the push checks links to site articles against the site's list when it loads, and the form only when it does not", async () => {
+  const withLink = article({ body_md: "## Why?\n\nSee [this](https://www.heyrupert.com/articles/not-on-the-site/)." });
+  const shown = articleFingerprint(withLink);
+  const refused = await pushIssueRun(setup(withLink), ISSUE, shown, { now: () => T0, newToken: tokens, siteSlugs: async () => ["how-to-find-investors"] });
+  assert.ok(!refused.ok && refused.error.includes("not-on-the-site"), refused.ok ? "" : refused.error);
+  const known = await pushIssueRun(setup(withLink), ISSUE, shown, { now: () => T0, newToken: tokens, siteSlugs: async () => ["how-to-find-investors", "not-on-the-site"] });
+  assert.ok(known.ok);
+  for (const siteSlugs of [async () => null, async () => Promise.reject(new Error("feed down"))]) {
+    const formOnly = await pushIssueRun(setup(withLink), ISSUE, shown, { now: () => T0, newToken: tokens, siteSlugs });
+    assert.ok(formOnly.ok, "the list could not load: the form is right, so the push goes ahead");
+  }
+  const relative = article({ body_md: "## Why?\n\nSee [this](/articles/how-to-find-investors/)." });
+  const rel = await pushIssueRun(setup(relative), ISSUE, articleFingerprint(relative), { now: () => T0, newToken: tokens, siteSlugs: async () => null });
+  assert.ok(!rel.ok && rel.error.includes("no relative links"));
+});

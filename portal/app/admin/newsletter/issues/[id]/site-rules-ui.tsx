@@ -9,18 +9,19 @@ import { siteRuleChecks, type SiteRuleArticle } from "@/lib/newsletter/site-rule
 export function SiteRulesChecklist({ article, compact = false }: { article: SiteRuleArticle | null; compact?: boolean }) {
   const checks = siteRuleChecks(article);
   const failing = checks.filter((c) => c.problems.length > 0).length;
+  const warned = checks.filter((c) => c.warnings.length > 0).length;
   return (
     <section aria-label="Site Rules" className="grid gap-xs rounded-md border border-border bg-background p-sm">
       <div className="flex flex-wrap items-baseline justify-between gap-xs">
         <h3 className="text-body-sm font-medium text-heading">Site Rules</h3>
         <span role="status" className={`text-body-sm ${failing === 0 ? "text-success" : "text-warning"}`}>
-          {failing === 0 ? "All pass. Ready to push." : `${failing} of ${checks.length} need a fix before it can be pushed.`}
+          {failing === 0 ? (warned === 0 ? "All pass. Ready to push." : "All pass. Ready to push; a few things are worth a look.") : `${failing} of ${checks.length} need a fix before it can be pushed.`}
         </span>
       </div>
       <ul className="grid gap-xs text-body-sm">
         {checks.map((check) => {
           const ok = check.problems.length === 0;
-          if (compact && ok) return null;
+          if (compact && ok && check.warnings.length === 0) return null;
           return (
             <li key={check.rule} className="flex items-start gap-xs">
               <span aria-hidden="true" className={`mt-[1px] inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full border text-label ${ok ? "border-success text-success" : "border-warning text-warning"}`}>
@@ -32,6 +33,12 @@ export function SiteRulesChecklist({ article, compact = false }: { article: Site
                 {check.problems.map((problem) => (
                   <span key={problem} className="block text-muted">
                     {problem}
+                  </span>
+                ))}
+                {/* Night Ventures only advises on these: shown, never blocking. */}
+                {check.warnings.map((warning) => (
+                  <span key={warning} className="block text-warning">
+                    Worth a look: {warning}
                   </span>
                 ))}
               </span>

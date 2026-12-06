@@ -121,6 +121,7 @@ export function asIssue(row: Record<string, unknown>): NewsletterIssue {
     article: asArticle(row.article),
     email: asEmail(row.email),
     linkedin: asLinkedin(row.linkedin),
+    scheduled_for: typeof row.scheduled_for === "string" ? row.scheduled_for : null,
     pushed_at: typeof row.pushed_at === "string" ? row.pushed_at : null,
     pushed_basis: typeof row.pushed_basis === "string" ? row.pushed_basis : "",
     created_at: String(row.created_at ?? ""),

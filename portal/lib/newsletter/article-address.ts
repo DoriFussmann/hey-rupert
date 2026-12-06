@@ -48,14 +48,48 @@ export function effectiveAddress(saved: string | null | undefined, slug: unknown
   return derived ? { url: derived, source: "derived" } : null;
 }
 
-/** Lowercase words only: accents, punctuation, "&" and spacing evened out. */
+const NAMED_ENTITIES: Record<string, string> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  nbsp: " ",
+  // Typographic ones a page may also carry.
+  mdash: "\u2014",
+  ndash: "\u2013",
+  lsquo: "\u2018",
+  rsquo: "\u2019",
+  ldquo: "\u201C",
+  rdquo: "\u201D",
+};
+
+/** The entities a page's <title> or <h1> can carry (Astro emits &amp; &lt; &gt; &quot; &#39; &apos;; any numeric one, and the common typographic ones), decoded. Unknown named ones stay. */
+export function decodeTitleEntities(text: string): string {
+  return text.replace(/&(#x[0-9a-f]{1,6}|#\d{1,7}|[a-z]+);/gi, (whole, code: string) => {
+    if (code[0] === "#") {
+      const n = code[1] === "x" || code[1] === "X" ? parseInt(code.slice(2), 16) : parseInt(code.slice(1), 10);
+      return Number.isFinite(n) && n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : whole;
+    }
+    return NAMED_ENTITIES[code.toLowerCase()] ?? whole;
+  });
+}
+
+/**
+ * Lowercase words only, the same on both sides of a comparison: entities
+ * decoded; every apostrophe form (' \u2018 \u2019 \u02BC `) dropped; dash
+ * and quote variants evened out; accents, punctuation, "&" and spacing
+ * evened out.
+ */
 export function looseText(text: string): string {
-  return text
+  return decodeTitleEntities(text)
+    .replace(/['\u2018\u2019\u02BC`\u00B4]/g, "")
+    .replace(/[\u2010-\u2015\u2212]/g, "-")
+    .replace(/[\u201C\u201D\u201E\u201F\u2033]/g, '"')
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
     .replace(/&/g, " and ")
-    .replace(/['’]/g, "")
     .replace(/[^a-z0-9]+/g, " ")
     .trim();
 }
@@ -73,7 +107,7 @@ const SITE_SUFFIX = /\s+[|–—-]\s*(?:hey\s*)?rupert(?:\.com)?\s*$/i;
 export function titlesMatch(letterTitle: string, pageTitle: string, pageH1 = ""): boolean {
   const want = looseText(letterTitle);
   if (!want) return false;
-  return looseText(pageTitle.replace(SITE_SUFFIX, "")) === want || looseText(pageH1) === want;
+  return looseText(decodeTitleEntities(pageTitle).replace(/[\u2010-\u2015\u2212]/g, "-").replace(SITE_SUFFIX, "")) === want || looseText(pageH1) === want;
 }
 
 /** The path of an address with one trailing slash taken off ("/articles/x/" and "/articles/x" are the same page on the site). */

@@ -83,10 +83,11 @@ function show(message: string, options: ConfirmOptions): Promise<boolean> {
       resolve(answer);
     };
     const cautious = options.cautious === true;
-    const openedAt = Date.now();
+    // performance.now(): a monotonic clock, so a system clock change cannot shorten the guard.
+    const openedAt = performance.now();
     const onKey = (event: KeyboardEvent) => {
       const focus = document.activeElement === ok ? "ok" : document.activeElement === cancel ? "cancel" : "other";
-      const action = confirmKeyAction({ key: event.key, cautious, elapsedMs: Date.now() - openedAt, focus });
+      const action = confirmKeyAction({ key: event.key, cautious, elapsedMs: performance.now() - openedAt, focus, repeat: event.repeat });
       if (action === "pass") return;
       event.preventDefault();
       if (action === "yes") finish(true);
@@ -96,7 +97,7 @@ function show(message: string, options: ConfirmOptions): Promise<boolean> {
     };
 
     ok.addEventListener("click", () => {
-      if (confirmClickCounts(cautious, Date.now() - openedAt)) finish(true);
+      if (confirmClickCounts(cautious, performance.now() - openedAt)) finish(true);
     });
     cancel.addEventListener("click", () => finish(false));
     overlay.addEventListener("mousedown", (event) => {

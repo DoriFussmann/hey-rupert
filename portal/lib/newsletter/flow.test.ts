@@ -366,6 +366,7 @@ function issue(over: Partial<NewsletterIssue>): NewsletterIssue {
     article: null,
     email: null,
     linkedin: null,
+    scheduled_for: null,
     pushed_at: null,
     pushed_basis: "",
     created_at: "",
@@ -433,6 +434,11 @@ test("why a step is closed, in plain words, for every step of five", () => {
   assert.equal(stepBlockedReason(issue({ points: [point({ checked: true })], view, email }), 4), null);
   assert.equal(stepBlockedReason(issue({ points: [point({ checked: true })], view, email }), 5), "Push the letter to Night Ventures first.");
   assert.equal(stepBlockedReason(issue({ points: [point({ checked: true })], view, email, pushed_at: "2026-12-05T18:00:00.000Z" }), 5), null);
+  // Scheduled or sent: Send always opens (a schedule made before the push existed can be cancelled), whatever is saved.
+  assert.equal(stepBlockedReason(issue({ scheduled_for: "2026-12-11T16:00:00.000Z" }), 5), null);
+  assert.equal(stepBlockedReason(issue({ status: "sent" }), 5), null);
+  assert.equal(startStep(issue({ scheduled_for: "2026-12-11T16:00:00.000Z", step: 5 })), 5);
+  assert.deepEqual(stepsDone(issue({ scheduled_for: "2026-12-11T16:00:00.000Z" })), { 1: true, 2: true, 3: true, 4: true, 5: false });
   // The server action uses this rule, and the five-step check is in the SQL.
   const actions = readFileSync(new URL("../../app/admin/newsletter-write-actions.ts", import.meta.url), "utf8");
   assert.match(actions, /const blocked = stepBlockedReason\(loaded\.issue, target\);/);

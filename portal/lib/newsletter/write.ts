@@ -8,7 +8,7 @@ import { isHttpUrl, normalizeUrl, MAX_TITLE, MAX_URL, SETTING_LIMITS } from "./c
 import type { FeedItem } from "./fetch-page.ts";
 import type { DataIdea, IssueStep, Point } from "./flow.ts";
 import { stripTables } from "./md-table.ts";
-import { SITE_RULES, SLUG_PATTERN, siteRuleProblems } from "./site-rules.ts";
+import { SITE_ARTICLE_ORIGIN, SITE_RULES, SLUG_PATTERN, collapse, internalLinkSlug, isPlainWords, siteRuleChecks } from "./site-rules.ts";
 
 export { SLUG_PATTERN };
 
@@ -662,6 +662,8 @@ export type NewsletterIssue = {
   article: IssueArticle | null;
   email: IssueEmail | null;
   linkedin: IssueLinkedin | null;
+  /** When the issue is scheduled to go out through Resend, or null (newsletter_send.sql). */
+  scheduled_for: string | null;
   /** When the letter was last pushed to Night Ventures, or null (newsletter_push.sql). */
   pushed_at: string | null;
   /** A fingerprint of the article as it was when last pushed (see push.ts), to say when it was edited since; empty before a push. */
@@ -741,8 +743,9 @@ export const DRAFT_TOOL = {
           body_md: { type: "string", description: "700 to 1,100 words of markdown. H2 and H3 only, no H1." },
           faqs: {
             type: "array",
-            minItems: 3,
-            maxItems: 5,
+            minItems: SITE_RULES.faqs.min,
+            maxItems: SITE_RULES.faqs.aim,
+            description: `${SITE_RULES.faqs.min} to ${SITE_RULES.faqs.aim} questions.`,
             items: { type: "object", properties: { question: { type: "string" }, answer: { type: "string" } }, required: ["question", "answer"] },
           },
           key_takeaways: {
@@ -831,15 +834,17 @@ Call ${DRAFT_TOOL.name} with article, email and linkedin.
 export function siteRulesBlock(): string {
   const r = SITE_RULES;
   return `## The site's article rules (always apply; the site's build fails on an article that breaks them)
-These replace any other length or count given above for the same field (such as a title of "at most 70 characters" or "3 to 5" tags): the stricter rule here wins.
+These replace any other length or count given above for the same field (such as a title of "at most 70 characters", "3 to 5" tags or "3 to 5" FAQs): the stricter rule here wins.
 - article.title is ${r.title.min} to ${r.title.max} characters, counting spaces. Count before you answer: under ${r.title.min} or over ${r.title.max} fails.
 - article.description is ${r.description.min} to ${r.description.max} characters, counting spaces.
 - article.slug is lowercase letters, digits and single hyphens only.
-- article.tags: ${r.tags.min} to ${r.tags.max} short lowercase tags.
-- article.key_takeaways: ${r.key_takeaways.min} to ${r.key_takeaways.max}. article.faqs: ${r.faqs.min} to ${r.faqs.max}, each with a question and an answer.
+- article.tags: ${r.tags.min} to ${r.tags.max} short lowercase tags. Tags and keywords are plain words only: letters, digits, spaces and hyphens, with at least one letter (write "q and a", not "Q&A"; "founders guide", not "founder's guide"; "ai and ml funding", not "AI/ML funding"; never a bare number such as "2026").
+- article.short_answer: one paragraph of ${r.short_answer_words.min} to ${r.short_answer_words.max} words (60 to 90 reads best).
+- article.key_takeaways: ${r.key_takeaways.min} to ${r.key_takeaways.max}. article.faqs: ${r.faqs.min} to ${r.faqs.aim}, each with a question and an answer.
 - article.where_things_stand: ${r.where_things_stand.minSentences} to ${r.where_things_stand.maxSentences} sentences, at most ${r.where_things_stand.max} characters, stating where the subject stands as of today's date (in the request): the dated, checkable state of play the letter responds to, with the figures and dates from the checked points. It opens with "As of <Month Year>," (for example "As of December 2026,") so it still reads correctly in a few months. No opinion, no advice, no links. It is shown as its own section after the body, so the body does not repeat it.
 - article.body_md never has its own "The Short Answer", "Key Takeaways" or "Where Things Stand" heading: those sections are added around it.
-- No raw HTML in any field (no tags such as <div> or <br>): Markdown only.`;
+- No raw HTML in any field (no tags such as <div> or <br>, no HTML comments), and never "<" directly before a letter (write "under Series A", not "<Series A"; "<5" and "< $2M" are fine). No HTML entities such as &#39;: write the character. Links only to http or https addresses (no mailto:). Links to heyrupert.com articles are full addresses: https://www.heyrupert.com/articles/<slug>/.
+- The title, description, slug, target keyword, tags, keywords, FAQ questions, link labels and each Key Takeaway are single lines: no line breaks. Markdown only.`;
 }
 
 const KEYWORD_FILLER = new Set(["a", "an", "the", "to", "for", "of", "in", "on", "and", "or", "your", "you", "how", "what", "why", "is", "are", "do", "does", "with", "that", "one", "guide"]);
@@ -941,6 +946,31 @@ export function asLinkedin(raw: unknown): IssueLinkedin | null {
   return { profile, page };
 }
 
+/**
+ * A tag or keyword rewritten as plain words, the only form Night Ventures
+ * accepts (letters, digits, spaces, hyphens, with a letter, not a YAML word
+ * or number): "&" becomes "and", apostrophes go, other punctuation becomes a
+ * space. "" when nothing usable is left ("2026", "?").
+ */
+export function toPlainWords(value: string): string {
+  const out = value
+    .replace(/&/g, " and ")
+    .replace(/['\u2018\u2019\u02BC`]/g, "")
+    .replace(new RegExp("[^\\p{L}\\p{N} -]+", "gu"), " ")
+    .replace(/\s+/g, " ")
+    .replace(/^[\s-]+|[\s-]+$/g, "")
+    .trim();
+  return isPlainWords(out) ? out : "";
+}
+
+/** Rewrites markdown link targets: `to(url)` gives the new target, or null to keep it. */
+function rewriteLinkTargets(md: string, to: (url: string) => string | null): string {
+  return md.replace(MD_LINK, (whole, bang: string, label: string, url: string) => {
+    const next = to(url);
+    return next && !bang ? `[${label}](${next})` : whole;
+  });
+}
+
 export type DraftParts = { article: IssueArticle; email: IssueEmail; linkedin: IssueLinkedin };
 
 /**
@@ -971,6 +1001,25 @@ export function parseDraft(raw: unknown, allowed: { siteArticles: SiteArticle[];
   const sources = new Set(allowed.sourceUrls.filter((u) => isHttpUrl(u)).map(keyOf));
   const siteMatch = (url: string) => site.get(keyOf(url)) ?? (url.startsWith("/") ? sitePaths.get(url.split(/[?#]/)[0].replace(/\/+$/, "")) : undefined);
   const allowedInBody = (url: string) => url === ARTICLE_URL || Boolean(siteMatch(url)) || (isHttpUrl(url) && sources.has(keyOf(url)));
+  // Night Ventures publishes a link to a site article only as https://www.heyrupert.com/articles/<slug>/ (no relative links):
+  // every kept link to a site article is written in that form.
+  let siteLinksRewritten = 0;
+  const canonical = (md: string) =>
+    rewriteLinkTargets(md, (url) => {
+      const match = siteMatch(url);
+      const slug = match ? internalLinkSlug(match.url) : null;
+      const target = slug ? `${SITE_ARTICLE_ORIGIN}/articles/${slug}/` : null;
+      if (!target || target === url) return null;
+      siteLinksRewritten += 1;
+      return target;
+    });
+  // Single-line fields: Night Ventures refuses a line break in them, so a break the AI left is joined into the line.
+  let joinedLines = 0;
+  const oneLine = (value: string) => {
+    const out = collapse(value);
+    if (/[\r\n\u2028\u2029\u0085]/.test(value)) joinedLines += 1;
+    return out;
+  };
 
   const cut = (label: string, text: string, max: number) => {
     const out = trimTo(text, max);
@@ -979,14 +1028,16 @@ export function parseDraft(raw: unknown, allowed: { siteArticles: SiteArticle[];
   };
 
   // Article
-  const title = houseStyle(cut("title", rawTitle, LIMITS.title));
+  const cutTitle = cut("title", oneLine(rawTitle), LIMITS.title);
+  const title = houseStyle(cutTitle);
+  if (title !== cutTitle) notes.push(`House style changed the title (no em dashes or exclamation marks); it is now ${title.length} characters.`);
   let body = houseStyle(rawBody);
   if (hasH1(body)) {
     body = demoteH1(body);
     notes.push("The body had a top-level heading; it is now a section heading.");
   }
   const bodyLinks = keepAllowedLinks(body, allowedInBody);
-  body = bodyLinks.text;
+  body = canonical(bodyLinks.text);
   if (bodyLinks.removed > 0) notes.push(`${bodyLinks.removed} link${bodyLinks.removed === 1 ? " in the body was" : "s in the body were"} not to a source or a site article and became plain text.`);
   if (body.length > LIMITS.body_md) body = cut("article body", body, LIMITS.body_md);
   const words = wordCount(body);
@@ -996,10 +1047,10 @@ export function parseDraft(raw: unknown, allowed: { siteArticles: SiteArticle[];
   const clean = (text: string) => {
     const out = plainAllowedLinks(text, allowedInBody);
     otherRemoved += out.removed;
-    return out.text;
+    return canonical(out.text);
   };
   let shortAnswer = clean(houseStyle(cut("short answer", str(a.short_answer), LIMITS.short_answer)));
-  let description = houseStyle(str(a.description));
+  let description = houseStyle(oneLine(str(a.description)));
   if (!description && shortAnswer) description = shortAnswer;
   // Over the site's 160: cut at a word, which is safe for a meta description. Under 140 is never padded: the site rules below say so.
   if (description.length > LIMITS.description) {
@@ -1023,7 +1074,7 @@ export function parseDraft(raw: unknown, allowed: { siteArticles: SiteArticle[];
     }
     if (internal.some((x) => keyOf(x.url) === keyOf(match.url))) continue;
     if (internal.length >= LIMITS.internal_links) break;
-    internal.push({ url: match.url, anchor: houseStyle(trimTo(str(record(item).anchor) || match.title, LIMITS.anchor)) });
+    internal.push({ url: match.url, anchor: houseStyle(trimTo(oneLine(str(record(item).anchor)) || match.title, LIMITS.anchor)) });
   }
   if (droppedInternal > 0) notes.push(`${droppedInternal} internal link${droppedInternal === 1 ? " was" : "s were"} not on the list of site articles and ${droppedInternal === 1 ? "was" : "were"} dropped.`);
   if (allowed.siteArticles.length > 0 && internal.length < 2) notes.push("Fewer than 2 internal links. Add some from the site's articles.");
@@ -1037,24 +1088,33 @@ export function parseDraft(raw: unknown, allowed: { siteArticles: SiteArticle[];
       continue;
     }
     if (external.some((x) => keyOf(x.url) === keyOf(url)) || external.length >= LIMITS.external_links) continue;
-    let label = trimTo(str(record(item).label), LIMITS.label);
+    let label = trimTo(oneLine(str(record(item).label)), LIMITS.label);
     if (!label) label = new URL(url).hostname.replace(/^www\./, "");
     external.push({ label, url });
   }
   if (droppedExternal > 0) notes.push(`${droppedExternal} external link${droppedExternal === 1 ? " was" : "s were"} not one of the sources and ${droppedExternal === 1 ? "was" : "were"} dropped.`);
 
-  const keywords = stringList(a.keywords, LIMITS.keywords, LIMITS.keyword);
-  const targetKeyword = trimTo(str(a.target_keyword), LIMITS.target_keyword) || keywords[0] || "";
+  // Tags and keywords: plain words only (Night Ventures refuses anything else); what can be rewritten is, the rest is left out.
+  const plainChanges: string[] = [];
+  const plainList = (rawList: string[]) =>
+    rawList.flatMap((value) => {
+      const plain = isPlainWords(value) ? value : toPlainWords(value);
+      if (plain !== value) plainChanges.push(plain ? `"${value}" became "${plain}"` : `"${value}" was left out`);
+      return plain ? [plain] : [];
+    });
+  const keywords = stringList(plainList(stringList(a.keywords, Number.POSITIVE_INFINITY, LIMITS.keyword).map(oneLine)), LIMITS.keywords, LIMITS.keyword);
+  const targetKeyword = trimTo(oneLine(str(a.target_keyword)), LIMITS.target_keyword) || keywords[0] || "";
   const taken = targetKeyword ? keywordOverlap(targetKeyword, allowed.siteArticles) : null;
   if (taken) notes.push(`The target keyword "${targetKeyword}" is already the topic of "${taken.title}" on the site. Two articles after the same phrase compete: pick a narrower keyword for this one.`);
-  const faqs = faqList(a.faqs, (text) => clean(houseStyle(text)));
+  const faqs = faqList(a.faqs, (text) => clean(houseStyle(text))).map((f) => ({ ...f, question: oneLine(f.question) }));
   const takeaways = stringList(
     // Links are cleaned first, then the text is cut, so a cut never leaves half a link behind.
-    (Array.isArray(a.key_takeaways) ? a.key_takeaways : []).map((t) => trimOutsideLinks(clean(houseStyle(str(t).replace(/^[-*•]\s*/, ""))), LIMITS.key_takeaway)),
+    (Array.isArray(a.key_takeaways) ? a.key_takeaways : []).map((t) => trimOutsideLinks(clean(houseStyle(oneLine(str(t)).replace(/^[-*•]\s*/, ""))), LIMITS.key_takeaway)),
     LIMITS.key_takeaways,
     LIMITS.key_takeaway,
   );
-  const allTags = stringList(a.tags, Number.POSITIVE_INFINITY, LIMITS.tag).map((t) => t.toLowerCase());
+  const allTags = stringList(plainList(stringList(a.tags, Number.POSITIVE_INFINITY, LIMITS.tag).map((t) => oneLine(t).toLowerCase())), Number.POSITIVE_INFINITY, LIMITS.tag);
+  if (plainChanges.length) notes.push(`Tags and keywords must be plain words (letters, numbers, spaces and hyphens) for the site: ${plainChanges.join("; ")}.`);
   const tags = Array.from(new Set(allTags)).slice(0, LIMITS.tags);
   if (allTags.length > LIMITS.tags) notes.push(`${allTags.length} tags came back; the site allows at most ${LIMITS.tags}, so the last ${allTags.length - LIMITS.tags === 1 ? "one was" : `${allTags.length - LIMITS.tags} were`} left out.`);
 
@@ -1118,8 +1178,14 @@ export function parseDraft(raw: unknown, allowed: { siteArticles: SiteArticle[];
   }
   if (otherRemoved > 0) notes.push(`${otherRemoved} link${otherRemoved === 1 ? "" : "s"} or web address${otherRemoved === 1 ? "" : "es"} in The Short Answer, Where Things Stand, the FAQs or the LinkedIn posts ${otherRemoved === 1 ? "was" : "were"} not to a source or a site article and ${otherRemoved === 1 ? "was" : "were"} taken out.`);
 
+  if (siteLinksRewritten > 0) notes.push(`${siteLinksRewritten} link${siteLinksRewritten === 1 ? "" : "s"} to site articles ${siteLinksRewritten === 1 ? "was" : "were"} written as the full address (https://www.heyrupert.com/articles/<slug>/), the only form Night Ventures publishes.`);
+  if (joinedLines > 0) notes.push(`${joinedLines} single-line field${joinedLines === 1 ? " had a line break; it was" : "s had line breaks; they were"} joined into one line.`);
+
   // What could not be repaired safely stays as written, with a note: the Site Rules checklist shows the same, and the push waits for it.
-  notes.push(...siteRuleProblems(article));
+  // Checked against the site's article list when it was loaded for this draft.
+  const siteSlugs = allowed.siteArticles.flatMap((s) => internalLinkSlug(s.url) ?? []);
+  const checks = siteRuleChecks(article, siteSlugs.length > 0 ? { siteSlugs } : {});
+  notes.push(...checks.flatMap((c) => c.problems), ...checks.flatMap((c) => c.warnings));
 
   return { ok: true, article, email, linkedin, notes };
 }

@@ -35,12 +35,22 @@ export function hashToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
 
-export type PushDeps = { now: () => Date; newToken: () => string };
+export type PushDeps = {
+  now: () => Date;
+  newToken: () => string;
+  /** The slugs of the site's articles (from its feed), so links to unknown articles are caught; null when the list could not be loaded (then only the links' form is checked). */
+  siteSlugs?: () => Promise<string[] | null>;
+};
+
+/** Export rows older than this are removed at each push (all long expired or used). */
+export const EXPORT_ROWS_KEPT_MS = 24 * 60 * 60 * 1000;
 
 /**
  * The push: the issue must have a draft that meets every site rule, and the
  * article the admin was looking at (`shownBasis`, its fingerprint) must be
- * the one saved, so what was previewed is what is pushed. Then the issue's
+ * the one saved, so what was previewed is what is pushed. Links to site
+ * articles are checked against the site's list when `siteSlugs` can load it.
+ * Then rows over a day old are removed, the issue's
  * older unused links are removed, a new token is stored as its hash with a
  * ten-minute expiry, and `pushed_at` and `pushed_basis` are set (not
  * `updated_at`: a push is not an edit). Returns TNV's page to open.
@@ -53,7 +63,8 @@ export async function pushIssueRun(db: Db, issueId: string, shownBasis: string |
   if (!article) return { ok: false, error: "Write the draft first." };
   const basis = articleFingerprint(article);
   if (shownBasis !== null && shownBasis !== basis) return { ok: false, error: "The draft was changed somewhere else since this page loaded. Reload the page to see the version that would be pushed." };
-  const problems = siteRuleProblems(article);
+  const slugs = deps.siteSlugs ? await deps.siteSlugs().catch(() => null) : null;
+  const problems = siteRuleProblems(article, slugs && slugs.length > 0 ? { siteSlugs: slugs } : {});
   if (problems.length > 0) return { ok: false, error: `Fix the Site Rules first. ${problems.join(" ")}` };
 
   const now = deps.now();
@@ -61,7 +72,12 @@ export async function pushIssueRun(db: Db, issueId: string, shownBasis: string |
   if (!isExportToken(token)) return { ok: false, error: "The link could not be made. Try again." };
   const cleared = (await db.from("newsletter_exports").delete().eq("issue_id", issueId).is("used_at", null)) as { error: DbError };
   if (cleared.error) return { ok: false, error: message(cleared.error) };
-  const stored = (await db.from("newsletter_exports").insert({ token_hash: hashToken(token), issue_id: issueId, expires_at: new Date(now.getTime() + EXPORT_TTL_MS).toISOString() })) as { error: DbError };
+  // Housekeeping: rows over a day old (every issue's) are long expired or used.
+  const old = (await db.from("newsletter_exports").delete().lt("created_at", new Date(now.getTime() - EXPORT_ROWS_KEPT_MS).toISOString())) as { error: DbError };
+  if (old.error) return { ok: false, error: message(old.error) };
+  const stored = (await db
+    .from("newsletter_exports")
+    .insert({ token_hash: hashToken(token), issue_id: issueId, expires_at: new Date(now.getTime() + EXPORT_TTL_MS).toISOString(), created_at: now.toISOString() })) as { error: DbError };
   if (stored.error) return { ok: false, error: message(stored.error) };
   const pushedAt = now.toISOString();
   const marked = await db.from("newsletter_issues").update({ pushed_at: pushedAt, pushed_basis: basis }).eq("id", issueId).select("id");

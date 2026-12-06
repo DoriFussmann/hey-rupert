@@ -24,7 +24,8 @@ import {
 } from "@/lib/newsletter/write";
 import { applyDataChecks, asPoints, asStep, pointsAfterSourceEdit, pointsProblems, stepBlockedReason, VIEW_MAX } from "@/lib/newsletter/flow";
 import { newExportToken, pushIssueRun } from "@/lib/newsletter/push-run";
-import { addressPatchForArticle, findDataIdeas, issueErrorMessage, loadIssue, readPdf, readingNotes, studySources, suggestAngles, updateIssue, writeDraft } from "@/lib/newsletter/write-server";
+import { internalLinkSlug } from "@/lib/newsletter/site-rules";
+import { addressPatchForArticle, findDataIdeas, issueErrorMessage, loadSiteArticles, loadIssue, readPdf, readingNotes, studySources, suggestAngles, updateIssue, writeDraft } from "@/lib/newsletter/write-server";
 import { createServiceClient } from "@/lib/supabase/admin";
 
 // Server actions for a newsletter issue: 1 Sources, 2 Your View, 3 Draft,
@@ -338,7 +339,15 @@ export async function pushIssueToNightVentures(issueId: string, shownBasis: stri
   if (!g.ok) return g;
   if (!ID.test(String(issueId))) return { ok: false, error: "Unknown issue." };
   if (typeof shownBasis !== "string" || !/^[0-9a-f]{8}$/.test(shownBasis)) return { ok: false, error: "Reload the page and try again." };
-  const pushed = await pushIssueRun(g.supabase, issueId, shownBasis, { now: () => new Date(), newToken: newExportToken });
+  const pushed = await pushIssueRun(g.supabase, issueId, shownBasis, {
+    now: () => new Date(),
+    newToken: newExportToken,
+    // The site's articles from its feed, as the draft step reads them: a link to an unknown article is caught here, not by Night Ventures at publish time.
+    siteSlugs: async () => {
+      const site = await loadSiteArticles();
+      return site.error ? null : site.articles.flatMap((a) => internalLinkSlug(a.url) ?? []);
+    },
+  });
   if (!pushed.ok) return pushed;
   const loaded = await loadIssue(g.supabase, issueId);
   if (!loaded.ok) return loaded;

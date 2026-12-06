@@ -32,9 +32,11 @@ export function isPublicPath(pathname: string) {
     pathname === "/api/newsletter/feedback" ||
     // Night Ventures reads a finished letter here, from its page in the
     // admin's browser, with no session (approved by the CEO, 2026-12-05).
-    // Exact path only. It serves only a letter found by the SHA-256 of a
-    // 64-character random token that is single-use and valid ten minutes,
-    // answers only TNV's origin, and refuses everything else with one 404.
+    // Exact path only. Only a GET whose Origin header is exactly
+    // https://www.thenightventures.com is served (no Origin, an empty one or
+    // "null" is refused, and does not use the link up), and only a letter
+    // found by the SHA-256 of a 64-character random token that is single-use
+    // and valid ten minutes. HEAD gets 405; every refusal is the same 404.
     pathname === "/api/newsletter/export" ||
     pathname.startsWith("/_next") ||
     pathname.startsWith("/favicon")

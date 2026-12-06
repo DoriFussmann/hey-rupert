@@ -19,6 +19,7 @@ const base: NewsletterIssue = {
   article: null,
   email: null,
   linkedin: null,
+  scheduled_for: null,
   pushed_at: null,
   pushed_basis: "",
   created_at: "2026-12-03T19:00:00.000Z",

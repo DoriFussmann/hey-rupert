@@ -662,18 +662,21 @@ export function isLegacyDraft(issue: Pick<NewsletterIssue, "article" | "email" |
 
 /**
  * Which steps are done: 1 a checked point, 2 a view, 3 a draft, 4 pushed to
- * Night Ventures (or already sent), 5 sent. Whether the letter is live is not
+ * Night Ventures, 5 sent. An issue that is scheduled or sent counts 1 to 4 as
+ * done whatever else is saved, so Send always opens for it (a schedule made
+ * before the push existed can still be cancelled there). Whether the letter is live is not
  * stored: step 4's Continue waits for the live check, and sending is refused
  * on the server until the page is there. A draft made before this flow counts
  * steps 1 and 2 as done, so the issue opens at its draft.
  */
-export function stepsDone(issue: Pick<NewsletterIssue, "points" | "view" | "article" | "email" | "linkedin" | "status" | "draft_basis" | "pushed_at">): Record<IssueStep, boolean> {
+export function stepsDone(issue: Pick<NewsletterIssue, "points" | "view" | "article" | "email" | "linkedin" | "status" | "draft_basis" | "pushed_at"> & { scheduled_for?: string | null }): Record<IssueStep, boolean> {
+  if (issue.status === "sent" || issue.scheduled_for) return { 1: true, 2: true, 3: true, 4: true, 5: issue.status === "sent" };
   const legacy = isLegacyDraft(issue);
   const one = legacy || issue.points.some((p) => p.checked);
   const two = legacy || (one && viewProblems(issue.view).length === 0);
   const three = two && hasDraft(issue);
-  const four = three && (Boolean(issue.pushed_at) || issue.status === "sent");
-  return { 1: one, 2: two, 3: three, 4: four, 5: four && issue.status === "sent" };
+  const four = three && Boolean(issue.pushed_at);
+  return { 1: one, 2: two, 3: three, 4: four, 5: false };
 }
 
 /** A step can be opened when every step before it is done. */
@@ -688,7 +691,7 @@ export function draftIsStale(issue: Pick<NewsletterIssue, "view" | "points" | "d
 }
 
 /** The step an issue opens at: the saved one when it can be opened (a draft made before this flow opens at Draft, or Send once sent), otherwise the furthest that can. */
-export function startStep(issue: Pick<NewsletterIssue, "points" | "view" | "article" | "email" | "linkedin" | "status" | "draft_basis" | "step" | "pushed_at">): IssueStep {
+export function startStep(issue: Pick<NewsletterIssue, "points" | "view" | "article" | "email" | "linkedin" | "status" | "draft_basis" | "step" | "pushed_at"> & { scheduled_for?: string | null }): IssueStep {
   const done = stepsDone(issue);
   if (isLegacyDraft(issue) && issue.step < 3) return done[3] && issue.status === "sent" ? 5 : 3;
   if (canOpenStep(done, issue.step)) return issue.step;
@@ -697,7 +700,7 @@ export function startStep(issue: Pick<NewsletterIssue, "points" | "view" | "arti
 }
 
 /** Why a step cannot be opened yet, in plain words (the first step before it that is not done). */
-export function stepBlockedReason(issue: Pick<NewsletterIssue, "points" | "view" | "article" | "email" | "linkedin" | "status" | "draft_basis" | "pushed_at">, step: IssueStep): string | null {
+export function stepBlockedReason(issue: Pick<NewsletterIssue, "points" | "view" | "article" | "email" | "linkedin" | "status" | "draft_basis" | "pushed_at"> & { scheduled_for?: string | null }, step: IssueStep): string | null {
   const done = stepsDone(issue);
   if (canOpenStep(done, step)) return null;
   if (!done[1]) return "Check at least one point first.";

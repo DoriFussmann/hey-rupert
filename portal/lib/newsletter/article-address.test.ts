@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
-import { CHECK_FAILED, SITE_ORIGIN, articleAddressFor, clearSavedAddress, effectiveAddress, liveVerdict, looseText, siteDate, titlesMatch } from "./article-address.ts";
+import { CHECK_FAILED, SITE_ORIGIN, articleAddressFor, clearSavedAddress, decodeTitleEntities, effectiveAddress, liveVerdict, looseText, siteDate, titlesMatch } from "./article-address.ts";
 import { pageH1 } from "./fetch-page.ts";
 import { isArticleUrl } from "./send.ts";
 
@@ -109,4 +109,25 @@ test("a slug change clears the saved address only when it was derived from the o
   assert.match(actions, /const address = await addressPatchForArticle\(g\.supabase, issueId, article\?\.slug \?\? ""\);/);
   const server = readFileSync(new URL("./write-server.ts", import.meta.url), "utf8");
   assert.match(server, /const address = await addressPatchForArticle\(supabase, issueId, parsed\.article\.slug\);/);
+});
+
+test("titlesMatch evens out apostrophes, entities, dashes and quotes on both sides", () => {
+  const title = "Founder's Guide to Q&A With \u201cSeed\u201d Funds \u2014 2027 Edition";
+  // Every apostrophe form is the same (dropped): ' \u2018 \u2019 \u02BC and the backtick.
+  for (const apostrophe of ["'", "\u2018", "\u2019", "\u02BC", "`"]) {
+    assert.ok(titlesMatch(title, `Founder${apostrophe}s Guide to Q&A With "Seed" Funds - 2027 Edition | Rupert`), JSON.stringify(apostrophe));
+    assert.ok(titlesMatch(`Founder${apostrophe}s Guide`, "Founders Guide"), `letter side ${JSON.stringify(apostrophe)}`);
+  }
+  // The named entities Astro can emit, and numeric ones.
+  assert.ok(titlesMatch(title, "Founder&#39;s Guide to Q&amp;A With &quot;Seed&quot; Funds &#8212; 2027 Edition | Rupert"));
+  assert.ok(titlesMatch(title, "Founder&apos;s Guide to Q&amp;A With &#x201C;Seed&#x201D; Funds &mdash; 2027 Edition"));
+  assert.ok(titlesMatch("Seed &lt; Series A &gt; Pre-Seed", "Seed < Series A > Pre-Seed"));
+  assert.ok(titlesMatch("Seed < Series A", "Seed &lt; Series A"));
+  // Dash variants are the same on both sides, and a dashed site suffix still comes off.
+  for (const dash of ["-", "\u2010", "\u2011", "\u2012", "\u2013", "\u2014", "\u2015", "\u2212"]) {
+    assert.ok(titlesMatch(`Pre${dash}Seed Rounds Explained`, `Pre-Seed Rounds Explained ${dash} Rupert`), JSON.stringify(dash));
+  }
+  // Still strict: a different word is not the letter.
+  assert.ok(!titlesMatch(title, "Founder&#39;s Guide to Q&amp;A With &quot;Seed&quot; Funds &#8212; 2028 Edition"));
+  assert.equal(decodeTitleEntities("a &amp; b &lt;c&gt; &quot;d&quot; &#39;e&#39; &apos;f&apos; &#x41; &#66; &unknown;"), "a & b <c> \"d\" 'e' 'f' A B &unknown;");
 });

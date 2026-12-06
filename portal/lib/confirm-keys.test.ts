@@ -28,6 +28,10 @@ test("a cautious dialog: Cancel first, nothing confirms in the first 800 ms, and
   assert.equal(confirmKeyAction({ key: "Enter", cautious: true, elapsedMs: 5000, focus: "other" }), "ignore", "a bare Enter is not yes");
   assert.equal(confirmKeyAction({ key: " ", cautious: true, elapsedMs: 800, focus: "ok" }), "pass");
   assert.equal(confirmKeyAction({ key: "Escape", cautious: true, elapsedMs: 0, focus: "cancel" }), "no", "Escape always works");
+  // Auto-repeat of a held Enter never answers a cautious dialog, even late and on the confirm button.
+  assert.equal(confirmKeyAction({ key: "Enter", cautious: true, elapsedMs: 5000, focus: "ok", repeat: true }), "ignore");
+  assert.equal(confirmKeyAction({ key: "Enter", cautious: true, elapsedMs: 5000, focus: "ok", repeat: false }), "yes");
+  assert.equal(confirmKeyAction({ key: "Enter", cautious: false, elapsedMs: 0, focus: "ok", repeat: true }), "yes", "ordinary dialogs unchanged");
 });
 
 test("the final send and schedule confirmations are cautious, guarded against re-entry, and lock the recipients during review", () => {
@@ -38,5 +42,8 @@ test("the final send and schedule confirmations are cautious, guarded against re
   assert.match(step, /disabled=\{busy \|\| !can \|\| Boolean\(review\)\}/);
   const dialog = readFileSync(new URL("../components/confirm-dialog.ts", import.meta.url), "utf8");
   assert.match(dialog, /confirmKeyAction\(/);
-  assert.match(dialog, /confirmClickCounts\(/);
+  assert.match(dialog, /confirmClickCounts\(cautious, performance\.now\(\) - openedAt\)/);
+  assert.match(dialog, /const openedAt = performance\.now\(\);/);
+  assert.match(dialog, /repeat: event\.repeat/);
+  assert.doesNotMatch(dialog, /Date\.now\(\)/);
 });
