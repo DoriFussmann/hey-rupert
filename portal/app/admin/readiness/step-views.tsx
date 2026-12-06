@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 import { StateIcon } from "@/app/admin/war-room/state-icon";
 import { dayShort, type StepResult } from "@/lib/outreach/readiness";
-import { displayNo, REPLACE_STEP, stepKey, stepTitle } from "@/lib/outreach/readiness-flow";
+import { displayNo, REPLACE_STEP, stepKey, stepTitle, type BounceKpi } from "@/lib/outreach/readiness-flow";
 import { FinalList, Step1, Step2, Step3, Step4, Step5, Step6 } from "@/app/admin/readiness/step-tables";
 import { LeadList, ReplaceTables, VerifyTables } from "@/app/admin/readiness/lead-table";
 import type { GuidedView } from "@/lib/outreach/readiness-server";
@@ -56,7 +56,7 @@ function ClientCells({ n, view, extra }: { n: number; view: GuidedView; extra?: 
         <li key={c.id} className={`rounded-md border border-border p-sm ${c.held ? "opacity-60" : ""}`}>
           <div className="flex items-center gap-sm">
             <StateIcon state={r?.state ?? "pending"} size={18} />
-            <span className="font-medium text-heading">{c.company}</span>
+            <span className="text-[13px] font-medium text-heading">{c.company}</span>
             <HeldTag client={c} />
             {r ? <span className="ml-auto font-mono text-[13px] text-heading">{r.value}</span> : null}
           </div>
@@ -157,6 +157,52 @@ export function StepView({
           <FinalList view={view} />
         </Frame>
       );
+    case 14: {
+      const rows = view.clients.map((c) => ({ c, r: resultOf(view, c.id, n) }));
+      if (rows.every((x) => !x.r)) return <Frame n={n} view={view}><NotRun /></Frame>;
+      const kpi = (k: BounceKpi | undefined) =>
+        k ? (
+          <>
+            <span className="font-mono text-heading">{k.rate}</span>
+            <span className="ml-xs text-secondary">
+              {k.bounced} of {k.sent}
+            </span>
+          </>
+        ) : (
+          <span className="text-secondary">No sends</span>
+        );
+      return (
+        <Frame n={n} view={view}>
+          <table className="w-full border-collapse text-[13px]">
+            <thead>
+              <tr>
+                <th className={th}>Client</th>
+                <th className={thr}>Last 7 Days</th>
+                <th className={thr}>Since Launch</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map(({ c, r }) => {
+                const d = (r?.data ?? {}) as { recent?: BounceKpi; total?: BounceKpi };
+                return (
+                  <tr key={c.id} className={c.held ? "opacity-60" : ""} title={r?.detail ?? ""}>
+                    <td className={td}>
+                      <span className="inline-flex items-center gap-xs">
+                        <StateIcon state={r?.state ?? "pending"} size={16} />
+                        {c.company}
+                        <HeldTag client={c} />
+                      </span>
+                    </td>
+                    <td className={`${td} text-right`}>{r ? kpi(d.recent) : "—"}</td>
+                    <td className={`${td} text-right`}>{r ? kpi(d.total) : "—"}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </Frame>
+      );
+    }
     case 15:
       return (
         <Frame n={15} view={view} note="Active, Monday to Friday, the client's timezone and window, and a daily limit that fits the week's first sending day.">

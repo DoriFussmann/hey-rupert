@@ -1193,3 +1193,27 @@ export function finalTotals(rows: FinalRow[]): FinalRow {
 export function replacementCap(listed: number) {
   return Math.max(5, Math.ceil(Math.max(0, listed) / 2));
 }
+
+/** A bounce rate as shown in the bounce step: "2.1%", with its counts. Null when nothing was sent. */
+export type BounceKpi = { sent: number; bounced: number; rate: string } | null;
+
+/** "3 of 140 …" out of a War Room cell's detail (bounced of sent in the 7-day cell; delivered of sent in the since-launch one). */
+export function countsIn(detail: string | null | undefined): { a: number; of: number } | null {
+  const m = /(\d[\d,]*) of (\d[\d,]*)/.exec(detail ?? "");
+  if (!m) return null;
+  const a = Number(m[1].replace(/,/g, ""));
+  const of = Number(m[2].replace(/,/g, ""));
+  return Number.isFinite(a) && Number.isFinite(of) ? { a, of } : null;
+}
+
+export function bounceKpi(sent: number, bounced: number): BounceKpi {
+  if (!(sent > 0)) return null;
+  return { sent, bounced, rate: `${((bounced / sent) * 100).toFixed(1)}%` };
+}
+
+/** The bounce step's two numbers: the last 7 days, and every email since launch. */
+export function bounceKpis(recentDetail: string | null | undefined, deliveryDetail: string | null | undefined): { recent: BounceKpi; total: BounceKpi } {
+  const r = countsIn(recentDetail);
+  const d = countsIn(deliveryDetail);
+  return { recent: r ? bounceKpi(r.of, r.a) : null, total: d ? bounceKpi(d.of, d.of - d.a) : null };
+}

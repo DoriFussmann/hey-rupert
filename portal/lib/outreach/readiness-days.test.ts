@@ -111,3 +111,11 @@ test("inbox health: Instantly's 0 with no warm-up email is not a warning", async
   assert.equal(inboxHealthCell({ email: "a@b.co", score: 0, landed: 0, warmupOn: true, warmupSent: 12 }).state, "watch", "warm-up mail went out and none reached the inbox: a real 0");
   assert.equal(inboxHealthCell({ email: "a@b.co", score: 96, landed: 0.96, warmupOn: true, warmupSent: 50 }).state, "ok");
 });
+
+test("bounce step: the last 7 days and since launch, from the War Room cells", async () => {
+  const { bounceKpis } = await import("./readiness-flow.ts");
+  const k = bounceKpis("Bounce rate 2.1%: 3 of 140 in the last 7 days.", "98.2% delivered: 275 of 280 delivered since launch.");
+  assert.deepEqual(k.recent, { sent: 140, bounced: 3, rate: "2.1%" });
+  assert.deepEqual(k.total, { sent: 280, bounced: 5, rate: "1.8%" });
+  assert.deepEqual(bounceKpis("Nothing sent in the last 7 days.", "Nothing sent yet."), { recent: null, total: null });
+});
