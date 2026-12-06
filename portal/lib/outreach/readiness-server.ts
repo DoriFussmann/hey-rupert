@@ -5,7 +5,7 @@ import { getAccount, getCampaign, getWarmupAnalytics, isInstantlyConfigured, lis
 import { loadCampaignData, type CampaignData } from "@/lib/outreach/analytics-server";
 import { isApproved } from "@/lib/outreach/core";
 import { loadOutreachMessages, type OutreachMessageView } from "@/lib/outreach/core-server";
-import { addDays, asLiveSettings, dripQueue, firstEmailDay } from "@/lib/outreach/live";
+import { addDays, asLiveSettings, dripQueue } from "@/lib/outreach/live";
 import { activeCampaignIdsOf, campaignIdsOf, expectedGroupSequences, pushWeek } from "@/lib/outreach/live-server";
 import { heldPassFailure, pushInstant, spareFor, targetSendDay, type DeliveryProof } from "@/lib/outreach/presend";
 import { loadDecisions } from "@/lib/match/corrections-server";
@@ -72,6 +72,8 @@ import {
   type SummaryClient,
   byDayText,
   dayTooLate,
+  fixedDayBlock,
+  tooLateChoices,
   TOO_LATE,
   loadedCell,
   overridesFrom,
@@ -160,7 +162,15 @@ async function saveClientStep(supabase: ServiceClient, weekStart: string, client
   return error ? error.message : null;
 }
 
-export type WeekRecord = { flow: FlowState; results: Record<string, unknown>; version: number; summarySentAt: string | null; summarySends: number };
+export type WeekRecord = {
+  flow: FlowState;
+  results: Record<string, unknown>;
+  version: number;
+  summarySentAt: string | null;
+  summarySends: number;
+  /** Set by changeWeek when the change was saved but clearing step 3's old day choices failed (they no longer apply). */
+  cleanupError?: string;
+};
 
 export async function loadWeek(supabase: ServiceClient, weekStart: string): Promise<Result<WeekRecord & { exists: boolean }>> {
   const { data, error } = await supabase.from("readiness_weeks").select("confirmed, ran, held, results, version, summary_sent_at, summary_sends").eq("week_start", weekStart).maybeSingle();
@@ -223,11 +233,9 @@ async function changeWeek(
       // Step 3 no longer confirmed: its day choices stop applying to the live jobs.
       // (The live jobs already ignore them: loadDayChoices honours a row only while step 3 is confirmed.
       // This is clean-up, tried twice; a failure is reported, the change itself stands.)
-      if (loaded.value.flow.confirmed["3"] && !next.flow.confirmed["3"]) {
-        const failed = await dropDayChoices(supabase, weekStart);
-        if (failed) return { ok: false, error: `Saved, but step 3's day choices couldn't be cleared (${failed}). They no longer apply to sending; try again later to tidy up.` };
-      }
-      return { ok: true, value: { ...next, version: loaded.value.version + 1, summarySentAt: unconfirms19 ? null : next.summarySentAt } };
+      let cleanupError: string | undefined;
+      if (loaded.value.flow.confirmed["3"] && !next.flow.confirmed["3"]) cleanupError = (await dropDayChoices(supabase, weekStart)) ?? undefined;
+      return { ok: true, value: { ...next, version: loaded.value.version + 1, summarySentAt: unconfirms19 ? null : next.summarySentAt, ...(cleanupError ? { cleanupError } : {}) } };
     }
   }
   return { ok: false, error: "Someone else changed this week at the same moment. Try again." };
@@ -248,9 +256,44 @@ async function dropDayChoices(supabase: ServiceClient, weekStart: string, filter
 }
 
 /** Whether any client's week has been pushed to Instantly (the days are fixed from then on). */
-async function weekPushed(supabase: ServiceClient, weekStart: string) {
-  const { data } = await supabase.from("readiness_pushes").select("client_id").eq("week_start", weekStart).gt("pushed_count", 0).limit(1);
-  return Boolean(data?.length);
+async function weekPushed(supabase: ServiceClient, weekStart: string): Promise<{ pushed: boolean; error?: string }> {
+  const { data, error } = await supabase.from("readiness_pushes").select("client_id").eq("week_start", weekStart).gt("pushed_count", 0).limit(1);
+  if (error) return { pushed: true, error: `Couldn't check whether the week was pushed (${error.message}), so nothing was changed. Try again.` };
+  return { pushed: Boolean(data?.length) };
+}
+
+/**
+ * Why re-opening the week's days (or holding `holding`) must wait: a pushed week, or a confirmed,
+ * honoured day choice that is already set (readiness-flow.ts fixedDayBlock). Fails closed: a read
+ * error refuses. Null: allowed.
+ */
+async function daysReopenBlock(supabase: ServiceClient, weekStart: string, week: WeekRecord, opts: { holding?: string; ignorePushed?: boolean } = {}): Promise<string | null> {
+  if (!opts.ignorePushed) {
+    const pushed = await weekPushed(supabase, weekStart);
+    if (pushed.error) return pushed.error;
+    if (pushed.pushed) return DAYS_FIXED;
+  }
+  if (!week.flow.confirmed["3"]) return null;
+  const { data, error } = await supabase.from("readiness_day_overrides").select("client_id, day, sending").eq("week_start", weekStart);
+  if (error) return `Couldn't check the confirmed day choices (${error.message}), so nothing was changed. Try again.`;
+  const rows = ((data ?? []) as { client_id: unknown; day: unknown; sending: unknown }[])
+    .map((r) => ({ clientId: String(r.client_id), day: String(r.day).slice(0, 10), sending: r.sending === true }))
+    .filter((r) => !week.flow.held.includes(r.clientId) && (!opts.holding || r.clientId === opts.holding));
+  if (!rows.length) return null;
+  const ids = Array.from(new Set(rows.map((r) => r.clientId)));
+  const [{ data: campaigns, error: cError }, { data: clients }] = await Promise.all([
+    supabase.from("outreach_campaigns").select("client_id, settings").in("client_id", ids),
+    supabase.from("clients").select("id, company_name").in("id", ids),
+  ]);
+  if (cError) return `Couldn't read the clients' settings (${cError.message}), so nothing was changed. Try again.`;
+  const settings = new Map(((campaigns ?? []) as Row[]).map((c) => [String(c.client_id), asLiveSettings(c.settings)]));
+  const names = new Map(((clients ?? []) as Row[]).map((c) => [String(c.id), String(c.company_name ?? "A client")]));
+  return fixedDayBlock({
+    step3Confirmed: true,
+    rows: rows.map((r) => ({ ...r, company: names.get(r.clientId) ?? "A client" })),
+    now: Date.now(),
+    settingsFor: (id) => settings.get(id) ?? asLiveSettings(null),
+  });
 }
 
 const DAYS_FIXED = "Days are fixed once the week is pushed: a lead already planned for a day would be left on a day that no longer sends.";
@@ -737,7 +780,13 @@ async function inboxHealthStep(ctx: Context): Promise<StepResult> {
   return stamp(inboxHealthCell({ email, score, landed, error }), { email, score, landed });
 }
 
-export type ActionResult = { ok: true } | { ok: false; error: string };
+/** `note`: saved, with something the admin should know (a clean-up that failed, a choice that couldn't apply). */
+export type ActionResult = { ok: true; note?: string } | { ok: false; error: string };
+
+/** The note for a change that was saved but whose clean-up of old day choices failed. */
+const cleanupNote = (w: { cleanupError?: string }) =>
+  w.cleanupError ? `Saved. Step 3's old day choices couldn't be cleared (${w.cleanupError}); they no longer apply to sending, so nothing is needed now.` : undefined;
+const savedResult = (w: { cleanupError?: string }): ActionResult => (cleanupNote(w) ? { ok: true, note: cleanupNote(w) } : { ok: true });
 
 /** Step 3's day choices as the admin set them (stored on the week, applied only once step 3 is confirmed). */
 const choicesOf = (week: Pick<WeekRecord, "results">): DayChoices => ((week.results["3"] as { choices?: DayChoices } | undefined)?.choices ?? {});
@@ -747,7 +796,9 @@ const confirmedChoices = (week: Pick<WeekRecord, "results" | "flow">): DayChoice
 /** Step 3: the admin checks or unchecks one client's day. Only while step 3 isn't confirmed. */
 export async function setDayChoice(supabase: ServiceClient, input: { weekStart: string; clientId: string; day: string; sending: boolean }): Promise<ActionResult> {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(input.day) || input.day < input.weekStart || input.day > addDays(input.weekStart, 4)) return { ok: false, error: "That day isn't in this week." };
-  if (await weekPushed(supabase, input.weekStart)) return { ok: false, error: DAYS_FIXED };
+  const pushed = await weekPushed(supabase, input.weekStart);
+  if (pushed.error) return { ok: false, error: pushed.error };
+  if (pushed.pushed) return { ok: false, error: DAYS_FIXED };
   const { data: campaign } = await supabase.from("outreach_campaigns").select("settings").eq("client_id", input.clientId).maybeSingle();
   const settings = asLiveSettings(campaign?.settings);
   if (dayTooLate(input.day, Date.now(), settings)) return { ok: false, error: TOO_LATE };
@@ -759,7 +810,7 @@ export async function setDayChoice(supabase: ServiceClient, input: { weekStart: 
     choices[input.clientId] = { ...(choices[input.clientId] ?? {}), [input.day]: input.sending };
     return { ...w, results: { ...w.results, "3": { ...prev, choices } } };
   });
-  return saved.ok ? { ok: true } : saved;
+  return saved.ok ? savedResult(saved.value) : saved;
 }
 
 /**
@@ -767,10 +818,15 @@ export async function setDayChoice(supabase: ServiceClient, input: { weekStart: 
  * stay). Refused once any client's week has been pushed: the push can't be undone.
  */
 export async function startOver(supabase: ServiceClient, input: { weekStart: string }): Promise<ActionResult> {
-  const { data: pushed } = await supabase.from("readiness_pushes").select("client_id").eq("week_start", input.weekStart).gt("pushed_count", 0).limit(1);
-  if (pushed?.length) return { ok: false, error: "A client's week is already pushed to Instantly, and a push can't be undone: re-do single steps instead." };
+  const pushed = await weekPushed(supabase, input.weekStart);
+  if (pushed.error) return { ok: false, error: pushed.error };
+  if (pushed.pushed) return { ok: false, error: "A client's week is already pushed to Instantly, and a push can't be undone: re-do single steps instead." };
+  const week = await loadWeek(supabase, input.weekStart);
+  if (!week.ok) return week;
+  const blocked = await daysReopenBlock(supabase, input.weekStart, week.value, { ignorePushed: true });
+  if (blocked) return { ok: false, error: blocked };
   const saved = await changeWeek(supabase, input.weekStart, (w) => ({ ...w, flow: { ...w.flow, confirmed: {}, ran: {} } }));
-  return saved.ok ? { ok: true } : saved;
+  return saved.ok ? savedResult(saved.value) : saved;
 }
 
 /** The clients a later step covers: in scope and not held out. */
@@ -796,7 +852,10 @@ export async function runGuidedStep(supabase: ServiceClient, input: { weekStart:
   const gate = canRun(week.value.flow, input.n);
   if (!gate.ok) return { ok: false, error: gate.reason };
   // Running steps 1 to 3 again un-confirms step 3, whose days are fixed once the week is pushed.
-  if (input.n <= 3 && week.value.flow.ran[input.n] && (await weekPushed(supabase, input.weekStart))) return { ok: false, error: DAYS_FIXED };
+  if (input.n <= 3 && week.value.flow.confirmed["3"]) {
+    const blocked = await daysReopenBlock(supabase, input.weekStart, week.value);
+    if (blocked) return { ok: false, error: blocked };
+  }
   const busy = await readinessRunInProgress(supabase);
   if (busy) return { ok: false, error: "A check is running. Wait for it to finish, then try again." };
   if (LEAD_STEPS.includes(input.n)) {
@@ -873,7 +932,7 @@ export async function runGuidedStep(supabase: ServiceClient, input: { weekStart:
     errors.length ? { ...w, results: release(w) } : { ...w, results: { ...release(w), ...results }, flow: afterRun(w.flow, input.n, mark) },
   );
   if (errors.length) return { ok: false, error: `Not saved: ${errors.join("; ")}` };
-  return saved.ok ? { ok: true } : saved;
+  return saved.ok ? savedResult(saved.value) : saved;
 }
 
 /** Whether a step's run is complete: a lead stage is complete when no active lead waits in it. */
@@ -912,7 +971,7 @@ export async function confirmGuidedStep(supabase: ServiceClient, input: { weekSt
     const staleClaim = !week.value.flow.confirmed["19"] && week.value.summarySentAt !== null && Date.now() - Date.parse(week.value.summarySentAt) > 2 * 60_000;
     if (staleClaim) {
       const saved = await changeWeek(supabase, input.weekStart, (w) => ({ ...w, flow: afterConfirm(w.flow, input.n, mark) }));
-      return saved.ok ? { ok: true } : saved;
+      return saved.ok ? savedResult(saved.value) : saved;
     }
     if (!send.ok) return { ok: false, error: send.reason };
     const { data: claim, error: claimError } = await supabase.from("readiness_weeks").update({ summary_sent_at: mark.at }).eq("week_start", input.weekStart).is("summary_sent_at", null).select("week_start");
@@ -929,66 +988,77 @@ export async function confirmGuidedStep(supabase: ServiceClient, input: { weekSt
   const extra: Record<string, unknown> = input.n === 19 ? { "19": { ...(week.value.results["19"] as object), sentAt: mark.at, sentBy: input.by } } : {};
   const saved = await changeWeek(supabase, input.weekStart, (w) => ({ ...w, results: { ...w.results, ...extra }, flow: afterConfirm(w.flow, input.n, mark) }));
   if (saved.ok && input.n === 3) {
-    // Step 3 confirmed: its day choices now apply to the live jobs (only days that differ from the default).
-    // Days too late to change now (their leads are loaded) are marked again at this moment: they get
-    // no new row, and any row already in force for them is kept.
+    // Step 3 confirmed: its day choices now apply to the live jobs (only days that differ from the
+    // default). A day already too late to change (its leads are loaded) keeps its default: its choice
+    // is dropped and named to the admin. Every row of the week is replaced, so any row present now
+    // is a leftover (a day already set can't be un-confirmed away: daysReopenBlock).
     const now = Date.now();
     const rows = scope.clients
       .filter((c) => !saved.value.flow.held.includes(c.id))
       .map((c) => {
         const data = results.get(c.id)?.[stepKey(3)]?.data as { cells?: PaceCell[]; settings?: { timezone: string; to: string } } | undefined;
         const settings = data?.settings ?? { timezone: "America/Detroit", to: "17:00" };
-        return { clientId: c.id, lockThrough: firstEmailDay(new Date(now).toISOString(), settings), cells: (data?.cells ?? []).map((cell) => ({ ...cell, tooLate: dayTooLate(cell.day, now, settings) })) };
+        return { clientId: c.id, company: c.company, cells: (data?.cells ?? []).map((cell) => ({ ...cell, tooLate: dayTooLate(cell.day, now, settings) })) };
       });
-    const overrides = overridesFrom(rows, choicesOf(saved.value));
-    // The plan reads the stored choices: for a day too late to change, make them say what is in force
-    // for sending (an earlier row, or the default), so the plan and the live jobs agree.
-    const { data: inForceRows } = await supabase.from("readiness_day_overrides").select("client_id, day, sending").eq("week_start", input.weekStart);
-    const inForce = new Map(((inForceRows ?? []) as { client_id: unknown; day: unknown; sending: unknown }[]).map((r) => [`${r.client_id}|${String(r.day).slice(0, 10)}`, r.sending === true]));
+    const all = choicesOf(saved.value);
+    const dropped = rows.flatMap((r) => tooLateChoices(r.cells, all[r.clientId]).map((d) => ({ ...d, company: r.company })));
     const settled: DayChoices = {};
     for (const r of rows) {
-      const mine = { ...(choicesOf(saved.value)[r.clientId] ?? {}) };
-      for (const cell of r.cells.filter((c) => c.tooLate)) {
-        const kept = inForce.get(`${r.clientId}|${cell.day}`);
-        if (kept === undefined) delete mine[cell.day];
-        else mine[cell.day] = kept;
-      }
+      const mine = { ...(all[r.clientId] ?? {}) };
+      for (const cell of r.cells.filter((c) => c.tooLate)) delete mine[cell.day];
       settled[r.clientId] = mine;
     }
-    await changeWeek(supabase, input.weekStart, (w) => ({ ...w, results: { ...w.results, "3": { ...((w.results["3"] as object) ?? {}), choices: { ...choicesOf(w), ...settled } } } }));
-    let dropError: { message: string } | null = null;
+    const overrides = overridesFrom(rows, settled);
+    const rollback = async (why: string): Promise<ActionResult> => {
+      const back = await changeWeek(supabase, input.weekStart, (w) => ({ ...w, flow: { ...w.flow, confirmed: Object.fromEntries(Object.entries(w.flow.confirmed).filter(([k]) => k !== "3")) } }));
+      return back.ok
+        ? { ok: false, error: `${why} Step 3 is back to unconfirmed, so nothing applies; try Confirm again.` }
+        : { ok: false, error: `${why} Step 3 couldn't be set back to unconfirmed either (${back.error}): the plan may not match sending. Re-do step 3 now.` };
+    };
+    // The plan reads the stored choices: store them as they will apply.
+    const stored = await changeWeek(supabase, input.weekStart, (w) => ({ ...w, results: { ...w.results, "3": { ...((w.results["3"] as object) ?? {}), choices: { ...choicesOf(w), ...settled } } } }));
+    if (!stored.ok) return rollback(`The day choices couldn't be stored (${stored.error}).`);
     for (const r of rows) {
-      const failed = await dropDayChoices(supabase, input.weekStart, { clientId: r.clientId, afterDay: r.lockThrough });
-      if (failed) dropError = { message: failed };
+      const failed = await dropDayChoices(supabase, input.weekStart, { clientId: r.clientId });
+      if (failed) return rollback(`Old day choices couldn't be replaced (${failed}).`);
     }
-    const { error: addError } = dropError || overrides.length === 0 ? { error: dropError } : await supabase
-      .from("readiness_day_overrides")
-      .upsert(overrides.map((o) => ({ client_id: o.clientId, day: o.day, week_start: input.weekStart, sending: o.sending })), { onConflict: "client_id,day" });
-    if (dropError || addError) {
-      // The choices couldn't take effect: step 3 goes back to unconfirmed, so nothing half-applies.
-      await changeWeek(supabase, input.weekStart, (w) => ({ ...w, flow: { ...w.flow, confirmed: Object.fromEntries(Object.entries(w.flow.confirmed).filter(([k]) => k !== "3")) } }));
-      return { ok: false, error: `The day choices couldn't be saved for the live jobs: ${(dropError ?? addError)!.message}` };
+    if (overrides.length) {
+      const { error: addError } = await supabase
+        .from("readiness_day_overrides")
+        .upsert(overrides.map((o) => ({ client_id: o.clientId, day: o.day, week_start: input.weekStart, sending: o.sending })), { onConflict: "client_id,day" });
+      if (addError) return rollback(`The day choices couldn't be saved for sending (${addError.message}).`);
+    }
+    if (dropped.length) {
+      const day = (d: string) => new Intl.DateTimeFormat("en-US", { weekday: "long", timeZone: "UTC" }).format(new Date(`${d}T12:00:00Z`));
+      return { ok: true, note: `Confirmed. ${dropped.map((d) => `${d.company}: ${day(d.day)} was already set and stays ${d.stays ? "on" : "off"}`).join("; ")}.` };
     }
   }
-  return saved.ok ? { ok: true } : saved;
+  return saved.ok ? savedResult(saved.value) : saved;
 }
 
 /** Hold a client out of this week, or bring it back (which un-confirms every step after 2). Not once its week is pushed. */
 export async function holdClient(supabase: ServiceClient, input: { weekStart: string; clientId: string; hold: boolean }): Promise<ActionResult> {
   const scope = await readinessScope(supabase);
   if (!scope.clients.some((c) => c.id === input.clientId)) return { ok: false, error: "That client isn't in scope for this week." };
-  const { data: pushed } = await supabase.from("readiness_pushes").select("pushed_count").eq("week_start", input.weekStart).eq("client_id", input.clientId).maybeSingle();
+  const { data: pushed, error: pushedError } = await supabase.from("readiness_pushes").select("pushed_count").eq("week_start", input.weekStart).eq("client_id", input.clientId).maybeSingle();
+  if (pushedError) return { ok: false, error: `Couldn't check whether this client's week was pushed (${pushedError.message}), so nothing was changed. Try again.` };
   if (Number(pushed?.pushed_count ?? 0) > 0) return { ok: false, error: "This client's week is already pushed to Instantly: it can't be held out or brought back now." };
-  // Bringing a client back un-confirms step 3, whose days are fixed once any client's week is pushed.
-  if (!input.hold && (await weekPushed(supabase, input.weekStart))) return { ok: false, error: DAYS_FIXED };
+  const week = await loadWeek(supabase, input.weekStart);
+  if (!week.ok) return week;
+  // Bringing a client back un-confirms step 3; holding one takes its choices out of force. Neither may
+  // flip a day that is already set, and bringing back waits once any client's week is pushed.
+  const blocked = input.hold
+    ? await daysReopenBlock(supabase, input.weekStart, week.value, { holding: input.clientId, ignorePushed: true })
+    : await daysReopenBlock(supabase, input.weekStart, week.value);
+  if (blocked) return { ok: false, error: blocked };
   const saved = await changeWeek(supabase, input.weekStart, (w) => ({ ...w, flow: setHold(w.flow, input.clientId, input.hold) }));
   if (!saved.ok) return saved;
   if (input.hold) {
     // A held client's day choices stop applying (the live jobs ignore them already); tidy its rows.
     const failed = await dropDayChoices(supabase, input.weekStart, { clientId: input.clientId });
-    if (failed) return { ok: false, error: `Held out, but its day choices couldn't be cleared (${failed}). They no longer apply to sending.` };
+    if (failed) return { ok: true, note: `Held out. Its old day choices couldn't be cleared (${failed}); they no longer apply to sending, so nothing is needed now.` };
   }
-  return { ok: true };
+  return savedResult(saved.value);
 }
 
 // ---------------------------------------------------------------------------

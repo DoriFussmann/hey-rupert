@@ -52,7 +52,7 @@ export function GuidedFlow({ view, choices, initialStep }: { view: GuidedView; c
   const router = useRouter();
   const [selected, setSelected] = useState(initialStep);
   const [busy, setBusy] = useState<string | null>(null);
-  const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
+  const [message, setMessage] = useState<{ kind: "ok" | "note" | "error"; text: string } | null>(null);
   const [warning, setWarning] = useState<{ kind: "redo"; n: number; loses: number[] } | { kind: "unhold"; clientId: string; company: string } | { kind: "startOver" } | null>(null);
   // Auto steps computed since the page opened them (so an error shows a Retry instead of looping).
   const tried = useRef(new Set<string>());
@@ -100,14 +100,16 @@ export function GuidedFlow({ view, choices, initialStep }: { view: GuidedView; c
     });
   }, [decision, runningStage, view, weekStart]);
 
-  async function act(key: string, fn: () => Promise<{ ok: true } | { ok: false; error: string }>, done?: string, onOk?: () => void) {
+  async function act(key: string, fn: () => Promise<{ ok: true; note?: string } | { ok: false; error: string }>, done?: string, onOk?: () => void) {
     setBusy(key);
     setMessage(null);
     setWarning(null);
     try {
       const res = await fn();
       if (res.ok) {
-        if (done) setMessage({ kind: "ok", text: done });
+        // Saved, with something to know (a choice that couldn't apply, a clean-up that failed): shown, not an error.
+        if (res.note) setMessage({ kind: "note", text: res.note });
+        else if (done) setMessage({ kind: "ok", text: done });
         onOk?.();
         router.refresh();
       } else setMessage({ kind: "error", text: res.error });
@@ -282,7 +284,7 @@ export function GuidedFlow({ view, choices, initialStep }: { view: GuidedView; c
             </div>
           ) : null}
           {message ? (
-            <p role={message.kind === "error" ? "alert" : "status"} className={`mt-sm text-[13px] ${message.kind === "error" ? "text-error" : "text-secondary"}`}>
+            <p role={message.kind === "error" ? "alert" : "status"} className={`mt-sm text-[13px] ${message.kind === "error" ? "text-error" : message.kind === "note" ? "text-[#7A4E10]" : "text-secondary"}`}>
               {message.text}
             </p>
           ) : null}

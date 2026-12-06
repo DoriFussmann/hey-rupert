@@ -64,3 +64,31 @@ test("holding a client takes its choices out of force through the same rule", ()
   const weeks = new Map([["2026-12-07", { step3Confirmed: Boolean(flow.confirmed["3"]), held: flow.held }]]);
   assert.equal(honouredChoices([{ clientId: "a", day: "2026-12-09", weekStart: "2026-12-07", sending: false }], weeks).size, 0);
 });
+
+test("re-opening the days waits while a switched day is already set (keyed on the choice, not the date)", async () => {
+  const { fixedDayBlock } = await import("./readiness-flow.ts");
+  const settingsFor = () => settings;
+  // Monday Dec 14 switched off, confirmed on Wednesday; Friday's push skipped Monday. Saturday afternoon re-do of step 2:
+  const monday = [{ clientId: "d", company: "Dayroom Labs", day: "2026-12-14", sending: false }];
+  assert.equal(fixedDayBlock({ step3Confirmed: true, rows: monday, now: at("2026-12-09T15:00:00Z"), settingsFor }), null, "Wednesday: Monday still open");
+  assert.equal(
+    fixedDayBlock({ step3Confirmed: true, rows: monday, now: at("2026-12-12T20:00:00Z"), settingsFor }),
+    "Dayroom Labs has Monday switched off and that day is already set. Days can't be re-opened until it has passed.",
+  );
+  // Mid-week, 6 pm ET Tuesday: Wednesday's choice is set (the window closed), Thursday's isn't.
+  const tue6pm = at("2026-12-15T23:00:00Z");
+  assert.match(fixedDayBlock({ step3Confirmed: true, rows: [{ clientId: "d", company: "Dayroom Labs", day: "2026-12-16", sending: false }], now: tue6pm, settingsFor })!, /Wednesday switched off/);
+  assert.equal(fixedDayBlock({ step3Confirmed: true, rows: [{ clientId: "d", company: "Dayroom Labs", day: "2026-12-17", sending: false }], now: tue6pm, settingsFor }), null);
+  // A holiday switched on reads "on".
+  assert.match(fixedDayBlock({ step3Confirmed: true, rows: [{ clientId: "a", company: "Argentl", day: "2026-12-25", sending: true }], now: at("2026-12-24T23:00:00Z"), settingsFor })!, /Argentl has Friday switched on/);
+  // No choices, or step 3 not confirmed: the weekend re-do is allowed.
+  assert.equal(fixedDayBlock({ step3Confirmed: true, rows: [], now: at("2026-12-12T20:00:00Z"), settingsFor }), null);
+  assert.equal(fixedDayBlock({ step3Confirmed: false, rows: monday, now: at("2026-12-12T20:00:00Z"), settingsFor }), null);
+});
+
+test("at Confirm, choices on days already set are dropped and named", async () => {
+  const { tooLateChoices } = await import("./readiness-flow.ts");
+  const cells = [cell("2026-12-14", { tooLate: true }), cell("2026-12-15", { tooLate: true }), cell("2026-12-16"), cell("2026-12-18", { tooLate: true, locked: true })];
+  assert.deepEqual(tooLateChoices(cells, { "2026-12-14": false, "2026-12-15": true, "2026-12-16": false, "2026-12-18": true }), [{ day: "2026-12-14", stays: true }]);
+  assert.deepEqual(tooLateChoices(cells, undefined), []);
+});

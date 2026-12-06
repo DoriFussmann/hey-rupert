@@ -755,3 +755,29 @@ export function honouredChoices(
   return out;
 }
 
+
+/**
+ * Whether re-opening the week's days (un-confirming step 3: re-doing steps 1 to 3, Start over,
+ * bringing a held client back) or holding a client would flip a day whose push decision is already
+ * made: a confirmed, honoured choice on a day on or before the next evening push's day for that
+ * client (dayTooLate). Keyed on the stored choice, not the date alone, so the week can still be
+ * re-opened at the weekend when nothing is switched. Null: allowed. Otherwise the plain-words reason.
+ */
+export function fixedDayBlock(input: {
+  step3Confirmed: boolean;
+  rows: { clientId: string; company: string; day: string; sending: boolean }[];
+  now: number;
+  settingsFor: (clientId: string) => { timezone: string; to: string };
+}): string | null {
+  if (!input.step3Confirmed) return null;
+  const fixed = input.rows.filter((r) => dayTooLate(r.day, input.now, input.settingsFor(r.clientId))).sort((a, b) => a.day.localeCompare(b.day));
+  if (!fixed.length) return null;
+  const r = fixed[0];
+  const weekday = new Intl.DateTimeFormat("en-US", { weekday: "long", timeZone: "UTC" }).format(new Date(`${r.day}T12:00:00Z`));
+  return `${r.company} has ${weekday} switched ${r.sending ? "on" : "off"} and that day is already set. Days can't be re-opened until it has passed.`;
+}
+
+/** At Confirm, choices on days already too late are dropped (they keep their default): which ones, in words. */
+export function tooLateChoices(cells: PaceCell[], choices: Record<string, boolean> | undefined) {
+  return cells.filter((c) => c.tooLate && !c.locked && choices?.[c.day] !== undefined && choices[c.day] !== c.defaultSending).map((c) => ({ day: c.day, stays: c.defaultSending }));
+}

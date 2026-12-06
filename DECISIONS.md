@@ -180,4 +180,5 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
 
 ## 2026-12-05 (late) · Day choices made safe for live clients (review)
 - **Decided (Claude):** the live jobs' read is authoritative: a stored day choice counts only while its week has step 3 confirmed and its client isn't held; deletes stay as clean-up (retried, reported). A day is fixed once its leads are loaded (on or before the day the next evening push loads: from 5 pm ET the day before; Monday all weekend) and keeps what was in force. Once any client's week is pushed, the days are fixed (no re-do of steps 1 to 3, no choice changes, no bringing a client back). Holding a client clears its choices.
+- **Then (second review):** re-opening the week's days or holding a client is refused while a confirmed choice sits on a day already set (`fixedDayBlock`), so a day can't flip after its push decision; at Confirm a too-late choice keeps its default and is named; the pushed and day checks fail closed.
 
