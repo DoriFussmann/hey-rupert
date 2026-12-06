@@ -177,8 +177,8 @@ export function StepView({
             <thead>
               <tr>
                 <th className={th}>Client</th>
-                <th className={thr}>Last 7 days</th>
-                <th className={thr}>Since launch</th>
+                <th className={thr}>Last 7 Days</th>
+                <th className={thr}>Since Launch</th>
               </tr>
             </thead>
             <tbody>
