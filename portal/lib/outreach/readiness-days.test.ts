@@ -102,3 +102,12 @@ test("verifiedLabel: No, or Yes with how long ago", async () => {
   assert.equal(verifiedLabel({ verifiedBefore: true, verifiedAt: "2026-12-05T02:00:00Z" }, now), "Yes · 1 day");
   assert.equal(verifiedLabel({ verifiedBefore: true, verifiedAt: "2026-10-01T14:00:00Z" }, now), "Yes · 66 days");
 });
+
+test("inbox health: Instantly's 0 with no warm-up email is not a warning", async () => {
+  const { inboxHealthCell } = await import("./readiness-flow.ts");
+  assert.equal(inboxHealthCell({ email: "a@b.co", score: 0, landed: null }).state, "na", "0 and no warm-up mail: nothing to score");
+  assert.equal(inboxHealthCell({ email: "a@b.co", score: 0, landed: null, warmupOn: false }).state, "na");
+  assert.equal(inboxHealthCell({ email: "a@b.co", score: 100, landed: null, warmupOn: false }).state, "na", "warm-up off: a leftover score isn't shown as health");
+  assert.equal(inboxHealthCell({ email: "a@b.co", score: 0, landed: 0, warmupOn: true, warmupSent: 12 }).state, "watch", "warm-up mail went out and none reached the inbox: a real 0");
+  assert.equal(inboxHealthCell({ email: "a@b.co", score: 96, landed: 0.96, warmupOn: true, warmupSent: 50 }).state, "ok");
+});

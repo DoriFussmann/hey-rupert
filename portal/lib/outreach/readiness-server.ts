@@ -806,7 +806,9 @@ async function inboxHealthStep(ctx: Context): Promise<StepResult> {
   const score = typeof agg?.health_score === "number" ? agg.health_score : account.ok && typeof account.value.stat_warmup_score === "number" ? account.value.stat_warmup_score : null;
   const landed = agg && typeof agg.landed_inbox === "number" && typeof agg.landed_spam === "number" && agg.landed_inbox + agg.landed_spam > 0 ? agg.landed_inbox / (agg.landed_inbox + agg.landed_spam) : null;
   const error = !account.ok ? account.error : !warmup.ok ? warmup.error : null;
-  return stamp(inboxHealthCell({ email, score, landed, error }), { email, score, landed });
+  const warmupOn = account.ok && typeof account.value.warmup_status === "number" ? account.value.warmup_status === 1 : null;
+  const warmupSent = agg && typeof agg.sent === "number" ? agg.sent : null;
+  return stamp(inboxHealthCell({ email, score, landed, error, warmupOn, warmupSent }), { email, score, landed, warmupOn, warmupSent });
 }
 
 /** `note`: saved, with something the admin should know (a clean-up that failed, a choice that couldn't apply). */
