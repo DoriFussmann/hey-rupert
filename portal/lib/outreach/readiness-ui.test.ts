@@ -31,10 +31,11 @@ import {
 const settings = { ...DEFAULT_LIVE_SETTINGS };
 
 test("only the steps that spend money or write have a start button; the rest compute by themselves, once", () => {
-  assert.deepEqual(Object.keys(STARTED_STEPS).map(Number), [8, 17]);
+  // Replacements (20, 2026-12-06) spends money on checks too: its own "Replace all".
+  assert.deepEqual(Object.keys(STARTED_STEPS).map(Number), [8, 17, 20]);
   assert.equal(STARTED_STEPS[17], "Push to Instantly");
   for (const n of [1, 2, 3, 4, 5, 6, 7, 11, 12, 13, 14, 15, 16, 18, 19]) assert.ok(isAutoStep(n), `step ${n} computes by itself`);
-  for (const n of [8, 9, 10, 17]) assert.equal(isAutoStep(n), false);
+  for (const n of [8, 9, 10, 17, 20]) assert.equal(isAutoStep(n), false);
   const base = { n: 5, status: "ready" as const, tried: false, busy: false, locked: false };
   assert.ok(shouldAutoCompute(base));
   assert.equal(shouldAutoCompute({ ...base, tried: true }), false, "an error shows a Retry, no loop");

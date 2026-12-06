@@ -222,3 +222,13 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
   - Step 3's day choices are not counted toward the ten (not every cap site can read them consistently; open work).
   - Internal names stay (`warmup` on the stored step-3 cell, `capacityOf`, the matching tool's `warmup` fields); only what people read changed. Instantly's warm-up (toggle, inbox health score) and the legal templates are untouched.
 - **Rejected:** counting calendar weeks from launch (the old rule; it gave a Friday launch one sending day of its first "week"); naming it after the warm-up.
+
+## 2026-12-06 · Lead prep: spares on top, Replacements, funds not reached
+- **Decided (CEO):** the week's target is To add + spares, all verified ("spares are on top of the required and verified"); a lead that ends not verified is replaced by the next investor in the pipeline, checked the same way; the funds a week won't reach are shown in the lead-prep summary (no notifications yet). Step 7 shows the list per client in panels. Counts must say "swapped" apart from "verified".
+- **Decided (Claude):**
+  - Replacements gets a new internal id (20), placed after Email verification by the step list's order; display numbers stay contiguous (1–18). Every step comparison uses `stepOrder`. Retired ids 9 and 10 are never reused.
+  - A stored week with Email verification confirmed and Replacements never run: Replacements is current and what was run or confirmed after it is taken back on read (`asFlow`), with a note; it was worked out without the replacements.
+  - Counting is per listed place, following its replacements (`leadPrep`): verified as listed, swapped, replaced, to replace, not replaced. Replacement candidates come from the same queue the list came from, in order, skipping the list, Instantly, Swaps of listed leads and repeated addresses. Only as many as the target still needs (a place still being checked holds its spot).
+  - Stored on `readiness_leads`: `kind` and `replaces_message_id` (new, additive). The "not reached" reason is the failed lead's existing `reason`; the list is derived, not stored. Pipeline exhaustion is kept on the week.
+  - Errored leads are retried, not replaced. Step 17's selection is unchanged: replacements are on the week's list, so they are included like Swaps.
+- **Rejected:** reusing id 9 or 10 (stored weeks have them confirmed with 8); letting spares absorb failures (the CEO's rule); replacing errored leads (they may pass on retry).

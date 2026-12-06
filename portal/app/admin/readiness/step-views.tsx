@@ -3,9 +3,9 @@
 import type { ReactNode } from "react";
 import { StateIcon } from "@/app/admin/war-room/state-icon";
 import { dayShort, type StepResult } from "@/lib/outreach/readiness";
-import { displayNo, stepKey, stepTitle } from "@/lib/outreach/readiness-flow";
-import { Step1, Step2, Step3, Step4, Step5, Step6 } from "@/app/admin/readiness/step-tables";
-import { LeadList, VerifyTables } from "@/app/admin/readiness/lead-table";
+import { displayNo, REPLACE_STEP, stepKey, stepTitle } from "@/lib/outreach/readiness-flow";
+import { FinalList, Step1, Step2, Step3, Step4, Step5, Step6 } from "@/app/admin/readiness/step-tables";
+import { LeadList, ReplaceTables, VerifyTables } from "@/app/admin/readiness/lead-table";
 import type { GuidedView } from "@/lib/outreach/readiness-server";
 
 // The right side of the guided Weekly Readiness page: the selected step's result. Read-only.
@@ -121,36 +121,40 @@ export function StepView({
           <Step6 view={view} />
         </Frame>
       );
-    case 7: {
-      const verifiedBefore = view.leads.filter((l) => l.verifiedBefore && !view.flow.held.includes(l.clientId)).length;
+    case 7:
       return (
-        <Frame n={7} view={view} note={view.leads.length ? `${verifiedBefore} of ${view.leads.length} leads were verified in the last 180 days: they aren't checked again.` : undefined}>
+        <Frame n={7} view={view} note={view.leads.length ? "Spares are on top of To add: the week's target is To add + spares, all verified. A lead verified in the last 180 days isn't checked again." : undefined}>
           {view.leads.length === 0 ? <ClientCells n={7} view={view} /> : <LeadList view={view} />}
         </Frame>
       );
-    }
     case 8:
       return (
-        <Frame n={8} view={view} note={view.flow.ran[8] ? undefined : "Verify all checks the list name by name, client by client: web first, Hunter if needed, and a Swap for a lead that fails both."}>
+        <Frame
+          n={8}
+          view={view}
+          note={
+            view.flow.ran[8]
+              ? "Ready = verified as listed + swapped (another person at the same fund passed) + replaced. A lead to replace goes to the next step."
+              : "Verify all checks the list name by name, client by client: web first, Hunter if needed, and a Swap for a lead that fails both."
+          }
+        >
           <VerifyTables view={view} />
+        </Frame>
+      );
+    case REPLACE_STEP:
+      return (
+        <Frame
+          n={REPLACE_STEP}
+          view={view}
+          note="A lead that ended not verified, with no one else at its fund to Swap in, is replaced by the next investor in the pipeline, checked the same way, until each client has To add + spares ready or the pipeline runs out."
+        >
+          <ReplaceTables view={view} />
         </Frame>
       );
     case 11:
       return (
-        <Frame n={11} view={view} note="Required against verified per client. Short is a problem.">
-          <ClientCells
-            n={11}
-            view={view}
-            extra={(c) => {
-              const d = dataOf<{ required: number; verified: number; swapped: number }>(view, c.id, 11);
-              return d ? (
-                <p className="mt-xs text-[12px] text-secondary">
-                  Required <span className="font-mono text-heading">{d.required}</span> · verified <span className="font-mono text-heading">{d.verified}</span> · swapped{" "}
-                  <span className="font-mono text-heading">{d.swapped}</span>
-                </p>
-              ) : null;
-            }}
-          />
+        <Frame n={11} view={view} note="Ready = verified as listed + swapped + replaced; Target = To add + spares. Red under To add, amber under Target.">
+          <FinalList view={view} />
         </Frame>
       );
     case 15:

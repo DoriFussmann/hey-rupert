@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { DEFAULT_LIVE_SETTINGS } from "./live.ts";
 import { weekPlan } from "./readiness.ts";
 import {
+  GUIDED_STEPS,
+  stepOrder,
   afterConfirm,
   afterRun,
   asFlow,
@@ -38,9 +40,13 @@ import {
 } from "./readiness-flow.ts";
 
 const AT = { at: "2026-12-05T20:00:00.000Z", by: "admin@heyrupert.com" };
-/** Steps 1..n confirmed (and run). */
+/**
+ * Every step up to n, in flow order, confirmed (and run). Since 2026-12-06 that is not "ids 1..n":
+ * Replacements (id 20) comes after Email verification (8), so it is in upTo(11) onward.
+ */
 const upTo = (n: number, extra: Partial<FlowState> = {}): FlowState => {
-  const marks = Object.fromEntries(Array.from({ length: n }, (_, i) => [String(i + 1), AT]).filter(([k]) => k !== "17" && k !== "18"));
+  const ids = GUIDED_STEPS.map((st) => st.n as number).filter((k) => stepOrder(k) <= stepOrder(n));
+  const marks = Object.fromEntries(ids.map((k) => [String(k), AT]).filter(([k]) => k !== "17" && k !== "18"));
   return { confirmed: { ...marks }, ran: { ...marks }, held: [], ...extra };
 };
 
@@ -236,13 +242,24 @@ test("summary email preview: per client, held clients named, watches listed, and
     portalUrl: "https://portal.example",
     pushAvailable: false,
     clients: [
-      { company: "Argentl", held: false, sendingDays: "5", required: 120, verified: 120, swapped: 3, watches: ["Copy: words differ in Market Fit (email 2)."] },
-      { company: "Dex World", held: true, sendingDays: "5", required: null, verified: null, swapped: null, watches: [] },
+      {
+        company: "Argentl",
+        held: false,
+        sendingDays: "5",
+        prep: { toAdd: 25, spares: 8, target: 33, asListed: 28, swapped: 2, replaced: 3, ready: 33, shortBy: 0 },
+        notReached: [{ fund: "Acme Ventures", person: "Ann Lee", reason: "Bounced before. No one else at this fund to Swap in." }],
+        watches: ["Copy: words differ in Market Fit (email 2)."],
+      },
+      { company: "Dex World", held: true, sendingDays: "5", prep: null, watches: [] },
     ],
   });
   assert.equal(email.subject, "Weekly Readiness · week of Dec 7 · 1 client ready, 1 held out");
   assert.ok(email.text.startsWith(email.subject));
-  assert.match(email.text, /Argentl\n- Sending days: 5\n- To add 120 · verified 120 · swapped 3\n- Watch: Copy: words differ/);
+  // The lead-prep words (CEO, 2026-12-06): swapped and replaced are not inside "verified"; then the funds not reached.
+  assert.match(
+    email.text,
+    /Argentl\n- Sending days: 5\n- Ready 33 of 33 \(To add 25 \+ 8 spares\): verified as listed 28 · swapped 2 · replaced 3\n- Funds not reached this week:\n  · Acme Ventures \(Ann Lee\): Bounced before\. No one else at this fund to Swap in\.\n- Watch: Copy: words differ/,
+  );
   assert.match(email.text, /Held out of this week: Dex World\./);
   assert.match(email.text, /The push to Instantly \(steps 17 and 18\) isn't available yet/);
   assert.ok(email.text.trimEnd().endsWith("Open: https://portal.example/admin/readiness?week=2026-12-07"));

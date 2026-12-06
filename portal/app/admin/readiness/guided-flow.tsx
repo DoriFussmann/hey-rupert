@@ -17,6 +17,11 @@ import {
   shouldAutoCompute,
   redoLoses,
   displayNo,
+  inFlowOrder,
+  leadPrep,
+  replaceComplete,
+  REPLACE_STEP,
+  stepOrder,
   verifyComplete,
   VERIFY_STEP,
   stepStatus,
@@ -65,9 +70,15 @@ export function GuidedFlow({ view, choices, initialStep }: { view: GuidedView; c
   const { flow, weekStart } = view;
   const scopeIds = view.clients.map((c) => c.id);
 
-  const complete = (n: number) => (n === VERIFY_STEP ? verifyComplete(view.leads, flow.held, scopeIds) : true);
+  const prepClients = view.clients.map((c) => ({ id: c.id, target: view.prep[c.id]?.target ?? 0, exhausted: Boolean(view.prep[c.id]?.exhausted) }));
+  const complete = (n: number) =>
+    n === VERIFY_STEP ? verifyComplete(view.leads, flow.held, scopeIds) : n === REPLACE_STEP ? replaceComplete(view.leads, prepClients, flow.held, scopeIds) : true;
   const statusOf = (n: number) => stepStatus(flow, n, { complete: complete(n) });
-  const runningStage = statusOf(VERIFY_STEP) === "running" ? VERIFY_STEP : null;
+  const runningStage = statusOf(VERIFY_STEP) === "running" ? VERIFY_STEP : statusOf(REPLACE_STEP) === "running" ? REPLACE_STEP : null;
+  // Replacements with nothing to replace for any client: it only needs Confirm (run and confirmed in one click).
+  const nothingToReplace = view.clients
+    .filter((c) => !c.held)
+    .every((c) => leadPrep(view.leads.filter((l) => l.clientId === c.id), { target: view.prep[c.id]?.target ?? 0 }).need.length === 0);
   const lastChunk = runningStage ? ((view.weekResults[`chunk${runningStage}`] as { at: string; changed: number } | undefined) ?? null) : null;
   const decision = chunkDecision({
     running: runningStage != null,
@@ -120,20 +131,20 @@ export function GuidedFlow({ view, choices, initialStep }: { view: GuidedView; c
   }
 
   const run = (n: number) => {
-    if (n === VERIFY_STEP) lastKick.current = Date.now();
+    if (n === VERIFY_STEP || n === REPLACE_STEP) lastKick.current = Date.now();
     return act(`run-${n}`, () => runStepAction(weekStart, n));
   };
   const askRun = (n: number) => {
     const loses = redoLoses(flow, n);
-    const laterRan = Object.keys(flow.ran).map(Number).filter((k) => k > n);
+    const laterRan = Object.keys(flow.ran).map(Number).filter((k) => stepOrder(k) > stepOrder(n));
     // Step 17 writes to Instantly: always asked first.
-    if (n === 17 || loses.length || laterRan.length || flow.ran[n]) setWarning({ kind: "redo", n, loses: Array.from(new Set([...loses, ...laterRan, n])).sort((a, b) => a - b) });
+    if (n === 17 || loses.length || laterRan.length || flow.ran[n]) setWarning({ kind: "redo", n, loses: inFlowOrder(Array.from(new Set([...loses, ...laterRan, n]))) });
     else void run(n);
   };
 
   const status = statusOf(selected);
   // An auto step's "generation": the last confirmation before it, so it computes again after an earlier step is redone.
-  const previous = GUIDED_STEPS.filter((st) => st.n < selected && isAvailable(st.n)).pop();
+  const previous = GUIDED_STEPS.filter((st) => stepOrder(st.n) < stepOrder(selected) && isAvailable(st.n)).pop();
   const autoKey = `${weekStart}:${selected}:${previous ? flow.confirmed[previous.n]?.at ?? "" : ""}`;
   useEffect(() => {
     if (!shouldAutoCompute({ n: selected, status, tried: tried.current.has(autoKey), busy: Boolean(busy), locked: view.lock != null })) return;
@@ -154,10 +165,21 @@ export function GuidedFlow({ view, choices, initialStep }: { view: GuidedView; c
   const gate = canConfirm(flow, selected, { states: view.clientStates[selected] ?? {}, complete: complete(selected), names: Object.fromEntries(view.clients.map((c) => [c.id, c.company])) });
   const locked = Boolean(busy) || view.lock != null;
 
+  // Nothing to replace: record the step as run (its cells say so) and confirm it.
+  const confirmNothingToReplace = () =>
+    act(`run-${REPLACE_STEP}`, async () => {
+      const ran = await runStepAction(weekStart, REPLACE_STEP);
+      if (!ran.ok) return ran;
+      return confirmStepAction(weekStart, REPLACE_STEP);
+    }, undefined, () => {
+      const next = GUIDED_STEPS.find((st) => stepOrder(st.n) > stepOrder(REPLACE_STEP) && isAvailable(st.n));
+      if (next) setSelected(next.n);
+    });
+
   const confirm = () =>
     act(`confirm-${selected}`, () => confirmStepAction(weekStart, selected), selected === 19 ? "Sent to the admin address." : undefined, () => {
       // Confirmed: on to the next step.
-      const next = GUIDED_STEPS.find((st) => st.n > selected && isAvailable(st.n));
+      const next = GUIDED_STEPS.find((st) => stepOrder(st.n) > stepOrder(selected) && isAvailable(st.n));
       if (next) setSelected(next.n);
     });
 
@@ -166,6 +188,12 @@ export function GuidedFlow({ view, choices, initialStep }: { view: GuidedView; c
       <aside aria-label="Steps" className="min-w-0 lg:col-span-1">
         <p className="text-label uppercase tracking-label text-secondary">Weekly Readiness</p>
         <h1 className="mt-xs text-h2 font-light">Week of {monthDay(weekStart)}</h1>
+
+        {flow.notice ? (
+          <p role="status" className="mt-md text-body-sm text-[#7A4E10]">
+            {flow.notice}
+          </p>
+        ) : null}
 
         {view.errors.length ? (
           <p role="alert" className="mt-md text-body-sm text-error">
@@ -186,7 +214,11 @@ export function GuidedFlow({ view, choices, initialStep }: { view: GuidedView; c
               </p>
             </div>
             <div className="flex flex-none items-center gap-xs">
-              {status === "unavailable" || status === "locked" ? null : STARTED_STEPS[selected] && !flow.ran[selected] ? (
+              {status === "unavailable" || status === "locked" ? null : selected === REPLACE_STEP && !flow.ran[selected] && nothingToReplace ? (
+                <button type="button" className={primary} disabled={locked} onClick={() => confirmNothingToReplace()}>
+                  {busy === `run-${selected}` ? "Confirming…" : "Confirm"}
+                </button>
+              ) : STARTED_STEPS[selected] && !flow.ran[selected] ? (
                 <button type="button" className={primary} disabled={locked} onClick={() => askRun(selected)}>
                   {busy === `run-${selected}` ? "Starting…" : STARTED_STEPS[selected]}
                 </button>
@@ -209,7 +241,7 @@ export function GuidedFlow({ view, choices, initialStep }: { view: GuidedView; c
                 </button>
               ) : STARTED_STEPS[selected] && flow.ran[selected] ? (
                 <button type="button" className={quiet} disabled={locked} onClick={() => askRun(selected)}>
-                  {selected === VERIFY_STEP ? "Retry failed" : "Re-do"}
+                  {selected === VERIFY_STEP ? "Retry failed" : selected === REPLACE_STEP ? "Replace again" : "Re-do"}
                 </button>
               ) : !STARTED_STEPS[selected] && flow.ran[selected] ? (
                 <button type="button" className={quiet} disabled={locked} onClick={() => askRun(selected)}>
@@ -231,7 +263,7 @@ export function GuidedFlow({ view, choices, initialStep }: { view: GuidedView; c
               {(view.weekResults[`chunk${selected}`] as { errors?: string[] } | undefined)?.errors?.length ? ` ${(view.weekResults[`chunk${selected}`] as { errors: string[] }).errors[0]}` : ""}
             </p>
           ) : null}
-          {view.nightly && [7, VERIFY_STEP, 11, 17].includes(selected) ? <p className="mt-sm text-[13px] text-[#7A4E10]">{view.nightly.reason} The page picks up again on its own.</p> : null}
+          {view.nightly && [7, VERIFY_STEP, REPLACE_STEP, 11, 17].includes(selected) ? <p className="mt-sm text-[13px] text-[#7A4E10]">{view.nightly.reason} The page picks up again on its own.</p> : null}
           {warning?.kind === "redo" ? (
             <div role="alertdialog" aria-label="Re-do this step" className="mt-sm rounded-md border border-warning/40 bg-background p-sm text-[13px]">
               <p className="text-heading">
@@ -239,12 +271,13 @@ export function GuidedFlow({ view, choices, initialStep }: { view: GuidedView; c
                   ? "This pushes the week's verified leads to Instantly, for every client not held out. A push can't be undone."
                   : `${isAutoStep(warning.n) ? "Computing" : "Re-doing"} step ${displayNo(warning.n)} again clears ${warning.loses.filter((k) => k !== warning.n && isAvailable(k)).length ? `steps ${warning.loses.filter((k) => k !== warning.n && isAvailable(k)).map(displayNo).join(", ")}` : "its confirmation"}: they need to be confirmed again.`}
                 {warning.n === VERIFY_STEP ? " Only leads that errored are checked again; a lead that passed never is." : ""}
+                {warning.n === REPLACE_STEP ? " Replacements that errored are checked again and the pipeline is read afresh; a lead that passed is never touched." : ""}
                 {warning.n === 17 && flow.ran[17] ? " Only leads not in Instantly yet are pushed; nothing goes twice." : ""}
-                {warning.n < 17 && flow.ran[17] ? " Leads already pushed stay in Instantly: a push can't be undone. Running Push to Instantly again pushes only what isn't in yet." : ""}
+                {stepOrder(warning.n) < stepOrder(17) && flow.ran[17] ? " Leads already pushed stay in Instantly: a push can't be undone. Running Push to Instantly again pushes only what isn't in yet." : ""}
               </p>
               <div className="mt-sm flex gap-sm">
                 <button type="button" className={primary} onClick={() => run(warning.n)}>
-                  {warning.n === 17 && !flow.ran[17] ? "Push to Instantly" : isAutoStep(warning.n) ? "Go ahead" : warning.n === VERIFY_STEP ? "Retry failed" : `Re-do step ${displayNo(warning.n)}`}
+                  {warning.n === 17 && !flow.ran[17] ? "Push to Instantly" : isAutoStep(warning.n) ? "Go ahead" : warning.n === VERIFY_STEP ? "Retry failed" : warning.n === REPLACE_STEP ? "Replace again" : `Re-do step ${displayNo(warning.n)}`}
                 </button>
                 <button type="button" className={button} onClick={() => setWarning(null)}>
                   Cancel
