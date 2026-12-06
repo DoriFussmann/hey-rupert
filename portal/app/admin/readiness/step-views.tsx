@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 import { StateIcon } from "@/app/admin/war-room/state-icon";
 import { dayShort, type StepResult } from "@/lib/outreach/readiness";
-import { displayNo, REPLACE_STEP, stepKey, stepTitle, type BounceKpi } from "@/lib/outreach/readiness-flow";
+import { bounceKpi, countsIn, displayNo, REPLACE_STEP, stepKey, stepTitle, type BounceKpi } from "@/lib/outreach/readiness-flow";
 import { FinalList, Step1, Step2, Step3, Step4, Step5, Step6 } from "@/app/admin/readiness/step-tables";
 import { LeadList, ReplaceTables, VerifyTables } from "@/app/admin/readiness/lead-table";
 import type { GuidedView } from "@/lib/outreach/readiness-server";
@@ -183,7 +183,12 @@ export function StepView({
             </thead>
             <tbody>
               {rows.map(({ c, r }) => {
-                const d = (r?.data ?? {}) as { recent?: BounceKpi; total?: BounceKpi };
+                const stored = (r?.data ?? {}) as { recent?: BounceKpi; total?: BounceKpi };
+                // A result stored before the two rates existed: the 7-day rate is read from its text, and
+                // the since-launch rate needs a Refresh.
+                const old = r != null && !("recent" in stored) && !("total" in stored);
+                const fromText = old ? countsIn(r.detail) : null;
+                const d = old ? { recent: fromText ? bounceKpi(fromText.of, fromText.a) : null, total: undefined } : stored;
                 return (
                   <tr key={c.id} className={c.held ? "opacity-60" : ""} title={r?.detail ?? ""}>
                     <td className={td}>
@@ -194,7 +199,7 @@ export function StepView({
                       </span>
                     </td>
                     <td className={`${td} text-right`}>{r ? kpi(d.recent) : "—"}</td>
-                    <td className={`${td} text-right`}>{r ? kpi(d.total) : "—"}</td>
+                    <td className={`${td} text-right`}>{!r ? "—" : old ? <span className="text-secondary">Refresh to see</span> : kpi(d.total)}</td>
                   </tr>
                 );
               })}
