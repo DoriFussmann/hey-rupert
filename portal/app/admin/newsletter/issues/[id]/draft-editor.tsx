@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { saveIssueDraft } from "@/app/admin/newsletter-write-actions";
 import { fieldClass, labelClass, primaryButton, smallButton, type Message } from "@/app/admin/newsletter/styles";
+import { SitePreview } from "./site-preview";
 import { MarkdownBody } from "@/components/markdown-body";
 import { splitTables, type MdTable } from "@/lib/newsletter/md-table";
 import { ARTICLE_URL, LIMITS, wordCount, type IssueArticle, type IssueEmail, type IssueLinkedin, type NewsletterIssue } from "@/lib/newsletter/write";
@@ -18,6 +19,7 @@ const EMPTY_ARTICLE: IssueArticle = {
   short_answer: "",
   body_md: "",
   faqs: [],
+  key_takeaways: [],
   target_keyword: "",
   keywords: [],
   tags: [],
@@ -28,7 +30,7 @@ const EMPTY_ARTICLE: IssueArticle = {
 function toForm(issue: NewsletterIssue): Form {
   const article = issue.article ?? EMPTY_ARTICLE;
   return {
-    article: { ...article, keywords: article.keywords.join(", "), tags: article.tags.join(", ") },
+    article: { ...article, key_takeaways: article.key_takeaways ?? [], keywords: article.keywords.join(", "), tags: article.tags.join(", ") },
     email: issue.email ?? { subject: "", preview: "", body_md: "" },
     linkedin: issue.linkedin ?? { profile: "", page: "" },
   };
@@ -47,6 +49,7 @@ function toPayload(form: Form) {
     article: {
       ...rest,
       faqs: rest.faqs.filter((f) => f.question.trim() || f.answer.trim()),
+      key_takeaways: rest.key_takeaways.filter((t) => t.trim()),
       internal_links: rest.internal_links.filter((l) => l.url.trim() || l.anchor.trim()),
       external_links: rest.external_links.filter((l) => l.url.trim() || l.label.trim()),
       keywords: splitList(keywords),
@@ -201,6 +204,7 @@ export function DraftEditor({ issue, busy, onIssue, onDirty }: { issue: Newslett
   const [saved, setSaved] = useState<Form>(() => toForm(issue));
   const [form, setForm] = useState<Form>(saved);
   const [tab, setTab] = useState<Tab>("article");
+  const [articleView, setArticleView] = useState<"edit" | "site">("edit");
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<Message | null>(null);
   const dirty = JSON.stringify(form) !== JSON.stringify(saved);
@@ -280,6 +284,30 @@ export function DraftEditor({ issue, busy, onIssue, onDirty }: { issue: Newslett
       ) : null}
 
       {tab === "article" ? (
+        <div role="tablist" aria-label="Article view" className="flex gap-xs">
+          {(
+            [
+              { id: "edit", label: "Edit" },
+              { id: "site", label: "As on the Site" },
+            ] as const
+          ).map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={articleView === item.id}
+              onClick={() => setArticleView(item.id)}
+              className={`rounded-md border px-sm py-xs text-body-sm ${articleView === item.id ? "border-primary bg-primary-tint text-primary" : "border-border bg-surface text-secondary hover:text-heading"}`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
+
+      {tab === "article" && articleView === "site" ? <SitePreview article={a} /> : null}
+
+      {tab === "article" && articleView === "edit" ? (
         <div className="grid gap-md">
           <label className={labelClass}>
             Title
@@ -334,6 +362,42 @@ export function DraftEditor({ issue, busy, onIssue, onDirty }: { issue: Newslett
             </ul>
             <button type="button" className={`${smallButton} mt-sm`} disabled={locked || a.faqs.length >= LIMITS.faqs} onClick={() => setArticle({ faqs: [...a.faqs, { question: "", answer: "" }] })}>
               Add a FAQ
+            </button>
+          </div>
+
+          <div>
+            <p className={labelClass}>
+              Key Takeaways
+              <span className="ml-xs normal-case tracking-normal text-muted">
+                {a.key_takeaways.length} of {LIMITS.key_takeaways} (aim 3 to 5, one sentence each)
+              </span>
+            </p>
+            {a.key_takeaways.length === 0 ? <p className="mt-xs text-body-sm text-muted">None yet. They show in a box near the end of the article.</p> : null}
+            <ul className="mt-sm grid gap-sm">
+              {a.key_takeaways.map((item, index) => (
+                <li key={index} className="flex flex-wrap items-center gap-sm">
+                  <input
+                    className={`${rowInput} min-w-[240px] flex-1`}
+                    value={item}
+                    placeholder="One complete sentence"
+                    aria-label={`Key Takeaway ${index + 1}`}
+                    disabled={locked}
+                    onChange={(event) => setArticle({ key_takeaways: a.key_takeaways.map((t, i) => (i === index ? event.target.value : t)) })}
+                  />
+                  <Count value={item} max={LIMITS.key_takeaway} />
+                  <button type="button" className={smallButton} disabled={locked} onClick={() => setArticle({ key_takeaways: a.key_takeaways.filter((_, i) => i !== index) })}>
+                    Remove
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <button
+              type="button"
+              className={`${smallButton} mt-sm`}
+              disabled={locked || a.key_takeaways.length >= LIMITS.key_takeaways}
+              onClick={() => setArticle({ key_takeaways: [...a.key_takeaways, ""] })}
+            >
+              Add a Takeaway
             </button>
           </div>
 
