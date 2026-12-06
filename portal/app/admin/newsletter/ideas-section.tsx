@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { addNewsletterIdea, deleteNewsletterIdea, updateNewsletterIdea } from "@/app/admin/newsletter-actions";
 import { createNewsletterIssue } from "@/app/admin/newsletter-write-actions";
-import { ScanButton, ScanResultView, type ScanState } from "@/app/admin/newsletter/scan-control";
+import { ScanButton, ScanProgress, ScanResultView, type ScanState } from "@/app/admin/newsletter/scan-control";
 import { cardClass, fieldClass, labelClass, primaryButton, smallButton } from "@/app/admin/newsletter/styles";
 import { askConfirm } from "@/components/confirm-dialog";
 import { EmptyState } from "@/components/empty-state";
@@ -340,6 +340,7 @@ export function IdeasSection({ ideas, defaultAudience, scan }: { ideas: Newslett
             <ScanButton scan={scan} where="ideas" />
           </div>
           <p className="mt-xs text-body-sm text-muted">Reads the latest posts on your saved sources and adds scored ideas here.</p>
+          <ScanProgress scan={scan} where="ideas" />
           <ScanResultView scan={scan} where="ideas" />
           <div role="group" aria-label="Filter by status" className="mt-md flex flex-wrap gap-xs">
             {filters.map((item) => (

@@ -1,5 +1,7 @@
 "use client";
 
+import { ProgressMeter } from "@/app/admin/newsletter/progress";
+import { STAGES, type Stage } from "@/lib/newsletter/progress";
 import { useEffect, useRef, useState } from "react";
 import { findIssueDataIdeas, saveIssueDataChecks, saveIssuePoints, saveIssueView, suggestIssueAngles } from "@/app/admin/newsletter-write-actions";
 import { fieldClass, labelClass, primaryButton, smallButton, type Message } from "@/app/admin/newsletter/styles";
@@ -92,6 +94,8 @@ export function ViewStep({
     return latest;
   }
 
+  const [working, setWorking] = useState<Stage[] | null>(null);
+
   async function run(work: () => Promise<void>, start: string) {
     setBusy(true);
     setMessage({ kind: "ok", text: start });
@@ -101,6 +105,7 @@ export function ViewStep({
       setMessage({ kind: "error", text: err instanceof Error ? err.message : "That didn't go through. Try again." });
     } finally {
       setBusy(false);
+      setWorking(null);
     }
   }
 
@@ -109,6 +114,7 @@ export function ViewStep({
       setAngleNotes([]);
       if (!(await save())) return;
       setMessage({ kind: "ok", text: "Writing angles from your points. This takes about a minute." });
+      setWorking(STAGES.angles());
       const result = await suggestIssueAngles(issue.id);
       if (!result.ok) {
         setMessage({ kind: "error", text: result.error });
@@ -126,6 +132,7 @@ export function ViewStep({
       setDataEmpty(null);
       if (!(await save())) return;
       setMessage({ kind: "ok", text: "Looking through Rupert's database. This takes about a minute." });
+      setWorking(STAGES.database());
       const result = await findIssueDataIdeas(issue.id);
       if (!result.ok) {
         setMessage({ kind: "error", text: result.error });
@@ -217,6 +224,7 @@ export function ViewStep({
 
   const right = (
     <>
+      <ProgressMeter stages={working} />
       {issue.angles.length > 0 ? (
         <Panel title="Suggested Angles" description="Built from your checked points. Use This adds the angle to your view for you to edit.">
           <Notes notes={angleNotes} />
