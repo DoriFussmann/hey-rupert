@@ -336,7 +336,7 @@ test("final list: leads from the list pushed since count as verified", () => {
 });
 
 test("step 4 is 'Emails this week': emails this week − follow-ups = new-lead slots", () => {
-  assert.equal(stepTitle(4), "Emails this week");
+  assert.equal(stepTitle(4), "Emails This Week");
   // First sending day Mon 30 Nov: the week of 14 Dec is past the first 10 sending days, so full pace (30).
   const plan = weekPlan({ weekStart: "2026-12-14", launchDay: "2026-11-30", sendStartDay: null, paceStart: "2026-11-30", settings, followups: 1, contacts: [], waiting: 400, nextPushDay: "2026-12-14" });
   const cap = capacityOf(plan);

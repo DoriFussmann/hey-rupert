@@ -51,7 +51,7 @@ const lead = (over: Partial<LeadRow>): LeadRow => ({
 });
 
 test("the step list: Email verification in place of three steps, then Replacements; numbered 1 to 18; internal ids unchanged", () => {
-  assert.equal(stepTitle(8), "Email verification");
+  assert.equal(stepTitle(8), "Email Verification");
   assert.equal(isAvailable(9), false);
   assert.equal(isAvailable(10), false);
   const shown = GUIDED_STEPS.filter((s) => isAvailable(s.n));
@@ -60,7 +60,7 @@ test("the step list: Email verification in place of three steps, then Replacemen
   assert.deepEqual(shown.map((s) => displayNo(s.n)), range(1, 18));
   assert.equal(displayNo(8), 8);
   assert.equal(displayNo(20), 9, "Replacements is shown as 9");
-  assert.equal(displayNo(11), 10, "Final list is shown as 10");
+  assert.equal(displayNo(11), 10, "Final List is shown as 10");
   assert.equal(displayNo(17), 16);
   assert.equal(displayNo(19), 18);
   assert.deepEqual(STARTED_STEPS, { 8: "Verify all", 20: "Replace all", 17: "Push to Instantly" });
@@ -73,9 +73,9 @@ test("gating: the retired steps are never required; the shown number names the s
   assert.equal(canRun(asFlow({ confirmed: marks(range(1, 7)) }), 9).ok, false);
   const r = canRun(asFlow({ confirmed: marks(range(1, 7)) }), 11);
   assert.equal(r.ok, false);
-  assert.match((r as { reason: string }).reason, /Confirm step 8 \(Email verification\) first/);
+  assert.match((r as { reason: string }).reason, /Confirm step 8 \(Email Verification\) first/);
   const late = canRun(asFlow({ confirmed: marks([...range(1, 10), 20, 11, 12, 13]), ran: marks([20]) }), 15);
-  assert.match((late as { reason: string }).reason, /Confirm step 13 \(Last week's bounce rate\) first/, "internal 14 shows as 13 (12 before Replacements)");
+  assert.match((late as { reason: string }).reason, /Confirm step 13 \(Bounce Rate Summary\) first/, "internal 14 shows as 13 (12 before Replacements)");
   // Confirming 8 confirms the retired steps with it.
   const flow = afterConfirm({ confirmed: marks(range(1, 7)), ran: marks(range(1, 8)), held: [] }, 8, AT);
   assert.ok(flow.confirmed["9"] && flow.confirmed["10"]);
