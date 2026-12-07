@@ -75,7 +75,7 @@ test("bounceEmail: client, investor, timing, how it passed, what Rupert did", ()
   assert.match(text, /^Client: Argentl/);
   assert.match(text, /First email sent Wed, Dec 2, 10:50 AM ET · bounced 9s later/);
   assert.match(text, /Web & Hunter Check: Hunter: mailbox valid\./);
-  assert.match(text, /Swapped: Mr\. Miles Clements, Accel/);
+  assert.match(text, /Next at Accel: Mr\. Miles Clements, being checked now/);
   assert.match(text, /Client sees: "Passed the Web & Hunter Check\. Swapped with another partner at Accel\."/);
   assert.equal((text.match(/Hunter's lookup found no other address/g) ?? []).length, 1);
 });

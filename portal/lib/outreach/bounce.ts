@@ -212,8 +212,8 @@ export function bounceEmail(input: {
     : record.action === "new_address"
       ? `${input.lookupNote} It goes out first in the next batch, and the fund database is corrected for every client.`
       : record.replaced_by
-        ? `${input.lookupNote} Removed ${input.bouncedEmail} from the fund database.\nSwapped: ${record.replaced_by}, ${message.fund_name}. Checked now; goes out today if the day has room, else first in the next morning's batch.`
-        : `${input.lookupNote} Removed ${input.bouncedEmail} from the fund database. No one else at ${message.fund_name} to Swap in.`;
+        ? `${input.lookupNote} Removed ${input.bouncedEmail} from the fund database.\nNext at ${message.fund_name}: ${record.replaced_by}, being checked now. If they pass, they go out today (or first tomorrow morning when it's late in the day). If no one at the fund passes, the next investor in line takes today's place.`
+        : `${input.lookupNote} Removed ${input.bouncedEmail} from the fund database. No one else at ${message.fund_name} to Swap in. The next investor in line takes today's place when the day allows.`;
   const subject = `${record.blocked ? "Blocked fund" : "Bounce"} · ${input.company} · ${message.person.name.replace(/^(?:mr|mrs|ms|miss|mx|dr|prof|sir)\.?\s+/i, "")} (${message.fund_name})`;
   const text = [
     `Client: ${input.company}`,
