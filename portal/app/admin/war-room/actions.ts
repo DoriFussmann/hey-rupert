@@ -1,5 +1,6 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/auth";
 import { isServiceRoleConfigured } from "@/lib/env";
 import { clearAttention, restoreAttention } from "@/lib/outreach/war-room-cleared-server";
@@ -20,7 +21,10 @@ export async function clearAttentionAction(items: { key: string; level: string; 
     .map((i) => ({ key: text(i?.key, 300), level: text(i?.level, 10), who: text(i?.who, 200), what: text(i?.what, 1000) }))
     .filter((i): i is { key: string; level: "now" | "watch" | "soon"; who: string; what: string } => Boolean(i.key) && LEVELS.has(i.level));
   const result = await clearAttention(createServiceClient(), rows, user?.id ?? null);
-  return result.ok ? { ok: true } : result;
+  if (!result.ok) return result;
+  // So a copy of the page the browser kept (it keeps one for half a minute) doesn't show the old list.
+  revalidatePath("/admin/war-room");
+  return { ok: true };
 }
 
 /** Puts cleared lines back on the list. */
@@ -29,5 +33,8 @@ export async function restoreAttentionAction(keys: string[]): Promise<ActionResu
   if (!isServiceRoleConfigured()) return { ok: false, error: "The War Room needs the service role key." };
   const list = (Array.isArray(keys) ? keys : []).slice(0, MAX).map((k) => text(k, 300)).filter(Boolean);
   const result = await restoreAttention(createServiceClient(), list);
-  return result.ok ? { ok: true } : result;
+  if (!result.ok) return result;
+  // So a copy of the page the browser kept (it keeps one for half a minute) doesn't show the old list.
+  revalidatePath("/admin/war-room");
+  return { ok: true };
 }
