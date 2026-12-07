@@ -48,3 +48,26 @@ export async function kickDaySummary(clientId: string): Promise<void> {
     clearTimeout(timer);
   }
 }
+
+/**
+ * After a real investor reply is saved: labels it and drafts its brief (fund, contact, recommendation,
+ * suggested answer) in its own request, since the research takes a minute or more. Best effort:
+ * opening Replies in the admin drafts any that didn't start.
+ */
+export async function kickReplyBrief(replyId: string): Promise<void> {
+  const secret = process.env.CRON_SECRET;
+  if (!secret) return;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3000);
+  try {
+    await fetch(`${PORTAL_URL}/api/cron/reply-brief?reply=${encodeURIComponent(replyId)}`, {
+      headers: { authorization: `Bearer ${secret}` },
+      signal: controller.signal,
+      cache: "no-store",
+    });
+  } catch {
+    // Aborted after the request went out (it keeps running there), or it didn't start.
+  } finally {
+    clearTimeout(timer);
+  }
+}

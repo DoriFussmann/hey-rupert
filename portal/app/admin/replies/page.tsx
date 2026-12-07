@@ -4,44 +4,87 @@ import { ReplyTriage } from "@/app/admin/replies/reply-triage";
 import { requireAdmin } from "@/lib/auth";
 import { isClaudeConfigured } from "@/lib/anthropic";
 import { isServiceRoleConfigured } from "@/lib/env";
-import { bouncedContacts, listAdminReplies } from "@/lib/outreach/replies-server";
+import { bouncedContacts, listAdminReplies, type ReplyFilter } from "@/lib/outreach/replies-server";
 import { createServiceClient } from "@/lib/supabase/admin";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 120;
+// Drafting a reply's brief (web research) runs from this page and can take a few minutes.
+export const maxDuration = 300;
 
-export default async function RepliesPage({ searchParams }: { searchParams: { show?: string } }) {
-  const filter = searchParams.show === "all" ? "all" : "pending";
-  let replies: Awaited<ReturnType<typeof listAdminReplies>> = { ok: true, value: [] };
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const TABS: { value: ReplyFilter; label: string }[] = [
+  { value: "pending", label: "Waiting for you" },
+  { value: "passed", label: "Passed to clients" },
+  { value: "all", label: "All replies" },
+];
+
+export default async function RepliesPage({ searchParams }: { searchParams: { show?: string; client?: string; reply?: string } }) {
+  const filter: ReplyFilter = searchParams.show === "all" ? "all" : searchParams.show === "passed" ? "passed" : "pending";
+  const clientId = searchParams.client && UUID.test(searchParams.client) ? searchParams.client : null;
+  const replyId = searchParams.reply && UUID.test(searchParams.reply) ? searchParams.reply : null;
+  let queue: Awaited<ReturnType<typeof listAdminReplies>> = { ok: true, value: { replies: [], clients: [] } };
   let bounced: Awaited<ReturnType<typeof bouncedContacts>> = [];
   if (isServiceRoleConfigured()) {
     await requireAdmin();
     const supabase = createServiceClient();
-    [replies, bounced] = await Promise.all([listAdminReplies(supabase, filter), bouncedContacts(supabase)]);
+    [queue, bounced] = await Promise.all([listAdminReplies(supabase, { filter, clientId, replyId }), bouncedContacts(supabase)]);
   }
+  const path = (show: ReplyFilter, client: string | null) => {
+    const params = new URLSearchParams();
+    if (show !== "pending") params.set("show", show);
+    if (client) params.set("client", client);
+    const query = params.toString();
+    return `/admin/replies${query ? `?${query}` : ""}`;
+  };
+  const clients = queue.ok ? queue.value.clients : [];
+  const waiting = clients.reduce((sum, c) => sum + c.pending, 0);
+  const link = (active: boolean) => (active ? "text-heading" : "text-primary hover:text-primary-hover");
 
   return (
     <>
       <PageHeader
         title="Replies"
-        description="Every investor reply comes here first. The client sees a reply only after you release it; withheld ones stay here, with your reason."
+        description="Every investor reply comes here first. Pass each one to the client's Investor Inbox, with your recommendation, or to their Other Replies. Automatic replies file themselves under Other Replies."
       />
-      <div className="mb-md flex gap-md text-body-sm">
-        <Link href="/admin/replies" className={filter === "pending" ? "text-heading" : "text-primary hover:text-primary-hover"}>
-          Waiting for you
-        </Link>
-        <Link href="/admin/replies?show=all" className={filter === "all" ? "text-heading" : "text-primary hover:text-primary-hover"}>
-          All replies
-        </Link>
-      </div>
-      {replies.ok ? (
-        <ReplyTriage replies={replies.value} claudeReady={isClaudeConfigured()} />
+      {replyId ? (
+        <p className="mb-md text-body-sm">
+          <Link href="/admin/replies" className="text-primary hover:text-primary-hover">
+            ← All replies waiting for you{waiting ? ` (${waiting})` : ""}
+          </Link>
+        </p>
+      ) : (
+        <>
+          <div className="mb-sm flex flex-wrap gap-md text-body-sm">
+            {TABS.map((tab) => (
+              <Link key={tab.value} href={path(tab.value, clientId)} className={link(filter === tab.value)}>
+                {tab.label}
+                {tab.value === "pending" && waiting ? ` (${waiting})` : ""}
+              </Link>
+            ))}
+          </div>
+          {clients.length > 0 ? (
+            <div className="mb-md flex flex-wrap gap-md text-body-sm">
+              <Link href={path(filter, null)} className={link(!clientId)}>
+                All clients
+              </Link>
+              {clients.map((c) => (
+                <Link key={c.id} href={path(filter, c.id)} className={link(clientId === c.id)}>
+                  {c.name || "Unnamed client"}
+                  <span className="text-muted"> · {c.pending ? `${c.pending} waiting` : `${c.total} total`}</span>
+                </Link>
+              ))}
+            </div>
+          ) : null}
+        </>
+      )}
+      {queue.ok ? (
+        <ReplyTriage key={`${filter}-${clientId}-${replyId}`} replies={queue.value.replies} claudeReady={isClaudeConfigured()} autoPrepare={Boolean(replyId)} />
       ) : (
         <p role="alert" className="rounded-card border border-error/30 bg-surface px-lg py-md text-body-sm text-error">
-          {replies.error}
+          {queue.error}
         </p>
       )}
-      {bounced.length > 0 ? (
+      {bounced.length > 0 && !replyId ? (
         <section className="mt-xl rounded-card border border-border bg-surface">
           <div className="border-b border-border px-lg py-md">
             <h2 className="text-h4">Bounced Contacts</h2>

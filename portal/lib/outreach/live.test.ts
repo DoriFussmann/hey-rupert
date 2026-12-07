@@ -427,3 +427,36 @@ test("a reply counts only in the client's own sending inbox", () => {
   assert.equal(replyInAnotherInbox("", "dori@thenightventures.com"), false);
   assert.equal(replyInAnotherInbox("nabil@argentl.com", null), false);
 });
+
+import { asReplyVisibility, emailSender, emailsSentSoFar } from "./live.ts";
+
+test("who wrote a reply is read from Instantly's email record, defensively", () => {
+  assert.deepEqual(emailSender({ from_address_email: "Chris@Active.vc ", from_address_json: [{ address: "chris@active.vc", name: "Chris Saum" }] }), { email: "chris@active.vc", name: "Chris Saum" });
+  assert.deepEqual(emailSender({ from_address_email: "chris@active.vc" }), { email: "chris@active.vc", name: "" });
+  assert.deepEqual(emailSender({ from_address_json: [{ address: "chris@active.vc", name: "chris@active.vc" }] }), { email: "chris@active.vc", name: "" });
+  assert.deepEqual(emailSender({ from_address_email: "not an address" }), { email: "", name: "" });
+  assert.deepEqual(emailSender(null), { email: "", name: "" });
+});
+
+test("what a contact received so far: the sent steps that have a body, at least the first", () => {
+  const emails = [{ subject: "a", body: "one" }, { subject: "", body: "two" }, { subject: "", body: "" }];
+  assert.equal(emailsSentSoFar(emails, 1).length, 1);
+  assert.equal(emailsSentSoFar(emails, 2).length, 2);
+  assert.equal(emailsSentSoFar(emails, 3).length, 2);
+  assert.equal(emailsSentSoFar(emails, null).length, 1);
+});
+
+test("an unknown visibility reads as pending; other is the client's lower list", () => {
+  assert.equal(asReplyVisibility("other"), "other");
+  assert.equal(asReplyVisibility("nonsense"), "pending");
+});
+
+import { isRupertAdminEmail } from "./live.ts";
+
+test("Rupert's own admin email in a thread is never a reply, whoever Instantly says sent it", () => {
+  assert.equal(isRupertAdminEmail("Client: Dex World\nReview it and pass it to the client: https://www.heyrupert.com/admin/replies?reply=abc"), true);
+  assert.equal(isRupertAdminEmail("<a href=\"https://www.HeyRupert.com/admin/clients/1/analytics\">Analytics</a>"), true);
+  assert.equal(isRupertAdminEmail("We huddled. We are going to have to pass though."), false);
+  assert.equal(isRupertAdminEmail("Saw heyrupert.com, interesting."), false);
+  assert.equal(isRupertAdminEmail(null), false);
+});

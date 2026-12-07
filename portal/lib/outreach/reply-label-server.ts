@@ -27,7 +27,7 @@ const LABEL_TOOL: ClaudeTool = {
 };
 
 /** Claude's label and one-line summary. Rupert's decision is separate. */
-export async function labelReply(supabase: ServiceClient, id: string): Promise<Result<{ label: ReplyLabel; summary: string }>> {
+export async function labelReply(supabase: ServiceClient, id: string, options: { timeoutMs?: number } = {}): Promise<Result<{ label: ReplyLabel; summary: string }>> {
   const { data, error } = await supabase.from("outreach_replies").select("*").eq("id", id).maybeSingle();
   if (error || !data) return { ok: false, error: error?.message ?? "Reply not found." };
   const prompt = await loadPrompt(supabase, "reply_triage", { clientId: String(data.client_id), purpose: "Reply triage" });
@@ -42,6 +42,7 @@ export async function labelReply(supabase: ServiceClient, id: string): Promise<R
     ],
     tool: LABEL_TOOL,
     maxTokens: 400,
+    ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}),
   });
   if (!result.ok) return { ok: false, error: result.reason };
   const label = asReplyLabel(result.input.label) ?? "other";

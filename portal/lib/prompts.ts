@@ -419,6 +419,11 @@ const DETAILS: Record<PromptKey, PromptDetails> = {
     "The investor's reply (subject and text), who sent it and the fund; the answer format (a label from the fixed list and a one-sentence summary).",
     false,
   ),
+  reply_brief: agentDetails(
+    "reply_brief",
+    "The email Rupert sent, the investor's reply, who replied, the contacts at the fund and the facts already researched; web search (up to four searches); the answer format (fund brief, contact brief, recommendation, suggested reply).",
+    false,
+  ),
   match_profile: agentDetails(
     "match_profile",
     "The intake interview, Rupert's read of every shared file (from the Company Materials Feedback, once Analyze has run), and the fixed lists of allowed labels and classification rules, which the code checks the answer against.",

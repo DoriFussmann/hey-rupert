@@ -27,6 +27,7 @@ export const PROMPT_LIST = [
   { key: "core_email", title: "Core: Personal Emails", group: "Company and Narrative" },
   { key: "warm_intro_blurb", title: "Warm Intro Blurb", group: "Company and Narrative" },
   { key: "reply_triage", title: "Reply Triage", group: "Company and Narrative" },
+  { key: "reply_brief", title: "Reply Brief (For the Founder)", group: "Company and Narrative" },
   { key: "match_profile", title: "Match Profile", group: "Company and Narrative" },
   { key: "narrative_email", title: "Narrative Email", group: "Emails to Founders" },
   { key: "narrative_email_revision", title: "Narrative Email: Reply to Changes", group: "Emails to Founders" },

@@ -31,13 +31,13 @@ import {
   wentLiveDetails,
   type LiveState,
 } from "@/lib/outreach/live-server";
-import { decideReply } from "@/lib/outreach/replies-server";
+import { decideReply, loadAdminReply, type ReplyNoteField } from "@/lib/outreach/replies-server";
 import { runPresendChecks } from "@/lib/outreach/presend-report-server";
 import { notifyAdmin, notifyClient } from "@/lib/notify";
 import { sendClientDaySummary } from "@/lib/outreach/daily-summary-server";
 import { confirmGoLiveStep, pushGoLive, renderGoLiveEmail, type GoLiveEmail } from "@/lib/outreach/go-live-step-server";
-import { labelReply } from "@/lib/outreach/reply-label-server";
-import type { ReplyVisibility } from "@/lib/outreach/live";
+import { briefReply, prepareReply } from "@/lib/outreach/reply-brief-server";
+import { REPLY_VISIBILITIES, type ReplyVisibility } from "@/lib/outreach/live";
 import { createServiceClient } from "@/lib/supabase/admin";
 
 type Result<T> = ({ ok: true } & T) | { ok: false; error: string };
@@ -228,19 +228,25 @@ export async function stopCampaignAdminAction(clientId: string, input: { reason:
 
 // Replies
 
-export async function labelReplyAction(replyId: string) {
+/** Prepares one reply (who wrote it, label, brief) and returns it as the page shows it. `redraft` writes the brief again. */
+export async function prepareReplyAction(replyId: string, options: { redraft?: boolean } = {}) {
   const access = await requireAdmin(replyId);
   if (!access.ok) return access;
   if (!isClaudeConfigured()) return { ok: false as const, error: "Claude is not configured (ANTHROPIC_API_KEY)." };
-  const labelled = await labelReply(access.supabase, replyId);
-  return labelled.ok ? { ok: true as const, ...labelled.value } : labelled;
+  const done = options.redraft ? await briefReply(access.supabase, replyId, { force: true }) : await prepareReply(access.supabase, replyId);
+  const reply = await loadAdminReply(access.supabase, replyId);
+  if (!reply.ok) return reply;
+  return { ok: true as const, reply: reply.value, warning: done.ok ? null : done.error };
 }
 
-export async function decideReplyAction(replyId: string, decision: { visibility?: ReplyVisibility; reason?: string; label?: string }) {
+export async function decideReplyAction(
+  replyId: string,
+  decision: { visibility?: ReplyVisibility; reason?: string; label?: string; sender_name?: string; notes?: Partial<Record<ReplyNoteField, string>> },
+) {
   const access = await requireAdmin(replyId);
   if (!access.ok) return access;
-  const visibility = decision.visibility && ["pending", "released", "withheld"].includes(decision.visibility) ? decision.visibility : undefined;
-  const saved = await decideReply(access.supabase, replyId, { visibility, reason: decision.reason, label: decision.label }, access.actor);
+  const visibility = decision.visibility && REPLY_VISIBILITIES.includes(decision.visibility) ? decision.visibility : undefined;
+  const saved = await decideReply(access.supabase, replyId, { ...decision, visibility }, access.actor);
   if (!saved.ok) return saved;
   revalidatePath("/admin/replies");
   revalidatePath("/portal/live-campaign");
