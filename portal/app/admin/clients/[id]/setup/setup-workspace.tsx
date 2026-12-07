@@ -28,7 +28,7 @@ import type { MatchAnswers } from "@/lib/match/shared";
 import type { IntakeBrief } from "@/lib/intake";
 import type { OutreachSteps } from "@/lib/outreach/progress-server";
 import type { StepState, StepTurn } from "@/lib/step-order";
-import { collectPoints } from "@/lib/feedback-points";
+import { collectPoints, handoverBlocked } from "@/lib/feedback-points";
 import { withReplies, type ReplyRow } from "@/lib/feedback-points-server";
 import type { ViewerComment, ViewerCommentStep } from "@/lib/viewer-comments";
 
@@ -106,7 +106,15 @@ export function setupPanels({
   // What the emails are written from: the three points the founder approved.
   const story = workingNarrative(row("framing"));
   // Built in the Company Brief (a statement narrative): drafted and sent from its Send to Client part.
-  const briefNarrative = Boolean(asNarrative(row("framing")?.draft ?? row("framing")?.published).statement);
+  const narrativeDraft = asNarrative(row("framing")?.draft ?? row("framing")?.published);
+  const briefNarrative = Boolean(narrativeDraft.statement);
+  // What the feedback card's "Respond & Client's Turn" still waits for (the same four checks as Send to Client).
+  const narrativeBlocked = handoverBlocked({
+    pointsConfirmed: Boolean(brief?.points.confirmed_at),
+    narrativeFinalized: Boolean(narrativeDraft.finalized_at),
+    feedbackConfirmed: Boolean(brief?.deck.confirmed_at),
+    questionsConfirmed: Boolean(narrativeDraft.questions_confirmed_at),
+  });
   const framingSent = (row("framing")?.version ?? 0) > 0;
   const copyNarrative = {
     confirmed: row("framing")?.status === "confirmed",
@@ -139,7 +147,12 @@ export function setupPanels({
       // only the client's comments show here, and the page puts them in the brief's left column.
       ...(briefNarrative ? { asideFor: "brief" } : {}),
       node: briefNarrative ? (
-        <FeedbackInbox clientId={clientId} step="framing" items={inbox("framing")} />
+        <FeedbackInbox
+          clientId={clientId}
+          step="framing"
+          items={inbox("framing")}
+          handover={row("framing")?.status === "changes_requested" ? { blocked: narrativeBlocked, clientName: clientFirstName } : null}
+        />
       ) : (
         <NarrativeEditor
           clientId={clientId}

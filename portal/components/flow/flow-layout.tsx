@@ -9,7 +9,8 @@ import type { ReactNode } from "react";
 export function FlowLayout({ id, left, right, className = "" }: { id?: string; left: ReactNode; right: ReactNode; className?: string }) {
   return (
     <div id={id} className={`grid scroll-mt-lg gap-lg lg:grid-cols-4 lg:items-start ${className}`}>
-      <div className="grid min-w-0 content-start gap-md lg:col-span-1">{left}</div>
+      {/* The left side stays in view while the right side scrolls (its own scroll when it is taller than the window), so the client's comments and the step's buttons are at hand while Rupert edits. 4.5rem clears the sticky top bar. */}
+      <div className="grid min-w-0 content-start gap-md lg:sticky lg:top-[4.5rem] lg:col-span-1 lg:max-h-[calc(100vh-5.5rem)] lg:overflow-y-auto lg:overscroll-contain lg:pr-xs">{left}</div>
       <div className="grid min-w-0 content-start gap-md lg:col-span-3">{right}</div>
     </div>
   );

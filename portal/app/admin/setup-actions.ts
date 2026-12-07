@@ -11,6 +11,10 @@ import {
   summarizeClientFeedback,
 } from "@/lib/agents-server";
 import { notifyClient } from "@/lib/notify";
+import { loadBrief } from "@/lib/brief-server";
+import { handoverBlocked } from "@/lib/feedback-points";
+import { loadReplyClient, publishReplies, repliesToSend, saveReplyEdits, type ReplyEdit } from "@/lib/feedback-replies-server";
+import { VIEWER_COMMENT_STEP_PATH } from "@/lib/viewer-comments";
 import {
   recordLoggedFeedback,
   recordLoggedFeedbackRemoved,
@@ -549,6 +553,77 @@ export async function applyNarrativeChanges(
 
   revalidateSetup(clientId);
   return { ok: true, version: row.version, clientEmail };
+}
+
+/**
+ * The feedback card's two replies that also move the Outreach Narrative on,
+ * when the client asked for changes and Rupert has made them:
+ * - "client": the replies go out and the narrative is pushed as a new version
+ *   for the client to confirm (their turn);
+ * - "apply":  the replies go out and the new version is recorded as confirmed,
+ *   without a second confirmation, and the investor list opens.
+ * One email carries both the replies and what happened to the narrative; the
+ * step's own drafted email is not sent. The narrative is pushed first: if
+ * that fails, nothing is sent.
+ */
+export async function respondAndHandOver(
+  clientId: string,
+  edits: ReplyEdit[],
+  mode: "client" | "apply",
+): Promise<{ ok: true; version: number; sent: number; emailed: boolean } | { ok: false; error: string }> {
+  const access = await requireAdmin();
+  if (!access.ok) return access;
+  if (mode !== "client" && mode !== "apply") return { ok: false, error: "Unknown choice." };
+  const step = "framing" as const;
+
+  const client = await loadReplyClient(access.supabase, clientId);
+  if (!client.ok) return client;
+  const saved = await saveReplyEdits(access.supabase, clientId, step, client.firstName, Array.isArray(edits) ? edits : []);
+  if (!saved.ok) return saved;
+  const ready = await repliesToSend(clientId, step);
+  if (!ready.ok) return ready;
+
+  const loaded = await loadSetupStep(access.supabase, clientId, step);
+  if (!loaded.ok) return loaded;
+  const row = loaded.row;
+  if (!row || row.status !== "changes_requested") {
+    return { ok: false, error: "This is only for a narrative the client asked to change. Use Respond." };
+  }
+  const narrative = asNarrative(row.draft ?? row.published);
+  if (!narrative.statement) {
+    return { ok: false, error: "This narrative was not built in the Company Brief. Use Respond, then push it from the step." };
+  }
+  const brief = await loadBrief(access.supabase, clientId);
+  if (!brief.ok) return { ok: false, error: brief.error };
+  const blocked = handoverBlocked({
+    pointsConfirmed: Boolean(brief.value?.points.confirmed_at),
+    narrativeFinalized: Boolean(narrative.finalized_at),
+    feedbackConfirmed: Boolean(brief.value?.deck.confirmed_at),
+    questionsConfirmed: Boolean(narrative.questions_confirmed_at),
+  });
+  if (blocked) return { ok: false, error: blocked };
+
+  // The step's own email is not sent: the replies email says what happened.
+  const draft = { ...((row.draft ?? row.published ?? {}) as Record<string, unknown>), client_email: { subject: "", body: "" } };
+  const pushed = mode === "client" ? await pushSetupDocument(clientId, step, draft) : await applyNarrativeChanges(clientId, draft);
+  if (!pushed.ok) return pushed;
+
+  const sent = await publishReplies(access.supabase, clientId, step, client, ready.rows, {
+    kind: mode === "client" ? "client" : "applied",
+    version: pushed.version,
+  });
+  if (!sent.ok) {
+    revalidateSetup(clientId);
+    return {
+      ok: false,
+      error: `Version ${pushed.version} is in the client's portal${mode === "apply" ? " and confirmed" : ""}, but the replies did not send: ${sent.error} Use Respond to send them.`,
+    };
+  }
+  if (sent.emailed) await recordEmailed(access.supabase, clientId, step, pushed.version);
+
+  revalidateSetup(clientId);
+  revalidatePath(VIEWER_COMMENT_STEP_PATH[step]);
+  return { ok: true, version: pushed.version, sent: sent.sent, emailed: sent.emailed };
 }
 
 /** Marks a version as emailed. Best effort: the email is already out. */
