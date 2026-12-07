@@ -20,7 +20,7 @@ export type ClientEmailRow = {
 };
 
 const STATUS_TEXT: Record<DigestStatus, (row: ClientEmailRow) => string> = {
-  nothing: () => "Nothing to send",
+  nothing: (row) => (row.pending ? `${row.pending} waiting for you · nothing passed yet` : "Nothing to send"),
   off: (row) => `Off · ${row.toSend} passed, not emailed`,
   held: (row) => `Held · ${row.pending} still waiting for you`,
   scheduled: (row) => `Goes at 5pm Eastern · ${row.toSend} ${row.toSend === 1 ? "reply" : "replies"}`,
