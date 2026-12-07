@@ -460,3 +460,27 @@ test("Rupert's own admin email in a thread is never a reply, whoever Instantly s
   assert.equal(isRupertAdminEmail("Saw heyrupert.com, interesting."), false);
   assert.equal(isRupertAdminEmail(null), false);
 });
+
+import { dripQueue as queueOf, stopsFund } from "./live.ts";
+import { emailsHash as hashOf } from "./core.ts";
+
+test("a fund that has replied is done: its other contacts are never added, unless the reply says nothing about the fund", () => {
+  assert.equal(stopsFund("pass"), true);
+  assert.equal(stopsFund("interested"), true);
+  assert.equal(stopsFund("opt_out"), true);
+  assert.equal(stopsFund(null), true);
+  assert.equal(stopsFund("wrong_person"), false);
+  assert.equal(stopsFund("out_of_office"), false);
+  const contact = (id: string, firm: string, extra: Record<string, unknown> = {}) =>
+    ({ id, firm_id: firm, tier: 1, slot: "active", status: "approved", emails: [], approved_hash: hashOf([]), person: { email: `${id}@x.com`, seq: "Primary" }, pushed_at: null, ...extra }) as never;
+  // Without the stop both are queued; with it, only the other fund's contact.
+  assert.equal(queueOf([contact("a", "F1"), contact("b", "F2")], { delayDays: 3, releasedEarly: true, limit: 0 }).length, 2);
+  const queue = queueOf([contact("a", "F1", { fund_stopped_at: "2026-12-07T15:33:00Z" }), contact("b", "F2")], { delayDays: 3, releasedEarly: true, limit: 0 });
+  assert.deepEqual(queue.map((m: { id: string }) => m.id), ["b"]);
+});
+
+import { replyText as textOf } from "./live.ts";
+
+test("a reply written above a forwarded email keeps only the reply", () => {
+  assert.equal(textOf("We huddled. We are going to have to pass.\n\n---------- Forwarded message ---------\nFrom: Liron\nHi Pat,", ""), "We huddled. We are going to have to pass.");
+});

@@ -154,6 +154,8 @@ export type QueueMessage = LeadMessage & {
   bounce?: { action: string } | null;
   /** Swapped in for another contact: goes first. */
   replaces_message_id?: string | null;
+  /** Their fund has replied: none of its other contacts is added (fund-stop-server.ts). */
+  fund_stopped_at?: string | null;
 };
 
 /**
@@ -162,6 +164,7 @@ export type QueueMessage = LeadMessage & {
  * other contacts once the first was added at least `delayDays` ago (or when
  * Rupert released them early). Due second contacts go first, then first
  * contacts, each group in a proportional mix of tiers. `limit` 0 = no limit.
+ * A fund that has replied is done: none of its other contacts is added.
  */
 export function dripQueue<T extends QueueMessage>(
   messages: T[],
@@ -178,7 +181,7 @@ export function dripQueue<T extends QueueMessage>(
   const seconds: T[] = [];
   for (const m of messages) {
     const email = m.person.email.trim().toLowerCase();
-    if (m.slot !== "active" || !email || seen.has(email) || m.pushed_at || !isApproved(m)) continue;
+    if (m.slot !== "active" || !email || seen.has(email) || m.pushed_at || !isApproved(m) || m.fund_stopped_at) continue;
     if (waveOf(m) === 1) {
       firsts.push(m);
     } else {
@@ -470,6 +473,8 @@ export type PacedContact = {
   unsubscribed_at?: string | null;
   /** Their campaign was stopped for good: no follow-ups are coming, so none takes a day's room. */
   sequence_stopped_at?: string | null;
+  /** Their fund has replied: Instantly stops the fund's other contacts (stop_for_company). */
+  fund_stopped_at?: string | null;
   /** After a bounce: a new address goes back in line (pushed_at cleared), but the email that bounced still used its day's place. */
   bounce?: { action: string; at: string } | null;
   /** The weekly push's planned first-email day (Weekly Readiness step 17). Null: worked out from pushed_at. */
@@ -558,7 +563,7 @@ export function newInvestorRoom(
       used += 1;
       continue;
     }
-    if (c.replied_at || c.bounced_at || c.unsubscribed_at || c.sequence_stopped_at) continue;
+    if (c.replied_at || c.bounced_at || c.unsubscribed_at || c.sequence_stopped_at || c.fund_stopped_at) continue;
     if (followupDaysFor(first, settings.followup_days, followups).includes(day)) used += 1;
   }
   return Math.max(0, cap - used);
@@ -823,6 +828,15 @@ export function replyLabelText(value: string | null | undefined) {
   return REPLY_LABELS.find((item) => item.value === value)?.label ?? "Not labelled";
 }
 
+/**
+ * Whether a reply with this label ends the outreach to its fund: every real answer does, and so does
+ * a reply not labelled yet. "Wrong person / left", an out-of-office and a bounce say nothing about
+ * the fund, so its other contacts still go out.
+ */
+export function stopsFund(label: string | null | undefined) {
+  return !["wrong_person", "out_of_office", "bounce"].includes(String(label ?? ""));
+}
+
 /** Whether the label suggests releasing the reply to the client. Rupert decides. */
 export function suggestsRelease(label: string | null | undefined) {
   return REPLY_LABELS.find((item) => item.value === label)?.release ?? false;
@@ -879,7 +893,7 @@ export function replyText(text: string | null | undefined, html: string | null |
           .replace(/&lt;/g, "<")
           .replace(/&gt;/g, ">");
   const lines = source.replace(/\r/g, "").split("\n");
-  const cut = lines.findIndex((line) => /^On .+ wrote:\s*$/.test(line.trim()) || /^-{2,}\s*Original Message/i.test(line.trim()) || /^From: /.test(line.trim()));
+  const cut = lines.findIndex((line) => /^On .+ wrote:\s*$/.test(line.trim()) || /^-{2,}\s*(Original|Forwarded) Message/i.test(line.trim()) || /^From: /.test(line.trim()));
   return (cut > 0 ? lines.slice(0, cut) : lines).join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
