@@ -26,6 +26,8 @@ import { inputClass, primaryButton, secondaryButton } from "@/app/admin/clients/
 import { createSetupUpload } from "@/app/admin/agent-actions";
 import { applyNarrativeChanges, draftSetupEmail, saveSetupDraft, sendSetupDocument } from "@/app/admin/setup-actions";
 import { EmailBodyField } from "@/components/email-body-field";
+import { FlowLayout, FlowPanel } from "@/components/flow/flow-layout";
+import { InfoButton, ModalButton } from "@/components/flow/modal-button";
 
 /** Text written as "- " lines shows as a bullet list; anything else as a paragraph. */
 function Bullets({ text, className = "" }: { text: string; className?: string }) {
@@ -93,10 +95,13 @@ export function FramingRoom({
   claudeReady,
   founderName,
   clientEmail,
+  aside,
 }: {
   clientId: string;
   founderName: string;
   clientEmail: string;
+  /** Shown at the top of the left column: the client's comments. */
+  aside?: ReactNode;
   initialBrief: CompanyBrief | null;
   initialVersions: BriefVersionRow[];
   founderQuestions: FounderQuestion[];
@@ -156,156 +161,213 @@ export function FramingRoom({
   // The first time the room opens after the intake, Rupert builds the brief on his own.
 
   const building = busy === "build";
+  const sent = narrative.version > 0;
+  // The same checks as Send to Client, as links to each part.
+  const parts = brief
+    ? [
+        { href: "#brief-abstract", label: "Company Brief", state: `Version ${brief.version}`, done: true },
+        { href: "#brief-selling-points", label: "3 Strongest Selling Points", state: brief.points.confirmed_at ? "Confirmed" : "Not confirmed", done: Boolean(brief.points.confirmed_at) },
+        { href: "#brief-outreach-narrative", label: "Outreach Narrative", state: narrative.finalized_at ? "Finalized" : "Not finalized", done: Boolean(narrative.finalized_at) },
+        { href: "#brief-materials-feedback", label: "Company Materials Feedback", state: brief.deck.confirmed_at ? "Confirmed" : "Not confirmed", done: Boolean(brief.deck.confirmed_at) },
+        { href: "#brief-founder-questions", label: "Questions for the Founder", state: narrative.questions_confirmed_at ? "Confirmed" : "Not confirmed", done: Boolean(narrative.questions_confirmed_at) },
+        {
+          href: "#brief-send",
+          label: "Send to Client",
+          state:
+            narrative.status === "confirmed"
+              ? "Client confirmed"
+              : narrative.status === "changes_requested"
+                ? "Client asked for changes"
+                : sent
+                  ? `Sent (v${narrative.version})`
+                  : "Not sent",
+          done: narrative.status === "confirmed",
+        },
+      ]
+    : [];
 
   return (
-    <div className="grid gap-lg">
-      <div className="grid min-w-0 content-start gap-lg">
-        <section>
-          <div className="flex flex-wrap items-center justify-between gap-sm">
-            <div>
-              <h2 className="text-h4">Company Brief</h2>
-              <p className="mt-xs text-body-sm text-muted">
-                {brief
-                  ? `Version ${brief.version} · ${formatDateAtTime(brief.createdAt)}${brief.note ? ` · ${brief.note}` : ""}`
-                  : building
-                    ? "Rupert is reading everything and researching the founder and company. This takes 1–4 minutes; keep this page open."
-                    : canBuild && !linkedinReady
-                      ? "Upload the founder's LinkedIn PDFs below (or skip), then click Build Brief."
-                      : canBuild
-                      ? "Not built yet."
-                      : (buildNote ?? "Not available yet.")}
-              </p>
-              {!brief && buildNote && canBuild ? <p className="mt-xs text-body-sm text-warning">{buildNote}</p> : null}
-            </div>
-            <div className="flex flex-wrap gap-sm">
-            <a
-              href={`/admin/clients/${clientId}/brief-pack`}
-              className={`${secondaryButton} no-underline`}
-              title="Everything an AI needs, with instructions, as one Markdown file. Attach the deck and LinkedIn PDFs alongside it."
-            >
-              Download for AI
-            </a>
-            {brief || linkedin.linkedin.length > 0 || linkedin.skipped ? (
-              <button
-                type="button"
-                className={secondaryButton}
-                disabled={busy !== null}
-                onClick={async () => {
-                  if (
-                    !(await askConfirm(
-                      "Start over? This deletes the brief and its history, the selling points, the deck feedback, the questions, and a narrative draft that was never sent. The intake, company materials (including the LinkedIn PDFs) and links stay.",
-                    ))
-                  )
-                    return;
-                  setBusy("reset");
-                  void resetBriefAction(clientId)
-                    .then((result) => {
-                      if (!result.ok) setNotice({ kind: "error", text: result.error });
-                      else window.location.reload();
-                    })
-                    .finally(() => setBusy(null));
-                }}
-              >
-                {busy === "reset" ? "Clearing…" : "Start Over"}
-              </button>
-            ) : null}
-            <button
-              type="button"
-              className={brief ? secondaryButton : primaryButton}
-              disabled={busy !== null || !canBuild || !claudeReady || (!brief && !linkedinReady)}
-              title={!brief && !linkedinReady ? "Upload the founder's LinkedIn PDF, or click Skip, first." : undefined}
-              onClick={async () => {
-                if (brief && !(await askConfirm("Rebuild the brief from scratch? The current version stays in the history."))) return;
-                void run("build", () => buildBriefAction(clientId), "Brief rebuilt.");
-              }}
-            >
-              {building ? "Building…" : brief ? "Rebuild Brief" : "Build Brief"}
-            </button>
-            </div>
-          </div>
-          {!claudeReady ? <p className="mt-sm text-body-sm text-warning">Claude is not configured (ANTHROPIC_API_KEY).</p> : null}
+    <FlowLayout
+      left={
+        <>
+          {aside}
           {notice ? (
-            <p ref={noticeRef} role={notice.kind === "error" ? "alert" : "status"} className={`mt-sm text-body-sm ${notice.kind === "ok" ? "text-success" : "text-error"}`}>
+            <p ref={noticeRef} role={notice.kind === "error" ? "alert" : "status"} className={`scroll-mt-lg text-body-sm ${notice.kind === "ok" ? "text-success" : "text-error"}`}>
               {notice.text}
             </p>
           ) : null}
-          {versions.length > 1 ? (
-            <details className="group/drop mt-sm text-body-sm">
-              <Summary>History ({versions.length} Versions)</Summary>
-              <ul className="mt-sm grid gap-xs">
-                {versions.map((row) => (
-                  <li key={row.version} className="flex flex-wrap items-baseline gap-sm">
-                    <span className="text-heading">v{row.version}</span>
-                    <span className="text-muted">{formatDateAtTime(row.createdAt)}</span>
-                    <span className="text-secondary">{row.note}</span>
-                    {brief && row.version !== brief.version ? (
-                      <button
-                        type="button"
-                        className="text-primary disabled:opacity-40"
-                        disabled={busy !== null}
-                        onClick={async () => {
-                          if (!(await askConfirm(`Put version ${row.version} back? It becomes a new version; nothing is lost.`))) return;
-                          void run(`restore-${row.version}`, () => restoreBriefVersionAction(clientId, row.version), `Version ${row.version} restored.`);
-                        }}
-                      >
-                        Restore
-                      </button>
-                    ) : null}
+          {!claudeReady ? <p className="text-body-sm text-warning">Claude is not configured (ANTHROPIC_API_KEY).</p> : null}
+
+          {brief ? (
+            <FlowPanel title="Parts">
+              <ol className="grid gap-xs text-body-sm">
+                {parts.map((part) => (
+                  <li key={part.href}>
+                    <a href={part.href} className="flex items-baseline justify-between gap-sm no-underline hover:text-heading">
+                      <span className="min-w-0 text-heading">
+                        <span className={part.done ? "text-success" : "text-muted"} aria-hidden="true">
+                          {part.done ? "✓" : "○"}
+                        </span>{" "}
+                        {part.label}
+                      </span>
+                      <span className={`shrink-0 ${part.done ? "text-success" : "text-muted"}`}>{part.state}</span>
+                    </a>
                   </li>
                 ))}
-              </ul>
-            </details>
+              </ol>
+            </FlowPanel>
           ) : null}
-        </section>
 
-        <LinkedinCard
-          clientId={clientId}
-          files={linkedin}
-          error={linkedinError}
-          urls={linkedinUrls}
-          founderName={founderName}
-          hasBrief={Boolean(brief)}
-          disabled={busy !== null}
-          onChange={setLinkedin}
-        />
+          <FlowPanel
+            title="Company Brief"
+            actions={
+              versions.length > 1 ? (
+                <ModalButton label={`History (${versions.length})`} title={`History (${versions.length} Versions)`}>
+                  {/* Restore is in this dialog: its result shows here too. */}
+                  {notice ? (
+                    <p role={notice.kind === "error" ? "alert" : "status"} className={`mb-md text-body-sm ${notice.kind === "ok" ? "text-success" : "text-error"}`}>
+                      {notice.text}
+                    </p>
+                  ) : null}
+                  <ul className="grid gap-xs text-body-sm">
+                    {versions.map((row) => (
+                      <li key={row.version} className="flex flex-wrap items-baseline gap-sm">
+                        <span className="text-heading">v{row.version}</span>
+                        <span className="text-muted">{formatDateAtTime(row.createdAt)}</span>
+                        <span className="text-secondary">{row.note}</span>
+                        {brief && row.version !== brief.version ? (
+                          <button
+                            type="button"
+                            className="text-primary disabled:opacity-40"
+                            disabled={busy !== null}
+                            onClick={async () => {
+                              if (!(await askConfirm(`Put version ${row.version} back? It becomes a new version; nothing is lost.`))) return;
+                              void run(`restore-${row.version}`, () => restoreBriefVersionAction(clientId, row.version), `Version ${row.version} restored.`);
+                            }}
+                          >
+                            Restore
+                          </button>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                </ModalButton>
+              ) : null
+            }
+          >
+            <p className="text-body-sm text-muted">
+              {brief
+                ? `Version ${brief.version} · ${formatDateAtTime(brief.createdAt)}${brief.note ? ` · ${brief.note}` : ""}`
+                : building
+                  ? "Rupert is reading everything and researching the founder and company. This takes 1–4 minutes; keep this page open."
+                  : canBuild && !linkedinReady
+                    ? "Upload the founder's LinkedIn PDFs below (or skip), then click Build Brief."
+                    : canBuild
+                    ? "Not built yet."
+                    : (buildNote ?? "Not available yet.")}
+            </p>
+            {!brief && buildNote && canBuild ? <p className="text-body-sm text-warning">{buildNote}</p> : null}
+            <div className="grid gap-sm">
+              <button
+                type="button"
+                className={`${brief ? secondaryButton : primaryButton} w-full`}
+                disabled={busy !== null || !canBuild || !claudeReady || (!brief && !linkedinReady)}
+                title={!brief && !linkedinReady ? "Upload the founder's LinkedIn PDF, or click Skip, first." : undefined}
+                onClick={async () => {
+                  if (brief && !(await askConfirm("Rebuild the brief from scratch? The current version stays in the history."))) return;
+                  void run("build", () => buildBriefAction(clientId), "Brief rebuilt.");
+                }}
+              >
+                {building ? "Building…" : brief ? "Rebuild Brief" : "Build Brief"}
+              </button>
+              {brief || linkedin.linkedin.length > 0 || linkedin.skipped ? (
+                <button
+                  type="button"
+                  className={`${secondaryButton} w-full`}
+                  disabled={busy !== null}
+                  onClick={async () => {
+                    if (
+                      !(await askConfirm(
+                        "Start over? This deletes the brief and its history, the selling points, the deck feedback, the questions, and a narrative draft that was never sent. The intake, company materials (including the LinkedIn PDFs) and links stay.",
+                      ))
+                    )
+                      return;
+                    setBusy("reset");
+                    void resetBriefAction(clientId)
+                      .then((result) => {
+                        if (!result.ok) setNotice({ kind: "error", text: result.error });
+                        else window.location.reload();
+                      })
+                      .finally(() => setBusy(null));
+                  }}
+                >
+                  {busy === "reset" ? "Clearing…" : "Start Over"}
+                </button>
+              ) : null}
+              <a
+                href={`/admin/clients/${clientId}/brief-pack`}
+                className={`${secondaryButton} w-full text-center no-underline`}
+                title="Everything an AI needs, with instructions, as one Markdown file. Attach the deck and LinkedIn PDFs alongside it."
+              >
+                Download for AI
+              </a>
+            </div>
+          </FlowPanel>
 
-        {brief ? (
+          <LinkedinCard
+            clientId={clientId}
+            files={linkedin}
+            error={linkedinError}
+            urls={linkedinUrls}
+            founderName={founderName}
+            hasBrief={Boolean(brief)}
+            disabled={busy !== null}
+            onChange={setLinkedin}
+          />
+
+          {brief ? <SendStage clientId={clientId} brief={brief} narrative={narrative} clientEmail={clientEmail} claudeReady={claudeReady} /> : null}
+        </>
+      }
+      right={
+        brief ? (
           <>
             <AbstractCard
               value={brief.sections.abstract ?? ""}
               disabled={busy !== null}
               onSave={(value) => run("abstract", () => saveBriefSectionsAction(clientId, { ...brief.sections, abstract: value }, "Edited the abstract."), "Abstract saved.")}
             />
-            <details className="group/drop">
-              <Summary>Full Brief: {topics.filter((topic) => topic.enabled).length} Topics and the Questions</Summary>
-              <div className="mt-md grid gap-md">
-            <div className="grid gap-md">
-              {topics
-                .filter((topic) => topic.enabled)
-                .map((topic) => (
+            <FlowPanel>
+              <details className="group/drop">
+                <Summary>Full Brief: {topics.filter((topic) => topic.enabled).length} Topics and the Questions</Summary>
+                <div className="mt-md grid gap-md">
+                  <div className="grid gap-md">
+                    {topics
+                      .filter((topic) => topic.enabled)
+                      .map((topic) => (
+                        <SectionCard
+                          key={topic.id}
+                          sectionKey={topic.id}
+                          title={topic.title}
+                          hint={topic.guidance}
+                          value={brief.sections[topic.id] ?? ""}
+                          disabled={busy !== null}
+                          onSave={(value) =>
+                            run(topic.id, () => saveBriefSectionsAction(clientId, { ...brief.sections, [topic.id]: value }, `Edited ${topic.title}.`), `${topic.title} saved.`)
+                          }
+                        />
+                      ))}
+                  </div>
                   <SectionCard
-                    key={topic.id}
-                    sectionKey={topic.id}
-                    title={topic.title}
-                    hint={topic.guidance}
-                    value={brief.sections[topic.id] ?? ""}
+                    sectionKey="questions"
+                    title="Questions for the Founder"
+                    hint={QUESTIONS_HINT}
+                    value={brief.sections.questions ?? ""}
                     disabled={busy !== null}
-                    onSave={(value) =>
-                      run(topic.id, () => saveBriefSectionsAction(clientId, { ...brief.sections, [topic.id]: value }, `Edited ${topic.title}.`), `${topic.title} saved.`)
-                    }
+                    onSave={(value) => run("questions", () => saveBriefSectionsAction(clientId, { ...brief.sections, questions: value }, "Edited the questions."), "Questions saved.")}
                   />
-                ))}
-            </div>
-            <SectionCard
-              sectionKey="questions"
-              title="Questions for the Founder"
-              hint={QUESTIONS_HINT}
-              value={brief.sections.questions ?? ""}
-              disabled={busy !== null}
-              onSave={(value) => run("questions", () => saveBriefSectionsAction(clientId, { ...brief.sections, questions: value }, "Edited the questions."), "Questions saved.")}
-            />
-              </div>
-            </details>
+                </div>
+              </details>
+            </FlowPanel>
             <PointsPanel clientId={clientId} brief={brief} list={sellingPoints} busy={busy} run={run} claudeReady={claudeReady} />
             <NarrativeStage
               clientId={clientId}
@@ -331,13 +393,15 @@ export function FramingRoom({
               busy={busy}
               setBusy={setBusy}
             />
-            <SendStage clientId={clientId} brief={brief} narrative={narrative} founderQuestions={founderQuestions} clientEmail={clientEmail} claudeReady={claudeReady} />
+            <ClientReply narrative={narrative} founderQuestions={founderQuestions} />
           </>
-        ) : null}
-      </div>
-
-
-    </div>
+        ) : (
+          <FlowPanel title="Company Brief">
+            <p className="text-body-sm text-muted">No brief yet.</p>
+          </FlowPanel>
+        )
+      }
+    />
   );
 }
 
@@ -365,11 +429,11 @@ function SectionCard({
   return (
     <section id={`brief-${sectionKey}`} className={`${card} px-lg py-md`}>
       <div className="flex flex-wrap items-start justify-between gap-sm">
-        <div className="min-w-0">
+        <div className="flex min-w-0 items-center gap-sm">
           <h3 className="text-h4">{titleCase(title)}</h3>
-          <p className="mt-xs text-body-sm text-muted" title={hint}>
-            {hint.length > 90 ? `${hint.slice(0, 88)}…` : hint}
-          </p>
+          <InfoButton title={titleCase(title)}>
+            <p>{hint}</p>
+          </InfoButton>
         </div>
         {editing ? (
           <div className="flex gap-sm">
@@ -402,38 +466,25 @@ function SectionCard({
   );
 }
 
-/** A stage's title row: its number, title and where it stands. */
-function StageHead({
-  n,
-  title,
-  status,
-  tone,
-  children,
-}: {
-  n: number;
-  title: string;
-  status: string;
-  tone: "done" | "open" | "locked";
-  children?: ReactNode;
-}) {
+/** A stage's number and title, for a FlowPanel's title. */
+function StageTitle({ n, title }: { n: number; title: string }) {
+  return (
+    <span className="inline-flex items-center gap-sm">
+      <span className="flex h-7 w-7 items-center justify-center rounded-full border border-border bg-background text-body-sm text-heading">{n}</span>
+      {title}
+    </span>
+  );
+}
+
+/** Where a stage stands. */
+function StageChip({ status, tone }: { status: string; tone: "done" | "open" | "locked" }) {
   const chip =
     tone === "done"
       ? "bg-success/10 text-success border-success/30"
       : tone === "open"
         ? "bg-primary-tint text-primary border-primary/30"
         : "bg-background text-muted border-border";
-  return (
-    <div className="flex flex-wrap items-start justify-between gap-sm">
-      <div className="min-w-0">
-        <div className="flex flex-wrap items-center gap-sm">
-          <span className="flex h-7 w-7 items-center justify-center rounded-full border border-border bg-background text-body-sm text-heading">{n}</span>
-          <h3 className="text-h4">{title}</h3>
-          <span className={`rounded-full border px-sm py-px text-body-sm ${chip}`}>{status}</span>
-        </div>
-      </div>
-      {children ? <div className="flex flex-wrap gap-sm">{children}</div> : null}
-    </div>
-  );
+  return <span className={`rounded-full border px-sm py-px text-body-sm ${chip}`}>{status}</span>;
 }
 
 /**
@@ -490,30 +541,38 @@ function NarrativeStage({
     setText((current) => ({ ...current, points: current.points.map((point, at) => (at === index ? { ...point, ...patch } : point)) }));
 
   return (
-    <section className={`${card} px-lg py-md`}>
-      <StageHead
-        n={2}
-        title="Outreach Narrative"
-        status={finalized ? "Finalized" : has ? "Draft" : pointsConfirmed ? "Ready" : "After the selling points"}
-        tone={finalized ? "done" : pointsConfirmed ? "open" : "locked"}
-      >
-        {!finalized ? (
-          <button
-            type="button"
-            className={has ? secondaryButton : primaryButton}
-            disabled={busy !== null || !pointsConfirmed}
-            title={pointsConfirmed ? undefined : "Confirm & Finalize the selling points first."}
-            onClick={create}
-          >
-            {busy === "narrative-create" ? "Making…" : has ? "Refresh From Selling Points" : "Create Narrative"}
-          </button>
-        ) : null}
-      </StageHead>
-      <p className="mt-xs max-w-prose text-body-sm text-muted">
-        What the founder confirms: we don&apos;t pitch ten points, these are the three strongest, in this order. It&apos;s the positioning, not the pitch or the emails. Nothing goes to the client until stage 4.
-      </p>
+    <FlowPanel
+      id="brief-outreach-narrative"
+      title={<StageTitle n={2} title="Outreach Narrative" />}
+      meta={
+        <StageChip
+          status={finalized ? "Finalized" : has ? "Draft" : pointsConfirmed ? "Ready" : "After the selling points"}
+          tone={finalized ? "done" : pointsConfirmed ? "open" : "locked"}
+        />
+      }
+      actions={
+        <>
+          <InfoButton title="Outreach Narrative">
+            <p>
+              What the founder confirms: we don&apos;t pitch ten points, these are the three strongest, in this order. It&apos;s the positioning, not the pitch or the emails. Nothing goes to the client until stage 4.
+            </p>
+          </InfoButton>
+          {!finalized ? (
+            <button
+              type="button"
+              className={has ? secondaryButton : primaryButton}
+              disabled={busy !== null || !pointsConfirmed}
+              title={pointsConfirmed ? undefined : "Confirm & Finalize the selling points first."}
+              onClick={create}
+            >
+              {busy === "narrative-create" ? "Making…" : has ? "Refresh From Selling Points" : "Create Narrative"}
+            </button>
+          ) : null}
+        </>
+      }
+    >
       {changesRequested && narrative.client_note ? (
-        <div className="mt-md rounded-md border border-warning/30 bg-surface px-md py-sm">
+        <div className="rounded-md border border-warning/30 bg-surface px-md py-sm">
           <p className="text-label uppercase tracking-label text-warning">The Client Asked for Changes</p>
           <p className="mt-xs whitespace-pre-wrap text-body-sm text-body">{narrative.client_note}</p>
         </div>
@@ -521,7 +580,7 @@ function NarrativeStage({
 
       {has ? (
         finalized ? (
-          <div className="mt-md grid gap-sm">
+          <div className="grid gap-sm">
             <p className="max-w-prose whitespace-pre-wrap text-body-sm text-body">{text.intro}</p>
             <ol className="flex flex-col gap-sm">
               {text.points.map((point, index) => (
@@ -546,7 +605,7 @@ function NarrativeStage({
             </div>
           </div>
         ) : (
-          <div className="mt-md grid gap-sm">
+          <div className="grid gap-sm">
             <label className="text-body-sm text-muted">
               Opening
               <AutoTextarea className={`${inputClass} bg-surface`} value={text.intro} disabled={busy !== null} onChange={(event) => setText((current) => ({ ...current, intro: event.target.value }))} />
@@ -601,11 +660,11 @@ function NarrativeStage({
         )
       ) : null}
       {notice ? (
-        <p role={notice.kind === "error" ? "alert" : "status"} className={`mt-sm text-body-sm ${notice.kind === "ok" ? "text-success" : "text-error"}`}>
+        <p role={notice.kind === "error" ? "alert" : "status"} className={`text-body-sm ${notice.kind === "ok" ? "text-success" : "text-error"}`}>
           {notice.text}
         </p>
       ) : null}
-    </section>
+    </FlowPanel>
   );
 }
 
@@ -815,58 +874,66 @@ function FeedbackStage({
   }
 
   return (
-    <section className={`${card} px-lg py-md`}>
-      <StageHead
-        n={3}
-        title="Company Materials Feedback"
-        status={confirmed ? "Confirmed" : deck.scores.length > 0 ? "Draft" : narrativeFinalized ? "Ready to score" : "After the narrative"}
-        tone={confirmed ? "done" : narrativeFinalized ? "open" : "locked"}
-      >
-        <button
-          type="button"
-          className={deck.scores.length > 0 ? secondaryButton : primaryButton}
-          disabled={busy !== null || !claudeReady || confirmed || !narrativeFinalized}
-          title={!narrativeFinalized ? "Finalize the narrative first." : confirmed ? "Unlock to edit first." : undefined}
-          onClick={() => void score()}
-        >
-          {busy === "score" ? "Scoring…" : busy === "write" ? "Writing…" : deck.scores.length > 0 ? "Score Again" : "Score Feedback"}
-        </button>
-        {deck.scores.length === 0 && !confirmed ? (
+    <FlowPanel
+      id="brief-materials-feedback"
+      title={<StageTitle n={3} title="Company Materials Feedback" />}
+      meta={
+        <StageChip
+          status={confirmed ? "Confirmed" : deck.scores.length > 0 ? "Draft" : narrativeFinalized ? "Ready to score" : "After the narrative"}
+          tone={confirmed ? "done" : narrativeFinalized ? "open" : "locked"}
+        />
+      }
+      actions={
+        <>
+          <InfoButton title="Company Materials Feedback">
+            <p>
+              Rupert scores all {topics.length} topics by how much fixing each would help this raise, and writes the top {DECK_TOPICS_PER_CLIENT}. Edit the text, change scores, re-rank, and add a link or document to any point. The client reads these; there is nothing for them to confirm.
+            </p>
+          </InfoButton>
           <button
             type="button"
-            className={secondaryButton}
-            disabled={busy !== null || !narrativeFinalized}
-            title="Only when the client shared no deck and no file. The narrative goes to the client without materials feedback."
-            onClick={() =>
-              void run(
-                "deck-confirm",
-                () => saveDeckAction(clientId, { chosen: [], writeups: {}, scores: {}, links: {}, files: {}, confirm: true }),
-                "Skipped: no deck to review. Next: the questions for the founder.",
-              )
-            }
+            className={deck.scores.length > 0 ? secondaryButton : primaryButton}
+            disabled={busy !== null || !claudeReady || confirmed || !narrativeFinalized}
+            title={!narrativeFinalized ? "Finalize the narrative first." : confirmed ? "Unlock to edit first." : undefined}
+            onClick={() => void score()}
           >
-            {busy === "deck-confirm" ? "Skipping…" : "No Deck: Skip"}
+            {busy === "score" ? "Scoring…" : busy === "write" ? "Writing…" : deck.scores.length > 0 ? "Score Again" : "Score Feedback"}
           </button>
-        ) : null}
-        <Link href="/admin/forms/feedback-topics" className={`${secondaryButton} no-underline`}>
-          Edit the List
-        </Link>
-      </StageHead>
+          {deck.scores.length === 0 && !confirmed ? (
+            <button
+              type="button"
+              className={secondaryButton}
+              disabled={busy !== null || !narrativeFinalized}
+              title="Only when the client shared no deck and no file. The narrative goes to the client without materials feedback."
+              onClick={() =>
+                void run(
+                  "deck-confirm",
+                  () => saveDeckAction(clientId, { chosen: [], writeups: {}, scores: {}, links: {}, files: {}, confirm: true }),
+                  "Skipped: no deck to review. Next: the questions for the founder.",
+                )
+              }
+            >
+              {busy === "deck-confirm" ? "Skipping…" : "No Deck: Skip"}
+            </button>
+          ) : null}
+          <Link href="/admin/forms/feedback-topics" className={`${secondaryButton} no-underline`}>
+            Edit the List
+          </Link>
+        </>
+      }
+    >
       {confirmed && deck.chosen.length === 0 ? (
-        <div className="mt-md flex flex-wrap items-center justify-between gap-sm rounded-md border border-success/30 bg-success/10 px-md py-sm">
+        <div className="flex flex-wrap items-center justify-between gap-sm rounded-md border border-success/30 bg-success/10 px-md py-sm">
           <p className="text-body-sm text-heading">Skipped {formatDateAtTime(deck.confirmed_at ?? "")}: no deck or file to review. The narrative goes without materials feedback.</p>
           <button type="button" className={secondaryButton} disabled={busy !== null} onClick={() => void run("deck-save", () => saveDeckAction(clientId, change(false)), "Unlocked.")}>
             Undo
           </button>
         </div>
       ) : null}
-      <p className="mt-xs max-w-prose text-body-sm text-muted">
-        Rupert scores all {topics.length} topics by how much fixing each would help this raise, and writes the top {DECK_TOPICS_PER_CLIENT}. Edit the text, change scores, re-rank, and add a link or document to any point. The client reads these; there is nothing for them to confirm.
-      </p>
 
       {deck.scores.length > 0 ? (
         <>
-          <ol className="mt-md flex flex-col gap-sm">
+          <ol className="flex flex-col gap-sm">
             {chosen.map((id, index) => (
               <li key={id} className="flex flex-col gap-xs rounded-md border border-primary/30 bg-primary-tint px-md py-sm">
                 <div className="flex flex-wrap items-center justify-between gap-sm">
@@ -913,7 +980,7 @@ function FeedbackStage({
               </li>
             ))}
           </ol>
-          <details className={`group/drop mt-md text-body-sm ${confirmed ? "hidden" : ""}`} open={chosen.length < DECK_TOPICS_PER_CLIENT}>
+          <details className={`group/drop text-body-sm ${confirmed ? "hidden" : ""}`} open={chosen.length < DECK_TOPICS_PER_CLIENT}>
             <Summary>All {topics.length} Topics, by Score</Summary>
             <p className="mt-xs text-muted">Disagree with a score? Change it. Tick up to {DECK_TOPICS_PER_CLIENT} to give back.</p>
             <ul className="mt-sm grid gap-xs">
@@ -958,14 +1025,14 @@ function FeedbackStage({
             </ul>
           </details>
           {confirmed ? (
-            <div className="mt-md flex flex-wrap items-center justify-between gap-sm rounded-md border border-success/30 bg-success/10 px-md py-sm">
+            <div className="flex flex-wrap items-center justify-between gap-sm rounded-md border border-success/30 bg-success/10 px-md py-sm">
               <p className="text-body-sm text-heading">Confirmed {formatDateAtTime(deck.confirmed_at ?? "")}. It goes to the client with the narrative.</p>
               <button type="button" className={secondaryButton} disabled={busy !== null} onClick={() => void run("deck-save", () => saveDeckAction(clientId, change(false)), "Unlocked. Edit, then Confirm & Finalize again.")}>
                 Unlock to Edit
               </button>
             </div>
           ) : (
-            <div className="mt-md flex flex-wrap items-center gap-sm">
+            <div className="flex flex-wrap items-center gap-sm">
               <button
                 type="button"
                 className={primaryButton}
@@ -992,7 +1059,7 @@ function FeedbackStage({
           )}
         </>
       ) : null}
-    </section>
+    </FlowPanel>
   );
 }
 
@@ -1051,19 +1118,25 @@ function QuestionsStage({
   }
 
   return (
-    <section className={`${card} px-lg py-md`}>
-      <StageHead
-        n={4}
-        title="Questions for the Founder"
-        status={confirmed ? "Confirmed" : feedbackConfirmed ? "Draft" : "After the feedback"}
-        tone={confirmed ? "done" : feedbackConfirmed ? "open" : "locked"}
-      />
-      <p className="mt-xs max-w-prose text-body-sm text-muted">
-        Only questions whose answers would change the pitch. They start from the brief; edit, reorder, remove or add, then Confirm &amp; Finalize. The founder answers them on their page. No questions is fine too.
-      </p>
-
+    <FlowPanel
+      id="brief-founder-questions"
+      title={<StageTitle n={4} title="Questions for the Founder" />}
+      meta={
+        <StageChip
+          status={confirmed ? "Confirmed" : feedbackConfirmed ? "Draft" : "After the feedback"}
+          tone={confirmed ? "done" : feedbackConfirmed ? "open" : "locked"}
+        />
+      }
+      actions={
+        <InfoButton title="Questions for the Founder">
+          <p>
+            Only questions whose answers would change the pitch. They start from the brief; edit, reorder, remove or add, then Confirm &amp; Finalize. The founder answers them on their page. No questions is fine too.
+          </p>
+        </InfoButton>
+      }
+    >
       {confirmed ? (
-        <div className="mt-md grid gap-sm">
+        <div className="grid gap-sm">
           {narrative.asked.length > 0 ? (
             <ol className="flex flex-col gap-sm">
               {narrative.asked.map((question, index) => (
@@ -1084,7 +1157,7 @@ function QuestionsStage({
           </div>
         </div>
       ) : (
-        <div className="mt-md grid gap-sm">
+        <div className="grid gap-sm">
           <ol className="flex flex-col gap-sm">
             {list.map((question, index) => (
               <li key={index} className="flex flex-col gap-xs rounded-md border border-primary/30 bg-primary-tint px-md py-sm">
@@ -1144,11 +1217,11 @@ function QuestionsStage({
         </div>
       )}
       {notice ? (
-        <p role={notice.kind === "error" ? "alert" : "status"} className={`mt-sm text-body-sm ${notice.kind === "ok" ? "text-success" : "text-error"}`}>
+        <p role={notice.kind === "error" ? "alert" : "status"} className={`text-body-sm ${notice.kind === "ok" ? "text-success" : "text-error"}`}>
           {notice.text}
         </p>
       ) : null}
-    </section>
+    </FlowPanel>
   );
 }
 
@@ -1157,19 +1230,16 @@ function SendStage({
   clientId,
   brief,
   narrative,
-  founderQuestions,
   clientEmail,
   claudeReady,
 }: {
   clientId: string;
   brief: CompanyBrief;
   narrative: BriefNarrative;
-  founderQuestions: FounderQuestion[];
   clientEmail: string;
   claudeReady: boolean;
 }) {
   const router = useRouter();
-  const answered = founderQuestions.filter((item) => item.answer);
   const checks = [
     { label: "3 strongest selling points confirmed", done: Boolean(brief.points.confirmed_at) },
     { label: "Outreach Narrative finalized", done: Boolean(narrative.finalized_at) },
@@ -1277,29 +1347,37 @@ function SendStage({
   const locked = !ready || pending !== null;
 
   return (
-    <section id="brief-send" className={`${card} scroll-mt-lg px-lg py-md`}>
-      <StageHead
-        n={5}
-        title="Send to Client"
-        status={
-          narrative.status === "confirmed"
-            ? "Client confirmed"
-            : narrative.status === "changes_requested"
-              ? "Client asked for changes"
-              : sent
-                ? `Sent (v${narrative.version})`
-                : ready && drafted
-                  ? "Ready to send"
-                  : ready
-                    ? "Draft the email"
-                    : "After stages 1 to 4"
-        }
-        tone={narrative.status === "confirmed" ? "done" : ready ? "open" : "locked"}
-      />
-      <p className="mt-xs max-w-prose text-body-sm text-muted">
-        Once stages 1 to 4 are done, draft the email, then push to the client&apos;s portal and send it: they confirm or comment on the narrative, read the feedback and answer the questions. Then matching.
-      </p>
-      <ul className="mt-md grid gap-xs text-body-sm">
+    <FlowPanel
+      id="brief-send"
+      tone="mine"
+      title={<StageTitle n={5} title="Send to Client" />}
+      meta={
+        <StageChip
+          status={
+            narrative.status === "confirmed"
+              ? "Client confirmed"
+              : narrative.status === "changes_requested"
+                ? "Client asked for changes"
+                : sent
+                  ? `Sent (v${narrative.version})`
+                  : ready && drafted
+                    ? "Ready to send"
+                    : ready
+                      ? "Draft the email"
+                      : "After stages 1 to 4"
+          }
+          tone={narrative.status === "confirmed" ? "done" : ready ? "open" : "locked"}
+        />
+      }
+      actions={
+        <InfoButton title="Send to Client">
+          <p>
+            Once stages 1 to 4 are done, draft the email, then push to the client&apos;s portal and send it: they confirm or comment on the narrative, read the feedback and answer the questions. Then matching.
+          </p>
+        </InfoButton>
+      }
+    >
+      <ul className="grid gap-xs text-body-sm">
         {allChecks.map((check) => (
           <li key={check.label} className={check.done ? "text-success" : "text-muted"}>
             {check.done ? "✓" : "○"} {check.label}
@@ -1307,36 +1385,15 @@ function SendStage({
         ))}
       </ul>
 
-      {narrative.status === "changes_requested" && narrative.client_note ? (
-        <div className="mt-md">
-          <p className={label}>The Client Asked</p>
-          <p className="mt-xs whitespace-pre-wrap text-body-sm text-secondary">{narrative.client_note}</p>
-        </div>
-      ) : null}
-
-      {answered.length > 0 ? (
-        <div className="mt-md">
-          <p className={label}>The Founder Answered</p>
-          <ul className="mt-xs grid gap-sm text-body-sm">
-            {answered.map((item) => (
-              <li key={item.id}>
-                <p className="text-heading">{item.question}</p>
-                <p className="whitespace-pre-wrap text-secondary">{item.answer}</p>
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
-
       {ready ? (
-        <div className="mt-md border-t border-border pt-md">
-          <div className="flex flex-wrap items-center justify-between gap-sm">
+        <div className="grid gap-md border-t border-border pt-md">
+          <div className="grid gap-sm">
             <p className={label}>Email to the client{clientEmail ? ` (${clientEmail})` : ""}</p>
-            <button type="button" className={body.trim() ? secondaryButton : primaryButton} disabled={locked || !claudeReady} onClick={() => void onDraft()}>
+            <button type="button" className={`${body.trim() ? secondaryButton : primaryButton} w-full`} disabled={locked || !claudeReady} onClick={() => void onDraft()}>
               {pending === "draft" ? "Drafting…" : body.trim() ? "Redraft Email" : "Draft Email"}
             </button>
           </div>
-          <label className={`${label} mt-md block`}>
+          <label className={`${label} block`}>
             Subject
             <input
               className={`${inputClass} mt-sm normal-case tracking-normal`}
@@ -1346,7 +1403,7 @@ function SendStage({
               onChange={(event) => setSubject(event.target.value)}
             />
           </label>
-          <div className="mt-md">
+          <div>
             <p className={label}>Email</p>
             <EmailBodyField
               className={`${inputClass} min-h-[160px] normal-case tracking-normal`}
@@ -1362,15 +1419,15 @@ function SendStage({
       ) : null}
 
       {message ? (
-        <p role={message.kind === "error" ? "alert" : "status"} className={`mt-sm text-body-sm ${message.kind === "ok" ? "text-success" : "text-error"}`}>
+        <p role={message.kind === "error" ? "alert" : "status"} className={`text-body-sm ${message.kind === "ok" ? "text-success" : "text-error"}`}>
           {message.text}
         </p>
       ) : null}
 
-      <div className="mt-md flex flex-wrap items-center gap-sm">
+      <div className="grid gap-sm">
         <button
           type="button"
-          className={primaryButton}
+          className={`${primaryButton} w-full`}
           disabled={locked || !drafted}
           title={!ready ? "Finish stages 1 to 4 first." : !drafted ? "Draft the email first." : undefined}
           onClick={() => void onSend()}
@@ -1380,7 +1437,7 @@ function SendStage({
         {changesAsked ? (
           <button
             type="button"
-            className={secondaryButton}
+            className={`${secondaryButton} w-full`}
             disabled={!ready || pending !== null}
             title="For fine-tuning: saves your edits as the confirmed version and opens matching, without asking the client to confirm again."
             onClick={() => void onApply()}
@@ -1389,7 +1446,38 @@ function SendStage({
           </button>
         ) : null}
       </div>
-    </section>
+    </FlowPanel>
+  );
+}
+
+/** What the client sent back: the changes they asked for and the founder's answers. */
+function ClientReply({ narrative, founderQuestions }: { narrative: BriefNarrative; founderQuestions: FounderQuestion[] }) {
+  const answered = founderQuestions.filter((item) => item.answer);
+  const asked = narrative.status === "changes_requested" && narrative.client_note;
+  if (!asked && answered.length === 0) return null;
+  return (
+    <FlowPanel title="From the Client" tone="client">
+      {asked ? (
+        <div>
+          <p className={label}>The Client Asked</p>
+          <p className="mt-xs whitespace-pre-wrap text-body-sm text-secondary">{narrative.client_note}</p>
+        </div>
+      ) : null}
+
+      {answered.length > 0 ? (
+        <div>
+          <p className={label}>The Founder Answered</p>
+          <ul className="mt-xs grid gap-sm text-body-sm">
+            {answered.map((item) => (
+              <li key={item.id}>
+                <p className="text-heading">{item.question}</p>
+                <p className="whitespace-pre-wrap text-secondary">{item.answer}</p>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+    </FlowPanel>
   );
 }
 
@@ -1403,31 +1491,35 @@ function AbstractCard({ value, disabled, onSave }: { value: string; disabled: bo
   const bullets = abstractBullets(value);
 
   return (
-    <section id="brief-abstract" className={`${card} px-lg py-md`}>
-      <div className="flex flex-wrap items-start justify-between gap-sm">
-        <div>
-          <h3 className="text-h4">Abstract</h3>
-          <p className="mt-xs text-body-sm text-muted">{ABSTRACT_HINT}</p>
-        </div>
-        {editing ? (
-          <div className="flex gap-sm">
-            <button type="button" className={secondaryButton} onClick={() => { setText(value); setEditing(false); }}>
-              Cancel
+    <FlowPanel
+      id="brief-abstract"
+      title="Abstract"
+      actions={
+        <>
+          <InfoButton title="Abstract">
+            <p>{ABSTRACT_HINT}</p>
+          </InfoButton>
+          {editing ? (
+            <>
+              <button type="button" className={secondaryButton} onClick={() => { setText(value); setEditing(false); }}>
+                Cancel
+              </button>
+              <button type="button" className={primaryButton} disabled={disabled || text === value} onClick={() => void onSave(text).then((saved) => saved && setEditing(false))}>
+                Save
+              </button>
+            </>
+          ) : (
+            <button type="button" className={secondaryButton} disabled={disabled} onClick={() => setEditing(true)}>
+              Edit
             </button>
-            <button type="button" className={primaryButton} disabled={disabled || text === value} onClick={() => void onSave(text).then((saved) => saved && setEditing(false))}>
-              Save
-            </button>
-          </div>
-        ) : (
-          <button type="button" className={secondaryButton} disabled={disabled} onClick={() => setEditing(true)}>
-            Edit
-          </button>
-        )}
-      </div>
+          )}
+        </>
+      }
+    >
       {editing ? (
-        <AutoTextarea className={`${inputClass} mt-md`} value={text} aria-label="Abstract" onChange={(event) => setText(event.target.value)} />
+        <AutoTextarea className={inputClass} value={text} aria-label="Abstract" onChange={(event) => setText(event.target.value)} />
       ) : bullets.length > 0 ? (
-        <ul className="mt-md grid gap-sm">
+        <ul className="grid gap-sm">
           {bullets.map((bullet, index) => {
             const item = abstractCard(bullet);
             return (
@@ -1439,9 +1531,9 @@ function AbstractCard({ value, disabled, onSave }: { value: string; disabled: bo
           })}
         </ul>
       ) : (
-        <p className="mt-md text-body-sm text-muted">Empty. Rebuild the brief to write it.</p>
+        <p className="text-body-sm text-muted">Empty. Rebuild the brief to write it.</p>
       )}
-    </section>
+    </FlowPanel>
   );
 }
 
@@ -1517,43 +1609,35 @@ function PointsPanel({
   }
 
   return (
-    <section className={`${card} px-lg py-md`}>
-      <div className="flex flex-wrap items-start justify-between gap-sm">
-        <div>
-          <div className="flex flex-wrap items-center gap-sm">
-            <span className="flex h-7 w-7 items-center justify-center rounded-full border border-border bg-background text-body-sm text-heading">1</span>
-            <h3 className="text-h4">The 3 Strongest Selling Points</h3>
-            <span
-              className={`rounded-full border px-sm py-px text-body-sm ${
-                confirmed ? "border-success/30 bg-success/10 text-success" : "border-primary/30 bg-primary-tint text-primary"
-              }`}
-            >
-              {confirmed ? "Confirmed" : points.scores.length > 0 ? "Draft" : "Ready to score"}
-            </span>
-          </div>
-          <p className="mt-xs max-w-prose text-body-sm text-muted">
-            Rupert scores all {list.length} for this raise and picks the top {SELLING_POINTS_CHOSEN}. Change any score, swap points, set the order (#1 leads) and edit what to say. The narrative leads with these.
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-sm">
-        <Link href="/admin/forms/selling-points" className={`${secondaryButton} no-underline`}>
-          Edit the List
-        </Link>
-        <button
-          type="button"
-          className={points.scores.length > 0 ? secondaryButton : primaryButton}
-          disabled={busy !== null || !claudeReady || confirmed}
-          title={confirmed ? "Unlock to edit first." : undefined}
-          onClick={() => void run("points", () => scoreSellingPointsAction(clientId), "Selling points scored. The top three are chosen.")}
-        >
-          {busy === "points" ? "Scoring…" : points.scores.length > 0 ? "Score Again" : "Score Selling Points"}
-        </button>
-        </div>
-      </div>
-
+    <FlowPanel
+      id="brief-selling-points"
+      title={<StageTitle n={1} title="The 3 Strongest Selling Points" />}
+      meta={<StageChip status={confirmed ? "Confirmed" : points.scores.length > 0 ? "Draft" : "Ready to score"} tone={confirmed ? "done" : "open"} />}
+      actions={
+        <>
+          <InfoButton title="The 3 Strongest Selling Points">
+            <p>
+              Rupert scores all {list.length} for this raise and picks the top {SELLING_POINTS_CHOSEN}. Change any score, swap points, set the order (#1 leads) and edit what to say. The narrative leads with these.
+            </p>
+          </InfoButton>
+          <Link href="/admin/forms/selling-points" className={`${secondaryButton} no-underline`}>
+            Edit the List
+          </Link>
+          <button
+            type="button"
+            className={points.scores.length > 0 ? secondaryButton : primaryButton}
+            disabled={busy !== null || !claudeReady || confirmed}
+            title={confirmed ? "Unlock to edit first." : undefined}
+            onClick={() => void run("points", () => scoreSellingPointsAction(clientId), "Selling points scored. The top three are chosen.")}
+          >
+            {busy === "points" ? "Scoring…" : points.scores.length > 0 ? "Score Again" : "Score Selling Points"}
+          </button>
+        </>
+      }
+    >
       {points.scores.length > 0 ? (
         <>
-          <ol className="mt-md flex flex-col gap-sm">
+          <ol className="flex flex-col gap-sm">
             {chosen.map((id, index) => {
               const point = shown.find((item) => item.id === id);
               return point ? (
@@ -1637,7 +1721,7 @@ function PointsPanel({
               ) : null;
             })}
           </ol>
-          <details className={`group/drop mt-md text-body-sm ${confirmed ? "hidden" : ""}`} open={chosen.length < SELLING_POINTS_CHOSEN}>
+          <details className={`group/drop text-body-sm ${confirmed ? "hidden" : ""}`} open={chosen.length < SELLING_POINTS_CHOSEN}>
             <Summary>All {shown.length} Points, by Score</Summary>
             <p className="mt-xs text-muted">Disagree with a score? Change it. Tick up to {SELLING_POINTS_CHOSEN} to use.</p>
             <ul className="mt-sm grid gap-xs">
@@ -1680,7 +1764,7 @@ function PointsPanel({
             </ul>
           </details>
           {confirmed ? (
-            <div className="mt-md flex flex-wrap items-center justify-between gap-sm rounded-md border border-success/30 bg-success/10 px-md py-sm">
+            <div className="flex flex-wrap items-center justify-between gap-sm rounded-md border border-success/30 bg-success/10 px-md py-sm">
               <p className="text-body-sm text-heading">
                 Confirmed {points.confirmed_at ? formatDateAtTime(points.confirmed_at) : ""}. These lead the narrative, the copy and everything after.
               </p>
@@ -1694,7 +1778,7 @@ function PointsPanel({
               </button>
             </div>
           ) : (
-            <div className="mt-md flex flex-wrap items-center gap-sm">
+            <div className="flex flex-wrap items-center gap-sm">
               <button
                 type="button"
                 className={primaryButton}
@@ -1716,7 +1800,7 @@ function PointsPanel({
           )}
         </>
       ) : null}
-    </section>
+    </FlowPanel>
   );
 }
 
@@ -1831,45 +1915,53 @@ function LinkedinCard({
 
   if (hasBrief && (done || files.skipped)) {
     return (
-      <p className="text-body-sm text-muted">
-        Founder&apos;s LinkedIn: {done ? files.linkedin.map((file) => file.name).join(", ") : "skipped"} ·{" "}
-        <button type="button" className="text-primary disabled:opacity-40" disabled={disabled || busy} onClick={() => input.current?.click()}>
-          {busy ? "Uploading…" : "Add a PDF"}
-        </button>
-        {done ? " (then Rebuild Brief)" : ""}
-        <input ref={input} type="file" accept=".pdf" multiple className="hidden" onChange={(event) => void upload(event.target.files)} />
-        {notice ? <span className="block text-error">{notice}</span> : null}
-      </p>
+      <FlowPanel>
+        <p className="text-body-sm text-muted">
+          Founder&apos;s LinkedIn: {done ? files.linkedin.map((file) => file.name).join(", ") : "skipped"} ·{" "}
+          <button type="button" className="text-primary disabled:opacity-40" disabled={disabled || busy} onClick={() => input.current?.click()}>
+            {busy ? "Uploading…" : "Add a PDF"}
+          </button>
+          {done ? " (then Rebuild Brief)" : ""}
+          <input ref={input} type="file" accept=".pdf" multiple className="hidden" onChange={(event) => void upload(event.target.files)} />
+          {notice ? <span className="block text-error">{notice}</span> : null}
+        </p>
+      </FlowPanel>
     );
   }
 
   return (
-    <section className={`${card} border-primary/30 px-lg py-md`}>
-      <h3 className="text-h4">Founder&apos;s LinkedIn</h3>
+    <FlowPanel
+      tone="mine"
+      title="Founder's LinkedIn"
+      actions={
+        <InfoButton title="Founder's LinkedIn">
+          <p>
+            AI can&apos;t open LinkedIn. Open each founder&apos;s profile, choose More → Save to PDF, and upload them here (you can pick several at once). When they&apos;re all in, click Build brief.
+          </p>
+        </InfoButton>
+      }
+    >
       {founderName ? <CopyName name={founderName} /> : null}
-      <p className="mt-xs max-w-prose text-body-sm text-muted">
-        AI can&apos;t open LinkedIn. Open each founder&apos;s profile, choose More → Save to PDF, and upload them here (you can pick several at once). When they&apos;re all in, click Build brief.
-      </p>
       {urls.length > 0 ? (
-        <p className="mt-sm text-body-sm">
+        <p className="break-words text-body-sm">
           From the intake:{" "}
           {urls.map((url, index) => (
             <span key={url}>
               {index > 0 ? " · " : ""}
-              <a href={url} target="_blank" rel="noopener noreferrer" className="text-primary underline">
+              <a href={url} target="_blank" rel="noopener noreferrer" className="break-all text-primary underline">
                 {url.replace(/^https?:\/\/(www\.)?/, "")}
               </a>
             </span>
           ))}
         </p>
       ) : (
-        <p className="mt-sm text-body-sm text-muted">No LinkedIn link in the intake.</p>
+        <p className="text-body-sm text-muted">No LinkedIn link in the intake.</p>
       )}
       {done ? (
-        <ul className="mt-sm grid gap-xs text-body-sm">
+        <ul className="grid gap-xs text-body-sm">
           {files.linkedin.map((file) => (
             <li key={file.path} className="flex items-center gap-sm">
-              <span className="text-heading">{file.name}</span>
+              <span className="min-w-0 break-all text-heading">{file.name}</span>
               <button
                 type="button"
                 className="text-primary disabled:opacity-40"
@@ -1882,18 +1974,18 @@ function LinkedinCard({
           ))}
         </ul>
       ) : null}
-      <div className="mt-sm flex flex-wrap items-center gap-sm">
-        <button type="button" className={primaryButton} disabled={disabled || busy} onClick={() => input.current?.click()}>
+      <div className="grid gap-sm">
+        <button type="button" className={`${primaryButton} w-full`} disabled={disabled || busy} onClick={() => input.current?.click()}>
           {busy ? "Uploading…" : done ? "Add More PDFs" : "Upload LinkedIn PDFs"}
         </button>
         {!done && !files.skipped ? (
-          <button type="button" className={secondaryButton} disabled={disabled || busy} onClick={() => void act(() => skipLinkedinAction(clientId))}>
+          <button type="button" className={`${secondaryButton} w-full`} disabled={disabled || busy} onClick={() => void act(() => skipLinkedinAction(clientId))}>
             Skip, Build Without It
           </button>
         ) : null}
         <input ref={input} type="file" accept=".pdf" multiple className="hidden" onChange={(event) => void upload(event.target.files)} />
       </div>
-      {notice ? <p role="alert" className="mt-sm text-body-sm text-error">{notice}</p> : null}
-    </section>
+      {notice ? <p role="alert" className="text-body-sm text-error">{notice}</p> : null}
+    </FlowPanel>
   );
 }

@@ -4,16 +4,17 @@ import { askConfirm } from "@/components/confirm-dialog";
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { archiveNda, generateNda, sendNda } from "@/app/admin/actions";
-import { Disclosure } from "@/components/disclosure";
+import { FlowLayout, FlowPanel } from "@/components/flow/flow-layout";
+import { InfoButton, ModalButton } from "@/components/flow/modal-button";
 import { MarkdownBody } from "@/components/markdown-body";
 import { formatDate, formatDateAtTime } from "@/lib/format";
 import { mergeServiceOrder } from "@/lib/service-order";
 import type { SignedDocumentSend } from "@/lib/types";
 
 const primaryButton =
-  "rounded-md bg-primary px-md py-sm text-body-sm text-white transition-colors duration-hover hover:bg-primary-hover disabled:opacity-40";
+  "w-full rounded-md bg-primary px-md py-sm text-body-sm text-white transition-colors duration-hover hover:bg-primary-hover disabled:opacity-40";
 const secondaryButton =
-  "rounded-md border border-border bg-surface px-md py-sm text-body-sm text-secondary transition-colors duration-hover hover:text-heading disabled:opacity-40";
+  "w-full rounded-md border border-border bg-surface px-md py-sm text-body-sm text-secondary transition-colors duration-hover hover:text-heading disabled:opacity-40";
 
 function sendStatus(send: SignedDocumentSend) {
   if (send.archived_at) return send.signature ? "Void (was signed)" : "Archived";
@@ -147,229 +148,227 @@ export function GenerateNda({
   }
 
   return (
-    <section className="mt-lg rounded-card border border-border bg-surface">
-      <div className="flex flex-wrap items-end justify-between gap-md border-b border-border px-lg py-lg">
-        <div>
-          <h2 className="text-h4">NDA</h2>
-          <p className="mt-xs text-body-sm text-muted">
-            Generate from the Forms template and push it to the client after
-            kick-off. One active NDA at a time; archive it to issue a new one.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={onGenerate}
-          disabled={pending !== null || Boolean(activeSend) || !available}
-          title={
-            !available
-              ? "Available once the Service Order is signed and the Setup Fee is received."
-              : activeSend
-                ? "Archive the current NDA to generate a new one."
-                : undefined
-          }
-          className={primaryButton}
-        >
-          {pending === "generate" ? "Generating…" : "Generate NDA"}
-        </button>
-      </div>
-
-      <div className="overflow-x-auto">
-        <table className="w-full text-left text-body-sm">
-          <thead>
-            <tr className="border-b border-border text-label uppercase tracking-label text-muted">
-              <th className="px-lg py-sm font-medium">Document</th>
-              <th className="px-lg py-sm font-medium">Status</th>
-              <th className="px-lg py-sm font-medium">Updated</th>
-              <th className="px-lg py-sm font-medium">
-                <span className="sr-only">Action</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td className="px-lg py-md text-heading">NDA</td>
-              <td className="px-lg py-md">{status}</td>
-              <td className="px-lg py-md text-muted">
-                {hasDraft
-                  ? "Just now"
-                  : activeSend
-                    ? formatDateAtTime(activeSend.sent_at)
-                    : "—"}
-              </td>
-              <td className="px-lg py-md text-right">
-                <button
-                  type="button"
-                  onClick={onSend}
-                  disabled={!hasDraft || Boolean(activeSend) || pending !== null}
-                  className={primaryButton}
-                >
-                  {pending === "send" ? "Pushing…" : "Push to Client Portal"}
-                </button>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-
-      {activeSend?.signature ? (
-        <dl className="grid gap-x-lg gap-y-sm border-t border-border px-lg py-md text-body-sm sm:grid-cols-[auto_1fr]">
-          <dt className="text-muted">Signed By</dt>
-          <dd className="text-heading">
-            {activeSend.signature.signer_name},{" "}
-            {activeSend.signature.signer_title} ·{" "}
-            {activeSend.signature.company_name}
-          </dd>
-          <dt className="text-muted">Signer Email</dt>
-          <dd className="text-heading">{activeSend.signature.signer_email}</dd>
-          <dt className="text-muted">Signed At</dt>
-          <dd className="text-heading">
-            {formatDateAtTime(activeSend.signature.signed_at)}
-            {activeSend.signed_ip ? (
-              <span className="text-muted"> · IP {activeSend.signed_ip}</span>
-            ) : null}
-          </dd>
-        </dl>
-      ) : null}
-
-      <div className="flex flex-wrap items-end justify-between gap-md border-t border-border px-lg py-md">
-        <div>
-          <h3 className="text-h4">Send Log</h3>
-          <p className="mt-xs text-body-sm text-muted">
-            Archiving the active NDA removes it from the portal.
-          </p>
-        </div>
-        <div className="flex gap-sm">
-          <button
-            type="button"
-            className={tabClass(view === "active")}
-            onClick={() => setView("active")}
-          >
-            Active
-          </button>
-          <button
-            type="button"
-            className={tabClass(view === "archived")}
-            onClick={() => setView("archived")}
-          >
-            Archived{archivedCount > 0 ? ` (${archivedCount})` : ""}
-          </button>
-        </div>
-      </div>
-
-      {visibleSends.length === 0 ? (
-        <p className="px-lg py-lg text-body-sm text-muted">
-          {view === "archived" ? "No archived NDAs." : "No NDA sent yet."}
-        </p>
-      ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-body-sm">
-            <thead>
-              <tr className="border-t border-border text-label uppercase tracking-label text-muted">
-                <th className="px-lg py-sm font-medium">Sent</th>
-                <th className="px-lg py-sm font-medium">Status</th>
-                <th className="px-lg py-sm font-medium">
-                  <span className="sr-only">Action</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {visibleSends.map((send) => (
-                <tr key={send.id} className="border-t border-border">
-                  <td className="px-lg py-md text-muted">
-                    {formatDateAtTime(send.sent_at)}
-                  </td>
-                  <td className="px-lg py-md">{sendStatus(send)}</td>
-                  <td className="px-lg py-md text-right">
-                    {send.archived_at ? null : (
-                      <button
-                        type="button"
-                        onClick={() => onArchive(send)}
-                        disabled={pending !== null}
-                        className={secondaryButton}
-                      >
-                        {pending === send.id ? "Archiving…" : "Archive"}
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-
-      {error ? (
-        <p
-          role="alert"
-          className="border-t border-border px-lg py-md text-body-sm text-error"
-        >
-          {error}
-        </p>
-      ) : null}
-      {success ? (
-        <p className="border-t border-border px-lg py-md text-body-sm text-success">
-          {success}
-        </p>
-      ) : null}
-
-      {hasDraft ? (
-        <div className="border-t border-border px-lg">
-          <div className="py-md">
-            <div className="mb-md flex flex-wrap items-center justify-between gap-md">
-              <div>
-                <h3 className="text-h4">NDA to Push — Review Before Sending</h3>
-                <p className="mt-xs text-body-sm text-muted">
-                  This is exactly what the client will see and sign. Edits apply to this
-                  client only; the Forms template is not changed. [CLIENT_EMAIL] and
-                  [CLIENT_COMPANY_NAME] are filled in when they sign.
+    <section className="mt-lg">
+      <FlowLayout
+        left={
+          <FlowPanel
+            title="NDA"
+            tone="mine"
+            actions={
+              <InfoButton title="NDA">
+                <p>
+                  Generate from the Forms template and push it to the client after
+                  kick-off. One active NDA at a time; archive it to issue a new one.
                 </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setEditing((v) => !v)}
-                className="rounded-md border border-border bg-surface px-md py-sm text-body-sm text-secondary transition-colors duration-hover hover:text-heading"
-              >
-                {editing ? "Done Editing" : "Edit Text"}
-              </button>
-            </div>
-            {editing ? (
-              <textarea
-                value={draft}
-                onChange={(event) => setDraft(event.target.value)}
-                rows={24}
-                aria-label="NDA text (markdown)"
-                className="mb-md w-full rounded-md border border-border bg-background p-sm font-mono text-body-sm text-body outline-none focus:border-primary"
-              />
-            ) : null}
-            <div className="rounded-card border border-border bg-background p-md">
-              <MarkdownBody
-                content={mergeServiceOrder(draft, {})}
-                emptyLabel="Nothing generated yet."
-              />
-            </div>
-          </div>
-        </div>
-      ) : activeSend ? (
-        <div className="border-t border-border px-lg">
-          <Disclosure
-            title={
-              activeSend.signature
-                ? "NDA Text — Signed Copy"
-                : "NDA Text — Sent to Client"
+              </InfoButton>
             }
           >
-            <div className="py-md">
-              <MarkdownBody
-                content={
-                  activeSend.signed_content ??
-                  mergeServiceOrder(activeSend.content, {})
+            <button
+              type="button"
+              onClick={onGenerate}
+              disabled={pending !== null || Boolean(activeSend) || !available}
+              title={
+                !available
+                  ? "Available once the Service Order is signed and the Setup Fee is received."
+                  : activeSend
+                    ? "Archive the current NDA to generate a new one."
+                    : undefined
+              }
+              className={secondaryButton}
+            >
+              {pending === "generate" ? "Generating…" : "Generate NDA"}
+            </button>
+            <button
+              type="button"
+              onClick={onSend}
+              disabled={!hasDraft || Boolean(activeSend) || pending !== null}
+              className={primaryButton}
+            >
+              {pending === "send" ? "Pushing…" : "Push to Client Portal"}
+            </button>
+            {error ? (
+              <p role="alert" className="text-body-sm text-error">
+                {error}
+              </p>
+            ) : null}
+            {success ? (
+              <p className="text-body-sm text-success">{success}</p>
+            ) : null}
+            <dl className="grid gap-xs text-body-sm">
+              <div className="flex justify-between gap-sm">
+                <dt className="text-muted">Status</dt>
+                <dd>{status}</dd>
+              </div>
+              <div className="flex justify-between gap-sm">
+                <dt className="text-muted">Updated</dt>
+                <dd className="text-muted">
+                  {hasDraft
+                    ? "Just now"
+                    : activeSend
+                      ? formatDateAtTime(activeSend.sent_at)
+                      : "—"}
+                </dd>
+              </div>
+            </dl>
+            <ModalButton label="History" title="Send Log" size="lg">
+{/* Archive and Restore are in this dialog: their result shows here too. */}
+{error ? (
+  <p role="alert" className="mb-md text-body-sm text-error">
+    {error}
+  </p>
+) : null}
+{success ? <p className="mb-md text-body-sm text-success">{success}</p> : null}
+              <div className="flex flex-wrap items-end justify-between gap-md">
+                <p className="text-body-sm text-muted">
+                  Archiving the active NDA removes it from the portal.
+                </p>
+                <div className="flex gap-sm">
+                  <button
+                    type="button"
+                    className={tabClass(view === "active")}
+                    onClick={() => setView("active")}
+                  >
+                    Active
+                  </button>
+                  <button
+                    type="button"
+                    className={tabClass(view === "archived")}
+                    onClick={() => setView("archived")}
+                  >
+                    Archived{archivedCount > 0 ? ` (${archivedCount})` : ""}
+                  </button>
+                </div>
+              </div>
+              {visibleSends.length === 0 ? (
+                <p className="mt-md text-body-sm text-muted">
+                  {view === "archived" ? "No archived NDAs." : "No NDA sent yet."}
+                </p>
+              ) : (
+                <div className="mt-md overflow-x-auto">
+                  <table className="w-full text-left text-body-sm">
+                    <thead>
+                      <tr className="border-b border-border text-label uppercase tracking-label text-muted">
+                        <th className="py-sm pr-md font-medium">Sent</th>
+                        <th className="py-sm pr-md font-medium">Status</th>
+                        <th className="py-sm font-medium">
+                          <span className="sr-only">Action</span>
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {visibleSends.map((send) => (
+                        <tr key={send.id} className="border-t border-border first:border-t-0">
+                          <td className="py-md pr-md text-muted">
+                            {formatDateAtTime(send.sent_at)}
+                          </td>
+                          <td className="py-md pr-md">{sendStatus(send)}</td>
+                          <td className="py-md text-right">
+                            {send.archived_at ? null : (
+                              <button
+                                type="button"
+                                onClick={() => onArchive(send)}
+                                disabled={pending !== null}
+                                className={secondaryButton}
+                              >
+                                {pending === send.id ? "Archiving…" : "Archive"}
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </ModalButton>
+          </FlowPanel>
+        }
+        right={
+          <>
+            {activeSend?.signature ? (
+              <FlowPanel title="Signed">
+                <dl className="grid gap-x-lg gap-y-sm text-body-sm sm:grid-cols-[auto_1fr]">
+                  <dt className="text-muted">Signed By</dt>
+                  <dd className="text-heading">
+                    {activeSend.signature.signer_name},{" "}
+                    {activeSend.signature.signer_title} ·{" "}
+                    {activeSend.signature.company_name}
+                  </dd>
+                  <dt className="text-muted">Signer Email</dt>
+                  <dd className="text-heading">{activeSend.signature.signer_email}</dd>
+                  <dt className="text-muted">Signed At</dt>
+                  <dd className="text-heading">
+                    {formatDateAtTime(activeSend.signature.signed_at)}
+                    {activeSend.signed_ip ? (
+                      <span className="text-muted"> · IP {activeSend.signed_ip}</span>
+                    ) : null}
+                  </dd>
+                </dl>
+              </FlowPanel>
+            ) : null}
+
+            {hasDraft ? (
+              <FlowPanel
+                title="NDA to Push — Review Before Sending"
+                actions={
+                  <>
+                    <InfoButton title="NDA to Push">
+                      <p>
+                        This is exactly what the client will see and sign. Edits apply to this
+                        client only; the Forms template is not changed. [CLIENT_EMAIL] and
+                        [CLIENT_COMPANY_NAME] are filled in when they sign.
+                      </p>
+                    </InfoButton>
+                    <button
+                      type="button"
+                      onClick={() => setEditing((v) => !v)}
+                      className="rounded-md border border-border bg-surface px-md py-sm text-body-sm text-secondary transition-colors duration-hover hover:text-heading"
+                    >
+                      {editing ? "Done Editing" : "Edit Text"}
+                    </button>
+                  </>
                 }
-                emptyLabel="Nothing sent yet."
-              />
-            </div>
-          </Disclosure>
-        </div>
-      ) : null}
+              >
+                {editing ? (
+                  <textarea
+                    value={draft}
+                    onChange={(event) => setDraft(event.target.value)}
+                    rows={24}
+                    aria-label="NDA text (markdown)"
+                    className="w-full rounded-md border border-border bg-background p-sm font-mono text-body-sm text-body outline-none focus:border-primary"
+                  />
+                ) : null}
+                <div className="rounded-card border border-border bg-background p-md">
+                  <MarkdownBody
+                    content={mergeServiceOrder(draft, {})}
+                    emptyLabel="Nothing generated yet."
+                  />
+                </div>
+              </FlowPanel>
+            ) : activeSend ? (
+              <FlowPanel
+                title={
+                  activeSend.signature
+                    ? "NDA Text — Signed Copy"
+                    : "NDA Text — Sent to Client"
+                }
+              >
+                <MarkdownBody
+                  content={
+                    activeSend.signed_content ??
+                    mergeServiceOrder(activeSend.content, {})
+                  }
+                  emptyLabel="Nothing sent yet."
+                />
+              </FlowPanel>
+            ) : (
+              <FlowPanel title="NDA Text">
+                <p className="text-body-sm text-muted">Not generated yet.</p>
+              </FlowPanel>
+            )}
+          </>
+        }
+      />
     </section>
   );
 }

@@ -6,6 +6,7 @@ import { EmailBodyField } from "@/components/email-body-field";
 import { ChevronDown } from "@/components/chevron";
 import type { CompanyInfo } from "@/lib/outreach/company-info";
 import { inputClass } from "@/app/admin/clients/[id]/setup/shared";
+import { FlowPanel } from "@/components/flow/flow-layout";
 import { wordCount } from "@/lib/outreach/copy";
 import { insertAt } from "@/lib/merge-fields";
 import { previewFilled, type Segment } from "@/lib/outreach/preview";
@@ -116,7 +117,7 @@ function Evidence({ evidence }: { evidence: PointEvidence }) {
 function Company({ company }: { company: CompanyInfo }) {
   if (!company.oneLiner && company.sections.length === 0) return null;
   return (
-    <div className="mb-md">
+    <div>
       {company.oneLiner ? <p className="mb-sm text-body text-heading">{company.oneLiner}</p> : null}
       <div className="space-y-xs">
         {company.sections.map((section) => (
@@ -137,18 +138,14 @@ function Company({ company }: { company: CompanyInfo }) {
   );
 }
 
-function Narrative({ narrative, company }: { narrative: CopyNarrative; company: CompanyInfo }) {
+function Narrative({ narrative }: { narrative: CopyNarrative }) {
   return (
-    <aside
-      aria-label="Company and Narrative"
-      className="mb-lg rounded-md border border-border bg-background px-md py-md lg:sticky lg:top-[4.5rem] lg:mb-0 lg:max-h-[calc(100vh-5.5rem)] lg:self-start lg:overflow-y-auto"
-    >
-      <Company company={company} />
+    <FlowPanel title="Narrative">
       <p className="text-label uppercase tracking-label text-muted">
         {narrative.confirmed ? "Approved narrative" : "Narrative · not approved yet"}
       </p>
       {narrative.points.length ? (
-        <ol className="mt-sm space-y-md">
+        <ol className="space-y-md">
           {narrative.points.map((point, index) => (
             <li key={index} className="text-body-sm">
               <p className="text-heading">
@@ -160,11 +157,11 @@ function Narrative({ narrative, company }: { narrative: CopyNarrative; company: 
           ))}
         </ol>
       ) : narrative.text ? (
-        <p className="mt-sm whitespace-pre-wrap text-body-sm text-secondary">{narrative.text}</p>
+        <p className="whitespace-pre-wrap text-body-sm text-secondary">{narrative.text}</p>
       ) : (
-        <p className="mt-sm text-body-sm text-muted">No narrative yet.</p>
+        <p className="text-body-sm text-muted">No narrative yet.</p>
       )}
-    </aside>
+    </FlowPanel>
   );
 }
 
@@ -385,9 +382,8 @@ export function SourceCopyEditor({
   const missingCount = group ? (workspace ? missing.length : group.missingHook ?? 0) : 0;
 
   return (
-    <div className="px-lg py-md lg:grid lg:grid-cols-[20rem_minmax(0,1fr)] lg:gap-lg">
-      <Narrative narrative={narrative} company={company} />
-      <div className="min-w-0">
+    <>
+      <FlowPanel title="Email Copy">
         <div className="flex flex-wrap items-center gap-sm" role="tablist" aria-label="Group">
           {copy.groups.map((entry, i) => {
             const status = groupStatus(entry);
@@ -486,7 +482,13 @@ export function SourceCopyEditor({
             onChange={(event) => onChange({ ...copy, opt_out_line: event.target.value })}
           />
         </label>
-      </div>
-    </div>
+      </FlowPanel>
+      <Narrative narrative={narrative} />
+      {company.oneLiner || company.sections.length > 0 ? (
+        <FlowPanel title="Company at a Glance">
+          <Company company={company} />
+        </FlowPanel>
+      ) : null}
+    </>
   );
 }

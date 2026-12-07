@@ -87,7 +87,7 @@ export function StripeInvoicePicker({
         <span className="flex flex-wrap items-center gap-sm">
           <select
             aria-label="Stripe product"
-            className="rounded-md border border-border bg-background px-sm py-xs text-body-sm text-body outline-none focus:border-primary"
+            className="max-w-full rounded-md border border-border bg-background px-sm py-xs text-body-sm text-body outline-none focus:border-primary"
             value={priceId}
             onChange={(e) => setPriceId(e.target.value)}
             disabled={busy !== null}

@@ -5,6 +5,7 @@ import { EmailPreview } from "@/components/email-preview";
 import { AutoTextarea, EmailBodyField } from "@/components/email-body-field";
 import { useState } from "react";
 import { inputClass, secondaryButton } from "@/app/admin/clients/[id]/setup/shared";
+import { FlowPanel } from "@/components/flow/flow-layout";
 import {
   MERGE_FIELDS,
   OTHER_TIERS,
@@ -71,7 +72,7 @@ export function TypedCopyEditor({
   const groupIssues = group ? issuesFor(section, group) : [];
 
   return (
-    <div className="px-lg py-md">
+    <FlowPanel title="Email Copy">
       <div className="flex flex-wrap gap-sm" role="tablist" aria-label="Section">
         {(["core", "others"] as const)
           .filter((item) => typed[item].length > 0)
@@ -251,6 +252,6 @@ export function TypedCopyEditor({
           placeholder="Blank: no opt-out line"
         />
       </label>
-    </div>
+    </FlowPanel>
   );
 }

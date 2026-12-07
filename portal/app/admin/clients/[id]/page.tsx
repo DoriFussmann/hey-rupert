@@ -21,7 +21,10 @@ import { NudgeButton } from "@/app/admin/clients/[id]/nudge-button";
 import { loadNudgeDetail } from "@/lib/nudge-server";
 import { NextAction, type NextActionTurn } from "@/app/admin/clients/[id]/next-action";
 import { EngagementProgress } from "@/app/admin/clients/[id]/engagement-progress";
-import { ProgressOverview } from "@/app/admin/clients/[id]/progress-overview";
+import { ClientFlow, type FlowStepView } from "@/app/admin/clients/[id]/client-flow";
+import { ModalButton } from "@/components/flow/modal-button";
+import { flowButton } from "@/components/flow/flow-layout";
+import { FLOW_STEPS, daysSince, defaultFlowStep, flowHint, flowState, panelsOf, type FlowStepId } from "@/lib/client-flow";
 import { MaterialsPanel } from "@/app/admin/clients/[id]/setup/materials-panel";
 import { setupPanels, type WorkPanel } from "@/app/admin/clients/[id]/setup/setup-workspace";
 import { BriefPanel } from "@/app/admin/clients/[id]/framing/brief-panel";
@@ -32,7 +35,6 @@ import { copyTierOf } from "@/lib/outreach/copy";
 import { ClientEmails } from "@/app/admin/clients/[id]/client-emails";
 import { portalViews, type StepView } from "@/lib/email-tracking";
 import { ClientTimeline } from "@/app/admin/clients/[id]/client-timeline";
-import { Disclosure } from "@/components/disclosure";
 import { adminDeskPath } from "@/lib/desk";
 import { listDeskItems } from "@/lib/desk-server";
 import { ViewAsClientLink } from "@/components/eye-icon";
@@ -50,7 +52,7 @@ import {
   asInvestorList,
   asNarrative,
   asMaterials,
-  isSetupComplete,
+  getSetupItems,
   isSetupOpen,
   setupStep,
   type SetupItem,
@@ -269,7 +271,6 @@ export default async function ClientDetailPage({
 
   // The onboarding step in progress is Rupert's or the client's move (the
   // Setup Fee lives on the Service Order panel).
-  const setupDone = isSetupComplete(setupSource);
   const onboardingNext = getOnboardingItems(client).find((item) => item.status !== "done");
   const onboardingKey = onboardingNext ? (onboardingNext.id === "payment" ? "service_order" : onboardingNext.id) : null;
   for (const panel of panels) {
@@ -293,6 +294,7 @@ export default async function ClientDetailPage({
         })
       : { core: { done: false, turn: "none" as const }, campaign: { done: false, turn: "none" as const }, live: { done: false, turn: "none" as const }, coreWarning: null };
     let briefData: Awaited<ReturnType<typeof loadBriefPanel>> | null = null;
+    let briefPanel: { done: boolean; turn: "admin" | "client" | "none" } | null = null;
     if (service) {
       briefData = await loadBriefPanel(service, client.id);
       const framingRow = setupSource.setup_steps.find((row) => row.step === "framing");
@@ -310,43 +312,97 @@ export default async function ClientDetailPage({
           : briefData.canBuild
             ? "admin"
             : "none";
+      briefPanel = { done: briefDone, turn: briefTurn };
+    }
+    const setup = setupPanels({
+      clientId: client.id,
+      source: setupSource,
+      fileLinks: setupFileLinks,
+      clientEmail: client.email ?? client.founder_email,
+      clientFirstName: client.first_name?.trim() || client.founder_name?.trim().split(/\s+/)[0] || "",
+      companyName: client.company_name?.trim() || "your company",
+      adminName: adminFirstName(emailPanel.signature),
+      claudeReady,
+      listAudit,
+      outreach,
+      viewerComments: await listViewerComments(client.id),
+      replyRows: await listReplyRows(client.id),
+      brief: briefData?.brief ?? null,
+      briefTopics: briefData?.topics ?? [],
+      profileAnswers: matchProfile?.answers ?? null,
+      intakeBrief: interview?.admin_brief ?? null,
+    });
+    if (briefData && briefPanel) {
+      // The client's comments on the narrative sit in the brief's left column.
+      const comments = setup.find((panel) => panel.asideFor === "brief") ?? null;
       panels.push({
         key: "brief",
-        done: briefDone,
-        turn: briefTurn,
-        node: <BriefPanel clientId={client.id} data={briefData} claudeReady={claudeReady} clientEmail={client.email ?? client.founder_email ?? ""} founderName={[client.first_name, client.last_name].map((part) => part?.trim()).filter(Boolean).join(" ") || client.founder_name?.trim() || ""} />,
+        ...briefPanel,
+        node: (
+          <BriefPanel
+            clientId={client.id}
+            data={briefData}
+            claudeReady={claudeReady}
+            clientEmail={client.email ?? client.founder_email ?? ""}
+            founderName={[client.first_name, client.last_name].map((part) => part?.trim()).filter(Boolean).join(" ") || client.founder_name?.trim() || ""}
+            aside={comments?.node ?? null}
+          />
+        ),
       });
+      if (comments) comments.node = null;
     }
-    panels.push(
-      ...setupPanels({
-        clientId: client.id,
-        source: setupSource,
-        fileLinks: setupFileLinks,
-        clientEmail: client.email ?? client.founder_email,
-        clientFirstName: client.first_name?.trim() || client.founder_name?.trim().split(/\s+/)[0] || "",
-        companyName: client.company_name?.trim() || "your company",
-        adminName: adminFirstName(emailPanel.signature),
-        claudeReady,
-        listAudit,
-        outreach,
-        viewerComments: await listViewerComments(client.id),
-        replyRows: await listReplyRows(client.id),
-        brief: briefData?.brief ?? null,
-        briefTopics: briefData?.topics ?? [],
-        profileAnswers: matchProfile?.answers ?? null,
-        intakeBrief: interview?.admin_brief ?? null,
-      }),
-    );
+    panels.push(...setup);
   }
 
+  // The page opens on Go Live while the client is live (the daily controls);
+  // before that, on the step holding the next move: Rupert's first, then the
+  // first that waits on the client.
   const arranged = arrangeSteps(panels, { pin: client.stage === "live" ? "go_live" : null });
-  const currentPanel = arranged.current;
-  // Rupert's own open steps stay in view next to the current one (e.g. Core
-  // contacts, which the Email Copy push waits for); only the client's or
-  // not-yet-open steps fold under "Other steps".
-  const alsoYoursPanels = arranged.open.filter((panel) => panel.turn === "admin");
-  const upcomingPanels = arranged.open.filter((panel) => panel.turn !== "admin");
-  const completedPanels = arranged.completed;
+  const onboardingItems = getOnboardingItems(client);
+  const setupItems = isSetupOpen(client.stage) ? getSetupItems(setupSource) : [];
+  const setupFact = (id: string) => {
+    const item = setupItems.find((entry) => entry.id === id);
+    return { since: item?.since ?? null, doneAt: item?.completedAt ?? null };
+  };
+  const stepFacts: Record<FlowStepId, { since: string | null; doneAt: string | null }> = {
+    sow: { since: null, doneAt: client.sow_confirmed_at ?? null },
+    service_order: { since: null, doneAt: kickedOffAt },
+    nda: { since: null, doneAt: client.nda_signed_at ?? null },
+    intake: { since: null, doneAt: onboardingItems.find((item) => item.id === "intake")?.completedAt ?? null },
+    narrative: setupFact("framing"),
+    investor_list: setupFact("investor_list"),
+    email_copy: setupFact("email_copy"),
+    campaign: { since: null, doneAt: null },
+    go_live: setupFact("go_live"),
+  };
+  const now = Date.now();
+  const flowSteps: FlowStepView[] = FLOW_STEPS.map((definition) => {
+    const own = panelsOf(definition, panels);
+    const shown = own.filter((panel) => panel.node);
+    const state = flowState(own);
+    const facts = stepFacts[definition.id];
+    const days = state === "admin" || state === "client" ? daysSince(facts.since, now) : null;
+    return {
+      id: definition.id,
+      label: definition.label,
+      state,
+      hint: flowHint(state, { days, doneOn: facts.doneAt ? formatDate(facts.doneAt) : null }),
+      days,
+      node:
+        shown.length > 0 ? (
+          <>
+            {shown.map((panel) => (
+              <Fragment key={panel.key}>{panel.node}</Fragment>
+            ))}
+          </>
+        ) : null,
+    };
+  });
+  const initialStep = defaultFlowStep(
+    flowSteps.map((step) => ({ id: step.id, hasPanels: Boolean(step.node) })),
+    arranged.current?.key ?? null,
+    arranged.pinned[0]?.key ?? null,
+  );
 
   // A test pilot has no Setup Fee invoice: paying is the "client's" step.
   const testFeeStep =
@@ -405,6 +461,9 @@ export default async function ClientDetailPage({
   const showWelcome =
     !client.is_test_pilot && (access.status === "pending" || access.status === "expired");
 
+  const toolLink = `${flowButton} no-underline`;
+  const feedbackItems = feedback.ok ? feedback.value : [];
+
   return (
     <>
       <p className="mb-md">
@@ -419,203 +478,139 @@ export default async function ClientDetailPage({
         title={client.company_name}
         description={`${client.is_test_pilot ? "Test pilot. " : ""}${client.archived_at ? "Archived. " : ""}Opened ${formatDate(client.created_at)}. Last activity ${formatDate(client.last_activity_at)}.`}
         actions={
-          <div className="flex flex-wrap items-end gap-md">
+          <div className="flex flex-wrap items-end gap-sm">
             {showWelcome ? <WelcomeEmailButton clientId={client.id} /> : null}
-            <Link
-              href={`/admin/clients/${client.id}#setup-brief`}
-              className="rounded-md border border-border bg-surface px-md py-sm text-body-sm text-secondary no-underline transition-colors duration-hover hover:text-heading"
-            >
-              Company Brief
-            </Link>
-            <Link
-              href={`/admin/clients/${client.id}/profile`}
-              className="rounded-md border border-border bg-surface px-md py-sm text-body-sm text-secondary no-underline transition-colors duration-hover hover:text-heading"
-            >
-              Company Profile
-            </Link>
-            <Link
-              href={adminDeskPath(client.id)}
-              className="rounded-md border border-border bg-surface px-md py-sm text-body-sm text-secondary no-underline transition-colors duration-hover hover:text-heading"
-            >
-              Desk{deskWaiting > 0 ? ` · ${deskWaiting} waiting on us` : ""}
-            </Link>
-            <Link
-              href={matchPath(client.id)}
-              className="rounded-md border border-border bg-surface px-md py-sm text-body-sm text-secondary no-underline transition-colors duration-hover hover:text-heading"
-            >
-              Matching
-            </Link>
-            {client.stage === "live" ? (
-              <Link
-                href={`/admin/clients/${client.id}/analytics`}
-                className="rounded-md border border-border bg-surface px-md py-sm text-body-sm text-secondary no-underline transition-colors duration-hover hover:text-heading"
-              >
-                Analytics
-              </Link>
-            ) : null}
             {nudgeDetail ? <NudgeButton detail={nudgeDetail} /> : null}
             <ViewAsClientLink
               clientId={client.id}
               label={client.company_name}
               variant="button"
             />
+            <Link href={matchPath(client.id)} className={toolLink}>
+              Matching
+            </Link>
+            <Link href={adminDeskPath(client.id)} className={toolLink}>
+              Desk{deskWaiting > 0 ? ` · ${deskWaiting} waiting on us` : ""}
+            </Link>
+            {client.stage === "live" ? (
+              <Link href={`/admin/clients/${client.id}/analytics`} className={toolLink}>
+                Analytics
+              </Link>
+            ) : null}
+            <ModalButton label="Company" title="Company" size="xl" className={flowButton}>
+              <p className="mb-lg">
+                <Link href={`/admin/clients/${client.id}/profile`} className="text-body-sm text-primary no-underline hover:text-primary-hover">
+                  Open the Company Profile page
+                </Link>
+              </p>
+              {materials || client.intake_completed_at ? (
+                <CompanyMaterialsCard
+                  clientId={client.id}
+                  files={materialsFiles}
+                  links={materialLinks}
+                  noDeck={materials?.no_deck ?? ""}
+                />
+              ) : null}
+              {client.intake_completed_at || matchProfile ? (
+                <CompanyProfileCard
+                  clientId={client.id}
+                  initialState={matchProfile}
+                  interviewUpdatedAt={interview?.updated_at ?? null}
+                  blockedReason={analyzeBlocked}
+                  claudeReady={claudeReady}
+                />
+              ) : null}
+              {!materials && !client.intake_completed_at && !matchProfile ? (
+                <p className="text-body-sm text-muted">The materials and the profile show here once the client completes the intake.</p>
+              ) : null}
+            </ModalButton>
+            {client.nda_signed_at ? (
+              <ModalButton label={`Feedback${feedbackItems.length > 0 ? ` · ${feedbackItems.length}` : ""}`} title="Client Feedback" size="lg" className={flowButton}>
+                <ClientFeedbackPanel clientId={client.id} items={feedbackItems} />
+              </ModalButton>
+            ) : null}
+            <ModalButton label={client.emails_paused ? "Emails · Paused" : "Emails"} title="Emails" size="xl" className={flowButton}>
+              <ClientEmails
+                clientId={client.id}
+                address={client.email || client.founder_email || ""}
+                paused={Boolean(client.emails_paused)}
+                signature={emailPanel.signature}
+                history={emailPanel.log.ok ? emailPanel.log.entries : []}
+                historyError={emailPanel.log.ok ? null : emailPanel.log.error}
+                portalViews={emailPanel.views}
+              />
+            </ModalButton>
+            <ModalButton label="Timeline" title="Timeline" size="lg" className={flowButton}>
+              <ClientTimeline source={client} />
+            </ModalButton>
+            <ModalButton label="More" title="Details, Account & Overrides" size="xl" className={flowButton}>
+              {/* The form runs in the browser and reads only the client's own fields: leave the Setup rows (megabytes of investor lists) out. */}
+              <ClientForm client={{ ...client, setup_steps: [] }} />
+              <ClientActions
+                clientId={client.id}
+                companyName={client.company_name}
+                archived={Boolean(client.archived_at)}
+              />
+              <ResetPasswordSection
+                clientId={client.id}
+                companyName={client.company_name}
+                firstName={client.first_name ?? ""}
+                email={client.email ?? ""}
+                access={access}
+              />
+              <ViewersSection
+                clientId={client.id}
+                viewers={viewerList.ok ? viewerList.viewers : []}
+                loadError={viewerList.ok ? null : viewerList.error}
+              />
+              <EngagementProgress
+                clientId={client.id}
+                timestamps={{
+                  nda_signed_at: client.nda_signed_at,
+                  intake_completed_at: client.intake_completed_at,
+                  payment_received_at: client.payment_received_at,
+                }}
+                statuses={{
+                  campaign_analytics_status: client.campaign_analytics_status,
+                  investor_inbox_status: client.investor_inbox_status,
+                  engagement_tracker_status: client.engagement_tracker_status,
+                }}
+              />
+            </ModalButton>
             <ClientStageSelect clientId={client.id} stage={client.stage} />
           </div>
         }
       />
-      <NextAction
-        clientId={client.id}
-        turn={nextActionTurn}
-        targetId={
-          currentPanel?.key === "brief" &&
-          (setupSource.setup_steps.find((row) => row.step === "framing")?.version ?? 0) > 0
-            ? "brief-send"
-            : currentPanel
-              ? "current-step"
-              : turn.owner === "none"
-                ? null
-                : "section-progress"
-        }
-        testPilot={
-          client.is_test_pilot
-            ? {
+      <ClientFlow steps={flowSteps} initial={initialStep}>
+        {/* A test pilot: Rupert takes the client's steps from here. */}
+        {client.is_test_pilot ? (
+          <div className="mt-lg">
+            <NextAction
+              clientId={client.id}
+              turn={nextActionTurn}
+              targetId={null}
+              testPilot={{
                 website: client.company_website ?? "",
                 deckNames: materialsFiles.map((file) => file.name),
                 materialsSubmitted: materialsRow?.status === "submitted",
-              }
-            : null
-        }
-      />
-      {/* First run goes step by step (Build Brief first); the banner only flags later founder updates. */}
-      {reanalysis.firstRun ? null : (
-        <ReanalyzeBanner
-          clientId={client.id}
-          state={reanalysis}
-          startOver={startOverPlan({
-            hasInterview: Boolean(interview && interview.messages.length > 0),
-            narrativeSent: (narrativeRow?.version ?? 0) > 0,
-          })}
-          lastFactUpdate={lastFactUpdate}
-          claudeReady={claudeReady}
-        />
-      )}
-      {arranged.pinned.map((panel) => (
-        <div key={panel.key} id="live-controls" className="scroll-mt-lg">
-          {panel.node}
-        </div>
-      ))}
-      {currentPanel ? (
-        <div id="current-step" className="scroll-mt-lg">
-          {currentPanel.node}
-        </div>
-      ) : null}
-      {alsoYoursPanels.map((panel) => (
-        <Fragment key={panel.key}>{panel.node}</Fragment>
-      ))}
-      {client.nda_signed_at ? <ClientFeedbackPanel clientId={client.id} items={feedback.ok ? feedback.value : []} /> : null}
-      {completedPanels.length > 0 ? (
-        <Disclosure title="Completed Steps" meta={`${completedPanels.length}`}>
-          {completedPanels.map((panel) => (
-            <Fragment key={panel.key}>{panel.node}</Fragment>
-          ))}
-        </Disclosure>
-      ) : null}
-      {upcomingPanels.length > 0 ? (
-        <Disclosure title="Other Steps" meta={`${upcomingPanels.length}: waiting on the client or not open yet`}>
-          {upcomingPanels.map((panel) => (
-            <Fragment key={panel.key}>{panel.node}</Fragment>
-          ))}
-        </Disclosure>
-      ) : null}
-      {materials || client.intake_completed_at ? (
-        <CompanyMaterialsCard
-          clientId={client.id}
-          files={materialsFiles}
-          links={materialLinks}
-          noDeck={materials?.no_deck ?? ""}
-        />
-      ) : null}
-      {client.intake_completed_at || matchProfile ? (
-        <CompanyProfileCard
-          clientId={client.id}
-          initialState={matchProfile}
-          interviewUpdatedAt={interview?.updated_at ?? null}
-          blockedReason={analyzeBlocked}
-          claudeReady={claudeReady}
-        />
-      ) : null}
-      <Disclosure id="section-progress" title="Progress" defaultOpen={setupDone}>
-        <ProgressOverview
-          stage={client.stage}
-          timestamps={{
-            sow_confirmed_at: client.sow_confirmed_at,
-            service_order_content: client.service_order_content,
-            service_order_agreed_at: client.service_order_agreed_at,
-            setup_invoice_url: client.setup_invoice_url,
-            payment_received_at: client.payment_received_at,
-            nda_sent_at: client.nda_sent_at,
-            nda_signed_at: client.nda_signed_at,
-            intake_completed_at: client.intake_completed_at,
-          }}
-          statuses={{
-            campaign_analytics_status: client.campaign_analytics_status,
-            investor_inbox_status: client.investor_inbox_status,
-            engagement_tracker_status: client.engagement_tracker_status,
-          }}
-          setup={setupSource}
-        />
-        <EngagementProgress
-          clientId={client.id}
-          timestamps={{
-            nda_signed_at: client.nda_signed_at,
-            intake_completed_at: client.intake_completed_at,
-            payment_received_at: client.payment_received_at,
-          }}
-          statuses={{
-            campaign_analytics_status: client.campaign_analytics_status,
-            investor_inbox_status: client.investor_inbox_status,
-            engagement_tracker_status: client.engagement_tracker_status,
-          }}
-        />
-      </Disclosure>
-      <Disclosure
-        title="Emails"
-        meta={client.emails_paused ? "Paused" : undefined}
-      >
-        <ClientEmails
-          clientId={client.id}
-          address={client.email || client.founder_email || ""}
-          paused={Boolean(client.emails_paused)}
-          signature={emailPanel.signature}
-          history={emailPanel.log.ok ? emailPanel.log.entries : []}
-          historyError={emailPanel.log.ok ? null : emailPanel.log.error}
-          portalViews={emailPanel.views}
-        />
-      </Disclosure>
-      <Disclosure title="Timeline">
-        <ClientTimeline source={client} />
-      </Disclosure>
-      <Disclosure title="Client Details & Account">
-        {/* The form runs in the browser and reads only the client's own fields: leave the Setup rows (megabytes of investor lists) out. */}
-        <ClientForm client={{ ...client, setup_steps: [] }} />
-        <ClientActions
-          clientId={client.id}
-          companyName={client.company_name}
-          archived={Boolean(client.archived_at)}
-        />
-        <ResetPasswordSection
-          clientId={client.id}
-          companyName={client.company_name}
-          firstName={client.first_name ?? ""}
-          email={client.email ?? ""}
-          access={access}
-        />
-        <ViewersSection
-          clientId={client.id}
-          viewers={viewerList.ok ? viewerList.viewers : []}
-          loadError={viewerList.ok ? null : viewerList.error}
-        />
-      </Disclosure>
+              }}
+            />
+          </div>
+        ) : null}
+        {/* First run goes step by step (Build Brief first); the banner only flags later founder updates. */}
+        {reanalysis.firstRun ? null : (
+          <ReanalyzeBanner
+            clientId={client.id}
+            state={reanalysis}
+            startOver={startOverPlan({
+              hasInterview: Boolean(interview && interview.messages.length > 0),
+              narrativeSent: (narrativeRow?.version ?? 0) > 0,
+            })}
+            lastFactUpdate={lastFactUpdate}
+            claudeReady={claudeReady}
+          />
+        )}
+      </ClientFlow>
     </>
   );
 }

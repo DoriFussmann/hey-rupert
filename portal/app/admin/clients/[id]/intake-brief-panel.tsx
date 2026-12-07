@@ -3,6 +3,7 @@ import { askConfirm } from "@/components/confirm-dialog";
 
 import { useState } from "react";
 import { generateIntakeBrief, updateIntakeBrief } from "@/app/admin/agent-actions";
+import { FlowLayout, FlowPanel, flowPrimaryButton } from "@/components/flow/flow-layout";
 import { MarkdownBody } from "@/components/markdown-body";
 import { formatDateAtTime } from "@/lib/format";
 import { INTAKE_BRIEF_FIELDS, type IntakeBrief } from "@/lib/intake";
@@ -102,115 +103,120 @@ export function IntakeBriefPanel({
   );
 
   return (
-    <section className="mb-lg rounded-card border border-border bg-surface">
-      <div className="flex flex-wrap items-start justify-between gap-md border-b border-border px-lg py-lg">
-        <div>
-          <h2 className="text-h4">Overview</h2>
-          <p className="mt-xs text-body-sm text-muted">
-            {completedAt ? `Intake completed ${formatDateAtTime(completedAt)}. ` : ""}
-            {brief
-              ? `${brief.edited_at ? `Edited ${formatDateAtTime(brief.edited_at)}` : `Written ${formatDateAtTime(brief.generated_at)}`}. Empty profile fields were filled from it.`
-              : "A summary of the intake, written by the AI."}
-          </p>
-        </div>
-        {hasInterview ? (
-          <div className="flex flex-wrap gap-sm">
-            {brief && !form ? (
-              <button
-                type="button"
-                className={smallButton}
-                disabled={pending !== null}
-                onClick={() => setForm(editable(brief))}
-              >
-                Edit
-              </button>
+    <section className="mb-lg">
+      <FlowLayout
+        left={
+          <FlowPanel title="Overview">
+            <p className="text-body-sm text-muted">
+              {completedAt ? `Intake completed ${formatDateAtTime(completedAt)}. ` : ""}
+              {brief
+                ? `${brief.edited_at ? `Edited ${formatDateAtTime(brief.edited_at)}` : `Written ${formatDateAtTime(brief.generated_at)}`}. Empty profile fields were filled from it.`
+                : "A summary of the intake, written by the AI."}
+            </p>
+            {hasInterview ? (
+              <div className="grid gap-sm">
+                {brief && !form ? (
+                  <button
+                    type="button"
+                    className={`${smallButton} w-full`}
+                    disabled={pending !== null}
+                    onClick={() => setForm(editable(brief))}
+                  >
+                    Edit
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className={`${smallButton} w-full`}
+                  disabled={pending !== null || !claudeReady || Boolean(form)}
+                  onClick={brief ? onRegenerate : generate}
+                >
+                  {pending === "generate" ? "Writing…" : brief ? "Regenerate" : "Write Summary"}
+                </button>
+              </div>
             ) : null}
-            <button
-              type="button"
-              className={smallButton}
-              disabled={pending !== null || !claudeReady || Boolean(form)}
-              onClick={brief ? onRegenerate : generate}
-            >
-              {pending === "generate" ? "Writing…" : brief ? "Regenerate" : "Write Summary"}
-            </button>
-          </div>
-        ) : null}
-      </div>
 
-      {stale && !form ? (
-        <p className="border-b border-border bg-background px-lg py-sm text-body-sm text-warning">
-          The client added more to the intake after this summary. Regenerate to include it.
-        </p>
-      ) : null}
+            {stale && !form ? (
+              <p className="text-body-sm text-warning">
+                The client added more to the intake after this summary. Regenerate to include it.
+              </p>
+            ) : null}
 
-      {!hasInterview ? (
-        <p className="px-lg py-md text-body-sm text-muted">
-          No intake interview on record for this client.
-        </p>
-      ) : pending === "generate" && !brief ? (
-        <p className="px-lg py-md text-body-sm text-muted" aria-live="polite">
-          Writing the summary from the intake… this takes a few seconds.
-        </p>
-      ) : form ? (
-        <div className="grid gap-md px-lg py-md">
-          <div className="grid gap-md sm:grid-cols-2 lg:grid-cols-4">
-            {INTAKE_BRIEF_FIELDS.map((field) => (
-              <label key={field.key} className={labelClass}>
-                {field.label}
-                <input
-                  className={inputClass}
-                  value={form[field.key]}
-                  maxLength={200}
-                  onChange={(event) => setForm({ ...form, [field.key]: event.target.value })}
+            {hasInterview && form ? (
+              <>
+                <div className="grid gap-md">
+                  {INTAKE_BRIEF_FIELDS.map((field) => (
+                    <label key={field.key} className={labelClass}>
+                      {field.label}
+                      <input
+                        className={inputClass}
+                        value={form[field.key]}
+                        maxLength={200}
+                        onChange={(event) => setForm({ ...form, [field.key]: event.target.value })}
+                      />
+                    </label>
+                  ))}
+                </div>
+                <div className="grid gap-sm">
+                  <button
+                    type="button"
+                    className={`${flowPrimaryButton} w-full`}
+                    disabled={pending !== null}
+                    onClick={onSave}
+                  >
+                    {pending === "save" ? "Saving…" : "Save"}
+                  </button>
+                  <button
+                    type="button"
+                    className={`${smallButton} w-full`}
+                    disabled={pending !== null}
+                    onClick={() => setForm(null)}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </>
+            ) : null}
+
+            {error ? (
+              <p role="alert" className="text-body-sm text-error">
+                {error}
+              </p>
+            ) : null}
+          </FlowPanel>
+        }
+        right={
+          <FlowPanel title="Summary">
+            {!hasInterview ? (
+              <p className="text-body-sm text-muted">
+                No intake interview on record for this client.
+              </p>
+            ) : pending === "generate" && !brief ? (
+              <p className="text-body-sm text-muted" aria-live="polite">
+                Writing the summary from the intake… this takes a few seconds.
+              </p>
+            ) : form ? (
+              <label className={labelClass}>
+                Summary (markdown)
+                <textarea
+                  className={`${inputClass} min-h-[280px] resize-y`}
+                  value={form.summary}
+                  maxLength={20000}
+                  onChange={(event) => setForm({ ...form, summary: event.target.value })}
                 />
               </label>
-            ))}
-          </div>
-          <label className={labelClass}>
-            Summary (markdown)
-            <textarea
-              className={`${inputClass} min-h-[280px] resize-y`}
-              value={form.summary}
-              maxLength={20000}
-              onChange={(event) => setForm({ ...form, summary: event.target.value })}
-            />
-          </label>
-          <div className="flex flex-wrap gap-sm">
-            <button
-              type="button"
-              className="rounded-md bg-primary px-md py-sm text-body-sm text-white transition-colors duration-hover hover:bg-primary-hover disabled:opacity-40"
-              disabled={pending !== null}
-              onClick={onSave}
-            >
-              {pending === "save" ? "Saving…" : "Save"}
-            </button>
-            <button
-              type="button"
-              className={smallButton}
-              disabled={pending !== null}
-              onClick={() => setForm(null)}
-            >
-              Cancel
-            </button>
-          </div>
-        </div>
-      ) : brief ? (
-        <div className="px-lg py-md">
-          <MarkdownBody content={brief.summary} emptyLabel="Empty." />
-        </div>
-      ) : (
-        <p className="px-lg py-md text-body-sm text-muted">
-          {claudeReady
-            ? "No summary yet."
-            : "Claude is not configured (ANTHROPIC_API_KEY), so the summary can't be written."}
-        </p>
-      )}
-
-      {error ? (
-        <p role="alert" className="px-lg pb-md text-body-sm text-error">
-          {error}
-        </p>
-      ) : null}
+            ) : brief ? (
+              <MarkdownBody content={brief.summary} emptyLabel="Empty." />
+            ) : (
+              <p className="text-body-sm text-muted">
+                {claudeReady
+                  ? "No summary yet."
+                  : "Claude is not configured (ANTHROPIC_API_KEY), so the summary can't be written."}
+              </p>
+            )}
+          </FlowPanel>
+        }
+      />
     </section>
   );
 }

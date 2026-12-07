@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import { createSetupUpload } from "@/app/admin/agent-actions";
 import { inputClass } from "@/app/admin/clients/[id]/setup/shared";
+import { InfoButton } from "@/components/flow/modal-button";
 import { isHttpUrl } from "@/lib/material-fields";
 import { createClient } from "@/lib/supabase/client";
 import {
@@ -88,10 +89,12 @@ export function FilesLinksEditor({
 
   return (
     <section>
-      <h4 className="text-h4">Files & Links</h4>
-      <p className="mt-xs text-body-sm text-muted">
-        Shown to the client in their portal with this version.
-      </p>
+      <div className="flex items-center justify-between gap-sm">
+        <h4 className="text-h4">Files & Links</h4>
+        <InfoButton title="Files & Links">
+          <p>Shown to the client in their portal with this version.</p>
+        </InfoButton>
+      </div>
       {attachments.length + links.length > 0 ? (
         <ul className="mt-sm divide-y divide-border">
           {attachments.map((file) => (
@@ -123,7 +126,7 @@ export function FilesLinksEditor({
           {links.map((link) => (
             <li key={link.id} className="flex flex-wrap items-center gap-sm py-sm">
               <input
-                className={`${inputClass} sm:w-56`}
+                className={`${inputClass} w-full`}
                 value={link.label}
                 maxLength={200}
                 placeholder="Label (optional)"
@@ -137,7 +140,7 @@ export function FilesLinksEditor({
                 }
               />
               <input
-                className={`${inputClass} min-w-0 flex-1`}
+                className={`${inputClass} w-full min-w-0`}
                 value={link.url}
                 maxLength={2000}
                 type="url"

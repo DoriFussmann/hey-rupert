@@ -32,7 +32,11 @@ import { collectPoints } from "@/lib/feedback-points";
 import { withReplies, type ReplyRow } from "@/lib/feedback-points-server";
 import type { ViewerComment, ViewerCommentStep } from "@/lib/viewer-comments";
 
-export type WorkPanel = StepState & { node: React.ReactNode };
+/**
+ * A work panel of the client page. `asideFor`: this panel's node belongs in
+ * the left column of another panel (its key), which the page hands it to.
+ */
+export type WorkPanel = StepState & { node: React.ReactNode; asideFor?: string };
 
 /** A setup step's status, as whose move it is. */
 function turnOf(status: string): StepTurn {
@@ -101,7 +105,7 @@ export function setupPanels({
   const counts = tierCounts(investors.rows, listScheme);
   // What the emails are written from: the three points the founder approved.
   const story = workingNarrative(row("framing"));
-  // Built in the Company Brief (a statement narrative): drafted and sent from its stage 5.
+  // Built in the Company Brief (a statement narrative): drafted and sent from its Send to Client part.
   const briefNarrative = Boolean(asNarrative(row("framing")?.draft ?? row("framing")?.published).statement);
   const framingSent = (row("framing")?.version ?? 0) > 0;
   const copyNarrative = {
@@ -131,35 +135,31 @@ export function setupPanels({
     {
       key: "framing",
       ...step("framing"),
-      node: (
-        // A narrative built in the Company Brief is drafted and sent from its stage 5;
-        // here only the client's comments show, once it has been sent.
-        briefNarrative ? (
-          <FeedbackInbox clientId={clientId} step="framing" items={inbox("framing")} />
-        ) : (
-        <>
-          <FeedbackInbox clientId={clientId} step="framing" items={inbox("framing")} />
-          <NarrativeEditor
-            clientId={clientId}
-            item={item("framing")}
-            row={row("framing")}
-            to={clientEmail}
-            materialsSubmitted={materialsSubmitted}
-            legacyFeedback={legacyFeedback}
-            claudeReady={claudeReady}
-            fileLinks={fileLinks}
-          />
-        </>
-        )
+      // A narrative built in the Company Brief is drafted and sent from its Send to Client part;
+      // only the client's comments show here, and the page puts them in the brief's left column.
+      ...(briefNarrative ? { asideFor: "brief" } : {}),
+      node: briefNarrative ? (
+        <FeedbackInbox clientId={clientId} step="framing" items={inbox("framing")} />
+      ) : (
+        <NarrativeEditor
+          clientId={clientId}
+          item={item("framing")}
+          row={row("framing")}
+          to={clientEmail}
+          materialsSubmitted={materialsSubmitted}
+          legacyFeedback={legacyFeedback}
+          claudeReady={claudeReady}
+          fileLinks={fileLinks}
+          aside={<FeedbackInbox clientId={clientId} step="framing" items={inbox("framing")} />}
+        />
       ),
     },
     {
       key: "investor_list",
       ...step("investor_list"),
       node: (
-        <>
-          <FeedbackInbox clientId={clientId} step="investor_list" items={inbox("investor_list")} />
           <InvestorListPanel
+            aside={<FeedbackInbox clientId={clientId} step="investor_list" items={inbox("investor_list")} />}
             clientId={clientId}
             item={item("investor_list")}
             row={panelListRow(row("investor_list"))}
@@ -170,16 +170,14 @@ export function setupPanels({
             audit={listAudit}
             claudeReady={claudeReady}
           />
-        </>
       ),
     },
     {
       key: "email_copy",
       ...step("email_copy"),
       node: (
-        <>
-          <FeedbackInbox clientId={clientId} step="email_copy" items={inbox("email_copy")} />
           <EmailCopyPanel
+            aside={<FeedbackInbox clientId={clientId} step="email_copy" items={inbox("email_copy")} />}
             clientId={clientId}
             item={item("email_copy")}
             row={row("email_copy")}
@@ -192,7 +190,6 @@ export function setupPanels({
             claudeReady={claudeReady}
             pushWarning={investors.summaries ? null : outreach.coreWarning}
           />
-        </>
       ),
     },
   ];
@@ -209,7 +206,7 @@ export function setupPanels({
       { key: "go_live", ...outreach.live, node: <LivePanel clientId={clientId} /> },
     );
   }
-  // Before it is sent, there is nothing here that stage 5 does not already show.
+  // Before it is sent, there is nothing here that the brief's Send to Client part does not already show.
   return briefNarrative && !framingSent ? panels.filter((panel) => panel.key !== "framing") : panels;
 }
 

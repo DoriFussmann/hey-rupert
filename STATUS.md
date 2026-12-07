@@ -1,7 +1,7 @@
 # STATUS — hey-rupert
 
 Maintained by Claude at the end of every working session. Framework: "Operating Framework" doc in the Night Ventures Claude project.
-Last updated: 2026-12-05 (Weekly Readiness guided flow live, Part A #258 and the weekly push #262; first real run not done yet; Live Campaign page: one page with a toggle; Newsletter: first live draft and its fixes; branch `newsletter-push`: five-step flow with Publish, the site's article rules, the export for Night Ventures, review fixes).
+Last updated: 2026-12-07 (admin client page as nine steps, PR #287; earlier: Weekly Readiness guided flow live, Part A #258 and the weekly push #262; first real run not done yet; Live Campaign page: one page with a toggle; Newsletter: first live draft and its fixes; branch `newsletter-push`: five-step flow with Publish, the site's article rules, the export for Night Ventures, review fixes).
 
 ## What this is
 - **`site/`**: public marketing site for Rupert (heyrupert.com), an expert-managed investor-outreach service for founders. It is not SaaS and not a CRM. Positioning is in `New Build Site.md`, brand in `Design Guide.md`, all copy in `site_copy.md`.
@@ -150,6 +150,17 @@ There are no site lint, typecheck or test scripts, and no CI build workflow.
 - **Tables:** `weekly_readiness` (applied 2026-12-04) holds per-client results under `s1` … `s19` (the old Stage 1 keys stay in old rows); `readiness_weeks` (with `version`, `summary_sent_at`, `summary_sends`) and `readiness_leads` (`supabase/readiness_guided.sql`, **not applied yet**).
 - **Instantly reads** (read-only, unchanged since #253, not yet run against the live API): `GET /api/v2/campaigns/{id}`; `POST /api/v2/leads/list` with `{ campaign, limit: 100, starting_after }`; `GET /accounts/{email}` and `POST /accounts/warmup-analytics` for inbox health.
 - **Removed:** the all-at-once grid and its Run check button, the Saturday and pre-flight email builders, the pre-flight route.
+
+## Admin client page: the steps (PR #287, 2026-12-07)
+- **What it is:** `/admin/clients/[id]` shows the client from the Statement of Work to Go Live as nine steps in one row (SOW, Service Order, NDA, Intake, Narrative, Investor List, Email Copy, Campaign, Go Live) and one open step below it, in the layout of a Newsletter issue: what Rupert does on the left quarter, what he needs to see on the right three quarters. Layout only: actions, rules and data are as before.
+- **Steps:** `lib/client-flow.ts` (pure, tested) groups the page's work panels into steps and reads their state (done, Rupert's move, with the client, not open). Whose turn a panel is still comes from `lib/onboarding.ts`, `lib/setup.ts` and `outreachSteps`. Panels per step: Intake = intake + materials; Narrative = the Company Brief room + the client's comments; Campaign = Core Contacts (when the list has them) + Campaign.
+- **The row:** `app/admin/clients/[id]/client-flow.tsx`. An icon per step (check, person = Rupert's move, clock = with the client, with days waiting from the setup row's `turn_since`). Every step stays mounted while another is open, so unsaved fields survive. The open step is kept in `?step=`; a link to an element inside another step (`#setup-core-contacts`, `#setup-brief`) opens that step. It opens on Go Live for a live client, otherwise on the step with the next move (`arrangeSteps`).
+- **Layout pieces:** `components/flow/flow-layout.tsx` (`FlowLayout`, `FlowPanel`, button classes) and `components/flow/modal-button.tsx` (`ModalButton`: content stays mounted while closed unless `lazy`, drawn in the page below the "Are you sure?" dialog; `InfoButton`: the round "i" for explanations). Every panel under `app/admin/clients/[id]/` renders through these. A panel takes the client's comments (`FeedbackInbox`) as `aside`, at the top of its left column.
+- **Behind header buttons:** Company (materials and profile), Feedback, Emails, Timeline, More (details, account, viewers, manual overrides).
+- **Removed:** Progress Overview, the Completed Steps and Other Steps groups, and the Next Action banner (kept for test pilots: it holds their controls).
+- **Not changed:** the prospect page, the Matching pages, the client's portal.
+- **Checked:** tsc, lint, tests, build, and three independent reviews of the diff. In a browser: see the report of 2026-12-07.
+- **Known:** the legacy narrative editor (clients whose narrative was not built in the Company Brief) restarts its comments inbox with the editor; the copy-by-source editor's Narrative and Company panels sit under the editor, no longer beside it; the left column is about 300 px on a laptop, so the email body fields there are narrow.
 
 ## Newsletter (since #239, 2026-12-03)
 - **What it is:** a weekly newsletter tool in the admin. Each issue will be an Article on the site (a "Newsletter" series) plus a Friday email with a link to it. The full plan and the CEO's choices are in `DECISIONS.md` (2026-12-03).

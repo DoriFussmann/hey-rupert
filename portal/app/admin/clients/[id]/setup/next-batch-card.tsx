@@ -70,7 +70,7 @@ export function NextBatchCard({
         : "Check Again";
 
   return (
-    <div className="mt-md rounded-card border border-border bg-surface px-md py-md text-body-sm">
+    <div className="rounded-card border border-border bg-surface px-md py-md text-body-sm">
       <div className="flex flex-wrap items-baseline justify-between gap-sm">
         <div>
           <p className="text-label uppercase tracking-label text-muted">Next Batch</p>
