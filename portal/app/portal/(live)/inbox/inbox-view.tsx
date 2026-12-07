@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { markReplyRead } from "@/app/portal/setup/actions";
 import { setReplyStatusAction } from "@/app/portal/live-campaign/actions";
 import { formatDateTime } from "@/lib/format";
@@ -157,6 +157,13 @@ export function InboxView({ replies, readOnly }: { replies: ClientReplies; readO
     setSelectedId(id);
     read(id, items, setItems);
   }
+
+  // The reply shown when the page opens has been read too.
+  useEffect(() => {
+    if (selectedId) read(selectedId, items, setItems);
+    // Once, for the reply open on arrival; later ones are read by the click.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   async function setStatus(id: string, status: ClientReplyStatus) {
     const result = await setReplyStatusAction(id, status);

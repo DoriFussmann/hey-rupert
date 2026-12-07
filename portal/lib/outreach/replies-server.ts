@@ -426,6 +426,9 @@ export async function decideReply(
     patch.withheld_reason = decision.visibility === "withheld" ? str(decision.reason, 500) : "";
     patch.decided_by = decision.visibility === "pending" ? null : actor;
     patch.decided_at = decision.visibility === "pending" ? null : new Date().toISOString();
+    // Passing it to the client is Rupert saying it is an investor's reply, whatever address it came
+    // from (a personal one, say): it counts as one from here on.
+    if (decision.visibility === "released" || decision.visibility === "other") patch.not_investor = false;
   }
   if (Object.keys(patch).length === 0) return { ok: true, value: null };
   const { data: row, error } = await supabase.from("outreach_replies").update(patch).eq("id", id).select("client_id, firm_id").maybeSingle();
@@ -499,7 +502,6 @@ export async function clientRepliesFor(supabase: ServiceClient, clientId: string
       .select("*")
       .eq("client_id", clientId)
       .in("visibility", ["released", "other"])
-      .eq("not_investor", false)
       .order("received_at", { ascending: false })
       .range(from, to),
   );
@@ -557,8 +559,8 @@ export async function markRepliesRead(supabase: ServiceClient, clientId: string,
 
 /**
  * The client says what they did with a reply in their Investor Inbox. "Meeting booked" also marks
- * the contact's meeting (so the campaign's meetings count moves); changing it back clears a meeting
- * that this button set, never one Instantly reported.
+ * the contact's meeting (so the campaign's meetings count moves); changing it back to "to handle" or
+ * "I replied" clears a meeting that this button set, never one Instantly reported. Closed keeps it.
  */
 export async function setClientReplyStatus(supabase: ServiceClient, clientId: string, id: string, status: ClientReplyStatus): Promise<Result<null>> {
   const { data: reply, error } = await supabase
@@ -572,12 +574,18 @@ export async function setClientReplyStatus(supabase: ServiceClient, clientId: st
   if (!reply) return { ok: false, error: "Reply not found." };
   if (reply.client_status === status) return { ok: true, value: null };
   const now = new Date().toISOString();
-  const saved = await supabase.from("outreach_replies").update({ client_status: status, client_status_at: now, client_read_at: now }).eq("id", id).eq("client_id", clientId);
+  const saved = await supabase
+    .from("outreach_replies")
+    .update({ client_status: status, client_status_at: now, client_read_at: now })
+    .eq("id", id)
+    .eq("client_id", clientId)
+    .eq("visibility", "released");
   if (saved.error) return { ok: false, error: saved.error.message };
   if (reply.message_id) {
     if (status === "meeting") {
       await supabase.from("outreach_messages").update({ meeting_at: now }).eq("id", reply.message_id).eq("client_id", clientId).is("meeting_at", null);
-    } else if (reply.client_status === "meeting" && reply.client_status_at) {
+    } else if (status !== "closed" && reply.client_status === "meeting" && reply.client_status_at) {
+      // Back to "to handle" or "I replied": the meeting was marked by mistake. Closed keeps it: it happened.
       await supabase.from("outreach_messages").update({ meeting_at: null }).eq("id", reply.message_id).eq("client_id", clientId).eq("meeting_at", reply.client_status_at);
     }
   }
