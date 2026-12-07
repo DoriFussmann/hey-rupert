@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { decideReplyAction, prepareReplyAction } from "@/app/admin/outreach-live-actions";
-import { REPLY_LABELS, replyLabelText, suggestsRelease, type ReplyVisibility } from "@/lib/outreach/live";
+import { REPLY_LABELS, clientReplyStatusText, replyLabelText, suggestsRelease, type ReplyVisibility } from "@/lib/outreach/live";
 import type { AdminReply, ReplyNoteField } from "@/lib/outreach/replies-server";
 import { formatDateTime } from "@/lib/format";
 
@@ -131,7 +131,16 @@ function ReplyCard({ reply, drafting, claudeReady, onChange }: { reply: AdminRep
           · {reply.fund_name || reply.lead_email}
         </span>
         <span className="text-body-sm text-muted">{formatDateTime(reply.received_at)}</span>
-        <span className="ml-auto text-body-sm text-secondary">{VISIBILITY_TEXT[reply.visibility]}</span>
+        <span className="ml-auto text-body-sm text-secondary">
+          {VISIBILITY_TEXT[reply.visibility]}
+          {reply.visibility === "released"
+            ? reply.client_status !== "new"
+              ? ` · Client: ${clientReplyStatusText(reply.client_status)}${reply.client_status_at ? `, ${formatDateTime(reply.client_status_at)}` : ""}`
+              : reply.client_read_at
+                ? " · Read by the client"
+                : " · Not read yet"
+            : ""}
+        </span>
       </div>
       <p className="mt-xs text-body-sm text-body">
         From {reply.sender_name ? `${reply.sender_name} · ` : ""}

@@ -18,7 +18,7 @@ import { LiveViewToggle, liveViewFrom, liveViewPath } from "@/components/live-vi
 import { CampaignAnalyticsView } from "@/components/campaign-analytics-view";
 import { PipelineBoard } from "@/components/pipeline-board";
 import { InboxView } from "@/app/portal/(live)/inbox/inbox-view";
-import { clientLiveData, releasedRepliesFor } from "@/lib/outreach/replies-server";
+import { clientLiveData, clientRepliesFor } from "@/lib/outreach/replies-server";
 import { isLiveUnlocked } from "@/lib/checklists";
 
 export const dynamic = "force-dynamic";
@@ -60,7 +60,7 @@ export default async function LiveCampaignPage({
   const sendingNow = data ? !isWeekendDay(data.today) && clock >= data.settings.from && clock < data.settings.to : false;
 
   // Only the chosen view's data is loaded.
-  const replies = client && live && view === "inbox" ? await releasedRepliesFor(createServiceClient(), client.id) : [];
+  const replies = client && live && view === "inbox" ? await clientRepliesFor(createServiceClient(), client.id) : { inbox: [], other: [] };
   const tracker = client && live && view === "tracker" ? await clientLiveData(createServiceClient(), client.id) : null;
   // Analytics presets (Day, 7 Days, 30 Days, Week to Date, Month to Date); defaults to 30 Days.
   const analyticsRange = data && view === "analytics" ? rangeFrom(searchParams ?? {}, data.today, data.launchDay, "30d") : null;
