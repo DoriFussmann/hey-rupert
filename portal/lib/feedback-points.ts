@@ -219,10 +219,16 @@ export function handoverBlocked(parts: {
   narrativeFinalized: boolean;
   feedbackConfirmed: boolean;
   questionsConfirmed: boolean;
+  /** False when the points were confirmed after the narrative was finalized (narrativeOutOfDate). */
+  narrativeCurrent?: boolean;
 }): string | null {
   const missing = [
     parts.pointsConfirmed ? null : "confirm the 3 strongest selling points",
-    parts.narrativeFinalized ? null : "finalize the Outreach Narrative",
+    !parts.narrativeFinalized
+      ? "finalize the Outreach Narrative"
+      : parts.narrativeCurrent === false
+        ? "refresh the Outreach Narrative from the selling points and finalize it again"
+        : null,
     parts.feedbackConfirmed ? null : "confirm the Company Materials Feedback",
     parts.questionsConfirmed ? null : "confirm the questions for the founder",
   ].filter((item): item is string => Boolean(item));

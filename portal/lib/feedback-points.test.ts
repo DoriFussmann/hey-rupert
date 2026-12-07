@@ -154,6 +154,11 @@ test("a narrative goes to the client only with all four parts confirmed", () => 
   const all = { pointsConfirmed: true, narrativeFinalized: true, feedbackConfirmed: true, questionsConfirmed: true };
   assert.equal(handoverBlocked(all), null);
   assert.equal(handoverBlocked({ ...all, pointsConfirmed: false }), "First confirm the 3 strongest selling points.");
+  assert.equal(handoverBlocked({ ...all, narrativeCurrent: true }), null);
+  assert.equal(
+    handoverBlocked({ ...all, narrativeCurrent: false }),
+    "First refresh the Outreach Narrative from the selling points and finalize it again.",
+  );
   assert.equal(
     handoverBlocked({ ...all, pointsConfirmed: false, narrativeFinalized: false }),
     "First confirm the 3 strongest selling points and finalize the Outreach Narrative.",

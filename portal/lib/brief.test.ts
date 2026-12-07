@@ -19,6 +19,7 @@ import {
   emptySections,
   stripCitations,
   topTopics,
+  narrativeOutOfDate,
 } from "./brief.ts";
 
 test("the brief: abstract, fourteen deck-structure topics, questions; ten selling points; twenty deck topics", () => {
@@ -196,4 +197,12 @@ test("asDeck: a stage skipped for no deck stays confirmed with no points; otherw
   const withPoints = asDeck({ chosen: ["team"], skipped: true, confirmed_at: at });
   assert.equal(withPoints.skipped, false);
   assert.equal(withPoints.confirmed_at, at);
+});
+
+test("the narrative is out of date when the points were confirmed after it was finalized", () => {
+  assert.equal(narrativeOutOfDate("2026-12-07T19:36:41.822Z", "2026-12-03T17:59:25.392Z"), true);
+  assert.equal(narrativeOutOfDate("2026-12-03T17:00:00.000Z", "2026-12-03T17:59:25.392Z"), false);
+  assert.equal(narrativeOutOfDate(null, "2026-12-03T17:59:25.392Z"), false);
+  assert.equal(narrativeOutOfDate("2026-12-07T19:36:41.822Z", null), false);
+  assert.equal(narrativeOutOfDate("nonsense", "2026-12-03T17:59:25.392Z"), false);
 });
