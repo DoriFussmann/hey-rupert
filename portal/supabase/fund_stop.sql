@@ -16,6 +16,8 @@ update public.outreach_messages m
     select client_id, firm_id, min(received_at) as at
       from public.outreach_replies
      where firm_id <> '' and not auto_reply and not not_investor
+       -- Not mail Rupert withheld as someone else's, nor a test run's + address.
+       and visibility <> 'withheld' and lead_email !~* '\+[a-z0-9-]*[0-9a-f]{8}@'
        and (label is null or label not in ('wrong_person', 'out_of_office', 'bounce'))
      group by client_id, firm_id
   ) r

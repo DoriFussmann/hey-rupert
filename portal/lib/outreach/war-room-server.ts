@@ -153,7 +153,7 @@ function liveClient(input: {
   // Leads: approved investors not in Instantly yet (a contact the check failed doesn't count).
   const active = messages.filter((m) => m.slot === "active");
   const started = active.filter((m) => m.pushed_at).length;
-  const waiting = active.filter((m) => !m.pushed_at && isApproved(m) && m.send_check !== "fail");
+  const waiting = active.filter((m) => !m.pushed_at && isApproved(m) && m.send_check !== "fail" && !m.fund_stopped_at);
   const remaining = waiting.length;
 
   const nextPushDay = targetSendDay(now, tz);

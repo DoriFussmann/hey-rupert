@@ -894,7 +894,9 @@ export function replyText(text: string | null | undefined, html: string | null |
           .replace(/&gt;/g, ">");
   const lines = source.replace(/\r/g, "").split("\n");
   const cut = lines.findIndex((line) => /^On .+ wrote:\s*$/.test(line.trim()) || /^-{2,}\s*(Original|Forwarded) Message/i.test(line.trim()) || /^From: /.test(line.trim()));
-  return (cut > 0 ? lines.slice(0, cut) : lines).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  // Cut only when something was written above the quoted part.
+  const above = cut > 0 ? lines.slice(0, cut) : lines;
+  return (above.some((line) => line.trim()) ? above : lines).join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
 // ---------------------------------------------------------------------------

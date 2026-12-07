@@ -418,7 +418,7 @@ function contextFor(supabase: ServiceClient, client: ScopeClient, weekStart: str
     const [m, d] = await Promise.all([messages(), data()]);
     const paused = Boolean(client.campaign.paused_at);
     // Waiting: the War Room's count (approved, not in Instantly, not failed by the check).
-    const waiting = m.filter((x) => x.slot === "active" && !x.pushed_at && isApproved(x) && x.send_check !== "fail").length;
+    const waiting = m.filter((x) => x.slot === "active" && !x.pushed_at && isApproved(x) && x.send_check !== "fail" && !x.fund_stopped_at).length;
     // Available: what the queue can give TODAY, the same queue the push reads (CEO, 2026-12-06: the week is
     // filled on push day; a second contact still inside its delay isn't counted, the next fund is taken).
     const available = dripQueue(m, { delayDays: d.settings.wave2_delay_days, releasedEarly: Boolean(client.campaign.wave2_pushed_at), limit: 0 }).filter(
