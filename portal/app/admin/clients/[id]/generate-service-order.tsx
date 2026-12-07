@@ -392,6 +392,13 @@ export function GenerateServiceOrder({
                 <p className="text-body-sm text-success">{success}</p>
               ) : null}
               <ModalButton label="History" title="Send Log" size="lg">
+{/* Archive and Restore are in this dialog: their result shows here too. */}
+{error ? (
+  <p role="alert" className="mb-md text-body-sm text-error">
+    {error}
+  </p>
+) : null}
+{success ? <p className="mb-md text-body-sm text-success">{success}</p> : null}
                 <div className="flex flex-wrap items-end justify-between gap-md">
                   <p className="text-body-sm text-muted">
                     Archiving the active Service Order removes it from the portal.

@@ -201,6 +201,13 @@ export function GenerateStatementOfWork({
                 </div>
               </dl>
               <ModalButton label="History" title="Send Log" size="lg">
+{/* Archive and Restore are in this dialog: their result shows here too. */}
+{error ? (
+  <p role="alert" className="mb-md text-body-sm text-error">
+    {error}
+  </p>
+) : null}
+{success ? <p className="mb-md text-body-sm text-success">{success}</p> : null}
                 <div className="flex flex-wrap items-end justify-between gap-md">
                   <p className="text-body-sm text-muted">
                     One record is written when you send. Archive a row to hide it.
@@ -285,7 +292,9 @@ export function GenerateStatementOfWork({
             title={
               hasDraft
                 ? "Statement of Work Text — Template from Forms"
-                : "Statement of Work Text — Sent to Client"
+                : sentContent.trim()
+                  ? "Statement of Work Text — Sent to Client"
+                  : "Statement of Work Text"
             }
           >
             {shownText ? (
