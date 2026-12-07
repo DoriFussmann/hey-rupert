@@ -7,7 +7,8 @@ import { flowSmallButton } from "@/components/flow/flow-layout";
 // A button that opens its content in a dialog over the page, for anything
 // Rupert reads now and then rather than every time: an explanation, a send
 // log, a preview, account settings. The content stays mounted while the
-// dialog is closed, so a half-typed form survives closing and reopening.
+// dialog is closed, so a half-typed form survives closing and reopening
+// (`lazy` turns that off: a heavy read-only preview renders only while open).
 //
 // Drawn in the page (not a native <dialog>): the "Are you sure?" dialog
 // (askConfirm) is appended to <body> and has to show above this one.
@@ -23,6 +24,7 @@ export function ModalButton({
   className = flowSmallButton,
   ariaLabel,
   disabled = false,
+  lazy = false,
   children,
 }: {
   /** What the button shows. */
@@ -34,6 +36,8 @@ export function ModalButton({
   className?: string;
   ariaLabel?: string;
   disabled?: boolean;
+  /** Render the content only while the dialog is open. For read-only previews; never for forms. */
+  lazy?: boolean;
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -99,7 +103,7 @@ export function ModalButton({
                     Close
                   </button>
                 </div>
-                <div className="min-w-0 px-lg py-lg text-left">{children}</div>
+                <div className="min-w-0 px-lg py-lg text-left">{lazy && !open ? null : children}</div>
               </div>
             </div>,
             document.body,

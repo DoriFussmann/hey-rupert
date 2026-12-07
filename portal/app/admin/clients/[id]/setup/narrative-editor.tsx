@@ -14,11 +14,11 @@ import { FounderQuestions } from "@/components/setup/founder-questions";
 import {
   ClientAnswer,
   ClientQuestions,
-  StepFrame,
+  adminStatus,
   inputClass,
-  primaryButton,
-  secondaryButton,
 } from "@/app/admin/clients/[id]/setup/shared";
+import { FlowLayout, FlowPanel, flowButton, flowPrimaryButton } from "@/components/flow/flow-layout";
+import { InfoButton } from "@/components/flow/modal-button";
 import { formatDateAtTime } from "@/lib/format";
 import {
   asClientEmail,
@@ -90,7 +90,10 @@ function NarrativeEditorInner({
   claudeReady,
   fileLinks,
   live,
+  aside,
 }: {
+  /** Shown at the very top of the left column: the step's feedback inbox. */
+  aside?: React.ReactNode;
   /** Where the editor stands, for the wrapper that decides when to start it again. */
   live: React.MutableRefObject<EditorState | null>;
   clientId: string;
@@ -172,129 +175,81 @@ function NarrativeEditorInner({
         ? "Confirm the questions for the founder in the Company Brief (stage 4) first."
         : narrativeProblem(narrative);
 
-  return (
-    <StepFrame
-      item={item}
-      action={
-        <Link href={`/admin/clients/${clientId}#setup-brief`} className={`${hasText ? secondaryButton : primaryButton} no-underline`}>
+  const status = adminStatus(item);
+
+  const left = (
+    <>
+      {aside}
+      <FlowPanel tone={item.status === "waiting" ? "mine" : "plain"} title={item.title} meta={status.label}>
+        <Link
+          href={`/admin/clients/${clientId}#setup-brief`}
+          className={`${hasText ? flowButton : flowPrimaryButton} w-full no-underline`}
+        >
           {changesRequested ? "Rewrite in the Company Brief" : "Edit in the Company Brief"}
         </Link>
-      }
-    >
-      <p className="px-lg pt-md text-body-sm text-muted" aria-live="polite">
-        {!claudeReady
-          ? "Claude is not configured (ANTHROPIC_API_KEY)."
-          : !hasText
-            ? materialsSubmitted || legacyFeedback
-              ? "Stage 5 of the Company Brief: write and finalize the narrative and the feedback there, then draft the email and push here."
-              : "The Company Brief opens once the client's intake is in."
-            : changesRequested
-              ? "The client asked for changes. Unlock the narrative in the Company Brief, Rewrite With Client's Changes, Finalize, then send again here."
-              : sendProblem ?? "Ready: draft the email and push."}{" "}
-        {sendStatus(row)}
-      </p>
-      {message ? (
-        <p
-          role={message.kind === "error" ? "alert" : "status"}
-          className={`px-lg pt-sm text-body-sm ${message.kind === "ok" ? "text-success" : "text-error"}`}
-        >
-          {message.text}
+        <p className="text-body-sm text-muted" aria-live="polite">
+          {!claudeReady
+            ? "Claude is not configured (ANTHROPIC_API_KEY)."
+            : !hasText
+              ? materialsSubmitted || legacyFeedback
+                ? "Stage 5 of the Company Brief: write and finalize the narrative and the feedback there, then draft the email and push here."
+                : "The Company Brief opens once the client's intake is in."
+              : changesRequested
+                ? "The client asked for changes. Unlock the narrative in the Company Brief, Rewrite With Client's Changes, Finalize, then send again here."
+                : sendProblem ?? "Ready: draft the email and push."}{" "}
+          {sendStatus(row)}
         </p>
-      ) : null}
-      <ClientAnswer row={row} hideWaiting />
-      <ClientQuestions clientId={clientId} step="framing" row={row} />
-      {confirmed ? (
-        <section className="mx-lg mt-md rounded-md border border-border bg-background px-md py-sm">
-          <p className="text-body-sm text-secondary">
-            The client confirmed this narrative. To use new facts without asking them again: update the
-            Company Brief, Rewrite From Brief, edit, then Save as Internal Update. The email copy is
-            written from it; the client&apos;s page keeps the version they confirmed.
-            {internalAt ? ` Internal update saved ${formatDateAtTime(internalAt)}.` : ""}
+        {message ? (
+          <p
+            role={message.kind === "error" ? "alert" : "status"}
+            className={`text-body-sm ${message.kind === "ok" ? "text-success" : "text-error"}`}
+          >
+            {message.text}
           </p>
+        ) : null}
+        <ClientAnswer row={row} hideWaiting />
+        <ClientQuestions clientId={clientId} step="framing" row={row} />
+      </FlowPanel>
+      {confirmed ? (
+        <FlowPanel
+          title="Internal Update"
+          actions={
+            <InfoButton title="Internal Update">
+              <p>
+                The client confirmed this narrative. To use new facts without asking them again: update the
+                Company Brief, Rewrite From Brief, edit, then Save as Internal Update. The email copy is
+                written from it; the client&apos;s page keeps the version they confirmed.
+              </p>
+            </InfoButton>
+          }
+        >
+          {internalAt ? <p className="text-body-sm text-secondary">Internal update saved {formatDateAtTime(internalAt)}.</p> : null}
           <button
             type="button"
-            className={`${secondaryButton} mt-sm`}
+            className={`${flowButton} w-full`}
             disabled={pending !== null}
             onClick={() => void onInternalUpdate()}
           >
             {pending === "internal" ? "Saving…" : "Save as Internal Update"}
           </button>
-        </section>
+        </FlowPanel>
       ) : null}
-      {changesRequested && narrative.change_summary ? (
-        <section className="mx-lg mt-md rounded-md border border-primary/30 bg-primary-tint px-md py-sm">
-          <p className={labelClass}>What Changed · only you see this</p>
-          <MarkdownBody
-            content={narrative.change_summary}
-            emptyLabel=""
-            className="sow-markdown mt-xs text-body-sm"
-          />
-          <p className="mt-xs text-body-sm text-muted">
-            Draft Email uses this list. If you change more by hand, edit the email to match.
-          </p>
-        </section>
-      ) : null}
-
-      <div className="grid gap-lg px-lg py-md">
-        {hasText ? (
-          <section className="rounded-card border border-border bg-background px-md py-md">
-            <p className={labelClass}>The Outreach Narrative · what the client reads and confirms</p>
-            {narrative.statement ? (
-              <div className="mt-sm">
-                <NarrativeStatementView statement={narrative.statement} />
-              </div>
-            ) : (
-              <MarkdownBody content={narrative.summary} emptyLabel="Not written yet." className="sow-markdown mt-xs text-body-sm" />
-            )}
-            {narrative.core.trim() ? (
-            <details className="mt-sm text-body-sm">
-              <summary className="cursor-pointer text-label uppercase tracking-label text-muted">Core Story, Key Messages and Approach · Stay with You</summary>
-              <div className="mt-sm grid gap-md">
-                <MarkdownBody content={narrative.core} emptyLabel="" className="sow-markdown" />
-                <MarkdownBody content={narrative.key_messages} emptyLabel="" className="sow-markdown" />
-                <MarkdownBody content={narrative.approach} emptyLabel="" className="sow-markdown" />
-              </div>
-            </details>
-            ) : null}
-          </section>
-        ) : null}
-
-        {feedback?.improvements.trim() ? (
-          <section className="rounded-card border border-border bg-background px-md py-md">
-            <p className={labelClass}>Company Materials Feedback · for the client to read</p>
-            <MarkdownBody content={feedback.improvements} emptyLabel="" className="sow-markdown mt-xs text-body-sm" />
-          </section>
-        ) : null}
-
-        {narrative.founder_questions && narrative.founder_questions.length > 0 ? (
-          <section className="rounded-card border border-border bg-background px-md py-md">
-            <p className={labelClass}>Questions for the founder · answered on their page</p>
-            <ul className="mt-sm list-disc space-y-xs pl-md text-body-sm">
-              {narrative.founder_questions.map((item) => (
-                <li key={item.id}>{item.question}</li>
-              ))}
-            </ul>
-          </section>
-        ) : null}
+      <FlowPanel>
         <div>
-          <p className={labelClass}>What happens next</p>
-          <p className="mb-sm mt-xs text-body-sm text-muted">
-            Shown to the client above Confirm. Edit it for this client if you need to.
-          </p>
+          <div className="flex items-center justify-between gap-sm">
+            <p className={labelClass}>What happens next</p>
+            <InfoButton title="What Happens Next">
+              <p>Shown to the client above Confirm. Edit it for this client if you need to.</p>
+            </InfoButton>
+          </div>
           <textarea
             aria-label="What happens next"
-            className={`${inputClass} min-h-[96px] resize-y`}
+            className={`${inputClass} mt-sm min-h-[96px] resize-y`}
             value={narrative.next_steps}
             maxLength={2000}
             onChange={(event) => update({ next_steps: event.target.value })}
           />
         </div>
-        {narrativeHasEarlierDraft(narrative) ? (
-          <p className="text-body-sm text-muted">
-            This narrative also carries email and LinkedIn copy from before Email Copy became its
-            own step. It is read only; the client sees it as Earlier draft.
-          </p>
-        ) : null}
         <FilesLinksEditor
           clientId={clientId}
           attachments={narrative.attachments}
@@ -303,8 +258,7 @@ function NarrativeEditorInner({
           disabled={pending !== null}
           onChange={(patch) => update(patch)}
         />
-      </div>
-
+      </FlowPanel>
       <DocumentStep
         clientId={clientId}
         step="framing"
@@ -321,7 +275,82 @@ function NarrativeEditorInner({
         autoSave
         pushSummary="Pushes The Outreach Narrative (and what happens next), the Company Materials Feedback, the questions for the founder, and the files and links above to the client's portal as a new version, and sends them this email. They confirm the narrative there, ask a question or ask for changes, and can comment on the feedback. The core story, key messages and approach stay with you; the emails are written from them."
       />
-    </StepFrame>
+    </>
+  );
+
+  const right = (
+    <>
+      {changesRequested && narrative.change_summary ? (
+        <FlowPanel tone="mine">
+          <p className={labelClass}>What Changed · only you see this</p>
+          <MarkdownBody
+            content={narrative.change_summary}
+            emptyLabel=""
+            className="sow-markdown text-body-sm"
+          />
+          <p className="text-body-sm text-muted">
+            Draft Email uses this list. If you change more by hand, edit the email to match.
+          </p>
+        </FlowPanel>
+      ) : null}
+
+      {hasText ? (
+        <FlowPanel>
+          <p className={labelClass}>The Outreach Narrative · what the client reads and confirms</p>
+          {narrative.statement ? (
+            <div>
+              <NarrativeStatementView statement={narrative.statement} />
+            </div>
+          ) : (
+            <MarkdownBody content={narrative.summary} emptyLabel="Not written yet." className="sow-markdown text-body-sm" />
+          )}
+          {narrative.core.trim() ? (
+          <details className="text-body-sm">
+            <summary className="cursor-pointer text-label uppercase tracking-label text-muted">Core Story, Key Messages and Approach · Stay with You</summary>
+            <div className="mt-sm grid gap-md">
+              <MarkdownBody content={narrative.core} emptyLabel="" className="sow-markdown" />
+              <MarkdownBody content={narrative.key_messages} emptyLabel="" className="sow-markdown" />
+              <MarkdownBody content={narrative.approach} emptyLabel="" className="sow-markdown" />
+            </div>
+          </details>
+          ) : null}
+        </FlowPanel>
+      ) : (
+        <FlowPanel title="Outreach Narrative">
+          <p className="text-body-sm text-muted">Not written yet.</p>
+        </FlowPanel>
+      )}
+
+      {feedback?.improvements.trim() ? (
+        <FlowPanel>
+          <p className={labelClass}>Company Materials Feedback · for the client to read</p>
+          <MarkdownBody content={feedback.improvements} emptyLabel="" className="sow-markdown text-body-sm" />
+        </FlowPanel>
+      ) : null}
+
+      {narrative.founder_questions && narrative.founder_questions.length > 0 ? (
+        <FlowPanel>
+          <p className={labelClass}>Questions for the founder · answered on their page</p>
+          <ul className="list-disc space-y-xs pl-md text-body-sm">
+            {narrative.founder_questions.map((item) => (
+              <li key={item.id}>{item.question}</li>
+            ))}
+          </ul>
+        </FlowPanel>
+      ) : null}
+      {narrativeHasEarlierDraft(narrative) ? (
+        <p className="text-body-sm text-muted">
+          This narrative also carries email and LinkedIn copy from before Email Copy became its
+          own step. It is read only; the client sees it as Earlier draft.
+        </p>
+      ) : null}
+    </>
+  );
+
+  return (
+    <section id={`setup-${item.id}`} className={`mt-lg ${item.status === "open" ? "opacity-60" : ""}`}>
+      <FlowLayout left={left} right={right} />
+    </section>
   );
 }
 

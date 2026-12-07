@@ -356,7 +356,7 @@ export function DocumentStep({
           />
         </div>
         {step === "investor_list" && email.body.trim() ? (
-          <ModalButton label="Preview Email" title="Email Preview" size="lg" className={`${flowButton} w-full`}>
+          <ModalButton label="Preview Email" title="Email Preview" size="lg" lazy className={`${flowButton} w-full`}>
             <p className="text-body text-heading">{email.subject.trim() || "(no subject)"}</p>
             <iframe
               title="Email preview"
@@ -406,7 +406,7 @@ export function DocumentStep({
             {pending === "save" ? "Saving…" : "Save Draft"}
           </button>
           {clientPreview ? (
-            <ModalButton label="Preview as Client" title="Preview as Client" size="xl" className={`${flowButton} w-full`}>
+            <ModalButton label="Preview as Client" title="Preview as Client" size="xl" lazy className={`${flowButton} w-full`}>
               <p className={labelClass}>Preview as the Client · nothing is saved or sent</p>
               <div className="mt-md rounded-card border border-border bg-surface px-lg py-md">
                 <p className="text-body-sm text-muted">Their portal, after you push version {nextVersion}</p>

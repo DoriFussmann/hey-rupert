@@ -31,10 +31,11 @@ import {
   ClientAnswer,
   ClientQuestions,
   EarlierRounds,
-  StepFrame,
+  adminStatus,
   inputClass,
-  secondaryButton,
 } from "@/app/admin/clients/[id]/setup/shared";
+import { FlowLayout, FlowPanel, flowButton } from "@/components/flow/flow-layout";
+import { InfoButton } from "@/components/flow/modal-button";
 
 const hasContent = emailCopyHasContent;
 
@@ -67,7 +68,10 @@ export function EmailCopyPanel({
   company,
   claudeReady,
   pushWarning = null,
+  aside,
 }: {
+  /** Shown at the very top of the left column: the step's feedback inbox. */
+  aside?: React.ReactNode;
   clientId: string;
   item: SetupItem;
   row: SetupStepState | null;
@@ -286,88 +290,86 @@ export function EmailCopyPanel({
     }));
   }
 
+  const status = adminStatus(item);
+  const intro = bySource
+    ? undefined
+    : byType
+      ? "Written by fund type, in the styles set under Emails → Investor email styles. Core: an approach and a template per fund type; each Core contact later gets a personal version from {{quick_fact}}. Sphere, Tier 3 and Tier 4: one sequence per fund type, with a line per tier as {{tier_line}}. Funds the client marked as known are left out."
+      : "A first email and two follow-ups for each fit tier. Leave a follow-up subject blank to send it in the same thread. Use placeholders like {{first_name}} and {{fund_name}} for personal details.";
+
   const tabClass = (active: boolean) =>
-    `rounded-md px-md py-sm text-body-sm transition-colors duration-hover ${
+    `w-full rounded-md px-md py-sm text-left text-body-sm transition-colors duration-hover ${
       active
         ? "bg-primary text-white"
         : "border border-border bg-surface text-secondary hover:text-heading"
     }`;
 
-  return (
-    <StepFrame
-      item={item}
-      intro={
-        bySource
-          ? undefined
-          : byType
-          ? "Written by fund type, in the styles set under Emails → Investor email styles. Core: an approach and a template per fund type; each Core contact later gets a personal version from {{quick_fact}}. Sphere, Tier 3 and Tier 4: one sequence per fund type, with a line per tier as {{tier_line}}. Funds the client marked as known are left out."
-          : "A first email and two follow-ups for each fit tier. Leave a follow-up subject blank to send it in the same thread. Use placeholders like {{first_name}} and {{fund_name}} for personal details."
-      }
-    >
-      <p className="px-lg pt-md text-body-sm text-muted">{sendStatus(row)}</p>
-      <ClientAnswer row={row} hideWaiting />
-      <ClientQuestions clientId={clientId} step="email_copy" row={row} />
+  const legacyTiers = !typedMode && !sourceView;
+  const left = (
+    <>
+      {aside}
+      <FlowPanel
+        tone={item.status === "waiting" ? "mine" : "plain"}
+        title={item.title}
+        meta={status.label}
+        actions={
+          intro ? (
+            <InfoButton title="About Email Copy">
+              <p>{intro}</p>
+            </InfoButton>
+          ) : undefined
+        }
+      >
+        <p className="text-body-sm text-muted">{sendStatus(row)}</p>
+        <ClientAnswer row={row} hideWaiting />
+        <ClientQuestions clientId={clientId} step="email_copy" row={row} />
+        <EarlierRounds row={row} />
+      </FlowPanel>
       {bySource ? null : (
-      <div className="flex flex-wrap items-center gap-sm border-b border-border px-lg py-md">
-        <button
-          type="button"
-          className={secondaryButton}
-          disabled={drafting || !claudeReady}
-          onClick={onDraft}
-        >
-          {drafting
-            ? "Drafting…"
-            : changesRequested
-              ? "Rebuild with Client's Changes"
-              : byType
-                ? "Draft by Fund Type"
-                : "Draft with AI"}
-        </button>
-        <p className="text-body-sm text-muted" aria-live="polite">
-          {drafting
-            ? byType
-              ? "Writing the copy for each fund type. Usually under a minute."
-              : `Writing the ${tiers.length * 3} emails. Usually under a minute.`
-            : !claudeReady
-              ? "Claude is not configured (ANTHROPIC_API_KEY)."
-              : byType
-                ? "Uses the AI Agents → Email copy by fund type instructions."
-                : "Uses the AI Agents → Email copy instructions."}
-        </p>
-        {message ? (
-          <p
-            className={`w-full text-body-sm ${message.kind === "error" ? "text-error" : "text-success"}`}
-            role={message.kind === "error" ? "alert" : "status"}
+        <FlowPanel>
+          <button
+            type="button"
+            className={`${flowButton} w-full`}
+            disabled={drafting || !claudeReady}
+            onClick={onDraft}
           >
-            {message.text}
+            {drafting
+              ? "Drafting…"
+              : changesRequested
+                ? "Rebuild with Client's Changes"
+                : byType
+                  ? "Draft by Fund Type"
+                  : "Draft with AI"}
+          </button>
+          <p className="text-body-sm text-muted" aria-live="polite">
+            {drafting
+              ? byType
+                ? "Writing the copy for each fund type. Usually under a minute."
+                : `Writing the ${tiers.length * 3} emails. Usually under a minute.`
+              : !claudeReady
+                ? "Claude is not configured (ANTHROPIC_API_KEY)."
+                : byType
+                  ? "Uses the AI Agents → Email copy by fund type instructions."
+                  : "Uses the AI Agents → Email copy instructions."}
           </p>
-        ) : null}
-      </div>
+          {message ? (
+            <p
+              className={`text-body-sm ${message.kind === "error" ? "text-error" : "text-success"}`}
+              role={message.kind === "error" ? "alert" : "status"}
+            >
+              {message.text}
+            </p>
+          ) : null}
+        </FlowPanel>
       )}
-      {sourceView ? (
-        copy.by_source && copy.by_source.groups.length ? (
-          <SourceCopyEditor
-            copy={copy.by_source}
-            onChange={(by_source) => setCopy((current) => ({ ...current, by_source }))}
-            clientNotes={clientNotes}
-            narrative={narrative}
-            company={company}
-            workspace={workspace}
-          />
-        ) : (
-          <p className={`px-lg py-lg text-body-sm ${workspaceError ? "text-error" : "text-muted"}`} role={workspaceError ? "alert" : undefined}>
-            {workspaceError ?? (bySource ? "Loading the plan's funds…" : "No copy yet.")}
-          </p>
-        )
-      ) : null}
       {byType && !typedMode ? (
-        <p role="alert" className="mx-lg mt-md rounded-md border border-warning/40 px-md py-sm text-body-sm text-warning">
+        <p role="alert" className="rounded-md border border-warning/40 px-md py-sm text-body-sm text-warning">
           This copy has one sequence per tier. Click Draft by fund type to rewrite it by fund type (it replaces this draft;
           the copy already sent to the client is not changed).
         </p>
       ) : null}
       {schemeMismatch && !typedMode && !bySource ? (
-        <div role="alert" className="mx-lg mt-md rounded-md border border-warning/40 px-md py-sm text-body-sm text-warning">
+        <div role="alert" className="rounded-md border border-warning/40 px-md py-sm text-body-sm text-warning">
           This copy has {copyScheme === "four" ? "four" : "three"} tiers; the confirmed investor list has{" "}
           {listScheme === "four" ? "four" : "three"}.{" "}
           <button type="button" className="text-primary underline hover:text-primary-hover" onClick={startListScheme}>
@@ -375,44 +377,27 @@ export function EmailCopyPanel({
           </button>
         </div>
       ) : null}
-      {typedMode ? (
-        copy.typed ? (
-          <TypedCopyEditor
-            typed={copy.typed}
-            onChange={(typed) => setCopy((current) => ({ ...current, typed }))}
-            onRedraft={onRedraft}
-            busy={drafting}
-            canDraft={claudeReady}
-            clientNotes={clientNotes}
-            previewLeads={previewLeads}
-          />
-        ) : (
-          <p className="px-lg py-lg text-body-sm text-muted">
-            No copy yet. Click Draft by fund type: it groups the confirmed list&apos;s funds by type and writes each group
-            in its style.
-          </p>
-        )
-      ) : null}
-      <div className="px-lg py-md">
-        {typedMode || sourceView ? null : (<>
-        <div className="flex flex-wrap items-center gap-sm" role="tablist" aria-label="Tier">
-          {tiers.map((entry) => {
-            const count = schemeMismatch ? 0 : tierCounts.find((item) => item.tier === entry.tier)?.count ?? 0;
-            return (
-              <button
-                key={entry.tier}
-                type="button"
-                role="tab"
-                aria-selected={activeTier === entry.tier}
-                className={tabClass(activeTier === entry.tier)}
-                onClick={() => setTier(entry.tier)}
-              >
-                {entry.label} · {entry.detail}
-                {count ? ` · ${count}` : ""}
-              </button>
-            );
-          })}
-          <span className="ml-auto flex flex-wrap gap-xs text-body-sm text-muted">
+      {legacyTiers ? (
+        <FlowPanel title="Tier">
+          <div className="grid gap-xs" role="tablist" aria-label="Tier">
+            {tiers.map((entry) => {
+              const count = schemeMismatch ? 0 : tierCounts.find((item) => item.tier === entry.tier)?.count ?? 0;
+              return (
+                <button
+                  key={entry.tier}
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTier === entry.tier}
+                  className={tabClass(activeTier === entry.tier)}
+                  onClick={() => setTier(entry.tier)}
+                >
+                  {entry.label} · {entry.detail}
+                  {count ? ` · ${count}` : ""}
+                </button>
+              );
+            })}
+          </div>
+          <span className="flex flex-wrap gap-xs text-body-sm text-muted">
             Copy from:
             {tiers.filter((entry) => entry.tier !== activeTier).map((entry) => (
               <button
@@ -425,49 +410,21 @@ export function EmailCopyPanel({
               </button>
             ))}
           </span>
-        </div>
-
-        <ol className="mt-md space-y-lg">
-          {tierEmails(copy, activeTier).map((email, index) => (
-            <li key={`${activeTier}-${index}`}>
-              <p className="text-label uppercase tracking-label text-muted">
-                {EMAIL_SEQUENCE_LABELS[index]}
-              </p>
-              <input
-                className={`${inputClass} mt-sm`}
-                value={email.subject}
-                maxLength={300}
-                onChange={(event) => update(index, "subject", event.target.value)}
-                placeholder={index === 0 ? "Subject" : "Subject (blank = same thread)"}
-                aria-label={`${tierName(activeTier)} ${EMAIL_SEQUENCE_LABELS[index]} subject`}
-              />
-              <EmailBodyField
-                className={inputClass}
-                value={email.body}
-                onChange={(value) => update(index, "body", value)}
-                placeholder="Body"
-                label={`${tierName(activeTier)} ${EMAIL_SEQUENCE_LABELS[index]} body`}
-              />
-            </li>
-          ))}
-        </ol>
-
-        </>)}
-        {pushWarning && typedMode ? (
-          <p className="mt-md text-body-sm text-warning">
-            Before pushing: {pushWarning}{" "}
-            <a href="#setup-core-contacts" className="text-primary underline hover:text-primary-hover">
-              Go to Core contacts
-            </a>
-          </p>
-        ) : null}
-        {problems.length > 0 ? (
-          <p className="mt-md text-body-sm text-muted">
-            Before pushing: {problems.join(" ")}
-          </p>
-        ) : null}
-      </div>
-      <EarlierRounds row={row} />
+        </FlowPanel>
+      ) : null}
+      {pushWarning && typedMode ? (
+        <p className="text-body-sm text-warning">
+          Before pushing: {pushWarning}{" "}
+          <a href="#setup-core-contacts" className="text-primary underline hover:text-primary-hover">
+            Go to Core contacts
+          </a>
+        </p>
+      ) : null}
+      {problems.length > 0 ? (
+        <p className="text-body-sm text-muted">
+          Before pushing: {problems.join(" ")}
+        </p>
+      ) : null}
       <DocumentStep
         clientId={clientId}
         step="email_copy"
@@ -493,6 +450,83 @@ export function EmailCopyPanel({
           />
         }
       />
-    </StepFrame>
+    </>
+  );
+
+  const right = (
+    <>
+      {sourceView ? (
+        copy.by_source && copy.by_source.groups.length ? (
+          <SourceCopyEditor
+            copy={copy.by_source}
+            onChange={(by_source) => setCopy((current) => ({ ...current, by_source }))}
+            clientNotes={clientNotes}
+            narrative={narrative}
+            company={company}
+            workspace={workspace}
+          />
+        ) : (
+          <FlowPanel title="Email Copy">
+            <p className={`text-body-sm ${workspaceError ? "text-error" : "text-muted"}`} role={workspaceError ? "alert" : undefined}>
+              {workspaceError ?? (bySource ? "Loading the plan's funds…" : "No copy yet.")}
+            </p>
+          </FlowPanel>
+        )
+      ) : null}
+      {typedMode ? (
+        copy.typed ? (
+          <TypedCopyEditor
+            typed={copy.typed}
+            onChange={(typed) => setCopy((current) => ({ ...current, typed }))}
+            onRedraft={onRedraft}
+            busy={drafting}
+            canDraft={claudeReady}
+            clientNotes={clientNotes}
+            previewLeads={previewLeads}
+          />
+        ) : (
+          <FlowPanel title="Email Copy">
+            <p className="text-body-sm text-muted">
+              No copy yet. Click Draft by fund type: it groups the confirmed list&apos;s funds by type and writes each group
+              in its style.
+            </p>
+          </FlowPanel>
+        )
+      ) : null}
+      {legacyTiers ? (
+        <FlowPanel title="Email Copy">
+          <ol className="space-y-lg">
+            {tierEmails(copy, activeTier).map((email, index) => (
+              <li key={`${activeTier}-${index}`}>
+                <p className="text-label uppercase tracking-label text-muted">
+                  {EMAIL_SEQUENCE_LABELS[index]}
+                </p>
+                <input
+                  className={`${inputClass} mt-sm`}
+                  value={email.subject}
+                  maxLength={300}
+                  onChange={(event) => update(index, "subject", event.target.value)}
+                  placeholder={index === 0 ? "Subject" : "Subject (blank = same thread)"}
+                  aria-label={`${tierName(activeTier)} ${EMAIL_SEQUENCE_LABELS[index]} subject`}
+                />
+                <EmailBodyField
+                  className={inputClass}
+                  value={email.body}
+                  onChange={(value) => update(index, "body", value)}
+                  placeholder="Body"
+                  label={`${tierName(activeTier)} ${EMAIL_SEQUENCE_LABELS[index]} body`}
+                />
+              </li>
+            ))}
+          </ol>
+        </FlowPanel>
+      ) : null}
+    </>
+  );
+
+  return (
+    <section id={`setup-${item.id}`} className={`mt-lg ${item.status === "open" ? "opacity-60" : ""}`}>
+      <FlowLayout left={left} right={right} />
+    </section>
   );
 }

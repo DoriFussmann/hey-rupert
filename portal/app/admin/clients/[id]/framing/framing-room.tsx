@@ -1224,19 +1224,16 @@ function SendStage({
   clientId,
   brief,
   narrative,
-  founderQuestions,
   clientEmail,
   claudeReady,
 }: {
   clientId: string;
   brief: CompanyBrief;
   narrative: BriefNarrative;
-  founderQuestions: FounderQuestion[];
   clientEmail: string;
   claudeReady: boolean;
 }) {
   const router = useRouter();
-  const answered = founderQuestions.filter((item) => item.answer);
   const checks = [
     { label: "3 strongest selling points confirmed", done: Boolean(brief.points.confirmed_at) },
     { label: "Outreach Narrative finalized", done: Boolean(narrative.finalized_at) },
@@ -1344,29 +1341,37 @@ function SendStage({
   const locked = !ready || pending !== null;
 
   return (
-    <section id="brief-send" className={`${card} scroll-mt-lg px-lg py-md`}>
-      <StageHead
-        n={5}
-        title="Send to Client"
-        status={
-          narrative.status === "confirmed"
-            ? "Client confirmed"
-            : narrative.status === "changes_requested"
-              ? "Client asked for changes"
-              : sent
-                ? `Sent (v${narrative.version})`
-                : ready && drafted
-                  ? "Ready to send"
-                  : ready
-                    ? "Draft the email"
-                    : "After stages 1 to 4"
-        }
-        tone={narrative.status === "confirmed" ? "done" : ready ? "open" : "locked"}
-      />
-      <p className="mt-xs max-w-prose text-body-sm text-muted">
-        Once stages 1 to 4 are done, draft the email, then push to the client&apos;s portal and send it: they confirm or comment on the narrative, read the feedback and answer the questions. Then matching.
-      </p>
-      <ul className="mt-md grid gap-xs text-body-sm">
+    <FlowPanel
+      id="brief-send"
+      tone="mine"
+      title={<StageTitle n={5} title="Send to Client" />}
+      meta={
+        <StageChip
+          status={
+            narrative.status === "confirmed"
+              ? "Client confirmed"
+              : narrative.status === "changes_requested"
+                ? "Client asked for changes"
+                : sent
+                  ? `Sent (v${narrative.version})`
+                  : ready && drafted
+                    ? "Ready to send"
+                    : ready
+                      ? "Draft the email"
+                      : "After stages 1 to 4"
+          }
+          tone={narrative.status === "confirmed" ? "done" : ready ? "open" : "locked"}
+        />
+      }
+      actions={
+        <InfoButton title="Send to Client">
+          <p>
+            Once stages 1 to 4 are done, draft the email, then push to the client&apos;s portal and send it: they confirm or comment on the narrative, read the feedback and answer the questions. Then matching.
+          </p>
+        </InfoButton>
+      }
+    >
+      <ul className="grid gap-xs text-body-sm">
         {allChecks.map((check) => (
           <li key={check.label} className={check.done ? "text-success" : "text-muted"}>
             {check.done ? "✓" : "○"} {check.label}
@@ -1374,36 +1379,15 @@ function SendStage({
         ))}
       </ul>
 
-      {narrative.status === "changes_requested" && narrative.client_note ? (
-        <div className="mt-md">
-          <p className={label}>The Client Asked</p>
-          <p className="mt-xs whitespace-pre-wrap text-body-sm text-secondary">{narrative.client_note}</p>
-        </div>
-      ) : null}
-
-      {answered.length > 0 ? (
-        <div className="mt-md">
-          <p className={label}>The Founder Answered</p>
-          <ul className="mt-xs grid gap-sm text-body-sm">
-            {answered.map((item) => (
-              <li key={item.id}>
-                <p className="text-heading">{item.question}</p>
-                <p className="whitespace-pre-wrap text-secondary">{item.answer}</p>
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
-
       {ready ? (
-        <div className="mt-md border-t border-border pt-md">
-          <div className="flex flex-wrap items-center justify-between gap-sm">
+        <div className="grid gap-md border-t border-border pt-md">
+          <div className="grid gap-sm">
             <p className={label}>Email to the client{clientEmail ? ` (${clientEmail})` : ""}</p>
-            <button type="button" className={body.trim() ? secondaryButton : primaryButton} disabled={locked || !claudeReady} onClick={() => void onDraft()}>
+            <button type="button" className={`${body.trim() ? secondaryButton : primaryButton} w-full`} disabled={locked || !claudeReady} onClick={() => void onDraft()}>
               {pending === "draft" ? "Drafting…" : body.trim() ? "Redraft Email" : "Draft Email"}
             </button>
           </div>
-          <label className={`${label} mt-md block`}>
+          <label className={`${label} block`}>
             Subject
             <input
               className={`${inputClass} mt-sm normal-case tracking-normal`}
@@ -1413,7 +1397,7 @@ function SendStage({
               onChange={(event) => setSubject(event.target.value)}
             />
           </label>
-          <div className="mt-md">
+          <div>
             <p className={label}>Email</p>
             <EmailBodyField
               className={`${inputClass} min-h-[160px] normal-case tracking-normal`}
@@ -1429,15 +1413,15 @@ function SendStage({
       ) : null}
 
       {message ? (
-        <p role={message.kind === "error" ? "alert" : "status"} className={`mt-sm text-body-sm ${message.kind === "ok" ? "text-success" : "text-error"}`}>
+        <p role={message.kind === "error" ? "alert" : "status"} className={`text-body-sm ${message.kind === "ok" ? "text-success" : "text-error"}`}>
           {message.text}
         </p>
       ) : null}
 
-      <div className="mt-md flex flex-wrap items-center gap-sm">
+      <div className="grid gap-sm">
         <button
           type="button"
-          className={primaryButton}
+          className={`${primaryButton} w-full`}
           disabled={locked || !drafted}
           title={!ready ? "Finish stages 1 to 4 first." : !drafted ? "Draft the email first." : undefined}
           onClick={() => void onSend()}
@@ -1447,7 +1431,7 @@ function SendStage({
         {changesAsked ? (
           <button
             type="button"
-            className={secondaryButton}
+            className={`${secondaryButton} w-full`}
             disabled={!ready || pending !== null}
             title="For fine-tuning: saves your edits as the confirmed version and opens matching, without asking the client to confirm again."
             onClick={() => void onApply()}
@@ -1456,7 +1440,38 @@ function SendStage({
           </button>
         ) : null}
       </div>
-    </section>
+    </FlowPanel>
+  );
+}
+
+/** What the client sent back: the changes they asked for and the founder's answers. */
+function ClientReply({ narrative, founderQuestions }: { narrative: BriefNarrative; founderQuestions: FounderQuestion[] }) {
+  const answered = founderQuestions.filter((item) => item.answer);
+  const asked = narrative.status === "changes_requested" && narrative.client_note;
+  if (!asked && answered.length === 0) return null;
+  return (
+    <FlowPanel title="From the Client" tone="client">
+      {asked ? (
+        <div>
+          <p className={label}>The Client Asked</p>
+          <p className="mt-xs whitespace-pre-wrap text-body-sm text-secondary">{narrative.client_note}</p>
+        </div>
+      ) : null}
+
+      {answered.length > 0 ? (
+        <div>
+          <p className={label}>The Founder Answered</p>
+          <ul className="mt-xs grid gap-sm text-body-sm">
+            {answered.map((item) => (
+              <li key={item.id}>
+                <p className="text-heading">{item.question}</p>
+                <p className="whitespace-pre-wrap text-secondary">{item.answer}</p>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+    </FlowPanel>
   );
 }
 
@@ -1470,31 +1485,35 @@ function AbstractCard({ value, disabled, onSave }: { value: string; disabled: bo
   const bullets = abstractBullets(value);
 
   return (
-    <section id="brief-abstract" className={`${card} px-lg py-md`}>
-      <div className="flex flex-wrap items-start justify-between gap-sm">
-        <div>
-          <h3 className="text-h4">Abstract</h3>
-          <p className="mt-xs text-body-sm text-muted">{ABSTRACT_HINT}</p>
-        </div>
-        {editing ? (
-          <div className="flex gap-sm">
-            <button type="button" className={secondaryButton} onClick={() => { setText(value); setEditing(false); }}>
-              Cancel
+    <FlowPanel
+      id="brief-abstract"
+      title="Abstract"
+      actions={
+        <>
+          <InfoButton title="Abstract">
+            <p>{ABSTRACT_HINT}</p>
+          </InfoButton>
+          {editing ? (
+            <>
+              <button type="button" className={secondaryButton} onClick={() => { setText(value); setEditing(false); }}>
+                Cancel
+              </button>
+              <button type="button" className={primaryButton} disabled={disabled || text === value} onClick={() => void onSave(text).then((saved) => saved && setEditing(false))}>
+                Save
+              </button>
+            </>
+          ) : (
+            <button type="button" className={secondaryButton} disabled={disabled} onClick={() => setEditing(true)}>
+              Edit
             </button>
-            <button type="button" className={primaryButton} disabled={disabled || text === value} onClick={() => void onSave(text).then((saved) => saved && setEditing(false))}>
-              Save
-            </button>
-          </div>
-        ) : (
-          <button type="button" className={secondaryButton} disabled={disabled} onClick={() => setEditing(true)}>
-            Edit
-          </button>
-        )}
-      </div>
+          )}
+        </>
+      }
+    >
       {editing ? (
-        <AutoTextarea className={`${inputClass} mt-md`} value={text} aria-label="Abstract" onChange={(event) => setText(event.target.value)} />
+        <AutoTextarea className={inputClass} value={text} aria-label="Abstract" onChange={(event) => setText(event.target.value)} />
       ) : bullets.length > 0 ? (
-        <ul className="mt-md grid gap-sm">
+        <ul className="grid gap-sm">
           {bullets.map((bullet, index) => {
             const item = abstractCard(bullet);
             return (
@@ -1506,9 +1525,9 @@ function AbstractCard({ value, disabled, onSave }: { value: string; disabled: bo
           })}
         </ul>
       ) : (
-        <p className="mt-md text-body-sm text-muted">Empty. Rebuild the brief to write it.</p>
+        <p className="text-body-sm text-muted">Empty. Rebuild the brief to write it.</p>
       )}
-    </section>
+    </FlowPanel>
   );
 }
 
@@ -1584,43 +1603,35 @@ function PointsPanel({
   }
 
   return (
-    <section className={`${card} px-lg py-md`}>
-      <div className="flex flex-wrap items-start justify-between gap-sm">
-        <div>
-          <div className="flex flex-wrap items-center gap-sm">
-            <span className="flex h-7 w-7 items-center justify-center rounded-full border border-border bg-background text-body-sm text-heading">1</span>
-            <h3 className="text-h4">The 3 Strongest Selling Points</h3>
-            <span
-              className={`rounded-full border px-sm py-px text-body-sm ${
-                confirmed ? "border-success/30 bg-success/10 text-success" : "border-primary/30 bg-primary-tint text-primary"
-              }`}
-            >
-              {confirmed ? "Confirmed" : points.scores.length > 0 ? "Draft" : "Ready to score"}
-            </span>
-          </div>
-          <p className="mt-xs max-w-prose text-body-sm text-muted">
-            Rupert scores all {list.length} for this raise and picks the top {SELLING_POINTS_CHOSEN}. Change any score, swap points, set the order (#1 leads) and edit what to say. The narrative leads with these.
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-sm">
-        <Link href="/admin/forms/selling-points" className={`${secondaryButton} no-underline`}>
-          Edit the List
-        </Link>
-        <button
-          type="button"
-          className={points.scores.length > 0 ? secondaryButton : primaryButton}
-          disabled={busy !== null || !claudeReady || confirmed}
-          title={confirmed ? "Unlock to edit first." : undefined}
-          onClick={() => void run("points", () => scoreSellingPointsAction(clientId), "Selling points scored. The top three are chosen.")}
-        >
-          {busy === "points" ? "Scoring…" : points.scores.length > 0 ? "Score Again" : "Score Selling Points"}
-        </button>
-        </div>
-      </div>
-
+    <FlowPanel
+      id="brief-selling-points"
+      title={<StageTitle n={1} title="The 3 Strongest Selling Points" />}
+      meta={<StageChip status={confirmed ? "Confirmed" : points.scores.length > 0 ? "Draft" : "Ready to score"} tone={confirmed ? "done" : "open"} />}
+      actions={
+        <>
+          <InfoButton title="The 3 Strongest Selling Points">
+            <p>
+              Rupert scores all {list.length} for this raise and picks the top {SELLING_POINTS_CHOSEN}. Change any score, swap points, set the order (#1 leads) and edit what to say. The narrative leads with these.
+            </p>
+          </InfoButton>
+          <Link href="/admin/forms/selling-points" className={`${secondaryButton} no-underline`}>
+            Edit the List
+          </Link>
+          <button
+            type="button"
+            className={points.scores.length > 0 ? secondaryButton : primaryButton}
+            disabled={busy !== null || !claudeReady || confirmed}
+            title={confirmed ? "Unlock to edit first." : undefined}
+            onClick={() => void run("points", () => scoreSellingPointsAction(clientId), "Selling points scored. The top three are chosen.")}
+          >
+            {busy === "points" ? "Scoring…" : points.scores.length > 0 ? "Score Again" : "Score Selling Points"}
+          </button>
+        </>
+      }
+    >
       {points.scores.length > 0 ? (
         <>
-          <ol className="mt-md flex flex-col gap-sm">
+          <ol className="flex flex-col gap-sm">
             {chosen.map((id, index) => {
               const point = shown.find((item) => item.id === id);
               return point ? (
@@ -1704,7 +1715,7 @@ function PointsPanel({
               ) : null;
             })}
           </ol>
-          <details className={`group/drop mt-md text-body-sm ${confirmed ? "hidden" : ""}`} open={chosen.length < SELLING_POINTS_CHOSEN}>
+          <details className={`group/drop text-body-sm ${confirmed ? "hidden" : ""}`} open={chosen.length < SELLING_POINTS_CHOSEN}>
             <Summary>All {shown.length} Points, by Score</Summary>
             <p className="mt-xs text-muted">Disagree with a score? Change it. Tick up to {SELLING_POINTS_CHOSEN} to use.</p>
             <ul className="mt-sm grid gap-xs">
@@ -1747,7 +1758,7 @@ function PointsPanel({
             </ul>
           </details>
           {confirmed ? (
-            <div className="mt-md flex flex-wrap items-center justify-between gap-sm rounded-md border border-success/30 bg-success/10 px-md py-sm">
+            <div className="flex flex-wrap items-center justify-between gap-sm rounded-md border border-success/30 bg-success/10 px-md py-sm">
               <p className="text-body-sm text-heading">
                 Confirmed {points.confirmed_at ? formatDateAtTime(points.confirmed_at) : ""}. These lead the narrative, the copy and everything after.
               </p>
@@ -1761,7 +1772,7 @@ function PointsPanel({
               </button>
             </div>
           ) : (
-            <div className="mt-md flex flex-wrap items-center gap-sm">
+            <div className="flex flex-wrap items-center gap-sm">
               <button
                 type="button"
                 className={primaryButton}
@@ -1783,7 +1794,7 @@ function PointsPanel({
           )}
         </>
       ) : null}
-    </section>
+    </FlowPanel>
   );
 }
 
@@ -1898,45 +1909,53 @@ function LinkedinCard({
 
   if (hasBrief && (done || files.skipped)) {
     return (
-      <p className="text-body-sm text-muted">
-        Founder&apos;s LinkedIn: {done ? files.linkedin.map((file) => file.name).join(", ") : "skipped"} ·{" "}
-        <button type="button" className="text-primary disabled:opacity-40" disabled={disabled || busy} onClick={() => input.current?.click()}>
-          {busy ? "Uploading…" : "Add a PDF"}
-        </button>
-        {done ? " (then Rebuild Brief)" : ""}
-        <input ref={input} type="file" accept=".pdf" multiple className="hidden" onChange={(event) => void upload(event.target.files)} />
-        {notice ? <span className="block text-error">{notice}</span> : null}
-      </p>
+      <FlowPanel>
+        <p className="text-body-sm text-muted">
+          Founder&apos;s LinkedIn: {done ? files.linkedin.map((file) => file.name).join(", ") : "skipped"} ·{" "}
+          <button type="button" className="text-primary disabled:opacity-40" disabled={disabled || busy} onClick={() => input.current?.click()}>
+            {busy ? "Uploading…" : "Add a PDF"}
+          </button>
+          {done ? " (then Rebuild Brief)" : ""}
+          <input ref={input} type="file" accept=".pdf" multiple className="hidden" onChange={(event) => void upload(event.target.files)} />
+          {notice ? <span className="block text-error">{notice}</span> : null}
+        </p>
+      </FlowPanel>
     );
   }
 
   return (
-    <section className={`${card} border-primary/30 px-lg py-md`}>
-      <h3 className="text-h4">Founder&apos;s LinkedIn</h3>
+    <FlowPanel
+      tone="mine"
+      title="Founder's LinkedIn"
+      actions={
+        <InfoButton title="Founder's LinkedIn">
+          <p>
+            AI can&apos;t open LinkedIn. Open each founder&apos;s profile, choose More → Save to PDF, and upload them here (you can pick several at once). When they&apos;re all in, click Build brief.
+          </p>
+        </InfoButton>
+      }
+    >
       {founderName ? <CopyName name={founderName} /> : null}
-      <p className="mt-xs max-w-prose text-body-sm text-muted">
-        AI can&apos;t open LinkedIn. Open each founder&apos;s profile, choose More → Save to PDF, and upload them here (you can pick several at once). When they&apos;re all in, click Build brief.
-      </p>
       {urls.length > 0 ? (
-        <p className="mt-sm text-body-sm">
+        <p className="break-words text-body-sm">
           From the intake:{" "}
           {urls.map((url, index) => (
             <span key={url}>
               {index > 0 ? " · " : ""}
-              <a href={url} target="_blank" rel="noopener noreferrer" className="text-primary underline">
+              <a href={url} target="_blank" rel="noopener noreferrer" className="break-all text-primary underline">
                 {url.replace(/^https?:\/\/(www\.)?/, "")}
               </a>
             </span>
           ))}
         </p>
       ) : (
-        <p className="mt-sm text-body-sm text-muted">No LinkedIn link in the intake.</p>
+        <p className="text-body-sm text-muted">No LinkedIn link in the intake.</p>
       )}
       {done ? (
-        <ul className="mt-sm grid gap-xs text-body-sm">
+        <ul className="grid gap-xs text-body-sm">
           {files.linkedin.map((file) => (
             <li key={file.path} className="flex items-center gap-sm">
-              <span className="text-heading">{file.name}</span>
+              <span className="min-w-0 break-all text-heading">{file.name}</span>
               <button
                 type="button"
                 className="text-primary disabled:opacity-40"
@@ -1949,18 +1968,18 @@ function LinkedinCard({
           ))}
         </ul>
       ) : null}
-      <div className="mt-sm flex flex-wrap items-center gap-sm">
-        <button type="button" className={primaryButton} disabled={disabled || busy} onClick={() => input.current?.click()}>
+      <div className="grid gap-sm">
+        <button type="button" className={`${primaryButton} w-full`} disabled={disabled || busy} onClick={() => input.current?.click()}>
           {busy ? "Uploading…" : done ? "Add More PDFs" : "Upload LinkedIn PDFs"}
         </button>
         {!done && !files.skipped ? (
-          <button type="button" className={secondaryButton} disabled={disabled || busy} onClick={() => void act(() => skipLinkedinAction(clientId))}>
+          <button type="button" className={`${secondaryButton} w-full`} disabled={disabled || busy} onClick={() => void act(() => skipLinkedinAction(clientId))}>
             Skip, Build Without It
           </button>
         ) : null}
         <input ref={input} type="file" accept=".pdf" multiple className="hidden" onChange={(event) => void upload(event.target.files)} />
       </div>
-      {notice ? <p role="alert" className="mt-sm text-body-sm text-error">{notice}</p> : null}
-    </section>
+      {notice ? <p role="alert" className="text-body-sm text-error">{notice}</p> : null}
+    </FlowPanel>
   );
 }
