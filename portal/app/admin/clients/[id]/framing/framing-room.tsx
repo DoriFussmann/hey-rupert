@@ -423,11 +423,11 @@ function SectionCard({
   return (
     <section id={`brief-${sectionKey}`} className={`${card} px-lg py-md`}>
       <div className="flex flex-wrap items-start justify-between gap-sm">
-        <div className="min-w-0">
+        <div className="flex min-w-0 items-center gap-sm">
           <h3 className="text-h4">{titleCase(title)}</h3>
-          <p className="mt-xs text-body-sm text-muted" title={hint}>
-            {hint.length > 90 ? `${hint.slice(0, 88)}…` : hint}
-          </p>
+          <InfoButton title={titleCase(title)}>
+            <p>{hint}</p>
+          </InfoButton>
         </div>
         {editing ? (
           <div className="flex gap-sm">
@@ -460,38 +460,25 @@ function SectionCard({
   );
 }
 
-/** A stage's title row: its number, title and where it stands. */
-function StageHead({
-  n,
-  title,
-  status,
-  tone,
-  children,
-}: {
-  n: number;
-  title: string;
-  status: string;
-  tone: "done" | "open" | "locked";
-  children?: ReactNode;
-}) {
+/** A stage's number and title, for a FlowPanel's title. */
+function StageTitle({ n, title }: { n: number; title: string }) {
+  return (
+    <span className="inline-flex items-center gap-sm">
+      <span className="flex h-7 w-7 items-center justify-center rounded-full border border-border bg-background text-body-sm text-heading">{n}</span>
+      {title}
+    </span>
+  );
+}
+
+/** Where a stage stands. */
+function StageChip({ status, tone }: { status: string; tone: "done" | "open" | "locked" }) {
   const chip =
     tone === "done"
       ? "bg-success/10 text-success border-success/30"
       : tone === "open"
         ? "bg-primary-tint text-primary border-primary/30"
         : "bg-background text-muted border-border";
-  return (
-    <div className="flex flex-wrap items-start justify-between gap-sm">
-      <div className="min-w-0">
-        <div className="flex flex-wrap items-center gap-sm">
-          <span className="flex h-7 w-7 items-center justify-center rounded-full border border-border bg-background text-body-sm text-heading">{n}</span>
-          <h3 className="text-h4">{title}</h3>
-          <span className={`rounded-full border px-sm py-px text-body-sm ${chip}`}>{status}</span>
-        </div>
-      </div>
-      {children ? <div className="flex flex-wrap gap-sm">{children}</div> : null}
-    </div>
-  );
+  return <span className={`rounded-full border px-sm py-px text-body-sm ${chip}`}>{status}</span>;
 }
 
 /**
