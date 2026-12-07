@@ -83,7 +83,7 @@ export function WarRoomGrid({ clients }: { clients: WarRoomClient[] }) {
         </div>
       </div>
       <div className="overflow-x-auto rounded-card border border-border bg-surface">
-        <table className={`${TABLE} min-w-[1020px]`}>
+        <table className={`${TABLE} min-w-[1240px]`}>
           <thead>
             <tr className="bg-background">
               <td />
@@ -135,7 +135,9 @@ export function WarRoomGrid({ clients }: { clients: WarRoomClient[] }) {
                     {WEEK_CHECKS.map((c) => (
                       <CheckCell key={c.id} cell={client.cells[c.id]} />
                     ))}
-                    <td className={`px-md py-[6px] text-[12px] leading-snug ${client.state === "ok" ? "text-secondary" : "text-body"}`}>{client.note}</td>
+                    <td className={`min-w-[300px] px-md py-[6px] text-[12px] leading-snug ${client.state === "ok" ? "text-secondary" : "text-[#2D2D2D]"}`} title={client.note}>
+                      <span className="line-clamp-2">{client.note}</span>
+                    </td>
                   </tr>
                   {isOpen ? (
                     <tr>

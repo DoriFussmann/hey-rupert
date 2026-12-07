@@ -75,7 +75,7 @@ export default async function WarRoomPage() {
             className={`flex items-baseline gap-sm rounded-card border px-md py-[9px] transition-colors duration-hover hover:border-primary/40 ${w.count > 0 ? "border-border bg-surface" : "border-border bg-background/60"}`}
           >
             <span className={`font-mono text-[18px] leading-none tabular-nums ${w.count > 0 ? "text-heading" : "text-secondary"}`}>{w.count}</span>
-            <span className={`text-[12px] leading-tight ${w.count > 0 ? "text-body" : "text-secondary"}`}>{w.label}</span>
+            <span className={`text-[12px] leading-tight ${w.count > 0 ? "text-[#2D2D2D]" : "text-secondary"}`}>{w.label}</span>
           </Link>
         ))}
       </section>
@@ -119,7 +119,7 @@ export default async function WarRoomPage() {
                       <span className="inline-flex"><StateIcon state={g.cell.state} size={16} /></span>
                     </td>
                   ))}
-                  <td className="px-md py-[6px] text-[12px] text-body">{c.holding}</td>
+                  <td className="px-md py-[6px] text-[12px] text-[#2D2D2D]">{c.holding}</td>
                 </tr>
               ))}
             </tbody>
