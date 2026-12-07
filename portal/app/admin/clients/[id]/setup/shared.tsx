@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { ModalButton } from "@/components/flow/modal-button";
 import { saveFeedbackSummary, settleSetupQuestion } from "@/app/admin/setup-actions";
 import { formatDate, formatDateAtTime } from "@/lib/format";
 import {
@@ -105,7 +106,7 @@ export function ClientAnswer({
 
   if (!response) {
     return row.status === "with_client" && !hideWaiting ? (
-      <p className="px-lg pt-md text-body-sm text-muted">
+      <p className="text-body-sm text-muted">
         Version {row.version} pushed {row.published_at ? formatDateAtTime(row.published_at) : ""}.
         Waiting for the client to confirm or comment.
       </p>
@@ -116,7 +117,7 @@ export function ClientAnswer({
   const confirmed = response.decision === "confirmed";
   return (
     <div
-      className={`mx-lg mt-md rounded-card border px-md py-md ${
+      className={`rounded-card border px-md py-md ${
         confirmed ? "border-border bg-background" : "border-warning/40 bg-background"
       }`}
     >
@@ -149,11 +150,8 @@ export function EarlierRounds({ row }: { row: SetupStepState | null }) {
     .sort((a, b) => b.version - a.version);
   if (earlier.length === 0) return null;
   return (
-    <details className="mx-lg mt-md text-body-sm">
-      <summary className="cursor-pointer text-label uppercase tracking-label text-muted">
-        Earlier Rounds ({earlier.length})
-      </summary>
-      <ol className="mt-sm space-y-sm">
+    <ModalButton label={`Earlier Rounds (${earlier.length})`} title="Earlier Rounds" className="inline-flex min-h-[40px] w-full items-center justify-center rounded-md border border-border bg-surface px-md py-sm text-body-sm text-secondary transition-colors duration-hover hover:text-heading">
+      <ol className="space-y-sm text-body-sm">
         {earlier.map((entry) => (
           <li key={entry.version}>
             <p className="text-muted">
@@ -178,7 +176,7 @@ export function EarlierRounds({ row }: { row: SetupStepState | null }) {
           </li>
         ))}
       </ol>
-    </details>
+    </ModalButton>
   );
 }
 
@@ -263,11 +261,11 @@ function QuestionItem({
               placeholder="Shown on their page and emailed to them. The page stays theirs to confirm."
             />
           </label>
-          <div className="mt-sm flex flex-wrap items-center gap-sm">
-            <button type="button" className={primaryButton} disabled={pending !== null} onClick={() => void settle("answer")}>
+          <div className="mt-sm grid gap-xs">
+            <button type="button" className={`${primaryButton} w-full`} disabled={pending !== null} onClick={() => void settle("answer")}>
               {pending === "answer" ? "Sending…" : "Send Answer"}
             </button>
-            <button type="button" className={secondaryButton} disabled={pending !== null} onClick={() => void settle("resolve")}>
+            <button type="button" className={`${secondaryButton} w-full`} disabled={pending !== null} onClick={() => void settle("resolve")}>
               {pending === "resolve" ? "Saving…" : "Mark Resolved"}
             </button>
           </div>
@@ -312,19 +310,19 @@ function FeedbackBody({ clientId, question }: { clientId: string; question: Setu
             maxLength={NOTE_MAX}
             onChange={(e) => setValue(e.target.value)}
           />
-          <div className="flex flex-wrap gap-sm">
-            <button type="button" className={primaryButton} disabled={pending} onClick={() => void save()}>
+          <div className="grid gap-xs">
+            <button type="button" className={`${primaryButton} w-full`} disabled={pending} onClick={() => void save()}>
               {pending ? "Saving…" : "Save Summary"}
             </button>
-            <button type="button" className={secondaryButton} disabled={pending} onClick={() => setEditing(false)}>
+            <button type="button" className={`${secondaryButton} w-full`} disabled={pending} onClick={() => setEditing(false)}>
               Cancel
             </button>
           </div>
         </>
       ) : (
-        <div className="flex items-start justify-between gap-sm">
+        <div className="grid gap-xs">
           <p className="whitespace-pre-wrap text-body-sm text-heading">{question.summary || "No summary yet: write one, or drafting uses the original."}</p>
-          <button type="button" className={secondaryButton} onClick={() => setEditing(true)}>
+          <button type="button" className={`${secondaryButton} w-full`} onClick={() => setEditing(true)}>
             Edit
           </button>
         </div>
@@ -355,7 +353,7 @@ export function ClientQuestions({
   if (questions.length === 0) return null;
   const openCount = questions.filter(isOpenQuestion).length;
   return (
-    <section className="mx-lg mt-md">
+    <section>
       <p className="text-label uppercase tracking-label text-muted">
         Client questions and feedback{openCount > 0 ? ` · ${openCount} waiting for you` : ""}
       </p>

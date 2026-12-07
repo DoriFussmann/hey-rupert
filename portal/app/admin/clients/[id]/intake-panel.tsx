@@ -1,3 +1,5 @@
+import { FlowLayout, FlowPanel } from "@/components/flow/flow-layout";
+import { ModalButton } from "@/components/flow/modal-button";
 import { formatDateAtTime } from "@/lib/format";
 import {
   conflictLine,
@@ -31,28 +33,34 @@ function SubSectorAnswer({ interview }: { interview: IntakeInterview | null }) {
   const asked = pick.asked.map((a) => a.label).join(", ");
   if (pick.status === "picked") {
     return (
-      <p className="border-b border-border px-lg py-md text-body-sm text-secondary">
-        <span className="text-heading">Sub-sector question:</span> said {asked}, then picked {pick.chosen.map((c) => c.label).join(", ")}.
-      </p>
+      <FlowPanel title="Sub-Sector Question">
+        <p className="text-body-sm text-secondary">
+          <span className="text-heading">Sub-sector question:</span> said {asked}, then picked {pick.chosen.map((c) => c.label).join(", ")}.
+        </p>
+      </FlowPanel>
     );
   }
   if (pick.status === "unmatched") {
     return (
-      <div className="border-b border-border bg-warning/5 px-lg py-md text-body-sm">
-        <p className="text-warning">
-          No sub-sector fitted. Decide on one in the company profile, or add it to the taxonomy (Taxonomy page).
-        </p>
-        <p className="mt-xs text-secondary">
-          Said {asked}. In their own words: <span className="text-heading">{pick.description}</span>
-          {pick.suggestions.length ? ` The AI suggested (not taken): ${pick.suggestions.map((x) => x.label).join(", ")}.` : ""}
-        </p>
-      </div>
+      <FlowPanel title="Sub-Sector Question">
+        <div className="text-body-sm">
+          <p className="text-warning">
+            No sub-sector fitted. Decide on one in the company profile, or add it to the taxonomy (Taxonomy page).
+          </p>
+          <p className="mt-xs text-secondary">
+            Said {asked}. In their own words: <span className="text-heading">{pick.description}</span>
+            {pick.suggestions.length ? ` The AI suggested (not taken): ${pick.suggestions.map((x) => x.label).join(", ")}.` : ""}
+          </p>
+        </div>
+      </FlowPanel>
     );
   }
   return (
-    <p className="border-b border-border px-lg py-md text-body-sm text-muted">
-      Sub-sector question open: said {asked}; the founder hasn&apos;t picked yet.
-    </p>
+    <FlowPanel title="Sub-Sector Question">
+      <p className="text-body-sm text-muted">
+        Sub-sector question open: said {asked}; the founder hasn&apos;t picked yet.
+      </p>
+    </FlowPanel>
   );
 }
 
@@ -70,94 +78,107 @@ export function IntakePanel({
   const summary = interview?.summary ?? null;
   const conflicts = interview?.conflicts ?? [];
 
+  const hasMessages = Boolean(interview && interview.messages.length > 0);
+
   return (
-    <section className="mt-lg rounded-card border border-border bg-surface">
-      <div className="border-b border-border px-lg py-lg">
-        <h2 className="text-h4">Client Intake</h2>
-        <p className="mt-xs text-body-sm text-muted">
-          {statusLine(interview, completedAt, percent)}
-          {interview && interview.messages.length > 0
-            ? ` · ${interview.client_message_count} client messages · last activity ${formatDateAtTime(interview.updated_at)}`
-            : ""}
-        </p>
-      </div>
-
-      <SubSectorAnswer interview={interview} />
-
-      {summary ? (
-        <dl className="divide-y divide-border">
-          {summary.map((item) => (
-            <div key={item.topic_id} className="px-lg py-md">
-              <dt className="text-label uppercase tracking-label text-muted">
-                {item.title}
-              </dt>
-              <dd className="mt-xs whitespace-pre-wrap text-body-sm text-body">
-                {item.answer}
-              </dd>
-            </div>
-          ))}
-        </dl>
-      ) : interview && interview.messages.length > 0 ? (
-        <ul className="divide-y divide-border">
-          {topics.map((topic) => (
-            <li key={topic.id} className="flex flex-wrap gap-x-md px-lg py-sm text-body-sm">
-              <span className="w-48 shrink-0 text-heading">{topic.title}</span>
-              <span className="text-muted">
-                {topicCoverage(topicStatus, topic.id)}
-                {topicStatus[topic.id]?.note
-                  ? ` — ${topicStatus[topic.id].note}`
-                  : ""}
-              </span>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-
-      {conflicts.length > 0 ? (
-        <div className="border-t border-border px-lg py-md">
-          <p className="text-label uppercase tracking-label text-muted">
-            Files vs. answers ({conflicts.length})
-          </p>
-          <ul className="mt-sm space-y-xs">
-            {conflicts.map((conflict) => (
-              <li
-                key={conflict.id}
-                className={`text-body-sm ${conflict.status === "open" ? "text-warning" : "text-body"}`}
+    <section className="mt-lg">
+      <FlowLayout
+        left={
+          <FlowPanel title="Client Intake">
+            <p className="text-body-sm text-muted">
+              {statusLine(interview, completedAt, percent)}
+              {interview && interview.messages.length > 0
+                ? ` · ${interview.client_message_count} client messages · last activity ${formatDateAtTime(interview.updated_at)}`
+                : ""}
+            </p>
+            {interview && interview.messages.length > 0 ? (
+              <ModalButton
+                label={`Full Transcript (${interview.messages.length} Messages)`}
+                title="Full Transcript"
+                size="lg"
               >
-                {conflictLine(conflict)}
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
+                <ol className="space-y-md">
+                  {interview.messages.map((message, index) => (
+                    <li key={index} className="text-body-sm">
+                      <p className="text-label uppercase tracking-label text-muted">
+                        {message.role === "assistant" ? "Rupert" : "Client"}
+                        {message.at ? ` · ${formatDateAtTime(message.at)}` : ""}
+                      </p>
+                      {(message.attachments ?? []).map((file) => (
+                        <p key={file.path} className="mt-xs text-muted">
+                          Shared {file.name}
+                        </p>
+                      ))}
+                      {message.content ? (
+                        <p className="mt-xs whitespace-pre-wrap text-body">
+                          {message.content}
+                        </p>
+                      ) : null}
+                    </li>
+                  ))}
+                </ol>
+              </ModalButton>
+            ) : null}
+          </FlowPanel>
+        }
+        right={
+          <>
+            <SubSectorAnswer interview={interview} />
 
-      {interview && interview.messages.length > 0 ? (
-        <details className="border-t border-border px-lg py-lg">
-          <summary className="cursor-pointer text-label uppercase tracking-label text-muted">
-            Full Transcript ({interview.messages.length} Messages)
-          </summary>
-          <ol className="mt-md space-y-md">
-            {interview.messages.map((message, index) => (
-              <li key={index} className="text-body-sm">
-                <p className="text-label uppercase tracking-label text-muted">
-                  {message.role === "assistant" ? "Rupert" : "Client"}
-                  {message.at ? ` · ${formatDateAtTime(message.at)}` : ""}
-                </p>
-                {(message.attachments ?? []).map((file) => (
-                  <p key={file.path} className="mt-xs text-muted">
-                    Shared {file.name}
-                  </p>
-                ))}
-                {message.content ? (
-                  <p className="mt-xs whitespace-pre-wrap text-body">
-                    {message.content}
-                  </p>
-                ) : null}
-              </li>
-            ))}
-          </ol>
-        </details>
-      ) : null}
+            {summary ? (
+              <FlowPanel title="Intake Answers" flush>
+                <dl className="divide-y divide-border">
+                  {summary.map((item) => (
+                    <div key={item.topic_id} className="px-md py-md">
+                      <dt className="text-label uppercase tracking-label text-muted">
+                        {item.title}
+                      </dt>
+                      <dd className="mt-xs whitespace-pre-wrap text-body-sm text-body">
+                        {item.answer}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              </FlowPanel>
+            ) : hasMessages ? (
+              <FlowPanel title="Intake Topics" flush>
+                <ul className="divide-y divide-border">
+                  {topics.map((topic) => (
+                    <li key={topic.id} className="flex flex-wrap gap-x-md px-md py-sm text-body-sm">
+                      <span className="w-48 shrink-0 text-heading">{topic.title}</span>
+                      <span className="text-muted">
+                        {topicCoverage(topicStatus, topic.id)}
+                        {topicStatus[topic.id]?.note
+                          ? ` — ${topicStatus[topic.id].note}`
+                          : ""}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </FlowPanel>
+            ) : (
+              <FlowPanel title="Intake Answers">
+                <p className="text-body-sm text-muted">No intake answers yet.</p>
+              </FlowPanel>
+            )}
+
+            {conflicts.length > 0 ? (
+              <FlowPanel title={`Files vs. Answers (${conflicts.length})`}>
+                <ul className="space-y-xs">
+                  {conflicts.map((conflict) => (
+                    <li
+                      key={conflict.id}
+                      className={`text-body-sm ${conflict.status === "open" ? "text-warning" : "text-body"}`}
+                    >
+                      {conflictLine(conflict)}
+                    </li>
+                  ))}
+                </ul>
+              </FlowPanel>
+            ) : null}
+          </>
+        }
+      />
     </section>
   );
 }

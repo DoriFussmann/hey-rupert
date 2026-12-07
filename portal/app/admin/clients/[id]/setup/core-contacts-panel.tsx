@@ -11,6 +11,8 @@ import {
   syncCoreAction,
   writeCoreAction,
 } from "@/app/admin/outreach-core-actions";
+import { FlowLayout, FlowPanel } from "@/components/flow/flow-layout";
+import { InfoButton } from "@/components/flow/modal-button";
 import { inputClass, primaryButton, secondaryButton } from "@/app/admin/clients/[id]/setup/shared";
 import { SEQUENCE_LABELS } from "@/lib/outreach/copy";
 import { STATUS_LABEL, coreMessageIssues, coreSummary, isApproved } from "@/lib/outreach/core";
@@ -351,134 +353,148 @@ export function CoreContactsPanel({ clientId, claudeReady }: { clientId: string;
   const canWrite = claudeReady && !workspace?.blocker;
 
   return (
-    <section id="setup-core-contacts" className="mt-lg rounded-card border border-border bg-surface">
-      <div className="border-b border-border px-lg py-lg">
-        <h3 className="text-h4">Core Contacts</h3>
-        <p className="mt-xs max-w-prose text-body-sm text-muted">
-          {workspace ? `${workspace.perFirm} contact${workspace.perFirm === 1 ? "" : "s"}` : "The contacts"} per Core fund (from
-          the campaign plan) get their own emails, written from the Core template of the fund&apos;s type and a few
-          sourced Quick Facts. You approve each one. Other contacts wait as reserves until you activate them.
-        </p>
-        {workspace ? (
-          <p className="mt-sm text-body-sm text-secondary">
-            {summary.funds} funds · {summary.active} active · {summary.written} written · {summary.approved} approved
-            {summary.failed ? ` · ${summary.failed} failed` : ""} · {summary.reserve} reserves
-          </p>
-        ) : null}
-      </div>
-
-      {loadError ? <p role="alert" className="px-lg py-md text-body-sm text-error">{loadError}</p> : null}
-      {workspace?.blocker ? <p className="px-lg pt-md text-body-sm text-warning">{workspace.blocker}</p> : null}
-
-      <div className="flex flex-wrap items-center gap-sm px-lg py-md">
-        <button type="button" className={secondaryButton} disabled={busy || !workspace || Boolean(workspace.blocker && workspace.coreFunds === 0)} onClick={onSync}>
-          {messages.length ? "Update Contacts from the List" : "Line Up Contacts"}
-        </button>
-        <button
-          type="button"
-          className={primaryButton}
-          disabled={busy || !canWrite || unwritten.length === 0}
-          onClick={() => writeMany(unwritten, "auto", "Researching and writing")}
-        >
-          Write {unwritten.length ? `${unwritten.length} ` : ""}not written
-        </button>
-        <button type="button" className={secondaryButton} disabled={busy || ready.length === 0} onClick={() => approve(ready.map((m) => m.id))}>
-          Approve {ready.length ? `${ready.length} ` : ""}ready
-        </button>
-        {types.length > 1 ? (
-          <select
-            className="rounded-md border border-border bg-background px-sm py-xs text-body-sm"
-            value={typeFilter}
-            onChange={(event) => setTypeFilter(event.target.value)}
-            aria-label="Fund type"
+    <section id="setup-core-contacts" className="mt-lg">
+      <FlowLayout
+        left={
+          <FlowPanel
+            title="Core Contacts"
+            actions={
+              <InfoButton title="Core Contacts">
+                <p>
+                  {workspace ? `${workspace.perFirm} contact${workspace.perFirm === 1 ? "" : "s"}` : "The contacts"} per Core fund (from
+                  the campaign plan) get their own emails, written from the Core template of the fund&apos;s type and a few
+                  sourced Quick Facts. You approve each one. Other contacts wait as reserves until you activate them.
+                </p>
+              </InfoButton>
+            }
           >
-            <option value="">All fund types</option>
-            {types.map((type) => (
-              <option key={type} value={type}>
-                {type}
-              </option>
-            ))}
-          </select>
-        ) : null}
-        {typeFilter || types.length === 1 ? (
-          <button
-            type="button"
-            className={secondaryButton}
-            disabled={busy || !canWrite}
-            title="After you change the Core template for this type: rewrites every active contact of the type, keeping their Quick Facts. Approvals are cleared."
-            onClick={async () => {
-              const type = typeFilter || types[0];
-              const targets = active.filter((m) => m.fund_type === type && m.status !== "pending");
-              if (!(await askConfirm(`Rewrite all ${targets.length} ${type} Core emails from the current template? Their approvals are cleared.`))) return;
-              void writeMany(targets, "skip", `Rewriting ${type}`);
-            }}
-          >
-            Rewrite All {typeFilter || types[0]}
-          </button>
-        ) : null}
-        <p className="w-full text-body-sm text-muted" aria-live="polite">
-          {running ?? (!claudeReady ? "Claude is not configured (ANTHROPIC_API_KEY)." : "Research is a few web searches per contact; fund facts are reused for 60 days.")}
-        </p>
-        {message ? (
-          <p role={message.kind === "error" ? "alert" : "status"} className={`w-full text-body-sm ${message.kind === "error" ? "text-error" : "text-success"}`}>
-            {message.text}
-          </p>
-        ) : null}
-      </div>
+            {workspace ? (
+              <p className="text-body-sm text-secondary">
+                {summary.funds} funds · {summary.active} active · {summary.written} written · {summary.approved} approved
+                {summary.failed ? ` · ${summary.failed} failed` : ""} · {summary.reserve} reserves
+              </p>
+            ) : null}
 
-      <ul>
-        {funds.map((contacts) => {
-          const first = contacts[0];
-          const activeHere = contacts.filter((m) => m.slot === "active");
-          const reserves = contacts.filter((m) => m.slot === "reserve");
-          const conflict = contacts.find((m) => m.conflict)?.conflict;
-          return (
-            <li key={first.firm_id} className="border-t border-border">
-              <div className="flex flex-wrap items-baseline gap-sm bg-background px-lg py-sm">
-                <span className="text-body-sm text-heading">{first.fund_name}</span>
-                <span className="text-body-sm text-muted">
-                  {first.fund_type} · {activeHere.length} active{reserves.length ? ` · ${reserves.length} more available` : ""}
-                </span>
-                {conflict ? <span className="text-body-sm text-warning">Possible conflict: backed {conflict}</span> : null}
-              </div>
-              <ul>
-                {activeHere.map((m) => (
-                  <ContactCard
-                    key={m.id}
-                    clientId={clientId}
-                    message={m}
-                    cap={workspace?.caps[m.fund_type] ?? 100}
-                    busy={busy || writing.has(m.id) || !canWrite}
-                    onChange={replace}
-                    onWrite={(id, research) => void writeOne(id, research)}
-                    onApprove={(ids) => void approve(ids)}
-                  />
-                ))}
-              </ul>
-              {reserves.length ? (
-                <div className="border-t border-border px-lg py-sm text-body-sm text-muted">
-                  Reserves:{" "}
-                  {reserves.map((m, index) => (
-                    <span key={m.id}>
-                      {index ? " · " : ""}
-                      {m.person.name || m.person.email}
-                      {m.person.title ? ` (${m.person.title})` : ""}{" "}
-                      <button type="button" className="text-primary hover:text-primary-hover" disabled={busy} onClick={() => activate(m.id)}>
-                        Activate
-                      </button>
-                    </span>
+            {loadError ? <p role="alert" className="text-body-sm text-error">{loadError}</p> : null}
+            {workspace?.blocker ? <p className="text-body-sm text-warning">{workspace.blocker}</p> : null}
+
+            <div className="grid gap-sm">
+              <button type="button" className={`${secondaryButton} w-full`} disabled={busy || !workspace || Boolean(workspace.blocker && workspace.coreFunds === 0)} onClick={onSync}>
+                {messages.length ? "Update Contacts from the List" : "Line Up Contacts"}
+              </button>
+              <button
+                type="button"
+                className={`${primaryButton} w-full`}
+                disabled={busy || !canWrite || unwritten.length === 0}
+                onClick={() => writeMany(unwritten, "auto", "Researching and writing")}
+              >
+                Write {unwritten.length ? `${unwritten.length} ` : ""}not written
+              </button>
+              <button type="button" className={`${secondaryButton} w-full`} disabled={busy || ready.length === 0} onClick={() => approve(ready.map((m) => m.id))}>
+                Approve {ready.length ? `${ready.length} ` : ""}ready
+              </button>
+              {types.length > 1 ? (
+                <select
+                  className="w-full rounded-md border border-border bg-background px-sm py-xs text-body-sm"
+                  value={typeFilter}
+                  onChange={(event) => setTypeFilter(event.target.value)}
+                  aria-label="Fund type"
+                >
+                  <option value="">All fund types</option>
+                  {types.map((type) => (
+                    <option key={type} value={type}>
+                      {type}
+                    </option>
                   ))}
-                </div>
+                </select>
               ) : null}
-            </li>
-          );
-        })}
-      </ul>
-      {workspace && messages.length === 0 && !workspace.blocker ? (
-        <p className="border-t border-border px-lg py-md text-body-sm text-muted">
-          Click Line up contacts to take the {workspace.perFirm} best contact{workspace.perFirm === 1 ? "" : "s"} of each of the {workspace.coreFunds} Core funds from the saved match.
-        </p>
-      ) : null}
+              {typeFilter || types.length === 1 ? (
+                <button
+                  type="button"
+                  className={`${secondaryButton} w-full`}
+                  disabled={busy || !canWrite}
+                  title="After you change the Core template for this type: rewrites every active contact of the type, keeping their Quick Facts. Approvals are cleared."
+                  onClick={async () => {
+                    const type = typeFilter || types[0];
+                    const targets = active.filter((m) => m.fund_type === type && m.status !== "pending");
+                    if (!(await askConfirm(`Rewrite all ${targets.length} ${type} Core emails from the current template? Their approvals are cleared.`))) return;
+                    void writeMany(targets, "skip", `Rewriting ${type}`);
+                  }}
+                >
+                  Rewrite All {typeFilter || types[0]}
+                </button>
+              ) : null}
+            </div>
+            <p className="text-body-sm text-muted" aria-live="polite">
+              {running ?? (!claudeReady ? "Claude is not configured (ANTHROPIC_API_KEY)." : "Research is a few web searches per contact; fund facts are reused for 60 days.")}
+            </p>
+            {message ? (
+              <p role={message.kind === "error" ? "alert" : "status"} className={`text-body-sm ${message.kind === "error" ? "text-error" : "text-success"}`}>
+                {message.text}
+              </p>
+            ) : null}
+          </FlowPanel>
+        }
+        right={
+          <FlowPanel title="Contacts" flush>
+            <ul>
+              {funds.map((contacts) => {
+                const first = contacts[0];
+                const activeHere = contacts.filter((m) => m.slot === "active");
+                const reserves = contacts.filter((m) => m.slot === "reserve");
+                const conflict = contacts.find((m) => m.conflict)?.conflict;
+                return (
+                  <li key={first.firm_id} className="border-t border-border first:border-t-0">
+                    <div className="flex flex-wrap items-baseline gap-sm bg-background px-lg py-sm">
+                      <span className="text-body-sm text-heading">{first.fund_name}</span>
+                      <span className="text-body-sm text-muted">
+                        {first.fund_type} · {activeHere.length} active{reserves.length ? ` · ${reserves.length} more available` : ""}
+                      </span>
+                      {conflict ? <span className="text-body-sm text-warning">Possible conflict: backed {conflict}</span> : null}
+                    </div>
+                    <ul>
+                      {activeHere.map((m) => (
+                        <ContactCard
+                          key={m.id}
+                          clientId={clientId}
+                          message={m}
+                          cap={workspace?.caps[m.fund_type] ?? 100}
+                          busy={busy || writing.has(m.id) || !canWrite}
+                          onChange={replace}
+                          onWrite={(id, research) => void writeOne(id, research)}
+                          onApprove={(ids) => void approve(ids)}
+                        />
+                      ))}
+                    </ul>
+                    {reserves.length ? (
+                      <div className="border-t border-border px-lg py-sm text-body-sm text-muted">
+                        Reserves:{" "}
+                        {reserves.map((m, index) => (
+                          <span key={m.id}>
+                            {index ? " · " : ""}
+                            {m.person.name || m.person.email}
+                            {m.person.title ? ` (${m.person.title})` : ""}{" "}
+                            <button type="button" className="text-primary hover:text-primary-hover" disabled={busy} onClick={() => activate(m.id)}>
+                              Activate
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
+            {workspace && messages.length === 0 && !workspace.blocker ? (
+              <p className="px-lg py-md text-body-sm text-muted">
+                Click Line up contacts to take the {workspace.perFirm} best contact{workspace.perFirm === 1 ? "" : "s"} of each of the {workspace.coreFunds} Core funds from the saved match.
+              </p>
+            ) : funds.length === 0 ? (
+              <p className="px-lg py-md text-body-sm text-muted">No contacts yet.</p>
+            ) : null}
+          </FlowPanel>
+        }
+      />
     </section>
   );
 }

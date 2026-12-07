@@ -10,7 +10,8 @@ import {
   sendServiceOrder,
   type ServiceOrderPreview,
 } from "@/app/admin/actions";
-import { Disclosure } from "@/components/disclosure";
+import { FlowLayout, FlowPanel } from "@/components/flow/flow-layout";
+import { InfoButton, ModalButton } from "@/components/flow/modal-button";
 import { MarkdownBody } from "@/components/markdown-body";
 import { formatDate, formatDateAtTime } from "@/lib/format";
 import {
@@ -26,9 +27,9 @@ import { StripeInvoicePicker } from "@/app/admin/stripe-invoice-picker";
 const inputClass =
   "mt-sm w-full rounded-md border bg-background px-sm py-sm text-body-sm normal-case tracking-normal text-body outline-none focus:border-primary";
 const primaryButton =
-  "rounded-md bg-primary px-md py-sm text-body-sm text-white transition-colors duration-hover hover:bg-primary-hover disabled:opacity-40";
+  "w-full rounded-md bg-primary px-md py-sm text-body-sm text-white transition-colors duration-hover hover:bg-primary-hover disabled:opacity-40";
 const secondaryButton =
-  "rounded-md border border-border bg-surface px-md py-sm text-body-sm text-secondary transition-colors duration-hover hover:text-heading disabled:opacity-40";
+  "w-full rounded-md border border-border bg-surface px-md py-sm text-body-sm text-secondary transition-colors duration-hover hover:text-heading disabled:opacity-40";
 
 function sendStatus(send: ServiceOrderSend) {
   if (send.archived_at) return send.signature ? "Void (was signed)" : "Archived";
@@ -248,307 +249,310 @@ export function GenerateServiceOrder({
 
   const showLinkError = linkTouched && hasDraft && !linkValid;
 
+  const showReview = Boolean(preview && hasDraft && !activeSend);
+
   return (
-    <section className="mt-lg rounded-card border border-border bg-surface">
-      <div className="flex flex-wrap items-end justify-between gap-md border-b border-border px-lg py-lg">
-        <div>
-          <h2 className="text-h4">Service Order &amp; Setup Fee</h2>
-          <p className="mt-xs text-body-sm text-muted">
-            {testPilot
-              ? "Generate from the Forms template and push. A test pilot has no Setup Fee invoice."
-              : `Generate (uses the client's own Service Order if it has one, else the Forms template), add the Stripe invoice link for the ${setupFeeLabel(draft)} Setup Fee, review, then push both to the client.`}{" "}
-            One active Service Order at a time; archive it to issue a new one.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={onGenerate}
-          disabled={pending !== null || Boolean(activeSend)}
-          title={
-            activeSend
-              ? "Archive the current Service Order to generate a new one."
-              : undefined
-          }
-          className={primaryButton}
-        >
-          {pending === "generate" ? "Generating…" : "Generate Service Order"}
-        </button>
-      </div>
-
-      {!testPilot && !activeSend ? (
-        <div className="border-b border-border px-lg py-lg">
-          <label className="block max-w-prose text-label uppercase tracking-label text-muted">
-            Stripe invoice link
-            <input
-              type="url"
-              inputMode="url"
-              placeholder="https://invoice.stripe.com/i/…"
-              value={paymentLink}
-              onChange={(event) => {
-                setPaymentLink(event.target.value);
-                setPreview(null);
-                setError(null);
-              }}
-              onBlur={() => setLinkTouched(true)}
-              aria-invalid={showLinkError}
-              aria-describedby="payment-link-help"
-              className={`${inputClass} ${
-                showLinkError ? "border-error" : "border-border"
-              }`}
-            />
-            <span
-              id="payment-link-help"
-              className={`mt-xs block text-body-sm normal-case tracking-normal ${
-                showLinkError ? "text-error" : "text-muted"
-              }`}
+    <section className="mt-lg">
+      <FlowLayout
+        left={
+          <>
+            <FlowPanel
+              title="Service Order"
+              tone="mine"
+              actions={
+                <InfoButton title="Service Order & Setup Fee">
+                  <p>
+                    {testPilot
+                      ? "Generate from the Forms template and push. A test pilot has no Setup Fee invoice."
+                      : `Generate (uses the client's own Service Order if it has one, else the Forms template), add the Stripe invoice link for the ${setupFeeLabel(draft)} Setup Fee, review, then push both to the client.`}{" "}
+                    One active Service Order at a time; archive it to issue a new one.
+                  </p>
+                </InfoButton>
+              }
             >
-              {showLinkError
-                ? paymentLink.trim()
-                  ? STRIPE_INVOICE_LINK_ERROR
-                  : "Add the Stripe invoice link for the Setup Fee invoice."
-                : "Required. The client sees a Pay button that opens this link."}
-            </span>
-          </label>
-          <StripeInvoicePicker
-            clientId={clientId}
-            kind="setup_fee"
-            disabled={pending !== null}
-            onCreated={(url) => {
-              setPaymentLink(url);
-              setLinkTouched(true);
-            }}
-          />
-        </div>
-      ) : null}
+              <button
+                type="button"
+                onClick={onGenerate}
+                disabled={pending !== null || Boolean(activeSend)}
+                title={
+                  activeSend
+                    ? "Archive the current Service Order to generate a new one."
+                    : undefined
+                }
+                className={primaryButton}
+              >
+                {pending === "generate" ? "Generating…" : "Generate Service Order"}
+              </button>
+              <p className="text-body-sm">
+                <span className="text-muted">Status:</span> {status}
+              </p>
+              {activeSend ? (
+                <p className="text-body-sm text-muted">
+                  Sent {formatDateAtTime(activeSend.sent_at)}
+                  {activeSend.signature
+                    ? ` · Signed ${formatDateAtTime(activeSend.signature.signed_at)}`
+                    : ""}
+                </p>
+              ) : null}
+            </FlowPanel>
 
-      <div className="overflow-x-auto">
-        <table className="w-full text-left text-body-sm">
-          <thead>
-            <tr className="border-b border-border text-label uppercase tracking-label text-muted">
-              <th className="px-lg py-sm font-medium">Document</th>
-              <th className="px-lg py-sm font-medium">Status</th>
-              <th className="px-lg py-sm font-medium">Setup Fee</th>
-              <th className="px-lg py-sm font-medium">
-                <span className="sr-only">Action</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td className="px-lg py-md text-heading">Service Order</td>
-              <td className="px-lg py-md">{status}</td>
-              <td className="px-lg py-md text-muted">
+            <FlowPanel title="Setup Fee">
+              {!testPilot && !activeSend ? (
+                <div>
+                  <label className="block text-label uppercase tracking-label text-muted">
+                    Stripe invoice link
+                    <input
+                      type="url"
+                      inputMode="url"
+                      placeholder="https://invoice.stripe.com/i/…"
+                      value={paymentLink}
+                      onChange={(event) => {
+                        setPaymentLink(event.target.value);
+                        setPreview(null);
+                        setError(null);
+                      }}
+                      onBlur={() => setLinkTouched(true)}
+                      aria-invalid={showLinkError}
+                      aria-describedby="payment-link-help"
+                      className={`${inputClass} ${
+                        showLinkError ? "border-error" : "border-border"
+                      }`}
+                    />
+                    <span
+                      id="payment-link-help"
+                      className={`mt-xs block text-body-sm normal-case tracking-normal ${
+                        showLinkError ? "text-error" : "text-muted"
+                      }`}
+                    >
+                      {showLinkError
+                        ? paymentLink.trim()
+                          ? STRIPE_INVOICE_LINK_ERROR
+                          : "Add the Stripe invoice link for the Setup Fee invoice."
+                        : "Required. The client sees a Pay button that opens this link."}
+                    </span>
+                  </label>
+                  <StripeInvoicePicker
+                    clientId={clientId}
+                    kind="setup_fee"
+                    disabled={pending !== null}
+                    onCreated={(url) => {
+                      setPaymentLink(url);
+                      setLinkTouched(true);
+                    }}
+                  />
+                </div>
+              ) : null}
+              <p className="text-body-sm">
+                <span className="text-muted">Setup Fee:</span>{" "}
                 {paymentReceivedAt
                   ? `Received ${formatDate(paymentReceivedAt)}`
                   : activeSend
                     ? "Awaiting payment"
                     : "—"}
-              </td>
-              <td className="px-lg py-md text-right">
-                <span className="inline-flex flex-wrap justify-end gap-sm">
-                  <button
-                    type="button"
-                    onClick={onReview}
-                    disabled={!canReview}
-                    className={secondaryButton}
-                  >
-                    {pending === "review"
-                      ? "Building Preview…"
-                      : preview
-                        ? "Refresh Preview"
-                        : "Review What the Client Gets"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void onPushDirect()}
-                    disabled={!canReview}
-                    className={primaryButton}
-                  >
-                    {pending === "send" ? "Pushing…" : "Push to Client"}
-                  </button>
-                </span>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-
-      {preview && hasDraft && !activeSend ? (
-        <ReviewPanel
-          preview={preview}
-          draft={draft}
-          paymentLink={paymentLink}
-          testPilot={testPilot}
-          source={source}
-          mismatches={mismatches}
-          overrideMismatch={overrideMismatch}
-          onOverride={setOverrideMismatch}
-          canSend={canSend}
-          pending={pending}
-          onSend={() => void onSend()}
-        />
-      ) : null}
-
-      {activeSend ? (
-        <dl className="grid gap-x-lg gap-y-sm border-t border-border px-lg py-md text-body-sm sm:grid-cols-[auto_1fr]">
-          <dt className="text-muted">Sent</dt>
-          <dd className="text-heading">{formatDateAtTime(activeSend.sent_at)}</dd>
-          <dt className="text-muted">Invoice Link</dt>
-          <dd className="min-w-0 break-all">
-            <a
-              href={activeSend.payment_link}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-primary no-underline hover:text-primary-hover"
-            >
-              {activeSend.payment_link}
-            </a>
-          </dd>
-          {activeSend.signature ? (
-            <>
-              <dt className="text-muted">Signed By</dt>
-              <dd className="text-heading">
-                {activeSend.signature.signer_name},{" "}
-                {activeSend.signature.signer_title} ·{" "}
-                {activeSend.signature.company_name}
-              </dd>
-              <dt className="text-muted">Signer Email</dt>
-              <dd className="text-heading">
-                {activeSend.signature.signer_email}
-              </dd>
-              <dt className="text-muted">Signed At</dt>
-              <dd className="text-heading">
-                {formatDateAtTime(activeSend.signature.signed_at)}
-                {activeSend.signed_ip ? (
-                  <span className="text-muted"> · IP {activeSend.signed_ip}</span>
-                ) : null}
-              </dd>
-            </>
-          ) : null}
-        </dl>
-      ) : null}
-
-      <div className="flex flex-wrap items-end justify-between gap-md border-t border-border px-lg py-md">
-        <div>
-          <h3 className="text-h4">Send Log</h3>
-          <p className="mt-xs text-body-sm text-muted">
-            Archiving the active Service Order removes it from the portal.
-          </p>
-        </div>
-        <div className="flex gap-sm">
-          <button
-            type="button"
-            className={tabClass(view === "active")}
-            onClick={() => setView("active")}
-          >
-            Active
-          </button>
-          <button
-            type="button"
-            className={tabClass(view === "archived")}
-            onClick={() => setView("archived")}
-          >
-            Archived{archivedCount > 0 ? ` (${archivedCount})` : ""}
-          </button>
-        </div>
-      </div>
-
-      {visibleSends.length === 0 ? (
-        <p className="px-lg py-lg text-body-sm text-muted">
-          {view === "archived"
-            ? "No archived Service Orders."
-            : "No Service Order sent yet."}
-        </p>
-      ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-body-sm">
-            <thead>
-              <tr className="border-t border-border text-label uppercase tracking-label text-muted">
-                <th className="px-lg py-sm font-medium">Sent</th>
-                <th className="px-lg py-sm font-medium">Status</th>
-                <th className="px-lg py-sm font-medium">
-                  <span className="sr-only">Action</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {visibleSends.map((send) => (
-                <tr key={send.id} className="border-t border-border">
-                  <td className="px-lg py-md text-muted">
-                    {formatDateAtTime(send.sent_at)}
-                  </td>
-                  <td className="px-lg py-md">{sendStatus(send)}</td>
-                  <td className="px-lg py-md text-right">
-                    {send.archived_at ? null : (
-                      <button
-                        type="button"
-                        onClick={() => onArchive(send)}
-                        disabled={pending !== null}
-                        className={secondaryButton}
-                      >
-                        {pending === send.id ? "Archiving…" : "Archive"}
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-
-      {error ? (
-        <p role="alert" className="border-t border-border px-lg py-md text-body-sm text-error">
-          {error}
-        </p>
-      ) : null}
-      {success ? (
-        <p className="border-t border-border px-lg py-md text-body-sm text-success">
-          {success}
-        </p>
-      ) : null}
-
-      {hasDraft ? (
-        <div className="border-t border-border px-lg">
-          <Disclosure
-            title={
-              source === "client"
-                ? "Service Order Text — This Client's Custom Version"
-                : "Service Order Text — Template from Forms"
-            }
-          >
-            <div className="py-md">
-              <p className="mb-md text-body-sm text-muted">
-                Client fields are filled in when they sign.
               </p>
-              <MarkdownBody
-                content={mergeServiceOrder(draft, {})}
-                emptyLabel="Nothing generated yet."
+            </FlowPanel>
+
+            <FlowPanel tone="mine">
+              <button
+                type="button"
+                onClick={onReview}
+                disabled={!canReview}
+                className={secondaryButton}
+              >
+                {pending === "review"
+                  ? "Building Preview…"
+                  : preview
+                    ? "Refresh Preview"
+                    : "Review What the Client Gets"}
+              </button>
+              <button
+                type="button"
+                onClick={() => void onPushDirect()}
+                disabled={!canReview}
+                className={primaryButton}
+              >
+                {pending === "send" ? "Pushing…" : "Push to Client"}
+              </button>
+              {showReview && preview ? (
+                <ReviewControls
+                  mismatches={mismatches}
+                  overrideMismatch={overrideMismatch}
+                  onOverride={setOverrideMismatch}
+                  canSend={canSend}
+                  pending={pending}
+                  onSend={() => void onSend()}
+                />
+              ) : null}
+              {error ? (
+                <p role="alert" className="text-body-sm text-error">
+                  {error}
+                </p>
+              ) : null}
+              {success ? (
+                <p className="text-body-sm text-success">{success}</p>
+              ) : null}
+              <ModalButton label="History" title="Send Log" size="lg">
+                <div className="flex flex-wrap items-end justify-between gap-md">
+                  <p className="text-body-sm text-muted">
+                    Archiving the active Service Order removes it from the portal.
+                  </p>
+                  <div className="flex gap-sm">
+                    <button
+                      type="button"
+                      className={tabClass(view === "active")}
+                      onClick={() => setView("active")}
+                    >
+                      Active
+                    </button>
+                    <button
+                      type="button"
+                      className={tabClass(view === "archived")}
+                      onClick={() => setView("archived")}
+                    >
+                      Archived{archivedCount > 0 ? ` (${archivedCount})` : ""}
+                    </button>
+                  </div>
+                </div>
+                {visibleSends.length === 0 ? (
+                  <p className="mt-md text-body-sm text-muted">
+                    {view === "archived"
+                      ? "No archived Service Orders."
+                      : "No Service Order sent yet."}
+                  </p>
+                ) : (
+                  <div className="mt-md overflow-x-auto">
+                    <table className="w-full text-left text-body-sm">
+                      <thead>
+                        <tr className="border-b border-border text-label uppercase tracking-label text-muted">
+                          <th className="py-sm pr-md font-medium">Sent</th>
+                          <th className="py-sm pr-md font-medium">Status</th>
+                          <th className="py-sm font-medium">
+                            <span className="sr-only">Action</span>
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {visibleSends.map((send) => (
+                          <tr key={send.id} className="border-t border-border first:border-t-0">
+                            <td className="py-md pr-md text-muted">
+                              {formatDateAtTime(send.sent_at)}
+                            </td>
+                            <td className="py-md pr-md">{sendStatus(send)}</td>
+                            <td className="py-md text-right">
+                              {send.archived_at ? null : (
+                                <button
+                                  type="button"
+                                  onClick={() => onArchive(send)}
+                                  disabled={pending !== null}
+                                  className={secondaryButton}
+                                >
+                                  {pending === send.id ? "Archiving…" : "Archive"}
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </ModalButton>
+            </FlowPanel>
+          </>
+        }
+        right={
+          <>
+            {showReview && preview ? (
+              <ReviewPanel
+                preview={preview}
+                draft={draft}
+                paymentLink={paymentLink}
+                testPilot={testPilot}
+                source={source}
               />
-            </div>
-          </Disclosure>
-        </div>
-      ) : activeSend ? (
-        <div className="border-t border-border px-lg">
-          <Disclosure
-            title={
-              activeSend.signature
-                ? "Service Order Text — Signed Copy"
-                : "Service Order Text — Sent to Client"
-            }
-          >
-            <div className="py-md">
-              <MarkdownBody
-                content={
-                  activeSend.signed_content ??
-                  mergeServiceOrder(activeSend.content, {})
+            ) : null}
+
+            {activeSend ? (
+              <FlowPanel title="Where It Stands">
+                <dl className="grid gap-x-lg gap-y-sm text-body-sm sm:grid-cols-[auto_1fr]">
+                  <dt className="text-muted">Sent</dt>
+                  <dd className="text-heading">{formatDateAtTime(activeSend.sent_at)}</dd>
+                  <dt className="text-muted">Invoice Link</dt>
+                  <dd className="min-w-0 break-all">
+                    <a
+                      href={activeSend.payment_link}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-primary no-underline hover:text-primary-hover"
+                    >
+                      {activeSend.payment_link}
+                    </a>
+                  </dd>
+                  {activeSend.signature ? (
+                    <>
+                      <dt className="text-muted">Signed By</dt>
+                      <dd className="text-heading">
+                        {activeSend.signature.signer_name},{" "}
+                        {activeSend.signature.signer_title} ·{" "}
+                        {activeSend.signature.company_name}
+                      </dd>
+                      <dt className="text-muted">Signer Email</dt>
+                      <dd className="text-heading">
+                        {activeSend.signature.signer_email}
+                      </dd>
+                      <dt className="text-muted">Signed At</dt>
+                      <dd className="text-heading">
+                        {formatDateAtTime(activeSend.signature.signed_at)}
+                        {activeSend.signed_ip ? (
+                          <span className="text-muted"> · IP {activeSend.signed_ip}</span>
+                        ) : null}
+                      </dd>
+                    </>
+                  ) : null}
+                </dl>
+              </FlowPanel>
+            ) : null}
+
+            {hasDraft ? (
+              <FlowPanel
+                title={
+                  source === "client"
+                    ? "Service Order Text — This Client's Custom Version"
+                    : "Service Order Text — Template from Forms"
                 }
-                emptyLabel="Nothing sent yet."
-              />
-            </div>
-          </Disclosure>
-        </div>
-      ) : null}
+              >
+                <p className="text-body-sm text-muted">
+                  Client fields are filled in when they sign.
+                </p>
+                <MarkdownBody
+                  content={mergeServiceOrder(draft, {})}
+                  emptyLabel="Nothing generated yet."
+                />
+              </FlowPanel>
+            ) : activeSend ? (
+              <FlowPanel
+                title={
+                  activeSend.signature
+                    ? "Service Order Text — Signed Copy"
+                    : "Service Order Text — Sent to Client"
+                }
+              >
+                <MarkdownBody
+                  content={
+                    activeSend.signed_content ??
+                    mergeServiceOrder(activeSend.content, {})
+                  }
+                  emptyLabel="Nothing sent yet."
+                />
+              </FlowPanel>
+            ) : (
+              <FlowPanel title="Service Order Text">
+                <p className="text-body-sm text-muted">Not generated yet.</p>
+              </FlowPanel>
+            )}
+          </>
+        }
+      />
     </section>
   );
 }
@@ -574,12 +578,7 @@ function previewMismatches(preview: ServiceOrderPreview, testPilot: boolean) {
   return out;
 }
 
-function ReviewPanel({
-  preview,
-  draft,
-  paymentLink,
-  testPilot,
-  source,
+function ReviewControls({
   mismatches,
   overrideMismatch,
   onOverride,
@@ -587,11 +586,6 @@ function ReviewPanel({
   pending,
   onSend,
 }: {
-  preview: ServiceOrderPreview;
-  draft: string;
-  paymentLink: string;
-  testPilot: boolean;
-  source: "client" | "template" | null;
   mismatches: string[];
   overrideMismatch: boolean;
   onOverride: (value: boolean) => void;
@@ -599,20 +593,58 @@ function ReviewPanel({
   pending: string | null;
   onSend: () => void;
 }) {
+  return (
+    <>
+      {mismatches.length > 0 ? (
+        <div role="alert" className="rounded-card border border-error/40 p-md text-body-sm text-error">
+          <ul className="list-disc pl-lg">
+            {mismatches.map((m) => (
+              <li key={m}>{m}</li>
+            ))}
+          </ul>
+          <label className="mt-sm flex items-center gap-sm text-body">
+            <input
+              type="checkbox"
+              checked={overrideMismatch}
+              onChange={(e) => onOverride(e.target.checked)}
+            />
+            I&apos;ve checked this and want to push anyway
+          </label>
+        </div>
+      ) : null}
+      <button type="button" onClick={onSend} disabled={!canSend} className={primaryButton}>
+        {pending === "send" ? "Pushing…" : "Push to Client Portal"}
+      </button>
+    </>
+  );
+}
+
+function ReviewPanel({
+  preview,
+  draft,
+  paymentLink,
+  testPilot,
+  source,
+}: {
+  preview: ServiceOrderPreview;
+  draft: string;
+  paymentLink: string;
+  testPilot: boolean;
+  source: "client" | "template" | null;
+}) {
   const row = "grid gap-x-lg gap-y-xs sm:grid-cols-[12rem_1fr]";
   const ok = (good: boolean) => (good ? "text-success" : "text-error");
   const setupMatchesSow = !preview.sowSetupFee || preview.sowSetupFee === preview.setupFee;
   const monthlyMatchesSow = !preview.sowMonthlyFee || preview.sowMonthlyFee === preview.monthlyFee;
 
   return (
-    <div className="border-t border-border bg-background px-lg py-lg">
-      <h3 className="text-h4">Review Before Pushing</h3>
-      <p className="mt-xs text-body-sm text-muted">
+    <FlowPanel title="Review Before Pushing">
+      <p className="text-body-sm text-muted">
         This is exactly what goes to the client portal and inbox. Nothing has been sent yet.
         {source === "client" ? " Using this client's custom Service Order." : " Using the Forms template."}
       </p>
 
-      <div className="mt-md space-y-sm text-body-sm">
+      <div className="space-y-sm text-body-sm">
         <div className={row}>
           <span className="text-muted">Setup Fee</span>
           <span className={ok(Boolean(preview.setupFee) && setupMatchesSow)}>
@@ -689,30 +721,6 @@ function ReviewPanel({
         </p>
         <MarkdownBody content={mergeServiceOrder(draft, {})} emptyLabel="Nothing generated yet." />
       </div>
-
-      {mismatches.length > 0 ? (
-        <div role="alert" className="mt-lg rounded-card border border-error/40 p-md text-body-sm text-error">
-          <ul className="list-disc pl-lg">
-            {mismatches.map((m) => (
-              <li key={m}>{m}</li>
-            ))}
-          </ul>
-          <label className="mt-sm flex items-center gap-sm text-body">
-            <input
-              type="checkbox"
-              checked={overrideMismatch}
-              onChange={(e) => onOverride(e.target.checked)}
-            />
-            I&apos;ve checked this and want to push anyway
-          </label>
-        </div>
-      ) : null}
-
-      <div className="mt-lg flex justify-end">
-        <button type="button" onClick={onSend} disabled={!canSend} className={primaryButton}>
-          {pending === "send" ? "Pushing…" : "Push to Client Portal"}
-        </button>
-      </div>
-    </div>
+    </FlowPanel>
   );
 }

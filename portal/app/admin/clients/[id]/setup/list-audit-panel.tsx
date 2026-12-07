@@ -1,8 +1,7 @@
 "use client";
 import { askConfirm } from "@/components/confirm-dialog";
 
-import { ChevronDown } from "@/components/chevron";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import {
   auditNextFunds,
@@ -11,7 +10,8 @@ import {
   refreshDraftFromPlan,
   startListAudit,
 } from "@/app/admin/list-audit-actions";
-import { primaryButton, secondaryButton } from "@/app/admin/clients/[id]/setup/shared";
+import { FlowLayout, FlowPanel, flowButton, flowPrimaryButton } from "@/components/flow/flow-layout";
+import { InfoButton } from "@/components/flow/modal-button";
 import { formatDateAtTime } from "@/lib/format";
 import {
   auditProgress,
@@ -24,6 +24,8 @@ import { tierLabel, type TierScheme } from "@/lib/setup";
 
 const smallButton =
   "rounded-md border border-border bg-surface px-sm py-xs text-body-sm text-secondary transition-colors duration-hover hover:text-heading disabled:opacity-40";
+
+type AuditSlots = { left: ReactNode; right: ReactNode };
 
 const VERDICT: Record<AuditFund["verdict"], { label: string; tone: string }> = {
   ok: { label: "Looks Fine", tone: "text-success border-success/40" },
@@ -48,15 +50,25 @@ function errorText(err: unknown, fallback: string) {
  * first funds in each tier and their websites as the founder will, flags
  * what they would question, and writes the questions to be ready for.
  * Rupert decides each flag; nothing is removed or sent on its own.
+ *
+ * ListAuditSlots hands the controls (left column) and the results (right
+ * column) to its children, so the investor list panel can place them in its
+ * own two columns. ListAuditPanel is the same thing as a row of its own.
  */
-export function ListAuditPanel({
+export function ListAuditPanel(props: Omit<Parameters<typeof ListAuditSlots>[0], "children">) {
+  return <ListAuditSlots {...props}>{({ left, right }) => <FlowLayout left={left} right={right} />}</ListAuditSlots>;
+}
+
+export function ListAuditSlots({
   clientId,
   initialAudit,
   loadError,
   fingerprint,
   scheme,
   claudeReady,
+  children,
 }: {
+  children: (slots: AuditSlots) => ReactNode;
   clientId: string;
   initialAudit: ListAudit | null;
   /** Why the latest audit could not be read (e.g. the table is not set up). */
@@ -72,14 +84,11 @@ export function ListAuditPanel({
   const [pending, setPending] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice>(loadError ? { kind: "error", text: loadError } : null);
   const [removedSinceRefresh, setRemovedSinceRefresh] = useState(0);
-  // Closed by default to save scrolling; the status line shows in the header.
-  const [open, setOpen] = useState(false);
 
   const progress = audit ? auditProgress(audit, fingerprint) : null;
   const busy = running || pending !== null;
 
   async function run() {
-    setOpen(true);
     setRunning(true);
     setNotice(null);
     try {
@@ -181,43 +190,59 @@ export function ListAuditPanel({
           ? `Audited ${formatDateAtTime(audit.updated_at)}: ${progress!.total} funds read, ${progress!.flagged} flagged${progress!.undecided > 0 ? `, ${progress!.undecided} without a decision` : ""}.`
           : `Stopped after ${progress!.reviewed} of ${progress!.total} funds. Run it again.`;
 
-  return (
-    <details
-      className="group/audit border-t border-border"
-      open={open}
-      onToggle={(event) => setOpen((event.currentTarget as HTMLDetailsElement).open)}
+  const left = (
+    <FlowPanel
+      title={<span id="list-audit-title">Founder&apos;s-Eye Audit</span>}
+      actions={
+        <InfoButton title="Founder's-Eye Audit">
+          <p>
+            The AI reads the first funds in each tier and their websites the way the founder will, and says what they
+            would question. Nothing is changed or sent.
+          </p>
+        </InfoButton>
+      }
     >
-      <summary className="flex min-h-[44px] cursor-pointer list-none items-center justify-between gap-md px-lg py-md [&::-webkit-details-marker]:hidden">
-        <span className="min-w-0 flex-1">
-          <span id="list-audit-title" className="block text-heading">
-            Founder&apos;s-Eye Audit
+      <p className={`text-body-sm ${progress?.stale ? "text-warning" : "text-muted"}`} aria-live="polite">
+        {status}
+      </p>
+      <button
+        type="button"
+        className={`${!audit || progress?.stale ? flowPrimaryButton : flowButton} w-full`}
+        disabled={busy || !claudeReady}
+        title={claudeReady ? undefined : "ANTHROPIC_API_KEY is not configured."}
+        onClick={() => void run()}
+      >
+        {running ? "Auditing…" : audit ? "Run Again" : "Run Audit"}
+      </button>
+      {removedSinceRefresh > 0 ? (
+        <div className="grid gap-sm text-body-sm">
+          <span className="text-secondary">
+            {removedSinceRefresh} fund{removedSinceRefresh === 1 ? "" : "s"} removed from the campaign. The draft still shows the old list.
           </span>
-          <span className={`mt-xs block text-body-sm ${progress?.stale ? "text-warning" : "text-muted"}`} aria-live="polite">
-            {status}
-          </span>
-        </span>
-        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-border bg-background">
-          <ChevronDown className="h-4 w-4 transition-transform duration-hover group-open/audit:rotate-180" />
-        </span>
-      </summary>
-      <div className="flex flex-wrap items-start justify-between gap-md px-lg pb-md">
-        <p className="min-w-0 flex-1 text-body-sm text-secondary">
-          The AI reads the first funds in each tier and their websites the way the founder will, and says what they
-          would question. Nothing is changed or sent.
-        </p>
-        <button
-          type="button"
-          className={!audit || progress?.stale ? primaryButton : secondaryButton}
-          disabled={busy || !claudeReady}
-          title={claudeReady ? undefined : "ANTHROPIC_API_KEY is not configured."}
-          onClick={() => void run()}
+          <button type="button" className={`${flowPrimaryButton} w-full`} disabled={busy} onClick={() => void refresh()}>
+            {pending === "refresh" ? "Updating…" : "Update the Draft from the Plan"}
+          </button>
+        </div>
+      ) : null}
+      {notice ? (
+        <p
+          role={notice.kind === "error" ? "alert" : "status"}
+          className={`text-body-sm ${notice.kind === "error" ? "text-error" : "text-success"}`}
         >
-          {running ? "Auditing…" : audit ? "Run Again" : "Run Audit"}
-        </button>
-      </div>
+          {notice.text}
+        </p>
+      ) : null}
+    </FlowPanel>
+  );
 
+  const hasSummary = Boolean(audit?.summary && !running);
+  const right = (
+    <FlowPanel title="Audit Results" flush>
+      {!hasSummary && flagged.length === 0 && fine.length === 0 ? (
+        <p className="px-md py-md text-body-sm text-muted">No audit results yet.</p>
+      ) : null}
       {audit?.summary && !running ? (
-        <div className="space-y-md px-lg pb-md text-body-sm">
+        <div className="space-y-md px-md py-md text-body-sm">
           {audit.summary.overview ? <p className="text-body">{audit.summary.overview}</p> : null}
           {audit.summary.questions.length > 0 ? (
             <div>
@@ -247,9 +272,9 @@ export function ListAuditPanel({
       ) : null}
 
       {flagged.length > 0 ? (
-        <ul className="divide-y divide-border border-t border-border">
+        <ul className={`divide-y divide-border ${hasSummary ? "border-t border-border" : ""}`}>
           {flagged.map((fund) => (
-            <li key={fund.id} className="px-lg py-md text-body-sm">
+            <li key={fund.id} className="px-md py-md text-body-sm">
               <div className="flex flex-wrap items-center gap-sm">
                 <span className="text-heading">{fund.fund_name}</span>
                 <span className="text-muted">{fund.broad ? "Broad investors" : tierLabel(fund.tier, scheme)}</span>
@@ -286,7 +311,7 @@ export function ListAuditPanel({
       ) : null}
 
       {fine.length > 0 ? (
-        <details className="border-t border-border px-lg py-md text-body-sm">
+        <details className="border-t border-border px-md py-md text-body-sm">
           <summary className="cursor-pointer text-secondary">{fine.length} funds look fine</summary>
           <ul className="mt-sm space-y-xs">
             {fine.map((fund) => (
@@ -299,26 +324,8 @@ export function ListAuditPanel({
           </ul>
         </details>
       ) : null}
-
-      {removedSinceRefresh > 0 ? (
-        <div className="flex flex-wrap items-center gap-sm border-t border-border px-lg py-md text-body-sm">
-          <span className="text-secondary">
-            {removedSinceRefresh} fund{removedSinceRefresh === 1 ? "" : "s"} removed from the campaign. The draft still shows the old list.
-          </span>
-          <button type="button" className={primaryButton} disabled={busy} onClick={() => void refresh()}>
-            {pending === "refresh" ? "Updating…" : "Update the Draft from the Plan"}
-          </button>
-        </div>
-      ) : null}
-
-      {notice ? (
-        <p
-          role={notice.kind === "error" ? "alert" : "status"}
-          className={`border-t border-border px-lg py-sm text-body-sm ${notice.kind === "error" ? "text-error" : "text-success"}`}
-        >
-          {notice.text}
-        </p>
-      ) : null}
-    </details>
+    </FlowPanel>
   );
+
+  return <>{children({ left, right })}</>;
 }

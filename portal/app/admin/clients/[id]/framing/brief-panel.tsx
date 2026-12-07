@@ -1,4 +1,6 @@
+import type { ReactNode } from "react";
 import { FramingRoom } from "@/app/admin/clients/[id]/framing/framing-room";
+import { FlowPanel } from "@/components/flow/flow-layout";
 import type { CompanyBrief, BriefTopic, DeckTopic, FounderQuestion, SellingPoint } from "@/lib/brief";
 import type { BriefFiles, BriefNarrative, BriefVersionRow } from "@/lib/brief-server";
 
@@ -18,16 +20,21 @@ export type BriefPanelData = {
   error: string | null;
 };
 
-/** Setup step 1 on the client page: the Company Brief. */
-export function BriefPanel({ clientId, data, claudeReady, founderName, clientEmail }: { clientId: string; data: BriefPanelData; claudeReady: boolean; founderName: string; clientEmail: string }) {
+/**
+ * The Narrative step on the client page: the Company Brief room. `aside` is
+ * the client's comments on the narrative, shown at the top of the room's left
+ * column.
+ */
+export function BriefPanel({ clientId, data, claudeReady, founderName, clientEmail, aside = null }: { clientId: string; data: BriefPanelData; claudeReady: boolean; founderName: string; clientEmail: string; aside?: ReactNode }) {
   return (
-    <section id="setup-brief" className="mt-lg rounded-card border border-border bg-surface">
-      <div className="px-lg py-md">
+    <section id="setup-brief" className="mt-lg scroll-mt-lg">
         {data.error ? (
-          <>
-            <h2 className="text-h4">Company Brief</h2>
-            <p role="alert" className="mt-xs text-body-sm text-error">{data.error}</p>
-          </>
+          <div className="grid gap-md">
+            {aside}
+            <FlowPanel title="Company Brief">
+              <p role="alert" className="text-body-sm text-error">{data.error}</p>
+            </FlowPanel>
+          </div>
         ) : (
           <FramingRoom
             clientId={clientId}
@@ -46,9 +53,9 @@ export function BriefPanel({ clientId, data, claudeReady, founderName, clientEma
             claudeReady={claudeReady}
             founderName={founderName}
             clientEmail={clientEmail}
+            aside={aside}
           />
         )}
-      </div>
     </section>
   );
 }

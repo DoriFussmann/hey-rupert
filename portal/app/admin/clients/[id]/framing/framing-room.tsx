@@ -26,6 +26,8 @@ import { inputClass, primaryButton, secondaryButton } from "@/app/admin/clients/
 import { createSetupUpload } from "@/app/admin/agent-actions";
 import { applyNarrativeChanges, draftSetupEmail, saveSetupDraft, sendSetupDocument } from "@/app/admin/setup-actions";
 import { EmailBodyField } from "@/components/email-body-field";
+import { FlowLayout, FlowPanel } from "@/components/flow/flow-layout";
+import { InfoButton, ModalButton } from "@/components/flow/modal-button";
 
 /** Text written as "- " lines shows as a bullet list; anything else as a paragraph. */
 function Bullets({ text, className = "" }: { text: string; className?: string }) {
@@ -93,10 +95,13 @@ export function FramingRoom({
   claudeReady,
   founderName,
   clientEmail,
+  aside,
 }: {
   clientId: string;
   founderName: string;
   clientEmail: string;
+  /** Shown at the top of the left column: the client's comments. */
+  aside?: ReactNode;
   initialBrief: CompanyBrief | null;
   initialVersions: BriefVersionRow[];
   founderQuestions: FounderQuestion[];
@@ -156,156 +161,207 @@ export function FramingRoom({
   // The first time the room opens after the intake, Rupert builds the brief on his own.
 
   const building = busy === "build";
+  const sent = narrative.version > 0;
+  // The same checks as Send to Client, as links to each part.
+  const parts = brief
+    ? [
+        { href: "#brief-abstract", label: "Company Brief", state: `Version ${brief.version}`, done: true },
+        { href: "#brief-selling-points", label: "3 Strongest Selling Points", state: brief.points.confirmed_at ? "Confirmed" : "Not confirmed", done: Boolean(brief.points.confirmed_at) },
+        { href: "#brief-outreach-narrative", label: "Outreach Narrative", state: narrative.finalized_at ? "Finalized" : "Not finalized", done: Boolean(narrative.finalized_at) },
+        { href: "#brief-materials-feedback", label: "Company Materials Feedback", state: brief.deck.confirmed_at ? "Confirmed" : "Not confirmed", done: Boolean(brief.deck.confirmed_at) },
+        { href: "#brief-founder-questions", label: "Questions for the Founder", state: narrative.questions_confirmed_at ? "Confirmed" : "Not confirmed", done: Boolean(narrative.questions_confirmed_at) },
+        {
+          href: "#brief-send",
+          label: "Send to Client",
+          state:
+            narrative.status === "confirmed"
+              ? "Client confirmed"
+              : narrative.status === "changes_requested"
+                ? "Client asked for changes"
+                : sent
+                  ? `Sent (v${narrative.version})`
+                  : "Not sent",
+          done: narrative.status === "confirmed",
+        },
+      ]
+    : [];
 
   return (
-    <div className="grid gap-lg">
-      <div className="grid min-w-0 content-start gap-lg">
-        <section>
-          <div className="flex flex-wrap items-center justify-between gap-sm">
-            <div>
-              <h2 className="text-h4">Company Brief</h2>
-              <p className="mt-xs text-body-sm text-muted">
-                {brief
-                  ? `Version ${brief.version} · ${formatDateAtTime(brief.createdAt)}${brief.note ? ` · ${brief.note}` : ""}`
-                  : building
-                    ? "Rupert is reading everything and researching the founder and company. This takes 1–4 minutes; keep this page open."
-                    : canBuild && !linkedinReady
-                      ? "Upload the founder's LinkedIn PDFs below (or skip), then click Build Brief."
-                      : canBuild
-                      ? "Not built yet."
-                      : (buildNote ?? "Not available yet.")}
-              </p>
-              {!brief && buildNote && canBuild ? <p className="mt-xs text-body-sm text-warning">{buildNote}</p> : null}
-            </div>
-            <div className="flex flex-wrap gap-sm">
-            <a
-              href={`/admin/clients/${clientId}/brief-pack`}
-              className={`${secondaryButton} no-underline`}
-              title="Everything an AI needs, with instructions, as one Markdown file. Attach the deck and LinkedIn PDFs alongside it."
-            >
-              Download for AI
-            </a>
-            {brief || linkedin.linkedin.length > 0 || linkedin.skipped ? (
-              <button
-                type="button"
-                className={secondaryButton}
-                disabled={busy !== null}
-                onClick={async () => {
-                  if (
-                    !(await askConfirm(
-                      "Start over? This deletes the brief and its history, the selling points, the deck feedback, the questions, and a narrative draft that was never sent. The intake, company materials (including the LinkedIn PDFs) and links stay.",
-                    ))
-                  )
-                    return;
-                  setBusy("reset");
-                  void resetBriefAction(clientId)
-                    .then((result) => {
-                      if (!result.ok) setNotice({ kind: "error", text: result.error });
-                      else window.location.reload();
-                    })
-                    .finally(() => setBusy(null));
-                }}
-              >
-                {busy === "reset" ? "Clearing…" : "Start Over"}
-              </button>
-            ) : null}
-            <button
-              type="button"
-              className={brief ? secondaryButton : primaryButton}
-              disabled={busy !== null || !canBuild || !claudeReady || (!brief && !linkedinReady)}
-              title={!brief && !linkedinReady ? "Upload the founder's LinkedIn PDF, or click Skip, first." : undefined}
-              onClick={async () => {
-                if (brief && !(await askConfirm("Rebuild the brief from scratch? The current version stays in the history."))) return;
-                void run("build", () => buildBriefAction(clientId), "Brief rebuilt.");
-              }}
-            >
-              {building ? "Building…" : brief ? "Rebuild Brief" : "Build Brief"}
-            </button>
-            </div>
-          </div>
-          {!claudeReady ? <p className="mt-sm text-body-sm text-warning">Claude is not configured (ANTHROPIC_API_KEY).</p> : null}
+    <FlowLayout
+      left={
+        <>
+          {aside}
           {notice ? (
-            <p ref={noticeRef} role={notice.kind === "error" ? "alert" : "status"} className={`mt-sm text-body-sm ${notice.kind === "ok" ? "text-success" : "text-error"}`}>
+            <p ref={noticeRef} role={notice.kind === "error" ? "alert" : "status"} className={`scroll-mt-lg text-body-sm ${notice.kind === "ok" ? "text-success" : "text-error"}`}>
               {notice.text}
             </p>
           ) : null}
-          {versions.length > 1 ? (
-            <details className="group/drop mt-sm text-body-sm">
-              <Summary>History ({versions.length} Versions)</Summary>
-              <ul className="mt-sm grid gap-xs">
-                {versions.map((row) => (
-                  <li key={row.version} className="flex flex-wrap items-baseline gap-sm">
-                    <span className="text-heading">v{row.version}</span>
-                    <span className="text-muted">{formatDateAtTime(row.createdAt)}</span>
-                    <span className="text-secondary">{row.note}</span>
-                    {brief && row.version !== brief.version ? (
-                      <button
-                        type="button"
-                        className="text-primary disabled:opacity-40"
-                        disabled={busy !== null}
-                        onClick={async () => {
-                          if (!(await askConfirm(`Put version ${row.version} back? It becomes a new version; nothing is lost.`))) return;
-                          void run(`restore-${row.version}`, () => restoreBriefVersionAction(clientId, row.version), `Version ${row.version} restored.`);
-                        }}
-                      >
-                        Restore
-                      </button>
-                    ) : null}
+          {!claudeReady ? <p className="text-body-sm text-warning">Claude is not configured (ANTHROPIC_API_KEY).</p> : null}
+
+          {brief ? (
+            <FlowPanel title="Parts">
+              <ol className="grid gap-xs text-body-sm">
+                {parts.map((part) => (
+                  <li key={part.href}>
+                    <a href={part.href} className="flex items-baseline justify-between gap-sm no-underline hover:text-heading">
+                      <span className="min-w-0 text-heading">
+                        <span className={part.done ? "text-success" : "text-muted"} aria-hidden="true">
+                          {part.done ? "✓" : "○"}
+                        </span>{" "}
+                        {part.label}
+                      </span>
+                      <span className={`shrink-0 ${part.done ? "text-success" : "text-muted"}`}>{part.state}</span>
+                    </a>
                   </li>
                 ))}
-              </ul>
-            </details>
+              </ol>
+            </FlowPanel>
           ) : null}
-        </section>
 
-        <LinkedinCard
-          clientId={clientId}
-          files={linkedin}
-          error={linkedinError}
-          urls={linkedinUrls}
-          founderName={founderName}
-          hasBrief={Boolean(brief)}
-          disabled={busy !== null}
-          onChange={setLinkedin}
-        />
+          <FlowPanel
+            title="Company Brief"
+            actions={
+              versions.length > 1 ? (
+                <ModalButton label={`History (${versions.length})`} title={`History (${versions.length} Versions)`}>
+                  <ul className="grid gap-xs text-body-sm">
+                    {versions.map((row) => (
+                      <li key={row.version} className="flex flex-wrap items-baseline gap-sm">
+                        <span className="text-heading">v{row.version}</span>
+                        <span className="text-muted">{formatDateAtTime(row.createdAt)}</span>
+                        <span className="text-secondary">{row.note}</span>
+                        {brief && row.version !== brief.version ? (
+                          <button
+                            type="button"
+                            className="text-primary disabled:opacity-40"
+                            disabled={busy !== null}
+                            onClick={async () => {
+                              if (!(await askConfirm(`Put version ${row.version} back? It becomes a new version; nothing is lost.`))) return;
+                              void run(`restore-${row.version}`, () => restoreBriefVersionAction(clientId, row.version), `Version ${row.version} restored.`);
+                            }}
+                          >
+                            Restore
+                          </button>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                </ModalButton>
+              ) : null
+            }
+          >
+            <p className="text-body-sm text-muted">
+              {brief
+                ? `Version ${brief.version} · ${formatDateAtTime(brief.createdAt)}${brief.note ? ` · ${brief.note}` : ""}`
+                : building
+                  ? "Rupert is reading everything and researching the founder and company. This takes 1–4 minutes; keep this page open."
+                  : canBuild && !linkedinReady
+                    ? "Upload the founder's LinkedIn PDFs below (or skip), then click Build Brief."
+                    : canBuild
+                    ? "Not built yet."
+                    : (buildNote ?? "Not available yet.")}
+            </p>
+            {!brief && buildNote && canBuild ? <p className="text-body-sm text-warning">{buildNote}</p> : null}
+            <div className="grid gap-sm">
+              <button
+                type="button"
+                className={`${brief ? secondaryButton : primaryButton} w-full`}
+                disabled={busy !== null || !canBuild || !claudeReady || (!brief && !linkedinReady)}
+                title={!brief && !linkedinReady ? "Upload the founder's LinkedIn PDF, or click Skip, first." : undefined}
+                onClick={async () => {
+                  if (brief && !(await askConfirm("Rebuild the brief from scratch? The current version stays in the history."))) return;
+                  void run("build", () => buildBriefAction(clientId), "Brief rebuilt.");
+                }}
+              >
+                {building ? "Building…" : brief ? "Rebuild Brief" : "Build Brief"}
+              </button>
+              {brief || linkedin.linkedin.length > 0 || linkedin.skipped ? (
+                <button
+                  type="button"
+                  className={`${secondaryButton} w-full`}
+                  disabled={busy !== null}
+                  onClick={async () => {
+                    if (
+                      !(await askConfirm(
+                        "Start over? This deletes the brief and its history, the selling points, the deck feedback, the questions, and a narrative draft that was never sent. The intake, company materials (including the LinkedIn PDFs) and links stay.",
+                      ))
+                    )
+                      return;
+                    setBusy("reset");
+                    void resetBriefAction(clientId)
+                      .then((result) => {
+                        if (!result.ok) setNotice({ kind: "error", text: result.error });
+                        else window.location.reload();
+                      })
+                      .finally(() => setBusy(null));
+                  }}
+                >
+                  {busy === "reset" ? "Clearing…" : "Start Over"}
+                </button>
+              ) : null}
+              <a
+                href={`/admin/clients/${clientId}/brief-pack`}
+                className={`${secondaryButton} w-full text-center no-underline`}
+                title="Everything an AI needs, with instructions, as one Markdown file. Attach the deck and LinkedIn PDFs alongside it."
+              >
+                Download for AI
+              </a>
+            </div>
+          </FlowPanel>
 
-        {brief ? (
+          <LinkedinCard
+            clientId={clientId}
+            files={linkedin}
+            error={linkedinError}
+            urls={linkedinUrls}
+            founderName={founderName}
+            hasBrief={Boolean(brief)}
+            disabled={busy !== null}
+            onChange={setLinkedin}
+          />
+
+          {brief ? <SendStage clientId={clientId} brief={brief} narrative={narrative} clientEmail={clientEmail} claudeReady={claudeReady} /> : null}
+        </>
+      }
+      right={
+        brief ? (
           <>
             <AbstractCard
               value={brief.sections.abstract ?? ""}
               disabled={busy !== null}
               onSave={(value) => run("abstract", () => saveBriefSectionsAction(clientId, { ...brief.sections, abstract: value }, "Edited the abstract."), "Abstract saved.")}
             />
-            <details className="group/drop">
-              <Summary>Full Brief: {topics.filter((topic) => topic.enabled).length} Topics and the Questions</Summary>
-              <div className="mt-md grid gap-md">
-            <div className="grid gap-md">
-              {topics
-                .filter((topic) => topic.enabled)
-                .map((topic) => (
+            <FlowPanel>
+              <details className="group/drop">
+                <Summary>Full Brief: {topics.filter((topic) => topic.enabled).length} Topics and the Questions</Summary>
+                <div className="mt-md grid gap-md">
+                  <div className="grid gap-md">
+                    {topics
+                      .filter((topic) => topic.enabled)
+                      .map((topic) => (
+                        <SectionCard
+                          key={topic.id}
+                          sectionKey={topic.id}
+                          title={topic.title}
+                          hint={topic.guidance}
+                          value={brief.sections[topic.id] ?? ""}
+                          disabled={busy !== null}
+                          onSave={(value) =>
+                            run(topic.id, () => saveBriefSectionsAction(clientId, { ...brief.sections, [topic.id]: value }, `Edited ${topic.title}.`), `${topic.title} saved.`)
+                          }
+                        />
+                      ))}
+                  </div>
                   <SectionCard
-                    key={topic.id}
-                    sectionKey={topic.id}
-                    title={topic.title}
-                    hint={topic.guidance}
-                    value={brief.sections[topic.id] ?? ""}
+                    sectionKey="questions"
+                    title="Questions for the Founder"
+                    hint={QUESTIONS_HINT}
+                    value={brief.sections.questions ?? ""}
                     disabled={busy !== null}
-                    onSave={(value) =>
-                      run(topic.id, () => saveBriefSectionsAction(clientId, { ...brief.sections, [topic.id]: value }, `Edited ${topic.title}.`), `${topic.title} saved.`)
-                    }
+                    onSave={(value) => run("questions", () => saveBriefSectionsAction(clientId, { ...brief.sections, questions: value }, "Edited the questions."), "Questions saved.")}
                   />
-                ))}
-            </div>
-            <SectionCard
-              sectionKey="questions"
-              title="Questions for the Founder"
-              hint={QUESTIONS_HINT}
-              value={brief.sections.questions ?? ""}
-              disabled={busy !== null}
-              onSave={(value) => run("questions", () => saveBriefSectionsAction(clientId, { ...brief.sections, questions: value }, "Edited the questions."), "Questions saved.")}
-            />
-              </div>
-            </details>
+                </div>
+              </details>
+            </FlowPanel>
             <PointsPanel clientId={clientId} brief={brief} list={sellingPoints} busy={busy} run={run} claudeReady={claudeReady} />
             <NarrativeStage
               clientId={clientId}
@@ -331,13 +387,15 @@ export function FramingRoom({
               busy={busy}
               setBusy={setBusy}
             />
-            <SendStage clientId={clientId} brief={brief} narrative={narrative} founderQuestions={founderQuestions} clientEmail={clientEmail} claudeReady={claudeReady} />
+            <ClientReply narrative={narrative} founderQuestions={founderQuestions} />
           </>
-        ) : null}
-      </div>
-
-
-    </div>
+        ) : (
+          <FlowPanel title="Company Brief">
+            <p className="text-body-sm text-muted">No brief yet.</p>
+          </FlowPanel>
+        )
+      }
+    />
   );
 }
 

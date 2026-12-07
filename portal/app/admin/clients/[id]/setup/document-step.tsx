@@ -10,12 +10,9 @@ import {
   pushSetupDocument,
   sendSetupDocument,
 } from "@/app/admin/setup-actions";
-import {
-  ADMIN_BLOCKED,
-  inputClass,
-  primaryButton,
-  secondaryButton,
-} from "@/app/admin/clients/[id]/setup/shared";
+import { ADMIN_BLOCKED, inputClass } from "@/app/admin/clients/[id]/setup/shared";
+import { FlowPanel, flowButton, flowPrimaryButton } from "@/components/flow/flow-layout";
+import { InfoButton, ModalButton } from "@/components/flow/modal-button";
 import { formatDateAtTime } from "@/lib/format";
 import { investorListEmailHtml } from "@/lib/investor-list-email";
 import { withClientNote } from "@/lib/investor-list-note";
@@ -124,7 +121,6 @@ export function DocumentStep({
   const [pausedNote, setPausedNote] = useState<string | null>(null);
   const [pending, setPending] = useState<Pending>(null);
   const [message, setMessage] = useState<Message>(null);
-  const [previewing, setPreviewing] = useState(false);
 
   const reachable = item.status !== "open";
   const locked = busy || pending !== null;
@@ -312,20 +308,22 @@ export function DocumentStep({
 
   return (
     <>
-      <section className="border-t border-border px-lg py-md">
-        <div className="flex flex-wrap items-center justify-between gap-sm">
-          <div>
-            <h4 className="text-h4">Email to the Client</h4>
-            <p className="mt-xs text-body-sm text-muted">
-              {to ? `To ${to}. ` : ""}Goes out when you push. Edit anything before it goes.
-            </p>
-          </div>
-          <button type="button" className={secondaryButton} disabled={locked} onClick={onDraftEmail}>
-            {pending === "draft" ? "Drafting…" : "Draft Email"}
-          </button>
-        </div>
-        {pausedNote ? <p className="mt-sm text-body-sm text-warning">{pausedNote}</p> : null}
-        <label className={`${labelClass} mt-md`}>
+      <FlowPanel
+        title="Email to the Client"
+        meta={to ? `To ${to}` : undefined}
+        actions={
+          <>
+            <InfoButton title="Email to the Client">
+              <p>Goes out when you push. Edit anything before it goes.</p>
+            </InfoButton>
+            <button type="button" className={flowButton} disabled={locked} onClick={onDraftEmail}>
+              {pending === "draft" ? "Drafting…" : "Draft Email"}
+            </button>
+          </>
+        }
+      >
+        {pausedNote ? <p className="text-body-sm text-warning">{pausedNote}</p> : null}
+        <label className={labelClass}>
           Subject
           <input
             className={`${inputClass} mt-sm normal-case tracking-normal`}
@@ -335,7 +333,7 @@ export function DocumentStep({
           />
         </label>
         {step === "investor_list" ? (
-          <label className={`${labelClass} mt-md`}>
+          <label className={labelClass}>
             Note to client
             <AutoTextarea
               className={`${inputClass} mt-sm min-h-[80px] normal-case tracking-normal`}
@@ -346,7 +344,7 @@ export function DocumentStep({
             />
           </label>
         ) : null}
-        <div className="mt-md">
+        <div>
           <p className={labelClass}>Email</p>
           <EmailBodyField
             className={`${inputClass} min-h-[160px] normal-case tracking-normal`}
@@ -358,25 +356,31 @@ export function DocumentStep({
           />
         </div>
         {step === "investor_list" && email.body.trim() ? (
-          <div className="mt-md">
-            <p className="text-body text-heading">Preview</p>
-            <p className="mt-sm text-body text-heading">{email.subject.trim() || "(no subject)"}</p>
+          <ModalButton label="Preview Email" title="Email Preview" size="lg" className={`${flowButton} w-full`}>
+            <p className="text-body text-heading">{email.subject.trim() || "(no subject)"}</p>
             <iframe
               title="Email preview"
               className="mt-sm h-[28rem] w-full rounded-card border border-border bg-surface"
               srcDoc={investorListEmailHtml(withClientNote(email.body, email.note))}
             />
-          </div>
+          </ModalButton>
         ) : null}
-      </section>
+      </FlowPanel>
 
-      <section className="border-t border-border bg-background px-lg py-md">
-        {pushSummary ? <p className="max-w-prose text-body-sm text-secondary">{pushSummary}</p> : null}
-        {sendHint ? <p className="mt-sm text-body text-secondary">{sendHint}</p> : null}
-        <div className="mt-md flex flex-wrap items-center gap-sm">
+      <FlowPanel
+        actions={
+          pushSummary ? (
+            <InfoButton title="What the Push Sends">
+              <p>{pushSummary}</p>
+            </InfoButton>
+          ) : undefined
+        }
+      >
+        {sendHint ? <p className="text-body-sm text-secondary">{sendHint}</p> : null}
+        <div className="grid gap-xs">
           <button
             type="button"
-            className={primaryButton}
+            className={`${flowPrimaryButton} w-full`}
             disabled={locked || !reachable}
             title={!reachable ? ADMIN_BLOCKED[step] : undefined}
             onClick={onSend}
@@ -390,7 +394,7 @@ export function DocumentStep({
           {row?.version ? (
             <button
               type="button"
-              className={secondaryButton}
+              className={`${flowButton} w-full`}
               disabled={locked || !reachable}
               title="Updates the client's portal without emailing them"
               onClick={onPushOnly}
@@ -398,49 +402,114 @@ export function DocumentStep({
               {pending === "push" ? "Pushing…" : `Push to Client Portal, No Email (v${nextVersion})`}
             </button>
           ) : null}
-          <button type="button" className={secondaryButton} disabled={locked} onClick={onSave}>
+          <button type="button" className={`${flowButton} w-full`} disabled={locked} onClick={onSave}>
             {pending === "save" ? "Saving…" : "Save Draft"}
           </button>
           {clientPreview ? (
-            <button
-              type="button"
-              className={secondaryButton}
-              aria-expanded={previewing}
-              aria-controls={`${step}-client-preview`}
-              onClick={() => setPreviewing((current) => !current)}
-            >
-              {previewing ? "Close Preview" : "Preview as Client"}
-            </button>
+            <ModalButton label="Preview as Client" title="Preview as Client" size="xl" className={`${flowButton} w-full`}>
+              <p className={labelClass}>Preview as the Client · nothing is saved or sent</p>
+              <div className="mt-md rounded-card border border-border bg-surface px-lg py-md">
+                <p className="text-body-sm text-muted">Their portal, after you push version {nextVersion}</p>
+                <div className="mt-md">{clientPreview}</div>
+              </div>
+              <div className="mt-md rounded-card border border-border bg-surface px-lg py-md">
+                <p className="text-body-sm text-muted">The email{to ? ` to ${to}` : ""}</p>
+                {email.subject.trim() || email.body.trim() ? (
+                  <>
+                    <p className="mt-sm text-body text-heading">{email.subject.trim() || "(no subject)"}</p>
+                    {step === "investor_list" ? (
+                      <iframe
+                        title="Email preview in the client preview"
+                        className="mt-sm h-[28rem] w-full rounded-card border border-border bg-background"
+                        srcDoc={investorListEmailHtml(withClientNote(email.body, email.note))}
+                      />
+                    ) : (
+                      <p className="mt-sm whitespace-pre-wrap text-body-sm text-body">{email.body}</p>
+                    )}
+                  </>
+                ) : (
+                  <p className="mt-sm text-body-sm text-muted">No email yet. Click Draft Email above.</p>
+                )}
+              </div>
+            </ModalButton>
           ) : null}
-          {autoSave ? (
-            <p className={`text-body-sm ${auto === "failed" && unsaved ? "text-error" : "text-muted"}`} aria-live="polite">
-              {auto === "saving"
-                ? "Saving…"
-                : unsaved
-                  ? auto === "failed"
-                    ? "Not saved. Click Save Draft."
-                    : ""
-                  : ""}
-            </p>
-          ) : unsaved ? (
-            <p className="text-body-sm text-warning">Unsaved changes</p>
+          {row && history.length > 0 ? (
+            <ModalButton label={`Send Log (${history.length})`} title="Send Log" size="lg" className={`${flowButton} w-full`}>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-body-sm">
+                  <thead>
+                    <tr className="text-label uppercase tracking-label text-muted">
+                      <th className="py-sm pr-lg font-medium">Version</th>
+                      <th className="py-sm pr-lg font-medium">Sent</th>
+                      <th className="py-sm pr-lg font-medium">Emailed</th>
+                      <th className="py-sm pr-lg font-medium">Opened</th>
+                      <th className="py-sm font-medium">Client</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {history.map((entry) => {
+                      const current = entry.version === row.version;
+                      return (
+                        <tr key={entry.version} className="border-t border-border align-top">
+                          <td className="py-sm pr-lg text-heading">v{entry.version}</td>
+                          <td className="py-sm pr-lg text-muted">
+                            {entry.published_at ? formatDateAtTime(entry.published_at) : "—"}
+                          </td>
+                          <td className="py-sm pr-lg text-muted">
+                            {entry.emailed_at ? formatDateAtTime(entry.emailed_at) : "—"}
+                          </td>
+                          <td className="py-sm pr-lg text-muted">
+                            {current && row.client_viewed_at
+                              ? formatDateAtTime(row.client_viewed_at)
+                              : current
+                                ? "Not yet"
+                                : "—"}
+                          </td>
+                          <td className="py-sm">
+                            {answerText(row, entry.version)}
+                            {entry.response?.note ? (
+                              <span className="mt-xs block whitespace-pre-wrap text-muted line-clamp-3">
+                                {entry.response.note}
+                              </span>
+                            ) : null}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </ModalButton>
           ) : null}
         </div>
-        {clientPreview && email.body.trim() && !previewing && !row?.version ? (
-          <p className="mt-sm text-body-sm text-muted">Before you send: Preview as Client shows their portal page and the email exactly as they&apos;ll get them.</p>
+        {autoSave ? (
+          <p className={`text-body-sm ${auto === "failed" && unsaved ? "text-error" : "text-muted"}`} aria-live="polite">
+            {auto === "saving"
+              ? "Saving…"
+              : unsaved
+                ? auto === "failed"
+                  ? "Not saved. Click Save Draft."
+                  : ""
+                : ""}
+          </p>
+        ) : unsaved ? (
+          <p className="text-body-sm text-warning">Unsaved changes</p>
+        ) : null}
+        {clientPreview && email.body.trim() && !row?.version ? (
+          <p className="text-body-sm text-muted">Before you send: Preview as Client shows their portal page and the email exactly as they&apos;ll get them.</p>
         ) : null}
         {!reachable ? (
-          <p className="mt-sm text-body-sm text-muted">{ADMIN_BLOCKED[step]}. You can draft now.</p>
+          <p className="text-body-sm text-muted">{ADMIN_BLOCKED[step]}. You can draft now.</p>
         ) : null}
         {message ? (
           <p
             role={message.kind === "error" ? "alert" : "status"}
-            className={`mt-sm text-body-sm ${message.kind === "ok" ? "text-success" : "text-error"}`}
+            className={`text-body-sm ${message.kind === "ok" ? "text-success" : "text-error"}`}
           >
             {message.text}
           </p>
         ) : null}
-      </section>
+      </FlowPanel>
 
       {autoSave ? (
         <p
@@ -452,91 +521,6 @@ export function DocumentStep({
         >
           Draft saved
         </p>
-      ) : null}
-
-      {clientPreview && previewing ? (
-        <section
-          id={`${step}-client-preview`}
-          aria-label="Preview as client"
-          className="border-t border-border bg-background px-lg py-md"
-        >
-          <p className={labelClass}>Preview as the Client · nothing is saved or sent</p>
-          <div className="mt-md rounded-card border border-border bg-surface px-lg py-md">
-            <p className="text-body-sm text-muted">Their portal, after you push version {nextVersion}</p>
-            <div className="mt-md">{clientPreview}</div>
-          </div>
-          <div className="mt-md rounded-card border border-border bg-surface px-lg py-md">
-            <p className="text-body-sm text-muted">The email{to ? ` to ${to}` : ""}</p>
-            {email.subject.trim() || email.body.trim() ? (
-              <>
-                <p className="mt-sm text-body text-heading">{email.subject.trim() || "(no subject)"}</p>
-                {step === "investor_list" ? (
-                  <iframe
-                    title="Email preview in the client preview"
-                    className="mt-sm h-[28rem] w-full rounded-card border border-border bg-background"
-                    srcDoc={investorListEmailHtml(withClientNote(email.body, email.note))}
-                  />
-                ) : (
-                  <p className="mt-sm whitespace-pre-wrap text-body-sm text-body">{email.body}</p>
-                )}
-              </>
-            ) : (
-              <p className="mt-sm text-body-sm text-muted">No email yet. Click Draft Email above.</p>
-            )}
-          </div>
-        </section>
-      ) : null}
-
-      {row && history.length > 0 ? (
-        <details className="border-t border-border px-lg py-md">
-          <summary className="cursor-pointer text-label uppercase tracking-label text-muted">
-            Send Log ({history.length})
-          </summary>
-          <div className="mt-sm overflow-x-auto">
-            <table className="w-full text-left text-body-sm">
-              <thead>
-                <tr className="text-label uppercase tracking-label text-muted">
-                  <th className="py-sm pr-lg font-medium">Version</th>
-                  <th className="py-sm pr-lg font-medium">Sent</th>
-                  <th className="py-sm pr-lg font-medium">Emailed</th>
-                  <th className="py-sm pr-lg font-medium">Opened</th>
-                  <th className="py-sm font-medium">Client</th>
-                </tr>
-              </thead>
-              <tbody>
-                {history.map((entry) => {
-                  const current = entry.version === row.version;
-                  return (
-                    <tr key={entry.version} className="border-t border-border align-top">
-                      <td className="py-sm pr-lg text-heading">v{entry.version}</td>
-                      <td className="py-sm pr-lg text-muted">
-                        {entry.published_at ? formatDateAtTime(entry.published_at) : "—"}
-                      </td>
-                      <td className="py-sm pr-lg text-muted">
-                        {entry.emailed_at ? formatDateAtTime(entry.emailed_at) : "—"}
-                      </td>
-                      <td className="py-sm pr-lg text-muted">
-                        {current && row.client_viewed_at
-                          ? formatDateAtTime(row.client_viewed_at)
-                          : current
-                            ? "Not yet"
-                            : "—"}
-                      </td>
-                      <td className="py-sm">
-                        {answerText(row, entry.version)}
-                        {entry.response?.note ? (
-                          <span className="mt-xs block whitespace-pre-wrap text-muted line-clamp-3">
-                            {entry.response.note}
-                          </span>
-                        ) : null}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </details>
       ) : null}
     </>
   );
