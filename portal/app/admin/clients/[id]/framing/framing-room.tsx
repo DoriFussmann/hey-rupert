@@ -65,6 +65,8 @@ import {
   type DeckLink,
   type DeckTopic,
   titleCase,
+  NARRATIVE_OUT_OF_DATE,
+  narrativeOutOfDate,
 } from "@/lib/brief";
 import type { BriefFiles, BriefNarrative, BriefVersionRow } from "@/lib/brief-server";
 import type { NarrativeStatement } from "@/lib/setup";
@@ -162,12 +164,19 @@ export function FramingRoom({
 
   const building = busy === "build";
   const sent = narrative.version > 0;
+  // The selling points were confirmed after the narrative was finalized: the narrative still has the old wording.
+  const narrativeStale = Boolean(brief) && narrativeOutOfDate(brief?.points.confirmed_at, narrative.finalized_at);
   // The same checks as Send to Client, as links to each part.
   const parts = brief
     ? [
         { href: "#brief-abstract", label: "Company Brief", state: `Version ${brief.version}`, done: true },
         { href: "#brief-selling-points", label: "3 Strongest Selling Points", state: brief.points.confirmed_at ? "Confirmed" : "Not confirmed", done: Boolean(brief.points.confirmed_at) },
-        { href: "#brief-outreach-narrative", label: "Outreach Narrative", state: narrative.finalized_at ? "Finalized" : "Not finalized", done: Boolean(narrative.finalized_at) },
+        {
+          href: "#brief-outreach-narrative",
+          label: "Outreach Narrative",
+          state: narrativeStale ? "Out of date" : narrative.finalized_at ? "Finalized" : "Not finalized",
+          done: Boolean(narrative.finalized_at) && !narrativeStale,
+        },
         { href: "#brief-materials-feedback", label: "Company Materials Feedback", state: brief.deck.confirmed_at ? "Confirmed" : "Not confirmed", done: Boolean(brief.deck.confirmed_at) },
         { href: "#brief-founder-questions", label: "Questions for the Founder", state: narrative.questions_confirmed_at ? "Confirmed" : "Not confirmed", done: Boolean(narrative.questions_confirmed_at) },
         {
@@ -373,6 +382,7 @@ export function FramingRoom({
               clientId={clientId}
               narrative={narrative}
               pointsConfirmed={Boolean(brief.points.confirmed_at)}
+              outOfDate={narrativeStale}
               busy={busy}
               setBusy={setBusy}
             />
@@ -496,12 +506,15 @@ function NarrativeStage({
   clientId,
   narrative,
   pointsConfirmed,
+  outOfDate,
   busy,
   setBusy,
 }: {
   clientId: string;
   narrative: BriefNarrative;
   pointsConfirmed: boolean;
+  /** The selling points were confirmed after this was finalized. */
+  outOfDate: boolean;
   busy: string | null;
   setBusy: (value: string | null) => void;
 }) {
@@ -546,8 +559,8 @@ function NarrativeStage({
       title={<StageTitle n={2} title="Outreach Narrative" />}
       meta={
         <StageChip
-          status={finalized ? "Finalized" : has ? "Draft" : pointsConfirmed ? "Ready" : "After the selling points"}
-          tone={finalized ? "done" : pointsConfirmed ? "open" : "locked"}
+          status={finalized && outOfDate ? "Out of date" : finalized ? "Finalized" : has ? "Draft" : pointsConfirmed ? "Ready" : "After the selling points"}
+          tone={finalized && !outOfDate ? "done" : pointsConfirmed ? "open" : "locked"}
         />
       }
       actions={
@@ -571,6 +584,11 @@ function NarrativeStage({
         </>
       }
     >
+      {finalized && outOfDate ? (
+        <p role="alert" className="rounded-md border border-warning/40 bg-warning/10 px-md py-sm text-body-sm text-heading">
+          {NARRATIVE_OUT_OF_DATE}
+        </p>
+      ) : null}
       {changesRequested && narrative.client_note ? (
         <div className="rounded-md border border-warning/30 bg-surface px-md py-sm">
           <p className="text-label uppercase tracking-label text-warning">The Client Asked for Changes</p>
@@ -1245,6 +1263,10 @@ function SendStage({
     { label: "Outreach Narrative finalized", done: Boolean(narrative.finalized_at) },
     { label: "Company Materials Feedback confirmed", done: Boolean(brief.deck.confirmed_at) },
     { label: "Questions for the founder confirmed", done: Boolean(narrative.questions_confirmed_at) },
+    // Only when it fails: the points changed after the narrative was finalized.
+    ...(narrativeOutOfDate(brief.points.confirmed_at, narrative.finalized_at)
+      ? [{ label: "Outreach Narrative refreshed from the selling points", done: false }]
+      : []),
   ];
   // Stages 1 to 4 unlock Draft Email; the drafted email is the 5th check, then Push & Send.
   const ready = checks.every((check) => check.done);

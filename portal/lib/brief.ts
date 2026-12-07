@@ -662,3 +662,19 @@ export function titleCase(text: string): string {
     )
     .join(" ");
 }
+
+/**
+ * The Outreach Narrative is a copy of the selling points, made when Rupert
+ * clicks Refresh From Selling Points. Points confirmed after the narrative was
+ * finalized mean the client would get the old wording: sending waits until
+ * the narrative is refreshed and finalized again.
+ */
+export function narrativeOutOfDate(pointsConfirmedAt: string | null | undefined, narrativeFinalizedAt: string | null | undefined): boolean {
+  if (!pointsConfirmedAt || !narrativeFinalizedAt) return false;
+  const points = Date.parse(pointsConfirmedAt);
+  const narrative = Date.parse(narrativeFinalizedAt);
+  return Number.isFinite(points) && Number.isFinite(narrative) && points > narrative;
+}
+
+export const NARRATIVE_OUT_OF_DATE =
+  "The selling points changed after the Outreach Narrative was finalized, so the client would get the old wording. Unlock to Edit, Refresh From Selling Points, then Finalize.";

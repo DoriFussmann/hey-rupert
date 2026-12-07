@@ -12,6 +12,7 @@ import {
 } from "@/lib/agents-server";
 import { notifyClient } from "@/lib/notify";
 import { loadBrief } from "@/lib/brief-server";
+import { NARRATIVE_OUT_OF_DATE, narrativeOutOfDate } from "@/lib/brief";
 import { handoverBlocked } from "@/lib/feedback-points";
 import { loadReplyClient, publishReplies, repliesToSend, saveReplyEdits, type ReplyEdit } from "@/lib/feedback-replies-server";
 import { VIEWER_COMMENT_STEP_PATH } from "@/lib/viewer-comments";
@@ -344,6 +345,16 @@ async function writePush(
   }
   const problem = draftProblem(step, payload);
   if (problem) return { ok: false, error: problem };
+  // A narrative made from the selling points must be made again after they change.
+  if (step === "framing") {
+    const stored = asNarrative(state.rows.find((item) => item.step === "framing")?.draft);
+    if (stored.statement) {
+      const brief = await loadBrief(supabase, clientId);
+      if (brief.ok && narrativeOutOfDate(brief.value?.points.confirmed_at, stored.finalized_at)) {
+        return { ok: false, error: NARRATIVE_OUT_OF_DATE };
+      }
+    }
+  }
   // Copy by fund type: the client confirms it with every personal Core email in front of them.
   if (step === "email_copy" && asEmailCopy(payload).copy_version === 2) {
     const list = asInvestorList(state.rows.find((item) => item.step === "investor_list")?.published);
@@ -608,6 +619,7 @@ export async function respondAndHandOver(
     narrativeFinalized: Boolean(narrative.finalized_at),
     feedbackConfirmed: Boolean(brief.value?.deck.confirmed_at),
     questionsConfirmed: Boolean(narrative.questions_confirmed_at),
+    narrativeCurrent: !narrativeOutOfDate(brief.value?.points.confirmed_at, narrative.finalized_at),
   });
   if (blocked) return { ok: false, error: blocked };
 

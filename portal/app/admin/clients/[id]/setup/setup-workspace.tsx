@@ -29,6 +29,7 @@ import type { IntakeBrief } from "@/lib/intake";
 import type { OutreachSteps } from "@/lib/outreach/progress-server";
 import type { StepState, StepTurn } from "@/lib/step-order";
 import { collectPoints, handoverBlocked } from "@/lib/feedback-points";
+import { narrativeOutOfDate } from "@/lib/brief";
 import { withReplies, type ReplyRow } from "@/lib/feedback-points-server";
 import type { ViewerComment, ViewerCommentStep } from "@/lib/viewer-comments";
 
@@ -114,6 +115,7 @@ export function setupPanels({
     narrativeFinalized: Boolean(narrativeDraft.finalized_at),
     feedbackConfirmed: Boolean(brief?.deck.confirmed_at),
     questionsConfirmed: Boolean(narrativeDraft.questions_confirmed_at),
+    narrativeCurrent: !narrativeOutOfDate(brief?.points.confirmed_at, narrativeDraft.finalized_at),
   });
   const framingSent = (row("framing")?.version ?? 0) > 0;
   const copyNarrative = {
