@@ -18,6 +18,7 @@ import {
   prepEmail,
   prepSendAt,
   raiseStageOf,
+  sourceTag,
   statusAfterBooking,
   websiteFromEmail,
   type FitOptions,
@@ -299,4 +300,14 @@ test("lead source: older bookings with only a UTM tag, direct visits, and nothin
   assert.equal(describeLeadSource({ src: "direct", src_medium: "none", src_landing: "/" }).cameFrom, "Direct (typed the address or no referrer), landed on /");
   assert.equal(describeLeadSource({ src: "techcrunch.com", src_medium: "referral" }).cameFrom, "techcrunch.com (referring site)");
   assert.deepEqual(describeLeadSource(null), { cameFrom: null, firstVisit: null, campaign: null });
+});
+
+test("source tag for the Calls Booked list: recorded source first, else the founder's answer", () => {
+  assert.deepEqual(sourceTag({ src: "google", src_medium: "search", src_landing: "/pricing/" }, "google"), { label: "Google", detail: "search", tracked: true });
+  assert.deepEqual(sourceTag({ src: "chatgpt", src_medium: "ai" }, null), { label: "ChatGPT", detail: "AI assistant", tracked: true });
+  assert.deepEqual(sourceTag({ utm_source: "instantly", utm_medium: "email", utm_campaign: "dec-founders" }, "Email"), { label: "Instantly", detail: "email · dec-founders", tracked: true });
+  assert.deepEqual(sourceTag(null, "Email"), { label: "Email", detail: "their answer", tracked: false });
+  assert.deepEqual(sourceTag({ src: "direct", src_medium: "none" }, "A friend"), { label: "A friend", detail: "their answer", tracked: false });
+  assert.deepEqual(sourceTag({ src: "direct", src_medium: "none" }, null), { label: "Direct", detail: "no referrer", tracked: true });
+  assert.equal(sourceTag(null, "  "), null);
 });

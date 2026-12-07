@@ -124,6 +124,7 @@ const SOURCE_NAMES: Record<string, string> = {
   youtube: "YouTube",
   gmail: "Gmail",
   outlook: "Outlook",
+  instantly: "Instantly",
   direct: "Direct",
 };
 const MEDIUM_NAMES: Record<string, string> = {
@@ -167,6 +168,34 @@ export function describeLeadSource(utm: Record<string, string> | null | undefine
     firstVisit: first ? `${first}${firstDay}` : null,
     campaign: tags.length ? tags.join(" · ") : null,
   };
+}
+
+export type SourceTag = {
+  /** Short name for a list row: "ChatGPT", "Google", "Instantly", "Direct". */
+  label: string;
+  /** What kind of source, or where the label came from: "AI assistant", "search", "their answer". */
+  detail: string | null;
+  /** True when the source was recorded with the booking; false when it is only what the founder typed. */
+  tracked: boolean;
+};
+
+/**
+ * One short tag for the Calls Booked list. The recorded source wins (the visit
+ * that led to the booking, else a UTM tag); without one, the founder's own
+ * answer to "How did you hear about us?" is shown and marked as such.
+ */
+export function sourceTag(utm: Record<string, string> | null | undefined, heardFrom: string | null | undefined): SourceTag | null {
+  const said = heardFrom?.trim() || null;
+  const source = utm?.src || utm?.utm_source?.toLowerCase().replace(/\.com$/, "") || null;
+  // A direct visit says nothing about where they heard of us, so their own answer is more useful.
+  if (source && !(source === "direct" && said)) {
+    const medium = utm?.src ? utm.src_medium : utm?.utm_medium?.toLowerCase();
+    const kind = source === "direct" ? "no referrer" : medium ? MEDIUM_NAMES[medium] ?? medium : null;
+    const campaign = utm?.utm_campaign || null;
+    return { label: SOURCE_NAMES[source] ?? source, detail: [kind, campaign].filter(Boolean).join(" · ") || null, tracked: true };
+  }
+  if (said) return { label: said.length > 40 ? `${said.slice(0, 39)}…` : said, detail: "their answer", tracked: false };
+  return null;
 }
 
 export function parseCalEvent(body: unknown): ParsedEvent {

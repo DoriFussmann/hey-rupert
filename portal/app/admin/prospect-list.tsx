@@ -1,4 +1,4 @@
-import { STATUS_LABEL, formatWhen } from "@/lib/prospects/core";
+import { STATUS_LABEL, formatWhen, sourceTag } from "@/lib/prospects/core";
 import { ADMIN_TIME_ZONE, type ProspectListItem } from "@/lib/prospects/server";
 import { ChevronDown } from "@/components/chevron";
 import { ProspectRow } from "@/app/admin/prospect-row-actions";
@@ -16,11 +16,13 @@ const STATUS_STYLE: Record<string, string> = {
 function Rows({ rows }: { rows: ProspectListItem[] }) {
   return (
     <div className="overflow-x-auto">
-      <table className="w-full min-w-[860px] text-left text-body-sm">
+      <table className="w-full min-w-[1180px] text-left text-body-sm">
         <thead>
           <tr className="border-b border-border text-label uppercase tracking-label text-muted">
             <th className="px-lg py-sm font-medium">Founder</th>
             <th className="px-lg py-sm font-medium">Company</th>
+            <th className="px-lg py-sm font-medium">Source</th>
+            <th className="px-lg py-sm font-medium">Their Notes</th>
             <th className="px-lg py-sm font-medium">Call</th>
             <th className="px-lg py-sm font-medium">Status</th>
             <th className="px-lg py-sm text-right font-medium">Actions</th>
@@ -30,6 +32,8 @@ function Rows({ rows }: { rows: ProspectListItem[] }) {
           {rows.map((p) => {
             const call = p.nextCall ?? p.lastCall;
             const raise = [p.brief?.raise.stage, p.brief?.raise.amount].filter(Boolean).join(", ");
+            const source = sourceTag(p.utm, p.heard_from);
+            const notes = call?.notes?.trim() || null;
             return (
               <ProspectRow
                 key={p.id}
@@ -52,6 +56,25 @@ function Rows({ rows }: { rows: ProspectListItem[] }) {
                 <td className="px-lg py-md text-body">
                   {p.company_name || p.brief?.company.website || <span className="text-muted">–</span>}
                   {raise ? <p className="text-body-sm text-muted">{raise}</p> : null}
+                </td>
+                <td className="px-lg py-md text-body">
+                  {source ? (
+                    <>
+                      {source.label}
+                      {source.detail ? <p className="text-body-sm text-muted">{source.detail}</p> : null}
+                    </>
+                  ) : (
+                    <span className="text-muted">Unknown</span>
+                  )}
+                </td>
+                <td className="max-w-[320px] px-lg py-md text-body-sm text-secondary">
+                  {notes ? (
+                    <p className="line-clamp-3 whitespace-pre-line" title={notes}>
+                      {notes}
+                    </p>
+                  ) : (
+                    <span className="text-muted">–</span>
+                  )}
                 </td>
                 <td className="px-lg py-md text-body">
                   {call ? formatWhen(call.start_time, null, ADMIN_TIME_ZONE) : <span className="text-muted">–</span>}
