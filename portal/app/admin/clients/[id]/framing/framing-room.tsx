@@ -535,30 +535,38 @@ function NarrativeStage({
     setText((current) => ({ ...current, points: current.points.map((point, at) => (at === index ? { ...point, ...patch } : point)) }));
 
   return (
-    <section className={`${card} px-lg py-md`}>
-      <StageHead
-        n={2}
-        title="Outreach Narrative"
-        status={finalized ? "Finalized" : has ? "Draft" : pointsConfirmed ? "Ready" : "After the selling points"}
-        tone={finalized ? "done" : pointsConfirmed ? "open" : "locked"}
-      >
-        {!finalized ? (
-          <button
-            type="button"
-            className={has ? secondaryButton : primaryButton}
-            disabled={busy !== null || !pointsConfirmed}
-            title={pointsConfirmed ? undefined : "Confirm & Finalize the selling points first."}
-            onClick={create}
-          >
-            {busy === "narrative-create" ? "Making…" : has ? "Refresh From Selling Points" : "Create Narrative"}
-          </button>
-        ) : null}
-      </StageHead>
-      <p className="mt-xs max-w-prose text-body-sm text-muted">
-        What the founder confirms: we don&apos;t pitch ten points, these are the three strongest, in this order. It&apos;s the positioning, not the pitch or the emails. Nothing goes to the client until stage 4.
-      </p>
+    <FlowPanel
+      id="brief-outreach-narrative"
+      title={<StageTitle n={2} title="Outreach Narrative" />}
+      meta={
+        <StageChip
+          status={finalized ? "Finalized" : has ? "Draft" : pointsConfirmed ? "Ready" : "After the selling points"}
+          tone={finalized ? "done" : pointsConfirmed ? "open" : "locked"}
+        />
+      }
+      actions={
+        <>
+          <InfoButton title="Outreach Narrative">
+            <p>
+              What the founder confirms: we don&apos;t pitch ten points, these are the three strongest, in this order. It&apos;s the positioning, not the pitch or the emails. Nothing goes to the client until stage 4.
+            </p>
+          </InfoButton>
+          {!finalized ? (
+            <button
+              type="button"
+              className={has ? secondaryButton : primaryButton}
+              disabled={busy !== null || !pointsConfirmed}
+              title={pointsConfirmed ? undefined : "Confirm & Finalize the selling points first."}
+              onClick={create}
+            >
+              {busy === "narrative-create" ? "Making…" : has ? "Refresh From Selling Points" : "Create Narrative"}
+            </button>
+          ) : null}
+        </>
+      }
+    >
       {changesRequested && narrative.client_note ? (
-        <div className="mt-md rounded-md border border-warning/30 bg-surface px-md py-sm">
+        <div className="rounded-md border border-warning/30 bg-surface px-md py-sm">
           <p className="text-label uppercase tracking-label text-warning">The Client Asked for Changes</p>
           <p className="mt-xs whitespace-pre-wrap text-body-sm text-body">{narrative.client_note}</p>
         </div>
@@ -566,7 +574,7 @@ function NarrativeStage({
 
       {has ? (
         finalized ? (
-          <div className="mt-md grid gap-sm">
+          <div className="grid gap-sm">
             <p className="max-w-prose whitespace-pre-wrap text-body-sm text-body">{text.intro}</p>
             <ol className="flex flex-col gap-sm">
               {text.points.map((point, index) => (
@@ -591,7 +599,7 @@ function NarrativeStage({
             </div>
           </div>
         ) : (
-          <div className="mt-md grid gap-sm">
+          <div className="grid gap-sm">
             <label className="text-body-sm text-muted">
               Opening
               <AutoTextarea className={`${inputClass} bg-surface`} value={text.intro} disabled={busy !== null} onChange={(event) => setText((current) => ({ ...current, intro: event.target.value }))} />
@@ -646,11 +654,11 @@ function NarrativeStage({
         )
       ) : null}
       {notice ? (
-        <p role={notice.kind === "error" ? "alert" : "status"} className={`mt-sm text-body-sm ${notice.kind === "ok" ? "text-success" : "text-error"}`}>
+        <p role={notice.kind === "error" ? "alert" : "status"} className={`text-body-sm ${notice.kind === "ok" ? "text-success" : "text-error"}`}>
           {notice.text}
         </p>
       ) : null}
-    </section>
+    </FlowPanel>
   );
 }
 
@@ -860,58 +868,66 @@ function FeedbackStage({
   }
 
   return (
-    <section className={`${card} px-lg py-md`}>
-      <StageHead
-        n={3}
-        title="Company Materials Feedback"
-        status={confirmed ? "Confirmed" : deck.scores.length > 0 ? "Draft" : narrativeFinalized ? "Ready to score" : "After the narrative"}
-        tone={confirmed ? "done" : narrativeFinalized ? "open" : "locked"}
-      >
-        <button
-          type="button"
-          className={deck.scores.length > 0 ? secondaryButton : primaryButton}
-          disabled={busy !== null || !claudeReady || confirmed || !narrativeFinalized}
-          title={!narrativeFinalized ? "Finalize the narrative first." : confirmed ? "Unlock to edit first." : undefined}
-          onClick={() => void score()}
-        >
-          {busy === "score" ? "Scoring…" : busy === "write" ? "Writing…" : deck.scores.length > 0 ? "Score Again" : "Score Feedback"}
-        </button>
-        {deck.scores.length === 0 && !confirmed ? (
+    <FlowPanel
+      id="brief-materials-feedback"
+      title={<StageTitle n={3} title="Company Materials Feedback" />}
+      meta={
+        <StageChip
+          status={confirmed ? "Confirmed" : deck.scores.length > 0 ? "Draft" : narrativeFinalized ? "Ready to score" : "After the narrative"}
+          tone={confirmed ? "done" : narrativeFinalized ? "open" : "locked"}
+        />
+      }
+      actions={
+        <>
+          <InfoButton title="Company Materials Feedback">
+            <p>
+              Rupert scores all {topics.length} topics by how much fixing each would help this raise, and writes the top {DECK_TOPICS_PER_CLIENT}. Edit the text, change scores, re-rank, and add a link or document to any point. The client reads these; there is nothing for them to confirm.
+            </p>
+          </InfoButton>
           <button
             type="button"
-            className={secondaryButton}
-            disabled={busy !== null || !narrativeFinalized}
-            title="Only when the client shared no deck and no file. The narrative goes to the client without materials feedback."
-            onClick={() =>
-              void run(
-                "deck-confirm",
-                () => saveDeckAction(clientId, { chosen: [], writeups: {}, scores: {}, links: {}, files: {}, confirm: true }),
-                "Skipped: no deck to review. Next: the questions for the founder.",
-              )
-            }
+            className={deck.scores.length > 0 ? secondaryButton : primaryButton}
+            disabled={busy !== null || !claudeReady || confirmed || !narrativeFinalized}
+            title={!narrativeFinalized ? "Finalize the narrative first." : confirmed ? "Unlock to edit first." : undefined}
+            onClick={() => void score()}
           >
-            {busy === "deck-confirm" ? "Skipping…" : "No Deck: Skip"}
+            {busy === "score" ? "Scoring…" : busy === "write" ? "Writing…" : deck.scores.length > 0 ? "Score Again" : "Score Feedback"}
           </button>
-        ) : null}
-        <Link href="/admin/forms/feedback-topics" className={`${secondaryButton} no-underline`}>
-          Edit the List
-        </Link>
-      </StageHead>
+          {deck.scores.length === 0 && !confirmed ? (
+            <button
+              type="button"
+              className={secondaryButton}
+              disabled={busy !== null || !narrativeFinalized}
+              title="Only when the client shared no deck and no file. The narrative goes to the client without materials feedback."
+              onClick={() =>
+                void run(
+                  "deck-confirm",
+                  () => saveDeckAction(clientId, { chosen: [], writeups: {}, scores: {}, links: {}, files: {}, confirm: true }),
+                  "Skipped: no deck to review. Next: the questions for the founder.",
+                )
+              }
+            >
+              {busy === "deck-confirm" ? "Skipping…" : "No Deck: Skip"}
+            </button>
+          ) : null}
+          <Link href="/admin/forms/feedback-topics" className={`${secondaryButton} no-underline`}>
+            Edit the List
+          </Link>
+        </>
+      }
+    >
       {confirmed && deck.chosen.length === 0 ? (
-        <div className="mt-md flex flex-wrap items-center justify-between gap-sm rounded-md border border-success/30 bg-success/10 px-md py-sm">
+        <div className="flex flex-wrap items-center justify-between gap-sm rounded-md border border-success/30 bg-success/10 px-md py-sm">
           <p className="text-body-sm text-heading">Skipped {formatDateAtTime(deck.confirmed_at ?? "")}: no deck or file to review. The narrative goes without materials feedback.</p>
           <button type="button" className={secondaryButton} disabled={busy !== null} onClick={() => void run("deck-save", () => saveDeckAction(clientId, change(false)), "Unlocked.")}>
             Undo
           </button>
         </div>
       ) : null}
-      <p className="mt-xs max-w-prose text-body-sm text-muted">
-        Rupert scores all {topics.length} topics by how much fixing each would help this raise, and writes the top {DECK_TOPICS_PER_CLIENT}. Edit the text, change scores, re-rank, and add a link or document to any point. The client reads these; there is nothing for them to confirm.
-      </p>
 
       {deck.scores.length > 0 ? (
         <>
-          <ol className="mt-md flex flex-col gap-sm">
+          <ol className="flex flex-col gap-sm">
             {chosen.map((id, index) => (
               <li key={id} className="flex flex-col gap-xs rounded-md border border-primary/30 bg-primary-tint px-md py-sm">
                 <div className="flex flex-wrap items-center justify-between gap-sm">
@@ -958,7 +974,7 @@ function FeedbackStage({
               </li>
             ))}
           </ol>
-          <details className={`group/drop mt-md text-body-sm ${confirmed ? "hidden" : ""}`} open={chosen.length < DECK_TOPICS_PER_CLIENT}>
+          <details className={`group/drop text-body-sm ${confirmed ? "hidden" : ""}`} open={chosen.length < DECK_TOPICS_PER_CLIENT}>
             <Summary>All {topics.length} Topics, by Score</Summary>
             <p className="mt-xs text-muted">Disagree with a score? Change it. Tick up to {DECK_TOPICS_PER_CLIENT} to give back.</p>
             <ul className="mt-sm grid gap-xs">
@@ -1003,14 +1019,14 @@ function FeedbackStage({
             </ul>
           </details>
           {confirmed ? (
-            <div className="mt-md flex flex-wrap items-center justify-between gap-sm rounded-md border border-success/30 bg-success/10 px-md py-sm">
+            <div className="flex flex-wrap items-center justify-between gap-sm rounded-md border border-success/30 bg-success/10 px-md py-sm">
               <p className="text-body-sm text-heading">Confirmed {formatDateAtTime(deck.confirmed_at ?? "")}. It goes to the client with the narrative.</p>
               <button type="button" className={secondaryButton} disabled={busy !== null} onClick={() => void run("deck-save", () => saveDeckAction(clientId, change(false)), "Unlocked. Edit, then Confirm & Finalize again.")}>
                 Unlock to Edit
               </button>
             </div>
           ) : (
-            <div className="mt-md flex flex-wrap items-center gap-sm">
+            <div className="flex flex-wrap items-center gap-sm">
               <button
                 type="button"
                 className={primaryButton}
@@ -1037,7 +1053,7 @@ function FeedbackStage({
           )}
         </>
       ) : null}
-    </section>
+    </FlowPanel>
   );
 }
 
@@ -1096,19 +1112,25 @@ function QuestionsStage({
   }
 
   return (
-    <section className={`${card} px-lg py-md`}>
-      <StageHead
-        n={4}
-        title="Questions for the Founder"
-        status={confirmed ? "Confirmed" : feedbackConfirmed ? "Draft" : "After the feedback"}
-        tone={confirmed ? "done" : feedbackConfirmed ? "open" : "locked"}
-      />
-      <p className="mt-xs max-w-prose text-body-sm text-muted">
-        Only questions whose answers would change the pitch. They start from the brief; edit, reorder, remove or add, then Confirm &amp; Finalize. The founder answers them on their page. No questions is fine too.
-      </p>
-
+    <FlowPanel
+      id="brief-founder-questions"
+      title={<StageTitle n={4} title="Questions for the Founder" />}
+      meta={
+        <StageChip
+          status={confirmed ? "Confirmed" : feedbackConfirmed ? "Draft" : "After the feedback"}
+          tone={confirmed ? "done" : feedbackConfirmed ? "open" : "locked"}
+        />
+      }
+      actions={
+        <InfoButton title="Questions for the Founder">
+          <p>
+            Only questions whose answers would change the pitch. They start from the brief; edit, reorder, remove or add, then Confirm &amp; Finalize. The founder answers them on their page. No questions is fine too.
+          </p>
+        </InfoButton>
+      }
+    >
       {confirmed ? (
-        <div className="mt-md grid gap-sm">
+        <div className="grid gap-sm">
           {narrative.asked.length > 0 ? (
             <ol className="flex flex-col gap-sm">
               {narrative.asked.map((question, index) => (
@@ -1129,7 +1151,7 @@ function QuestionsStage({
           </div>
         </div>
       ) : (
-        <div className="mt-md grid gap-sm">
+        <div className="grid gap-sm">
           <ol className="flex flex-col gap-sm">
             {list.map((question, index) => (
               <li key={index} className="flex flex-col gap-xs rounded-md border border-primary/30 bg-primary-tint px-md py-sm">
@@ -1189,11 +1211,11 @@ function QuestionsStage({
         </div>
       )}
       {notice ? (
-        <p role={notice.kind === "error" ? "alert" : "status"} className={`mt-sm text-body-sm ${notice.kind === "ok" ? "text-success" : "text-error"}`}>
+        <p role={notice.kind === "error" ? "alert" : "status"} className={`text-body-sm ${notice.kind === "ok" ? "text-success" : "text-error"}`}>
           {notice.text}
         </p>
       ) : null}
-    </section>
+    </FlowPanel>
   );
 }
 
