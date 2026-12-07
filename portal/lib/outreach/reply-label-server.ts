@@ -37,7 +37,7 @@ export async function labelReply(supabase: ServiceClient, id: string, options: {
     content: [
       {
         type: "text",
-        text: `From: ${data.person_name || data.lead_email}${data.fund_name ? ` at ${data.fund_name}` : ""}\nSubject: ${data.subject}\n\n${str(data.body, 8000)}\n\nCall ${LABEL_TOOL.name}.`,
+        text: `From: ${data.sender_name || (data.sender_email && data.sender_email !== data.lead_email ? data.sender_email : data.person_name || data.lead_email)}${data.fund_name ? ` at ${data.fund_name}` : ""}\nSubject: ${data.subject}\n\n${str(data.body, 8000)}\n\nCall ${LABEL_TOOL.name}.`,
       },
     ],
     tool: LABEL_TOOL,

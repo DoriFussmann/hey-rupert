@@ -5,6 +5,7 @@ import { getEmail, isInstantlyConfigured } from "@/lib/instantly";
 import { asCoreEmails, asQuickFacts } from "@/lib/outreach/core";
 import { emailSender, emailsSentSoFar, suggestsRelease } from "@/lib/outreach/live";
 import { labelReply } from "@/lib/outreach/reply-label-server";
+import { syncFundStop } from "@/lib/outreach/fund-stop-server";
 import { promptSystem } from "@/lib/prompts";
 import { loadPrompt } from "@/lib/prompts-server";
 
@@ -173,6 +174,8 @@ export async function prepareReply(supabase: ServiceClient, id: string): Promise
     if (!result.ok) return result;
     label = result.value.label;
     labelled = true;
+    // The label decides whether the fund's other contacts still go out.
+    if (reply.firm_id) await syncFundStop(supabase, String(reply.client_id), String(reply.firm_id));
   }
   // The labels that go to the Investor Inbox (interested, question, not now, pass) get a brief;
   // the rest (out of office, opt-out, wrong person…) Rupert can draft by hand if one is worth it.

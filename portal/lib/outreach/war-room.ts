@@ -286,7 +286,7 @@ export function weekAhead(input: {
     const added = firstDayOf(c, settings)!;
     const first = input.sendStartDay && input.sendStartDay > added ? input.sendStartDay : added;
     loaded.set(first, (loaded.get(first) ?? 0) + 1);
-    if (c.replied_at || c.bounced_at || c.unsubscribed_at || c.sequence_stopped_at) continue;
+    if (c.replied_at || c.bounced_at || c.unsubscribed_at || c.sequence_stopped_at || c.fund_stopped_at) continue;
     for (const d of followupDaysFor(first, settings.followup_days, input.followups)) due.set(d, (due.get(d) ?? 0) + 1);
   }
   let left = Math.max(0, input.queued);

@@ -322,7 +322,7 @@ export function upcomingDays<T extends QueueMessage & PacedContact>(
       if (first === day) {
         firsts += 1;
         fundsToday.push(c.fund_name);
-      } else if (!c.replied_at && !c.bounced_at && !c.unsubscribed_at && followupDaysFor(first, settings.followup_days, options.followupsPerContact).includes(day)) {
+      } else if (!c.replied_at && !c.bounced_at && !c.unsubscribed_at && !c.sequence_stopped_at && !c.fund_stopped_at && followupDaysFor(first, settings.followup_days, options.followupsPerContact).includes(day)) {
         followups += 1;
       }
     }

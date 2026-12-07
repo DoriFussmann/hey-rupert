@@ -405,7 +405,7 @@ export async function loadLiveState(supabase: ServiceClient, clientId: string): 
   const testMode = await isTestPilot(supabase, clientId);
   const redirected = !testMode && r.settings.redirect_to_test_inbox;
   const perContact = emailsPerContact(messages.value);
-  const waiting = messages.value.filter((m) => m.slot === "active" && !m.pushed_at && isApproved(m)).length;
+  const waiting = messages.value.filter((m) => m.slot === "active" && !m.pushed_at && isApproved(m) && !m.fund_stopped_at).length;
   const all = (c.summary?.wave1 ?? 0) + (c.summary?.wave2 ?? 0) || messages.value.filter((m) => m.slot === "active" && isApproved(m)).length;
   const total = (testMode || redirected) && r.settings.contact_limit > 0 ? Math.min(all, r.settings.contact_limit) : all;
   const today = localDate(Date.now(), r.settings.timezone);
@@ -1823,6 +1823,6 @@ export async function loadUpcoming(
     followupsPerContact: emailsPerContact(messages.value) - 1,
     ...(choices?.size ? { sendingOn: (day: string) => choices.get(day) } : {}),
   });
-  const left = messages.value.filter((m) => m.slot === "active" && !m.pushed_at && isApproved(m)).length;
+  const left = messages.value.filter((m) => m.slot === "active" && !m.pushed_at && isApproved(m) && !m.fund_stopped_at).length;
   return { ok: true, value: { days, paused: Boolean(r.paused_at), timezone: tz, left } };
 }

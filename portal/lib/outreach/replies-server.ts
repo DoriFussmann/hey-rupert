@@ -3,6 +3,7 @@ import { recordDeliveryEvent } from "@/lib/outreach/presend-server";
 import { recoverBounce } from "@/lib/outreach/bounce-server";
 import { needsRecovery } from "@/lib/outreach/bounce";
 import { kickDaySummary, kickPresend, kickReplyBrief } from "@/lib/outreach/presend-kick";
+import { syncFundStop } from "@/lib/outreach/fund-stop-server";
 import { campaignIdsOf } from "@/lib/outreach/live-server";
 import type { createServiceClient } from "@/lib/supabase/admin";
 import { sendAdminEmail } from "@/lib/email";
@@ -176,6 +177,10 @@ export async function handleInstantlyEvent(supabase: ServiceClient, payload: Rec
       .maybeSingle();
     // A retried delivery hits the unique email id: already saved.
     if (error && error.code !== "23505") return "error";
+    // The fund has answered: its other contacts are no longer added (released again if the label
+    // turns out to be "wrong person / left"). Also on a retried delivery, in case the first one
+    // stopped before this line. Never for a test run's + address.
+    if (!auto && !otherSender && !aliasId && message?.firm_id) await syncFundStop(supabase, clientId, message.firm_id);
     // No alert for mail that isn't the investor's: it waits in Replies ("Sent by …, not the investor").
     // An alert per such mail looped on Dec 5 when the alert itself landed in a connected inbox.
     if (!error && !auto && !otherSender) {
@@ -414,8 +419,12 @@ export async function decideReply(
     patch.decided_at = decision.visibility === "pending" ? null : new Date().toISOString();
   }
   if (Object.keys(patch).length === 0) return { ok: true, value: null };
-  const { error } = await supabase.from("outreach_replies").update(patch).eq("id", id);
-  return error ? { ok: false, error: error.message } : { ok: true, value: null };
+  const { data: row, error } = await supabase.from("outreach_replies").update(patch).eq("id", id).select("client_id, firm_id").maybeSingle();
+  if (error) return { ok: false, error: error.message };
+  // A changed label, or withholding the reply as someone else's mail, may stop the fund's other
+  // contacts or let them go again.
+  if ((patch.label || patch.visibility) && row?.firm_id) await syncFundStop(supabase, String(row.client_id), String(row.firm_id));
+  return { ok: true, value: null };
 }
 
 /** Contacts that bounced or said they left, per client: candidates for a reserve. */
