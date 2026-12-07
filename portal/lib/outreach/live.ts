@@ -796,6 +796,23 @@ export function asReplyVisibility(value: unknown): ReplyVisibility {
   return REPLY_VISIBILITIES.includes(value as ReplyVisibility) ? (value as ReplyVisibility) : "pending";
 }
 
+/** What the client did with a reply in their Investor Inbox. */
+export const CLIENT_REPLY_STATUSES = [
+  { value: "new", label: "To Handle" },
+  { value: "replied", label: "I Replied" },
+  { value: "meeting", label: "Meeting Booked" },
+  { value: "closed", label: "Closed" },
+] as const;
+export type ClientReplyStatus = (typeof CLIENT_REPLY_STATUSES)[number]["value"];
+
+export function asClientReplyStatus(value: unknown): ClientReplyStatus {
+  return CLIENT_REPLY_STATUSES.find((item) => item.value === value)?.value ?? "new";
+}
+
+export function clientReplyStatusText(value: unknown) {
+  return CLIENT_REPLY_STATUSES.find((item) => item.value === asClientReplyStatus(value))!.label;
+}
+
 /**
  * Who wrote an email, from Instantly's record of it (GET /emails/{id}). Field names from the public
  * v2 docs, read defensively: the address from `from_address_email`, the name from the first entry of

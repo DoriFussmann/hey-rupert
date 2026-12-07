@@ -3,6 +3,8 @@
 import { revalidatePath } from "next/cache";
 import { notifyAdmin } from "@/lib/notify";
 import { stopCampaign } from "@/lib/outreach/live-server";
+import { CLIENT_REPLY_STATUSES, type ClientReplyStatus } from "@/lib/outreach/live";
+import { setClientReplyStatus } from "@/lib/outreach/replies-server";
 import { stopDetails } from "@/lib/outreach/stop";
 import { requirePortalService } from "@/lib/portal-access";
 
@@ -22,5 +24,18 @@ export async function stopCampaignAction(input: { reason: string; note: string }
   });
   revalidatePath("/portal", "layout");
   revalidatePath("/admin", "layout");
+  return { ok: true };
+}
+
+/** The client marks what they did with a reply in their Investor Inbox: replied, meeting booked, closed, or back to "to handle". */
+export async function setReplyStatusAction(replyId: string, status: ClientReplyStatus): Promise<{ ok: true } | { ok: false; error: string }> {
+  const access = await requirePortalService();
+  if (!access.ok) return access;
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(replyId))) return { ok: false, error: "Reply not found." };
+  if (!CLIENT_REPLY_STATUSES.some((item) => item.value === status)) return { ok: false, error: "Unknown status." };
+  const saved = await setClientReplyStatus(access.supabase, access.user.id, replyId, status);
+  if (!saved.ok) return saved;
+  revalidatePath("/portal/live-campaign");
+  revalidatePath("/admin/replies");
   return { ok: true };
 }
