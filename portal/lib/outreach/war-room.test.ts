@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   attentionFor,
+  attentionVerdict,
   bounceCell,
   bySeverity,
   comingUp,
@@ -16,6 +17,8 @@ import {
   runningCell,
   scheduleCell,
   sendingCell,
+  splitAttention,
+  staleClearedKeys,
   weekAhead,
   type Cell,
   type Cells,
@@ -215,4 +218,37 @@ test("jobs: failed or not run for a day is a problem", () => {
   // Started, no result: still running for a few minutes, then it never finished.
   assert.equal(jobCell(run(0.1, null), NOW).state, "ok");
   assert.equal(jobCell(run(2, null), NOW).state, "problem");
+});
+
+test("clearing: a cleared line leaves the list and the headline, and returns when its condition changes", () => {
+  const watch: Cell = { state: "watch", value: "4.7%", detail: "Bounce is up." };
+  const problem: Cell = { state: "problem", value: "Paused", detail: "It is paused." };
+  const dex = attentionFor({ id: "c1", company: "Dex", cells: cells({ running: problem, bounce: watch }) });
+  const acme = attentionFor({ id: "c2", company: "Acme", cells: cells({ replies: watch }) });
+  const soon = comingUp({ id: "c1", company: "Dex", remaining: 0, week: [{ day: "2026-12-25", sending: false, holiday: "Christmas Day", cap: 0, firsts: 0, loaded: 0, followups: 0 }] });
+  const items = [...dex, ...acme, ...soon];
+  assert.deepEqual(items.map((i) => i.key), ["c1:running:problem", "c1:bounce:watch", "c2:replies:watch", "c1:holiday:2026-12-25"]);
+
+  // Nothing cleared: one client with a problem, one more to watch (Dex's watch is the same client).
+  const none = splitAttention(items, new Set());
+  assert.equal(attentionVerdict({ ...none, live: 2 }), "1 problem needs you now.");
+
+  // The problem cleared: it is off the list and out of the count; both watches remain.
+  const one = splitAttention(items, new Set(["c1:running:problem"]));
+  assert.deepEqual(one.open.map((i) => i.key), ["c1:bounce:watch", "c2:replies:watch", "c1:holiday:2026-12-25"]);
+  assert.equal(attentionVerdict({ ...one, live: 2 }), "Nothing new needs you. 2 to watch.");
+
+  // Everything cleared.
+  const all = splitAttention(items, new Set(items.map((i) => i.key)));
+  assert.equal(all.open.length, 0);
+  assert.equal(attentionVerdict({ ...all, live: 2 }), "Nothing new needs you.");
+
+  // Only a "coming up" line cleared: the headline is as if nothing was.
+  assert.equal(attentionVerdict({ ...splitAttention(soon, new Set(soon.map((i) => i.key))), live: 2 }), "All 2 campaigns are running. Nothing to look at.");
+  assert.equal(attentionVerdict({ open: [], cleared: [], live: 0 }), "No campaign is live.");
+
+  // A watch that became a problem has a new key, so the cleared watch doesn't hide it; the old key is forgotten.
+  const worse = attentionFor({ id: "c1", company: "Dex", cells: cells({ bounce: problem }) });
+  assert.equal(splitAttention(worse, new Set(["c1:bounce:watch"])).open.length, 1);
+  assert.deepEqual(staleClearedKeys(["c1:bounce:watch", "c1:bounce:problem"], worse), ["c1:bounce:watch"]);
 });

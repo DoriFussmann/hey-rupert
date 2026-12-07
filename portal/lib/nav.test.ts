@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { activeNavGroup, adminNavGroups, isClientsPath, isDeskPath, navItemActive, navSections } from "./nav.ts";
+import { activeNavGroup, adminNavGroups, isClientsPath, isDeskPath, navItemActive, navPathMatches, navSections } from "./nav.ts";
 
 const group = (id: string) => adminNavGroups.find((item) => item.id === id)!;
 const item = (id: string, label: string) => group(id).items.find((entry) => entry.label === label)!;
@@ -85,7 +85,7 @@ test("menus: Agents is split into the lists and the prompts by area, every link 
   assert.ok(found.length > 0 && found.every((section) => section.items.every((entry) => /narrative/i.test(entry.label) && /email/i.test(entry.label))));
   assert.deepEqual(navSections(agents, "zzzz"), []);
   // The other groups are one plain list.
-  assert.deepEqual(navSections(group("activity")).map((section) => [section.label, section.items.length]), [[null, 5]]);
+  assert.deepEqual(navSections(group("activity")).map((section) => [section.label, section.items.length]), [[null, 4]]);
 });
 
 test("the Desk has its own link: the inbox, a client's Desk and its items", () => {
@@ -116,4 +116,10 @@ test("Newsletter: section links, the first is current without a hash", () => {
 
 test("Newsletter: an issue page opens the Newsletter group", () => {
   assert.equal(activeNavGroup("/admin/newsletter/issues/abc"), "newsletter");
+});
+
+test("Replies is a tab of the War Room, so its pages light the War Room link", () => {
+  assert.equal(activeNavGroup("/admin/war-room/replies"), "activity");
+  assert.ok(navPathMatches("/admin/war-room/replies", "/admin/war-room"));
+  assert.ok(!group("activity").items.some((item) => item.href === "/admin/replies"));
 });

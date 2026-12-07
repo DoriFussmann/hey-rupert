@@ -254,7 +254,7 @@ export async function decideReplyAction(
     const { data: row } = await access.supabase.from("outreach_replies").select("client_id").eq("id", replyId).maybeSingle();
     if (row?.client_id) await sendIfDueAfterPass(access.supabase, String(row.client_id));
   }
-  revalidatePath("/admin/replies");
+  revalidatePath("/admin/war-room", "layout");
   revalidatePath("/portal/live-campaign");
   revalidatePath("/portal/inbox");
   revalidatePath("/portal/pipeline");
@@ -405,7 +405,7 @@ export async function sendDigestNowAction(clientId: string) {
   if (!access.ok) return access;
   const sent = await sendDigest(access.supabase, clientId, "manual");
   if (!sent.ok) return sent;
-  revalidatePath("/admin/replies");
+  revalidatePath("/admin/war-room", "layout");
   return sent.value.sent ? { ok: true as const } : { ok: false as const, error: sent.value.reason ?? "Not sent." };
 }
 
@@ -416,7 +416,7 @@ export async function passAndNotifyAction(replyId: string, decision: { notes?: P
   const saved = await decideReply(access.supabase, replyId, { ...decision, visibility: "released", reason: "" }, access.actor);
   if (!saved.ok) return saved;
   const { data: row } = await access.supabase.from("outreach_replies").select("client_id").eq("id", replyId).maybeSingle();
-  revalidatePath("/admin/replies");
+  revalidatePath("/admin/war-room", "layout");
   revalidatePath("/portal/live-campaign");
   if (!row?.client_id) return { ok: false as const, passed: true, error: "Passed, but the client wasn't found: not emailed." };
   const sent = await sendDigest(access.supabase, String(row.client_id), "manual");

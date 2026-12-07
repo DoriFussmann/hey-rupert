@@ -346,19 +346,25 @@ export function bySeverity<T extends { state: "ok" | "watch" | "problem"; compan
   return [...rows].sort((a, b) => RANK[b.state] - RANK[a.state] || a.company.localeCompare(b.company));
 }
 
-export type AttentionItem = { level: "now" | "watch" | "soon"; who: string; what: string; href?: string };
+/**
+ * One line of "Needs attention". `key` names the condition (which check, in which state), so a line
+ * Rupert cleared stays cleared while that condition lasts and returns when it gets worse or comes
+ * back. `group` is what the headline counts: a client, a job, or a load error.
+ */
+export type AttentionItem = { key: string; group: string; level: "now" | "watch" | "soon"; who: string; what: string; href?: string };
 
 const dayLabel = (day: string) => new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`));
 
 /** What is coming in a client's next 7 days that Rupert would want to know before it happens. */
-export function comingUp(input: { company: string; week: WeekDay[]; remaining: number; href?: string }): AttentionItem[] {
+export function comingUp(input: { id?: string; company: string; week: WeekDay[]; remaining: number; href?: string }): AttentionItem[] {
   const items: AttentionItem[] = [];
+  const group = input.id ?? input.company;
   const sending = input.week.filter((d) => d.sending);
-  for (const d of input.week) if (d.holiday) items.push({ level: "soon", who: input.company, what: `${dayLabel(d.day)}: no sending, ${d.holiday}.`, href: input.href });
+  for (const d of input.week) if (d.holiday) items.push({ key: `${group}:holiday:${d.day}`, group, level: "soon", who: input.company, what: `${dayLabel(d.day)}: no sending, ${d.holiday}.`, href: input.href });
   // The first day the cap changes: the end of the starting pace (first 10 sending days).
   for (let i = 1; i < sending.length; i += 1) {
     if (sending[i].cap !== sending[i - 1].cap) {
-      items.push({ level: "soon", who: input.company, what: `${dayLabel(sending[i].day)}: steps ${sending[i].cap > sending[i - 1].cap ? "up" : "down"} from ${sending[i - 1].cap} to ${sending[i].cap} emails a day.`, href: input.href });
+      items.push({ key: `${group}:pace:${sending[i].day}`, group, level: "soon", who: input.company, what: `${dayLabel(sending[i].day)}: steps ${sending[i].cap > sending[i - 1].cap ? "up" : "down"} from ${sending[i - 1].cap} to ${sending[i].cap} emails a day.`, href: input.href });
       break;
     }
   }
@@ -367,6 +373,8 @@ export function comingUp(input: { company: string; week: WeekDay[]; remaining: n
     const crowded = sending.slice(1).filter((d) => d.cap > 0 && d.followups >= d.cap * 0.8);
     if (crowded.length) {
       items.push({
+        key: `${group}:crowded:${crowded.map((d) => d.day).join(",")}`,
+        group,
         level: "soon",
         who: input.company,
         what: `Follow-ups take most of ${crowded.map((d) => dayLabel(d.day)).join(", ")}: ${crowded.map((d) => `${d.followups} of ${d.cap}`).join(", ")}, leaving little room for new investors.`,
@@ -378,12 +386,45 @@ export function comingUp(input: { company: string; week: WeekDay[]; remaining: n
 }
 
 /** Every check that isn't green, as a line for the "Needs attention" list: problems first. */
-export function attentionFor(input: { company: string; cells: Cells; href?: string }): AttentionItem[] {
+export function attentionFor(input: { id?: string; company: string; cells: Cells; href?: string }): AttentionItem[] {
   const order = [...TODAY_CHECKS, ...WEEK_CHECKS].map((c) => c.id);
+  const group = input.id ?? input.company;
   return order
-    .map((id) => input.cells[id])
-    .filter((c) => c.state === "problem" || c.state === "watch")
-    .map((c) => ({ level: c.state === "problem" ? ("now" as const) : ("watch" as const), who: input.company, what: c.detail, href: input.href }));
+    .map((id) => ({ id, c: input.cells[id] }))
+    .filter(({ c }) => c.state === "problem" || c.state === "watch")
+    .map(({ id, c }) => ({ key: `${group}:${id}:${c.state}`, group, level: c.state === "problem" ? ("now" as const) : ("watch" as const), who: input.company, what: c.detail, href: input.href }));
+}
+
+// ---------------------------------------------------------------------------
+// Clearing: Rupert has seen a line and doesn't need it on the list. The grid
+// above still shows the check's real state.
+
+/** The list in two parts: what still asks for Rupert, and what he cleared. */
+export function splitAttention(items: AttentionItem[], cleared: ReadonlySet<string>): { open: AttentionItem[]; cleared: AttentionItem[] } {
+  return { open: items.filter((i) => !cleared.has(i.key)), cleared: items.filter((i) => cleared.has(i.key)) };
+}
+
+/**
+ * Stored cleared keys whose condition is over (the check went green, or changed state): they are
+ * forgotten, so the same trouble shows again the next time it happens.
+ */
+export function staleClearedKeys(stored: string[], items: AttentionItem[]): string[] {
+  const current = new Set(items.map((i) => i.key));
+  return stored.filter((key) => !current.has(key));
+}
+
+/** The page's headline: what still asks for Rupert, counted by client (or job), cleared lines left out. */
+export function attentionVerdict(input: { open: AttentionItem[]; cleared: AttentionItem[]; live: number }): string {
+  const groups = (items: AttentionItem[], level: AttentionItem["level"]) => new Set(items.filter((i) => i.level === level).map((i) => i.group));
+  const now = groups(input.open, "now");
+  const watch = Array.from(groups(input.open, "watch")).filter((g) => !now.has(g)).length;
+  const problems = now.size;
+  const clearedLoud = input.cleared.filter((i) => i.level !== "soon").length;
+  if (problems > 0) return `${problems} ${problems === 1 ? "problem needs" : "problems need"} you now.`;
+  if (clearedLoud > 0) return watch > 0 ? `Nothing new needs you. ${watch} to watch.` : "Nothing new needs you.";
+  if (watch > 0) return `Nothing is broken. ${watch} to watch.`;
+  if (input.live === 0) return "No campaign is live.";
+  return input.live === 1 ? "The 1 live campaign is running. Nothing to look at." : `All ${input.live} campaigns are running. Nothing to look at.`;
 }
 
 // ---------------------------------------------------------------------------
