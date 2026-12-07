@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { decideReplyAction, prepareReplyAction } from "@/app/admin/outreach-live-actions";
+import { decideReplyAction, passAndNotifyAction, prepareReplyAction } from "@/app/admin/outreach-live-actions";
 import { REPLY_LABELS, clientReplyStatusText, replyLabelText, suggestsRelease, type ReplyVisibility } from "@/lib/outreach/live";
 import type { AdminReply, ReplyNoteField } from "@/lib/outreach/replies-server";
 import { formatDateTime } from "@/lib/format";
@@ -36,7 +36,19 @@ const notesOf = (reply: AdminReply): Notes => ({
   contact_brief: reply.contact_brief,
 });
 
-function ReplyCard({ reply, drafting, claudeReady, onChange }: { reply: AdminReply; drafting: boolean; claudeReady: boolean; onChange: (next: AdminReply) => void }) {
+function ReplyCard({
+  reply,
+  drafting,
+  claudeReady,
+  notifyReady,
+  onChange,
+}: {
+  reply: AdminReply;
+  drafting: boolean;
+  claudeReady: boolean;
+  notifyReady: boolean;
+  onChange: (next: AdminReply) => void;
+}) {
   const [busy, setBusy] = useState(false);
   const [reason, setReason] = useState(reply.withheld_reason);
   const [notes, setNotes] = useState<Notes>(notesOf(reply));
@@ -91,6 +103,22 @@ function ReplyCard({ reply, drafting, claudeReady, onChange }: { reply: AdminRep
   // Passing a reply on saves what is typed in the same step, so the client never sees a half-saved card.
   function decide(visibility: ReplyVisibility) {
     return run({ ...edits, visibility, reason }, { ...edited, visibility, withheld_reason: visibility === "withheld" ? reason : "" });
+  }
+
+  // A hot reply: into the Investor Inbox and the client is emailed now, before they answer on their own.
+  async function passAndNotify() {
+    if (!window.confirm(`Pass this reply to ${reply.client_name || "the client"}'s Investor Inbox and email them now?`)) return;
+    setBusy(true);
+    setError(null);
+    setSaved(false);
+    try {
+      const result = await passAndNotifyAction(reply.id, edits);
+      // The pass may have worked even when the email didn't: the page shows where it stands after a reload.
+      if (result.ok || ("passed" in result && result.passed)) onChange({ ...reply, ...edited, visibility: "released", withheld_reason: "" });
+      if (!result.ok) setError(result.error);
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function redraft() {
@@ -253,6 +281,15 @@ function ReplyCard({ reply, drafting, claudeReady, onChange }: { reply: AdminRep
         <button type="button" className={primary} disabled={locked || (reply.visibility === "released" && !dirty)} onClick={() => decide("released")}>
           Pass to Investor Inbox
         </button>
+        <button
+          type="button"
+          className={button}
+          disabled={locked || !notifyReady}
+          title={notifyReady ? "Pass it to the Investor Inbox and email the client now" : "Client emails are off (Forms → Emails)"}
+          onClick={passAndNotify}
+        >
+          Pass and Notify Now
+        </button>
         <button type="button" className={button} disabled={locked || reply.visibility === "other"} onClick={() => decide("other")}>
           Pass to Other Replies
         </button>
@@ -283,7 +320,7 @@ function ReplyCard({ reply, drafting, claudeReady, onChange }: { reply: AdminRep
   );
 }
 
-export function ReplyTriage({ replies, claudeReady, autoPrepare }: { replies: AdminReply[]; claudeReady: boolean; autoPrepare: boolean }) {
+export function ReplyTriage({ replies, claudeReady, autoPrepare, notifyReady }: { replies: AdminReply[]; claudeReady: boolean; autoPrepare: boolean; notifyReady: boolean }) {
   const [items, setItems] = useState(replies);
   const [drafting, setDrafting] = useState<string | null>(null);
   const started = useRef(false);
@@ -323,6 +360,7 @@ export function ReplyTriage({ replies, claudeReady, autoPrepare }: { replies: Ad
           reply={reply}
           drafting={drafting === reply.id}
           claudeReady={claudeReady}
+          notifyReady={notifyReady}
           onChange={(next) => setItems((current) => current.map((item) => (item.id === next.id ? next : item)))}
         />
       ))}

@@ -31,7 +31,10 @@ export type EmailToken =
   | "answer"
   | "invoice_link"
   | "launch_call"
-  | "setup_fee";
+  | "setup_fee"
+  | "reply_intro"
+  | "reply_list"
+  | "other_line";
 
 /**
  * The 30-minute pre-launch call, offered under the Email Copy email. The
@@ -58,6 +61,9 @@ export const TOKEN_HELP: Record<EmailToken, string> = {
   youre_up: '" — you\'re up" when it is your turn, otherwise blank',
   details: "Extra details about the event (blank when there are none)",
   client_link: "Link to the client in the admin",
+  reply_intro: '"One investor replied, and Rupert has reviewed it:" (or the number, when more replied)',
+  reply_list: 'One line per reply: "- Chris Saum, Active Capital (Pass)"',
+  other_line: '"Also 2 other replies (automatic replies, opt-outs), under Other Replies." (blank when there are none)',
   task_summary:
     '"sign your NDA", or "complete 2 waiting steps" when several are waiting',
   task_links:
@@ -101,6 +107,9 @@ export const SAMPLE_VALUES: Record<EmailToken, string> = {
   invoice_link: "https://invoice.stripe.com/i/sample",
   setup_fee: "$250",
   launch_call: launchCallText(),
+  reply_intro: "Two investors replied, and Rupert has reviewed them:",
+  reply_list: "- Chris Saum, Active Capital (Pass)\n- Dana Lee, Northgate Ventures (Interested)",
+  other_line: "Also 1 other reply (an automatic reply), under Other Replies.",
 };
 
 const TOKEN_PATTERN = /\{([a-z_]+)\}/g;
@@ -199,7 +208,8 @@ export type EmailTemplateKey =
   | "reminder"
   | typeof WELCOME_EMAIL_KEY
   | typeof VIEWER_WELCOME_KEY
-  | typeof QUESTION_ANSWERED_KEY;
+  | typeof QUESTION_ANSWERED_KEY
+  | typeof INVESTOR_REPLIES_KEY;
 
 export type EmailTemplateGroup = "client" | "admin" | "reminder";
 
@@ -271,6 +281,31 @@ export const WELCOME_TOKENS_LIST: readonly EmailToken[] = [
  * in. Rupert sends it from the admin (Send to client) or copies it.
  */
 export const QUESTION_ANSWERED_KEY = "client:question_answered";
+
+export const INVESTOR_REPLIES_KEY = "client:investor_replies";
+
+/** The client's email about replies Rupert passed to their Investor Inbox (lib/outreach/reply-notify-server.ts). */
+const INVESTOR_REPLIES_TEMPLATE: EmailTemplateDefinition = {
+  key: INVESTOR_REPLIES_KEY,
+  group: "client",
+  title: "New in Your Investor Inbox",
+  trigger:
+    "Once a day at 5pm Eastern, to each client with replies you passed to their Investor Inbox that day, and only when none of their replies is still waiting for you (otherwise it goes the moment you pass the last one). Pass and Notify Now sends it at once. Nothing is sent for a day with only Other Replies. Off until you switch it on.",
+  subject: "Investor replies in your portal",
+  body: [
+    "{greeting}",
+    "{reply_intro}",
+    "{reply_list}",
+    "Each one has Rupert's recommendation, a suggested answer, and a short brief on the fund and the person. The replies are in your email too: answer there, in the same thread. From here on the conversation is yours.",
+    "{other_line}",
+    "Open your Investor Inbox: {portal_link}",
+    "{signature}",
+  ].join("\n\n"),
+  tokens: ["greeting", "first_name", "company", "reply_intro", "reply_list", "other_line", "portal_link", "signature"],
+  path: "/portal/live-campaign?view=inbox",
+  switchable: true,
+  defaultEnabled: false,
+};
 
 /** Sent when Rupert answers a question the client asked on a review step. */
 const QUESTION_ANSWERED_TEMPLATE: EmailTemplateDefinition = {
@@ -629,6 +664,7 @@ export const EMAIL_TEMPLATES: EmailTemplateDefinition[] = [
   VIEWER_WELCOME_TEMPLATE,
   ...CLIENT_TEMPLATES,
   QUESTION_ANSWERED_TEMPLATE,
+  INVESTOR_REPLIES_TEMPLATE,
   ...ADMIN_TEMPLATES,
   REMINDER_TEMPLATE,
 ];

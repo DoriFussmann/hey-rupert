@@ -864,7 +864,7 @@ export function suggestsRelease(label: string | null | undefined) {
  * thread because it names the investor. Never a reply: saving it as one would alert again (the Dec 5 loop).
  */
 export function isRupertAdminEmail(text: string | null | undefined) {
-  return /heyrupert\.com\/admin\//i.test(String(text ?? ""));
+  return /(heyrupert\.com|hey-rupert[a-z0-9-]*\.vercel\.app)\/admin\//i.test(String(text ?? ""));
 }
 
 /** An emoji reaction email (Gmail sends each reaction as an email on the thread): not a reply. */

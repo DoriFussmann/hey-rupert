@@ -458,6 +458,7 @@ test("Rupert's own admin email in a thread is never a reply, whoever Instantly s
   assert.equal(isRupertAdminEmail("<a href=\"https://www.HeyRupert.com/admin/clients/1/analytics\">Analytics</a>"), true);
   assert.equal(isRupertAdminEmail("We huddled. We are going to have to pass though."), false);
   assert.equal(isRupertAdminEmail("Saw heyrupert.com, interesting."), false);
+  assert.equal(isRupertAdminEmail("Review them: https://hey-rupert-portal.vercel.app/admin/replies"), true);
   assert.equal(isRupertAdminEmail(null), false);
 });
 

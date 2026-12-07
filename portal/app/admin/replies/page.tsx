@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { PageHeader } from "@/components/page-header";
 import { ReplyTriage } from "@/app/admin/replies/reply-triage";
+import { ClientEmails } from "@/app/admin/replies/client-emails";
+import { digestOverview } from "@/lib/outreach/reply-notify-server";
 import { requireAdmin } from "@/lib/auth";
 import { isClaudeConfigured } from "@/lib/anthropic";
 import { isServiceRoleConfigured } from "@/lib/env";
@@ -24,11 +26,13 @@ export default async function RepliesPage({ searchParams }: { searchParams: { sh
   const replyId = searchParams.reply && UUID.test(searchParams.reply) ? searchParams.reply : null;
   let queue: Awaited<ReturnType<typeof listAdminReplies>> = { ok: true, value: { replies: [], clients: [] } };
   let bounced: Awaited<ReturnType<typeof bouncedContacts>> = [];
+  let emails: Awaited<ReturnType<typeof digestOverview>> = { ok: true, value: { enabled: false, clients: [] } };
   if (isServiceRoleConfigured()) {
     await requireAdmin();
     const supabase = createServiceClient();
-    [queue, bounced] = await Promise.all([listAdminReplies(supabase, { filter, clientId, replyId }), bouncedContacts(supabase)]);
+    [queue, bounced, emails] = await Promise.all([listAdminReplies(supabase, { filter, clientId, replyId }), bouncedContacts(supabase), digestOverview(supabase)]);
   }
+  const notifyReady = emails.ok && emails.value.enabled;
   const path = (show: ReplyFilter, client: string | null) => {
     const params = new URLSearchParams();
     if (show !== "pending") params.set("show", show);
@@ -46,6 +50,7 @@ export default async function RepliesPage({ searchParams }: { searchParams: { sh
         title="Replies"
         description="Every investor reply comes here first. Pass each one to the client's Investor Inbox, with your recommendation, or to their Other Replies. Automatic replies file themselves under Other Replies."
       />
+      {!replyId && emails.ok ? <ClientEmails enabled={emails.value.enabled} rows={emails.value.clients} /> : null}
       {replyId ? (
         <p className="mb-md text-body-sm">
           <Link href="/admin/replies" className="text-primary hover:text-primary-hover">
@@ -78,7 +83,7 @@ export default async function RepliesPage({ searchParams }: { searchParams: { sh
         </>
       )}
       {queue.ok ? (
-        <ReplyTriage key={`${filter}-${clientId}-${replyId}`} replies={queue.value.replies} claudeReady={isClaudeConfigured()} autoPrepare={Boolean(replyId)} />
+        <ReplyTriage key={`${filter}-${clientId}-${replyId}`} replies={queue.value.replies} claudeReady={isClaudeConfigured()} autoPrepare={Boolean(replyId)} notifyReady={notifyReady} />
       ) : (
         <p role="alert" className="rounded-card border border-error/30 bg-surface px-lg py-md text-body-sm text-error">
           {queue.error}

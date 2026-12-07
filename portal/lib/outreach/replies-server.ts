@@ -431,6 +431,10 @@ export async function decideReply(
     if (decision.visibility === "released" || decision.visibility === "other") patch.not_investor = false;
   }
   if (Object.keys(patch).length === 0) return { ok: true, value: null };
+  // Newly in the Investor Inbox: the client is told about it, even if it was counted before as an Other Reply.
+  if (decision.visibility === "released") {
+    await supabase.from("outreach_replies").update({ client_notified_at: null }).eq("id", id).neq("visibility", "released");
+  }
   const { data: row, error } = await supabase.from("outreach_replies").update(patch).eq("id", id).select("client_id, firm_id").maybeSingle();
   if (error) return { ok: false, error: error.message };
   // A changed label, or withholding the reply as someone else's mail, may stop the fund's other

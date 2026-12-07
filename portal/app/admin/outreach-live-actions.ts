@@ -37,6 +37,7 @@ import { notifyAdmin, notifyClient } from "@/lib/notify";
 import { sendClientDaySummary } from "@/lib/outreach/daily-summary-server";
 import { confirmGoLiveStep, pushGoLive, renderGoLiveEmail, type GoLiveEmail } from "@/lib/outreach/go-live-step-server";
 import { briefReply, prepareReply } from "@/lib/outreach/reply-brief-server";
+import { renderDigest, sendDigest, sendIfDueAfterPass } from "@/lib/outreach/reply-notify-server";
 import { REPLY_VISIBILITIES, type ReplyVisibility } from "@/lib/outreach/live";
 import { createServiceClient } from "@/lib/supabase/admin";
 
@@ -248,6 +249,11 @@ export async function decideReplyAction(
   const visibility = decision.visibility && REPLY_VISIBILITIES.includes(decision.visibility) ? decision.visibility : undefined;
   const saved = await decideReply(access.supabase, replyId, { ...decision, visibility }, access.actor);
   if (!saved.ok) return saved;
+  // Past 5pm Eastern, the client's held email goes once their last waiting reply is passed.
+  if (visibility && visibility !== "pending") {
+    const { data: row } = await access.supabase.from("outreach_replies").select("client_id").eq("id", replyId).maybeSingle();
+    if (row?.client_id) await sendIfDueAfterPass(access.supabase, String(row.client_id));
+  }
   revalidatePath("/admin/replies");
   revalidatePath("/portal/live-campaign");
   revalidatePath("/portal/inbox");
@@ -382,4 +388,39 @@ export async function pushGoLiveAction(clientId: string, invoiceUrl: string, ema
     version: pushed.value.version,
     emailError: pushed.value.clientEmail.ok ? null : pushed.value.clientEmail.reason,
   });
+}
+
+/** The client's "new in your Investor Inbox" email as it would go now, without sending it. */
+export async function previewDigestAction(clientId: string) {
+  const access = await requireAdmin(clientId);
+  if (!access.ok) return access;
+  const rendered = await renderDigest(access.supabase, clientId);
+  if (!rendered.ok) return { ok: false as const, error: rendered.error };
+  return { ok: true as const, to: rendered.value.to, subject: rendered.value.subject, body: rendered.value.body };
+}
+
+/** Send Now: the client's email at once, whatever waits (the email must be switched on). */
+export async function sendDigestNowAction(clientId: string) {
+  const access = await requireAdmin(clientId);
+  if (!access.ok) return access;
+  const sent = await sendDigest(access.supabase, clientId, "manual");
+  if (!sent.ok) return sent;
+  revalidatePath("/admin/replies");
+  return sent.value.sent ? { ok: true as const } : { ok: false as const, error: sent.value.reason ?? "Not sent." };
+}
+
+/** Pass and Notify Now: into the client's Investor Inbox, and the client is emailed at once. */
+export async function passAndNotifyAction(replyId: string, decision: { notes?: Partial<Record<ReplyNoteField, string>>; sender_name?: string }) {
+  const access = await requireAdmin(replyId);
+  if (!access.ok) return access;
+  const saved = await decideReply(access.supabase, replyId, { ...decision, visibility: "released", reason: "" }, access.actor);
+  if (!saved.ok) return saved;
+  const { data: row } = await access.supabase.from("outreach_replies").select("client_id").eq("id", replyId).maybeSingle();
+  revalidatePath("/admin/replies");
+  revalidatePath("/portal/live-campaign");
+  if (!row?.client_id) return { ok: false as const, passed: true, error: "Passed, but the client wasn't found: not emailed." };
+  const sent = await sendDigest(access.supabase, String(row.client_id), "manual");
+  if (!sent.ok) return { ok: false as const, passed: true, error: `Passed to the Investor Inbox, but the email failed: ${sent.error}` };
+  if (!sent.value.sent) return { ok: false as const, passed: true, error: `Passed to the Investor Inbox. Not emailed: ${sent.value.reason}` };
+  return { ok: true as const };
 }
