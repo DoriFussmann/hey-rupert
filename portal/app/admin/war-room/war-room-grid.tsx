@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { Fragment, useState } from "react";
 import { STATE_LABEL, StateIcon } from "@/app/admin/war-room/state-icon";
+import { TABLE, THEAD_ROW, chip as chipClass } from "@/app/admin/war-room/ui";
 import { TODAY_CHECKS, WEEK_CHECKS, type Cell, type CellState, type WeekDay } from "@/lib/outreach/war-room";
 import type { WarRoomClient } from "@/lib/outreach/war-room-server";
 
@@ -12,10 +13,10 @@ const weekdayOf = (day: string) => new Intl.DateTimeFormat("en-US", { weekday: "
 function CheckCell({ cell }: { cell: Cell }) {
   const loud = cell.state === "watch" || cell.state === "problem";
   return (
-    <td className="border-t border-border px-xs py-sm text-center align-middle" title={cell.detail}>
+    <td className="px-xs py-[6px] text-center align-middle" title={cell.detail}>
       <span className="inline-flex flex-col items-center gap-[2px]">
-        <StateIcon state={cell.state} />
-        {loud ? <span className={`font-mono text-[11px] leading-none ${cell.state === "problem" ? "text-error" : "text-[#7A4E10]"}`}>{cell.value}</span> : null}
+        <StateIcon state={cell.state} size={16} />
+        {loud ? <span className={`font-mono text-[10px] leading-none ${cell.state === "problem" ? "text-error" : "text-[#7A4E10]"}`}>{cell.value}</span> : null}
         <span className="sr-only">{cell.detail}</span>
       </span>
     </td>
@@ -30,9 +31,9 @@ export function WeekStrip({ week }: { week: WeekDay[] }) {
         const mostlyFollowups = d.sending && total > 0 && d.followups > d.firsts;
         return (
           <div key={d.day} className="text-center" title={d.sending ? `${d.firsts} new, ${d.followups} follow-ups, cap ${d.cap}` : d.holiday ?? (d.before ? "Not started" : "Weekend")}>
-            <div className="mb-[4px] text-[11px] text-secondary">{weekdayOf(d.day)}</div>
+            <div className="mb-[2px] text-[10px] text-secondary">{weekdayOf(d.day)}</div>
             <div
-              className={`grid h-[34px] w-[38px] place-items-center rounded-md font-mono text-[12px] ${
+              className={`grid h-[28px] w-[34px] place-items-center rounded-md font-mono text-[11px] ${
                 !d.sending ? "bg-background text-secondary" : mostlyFollowups ? "bg-[#DFE5F0] text-[#34466B]" : "bg-primary-tint text-[#2F5A3F]"
               }`}
             >
@@ -59,15 +60,15 @@ export function WarRoomGrid({ clients }: { clients: WarRoomClient[] }) {
       else next.add(id);
       return next;
     });
-  const chip = (active: boolean) => `rounded-full px-md py-xs text-body-sm ${active ? "bg-primary-tint text-[#2F5A3F]" : "bg-surface text-secondary hover:text-heading"} border border-border`;
+  const chip = chipClass;
 
   return (
     <section aria-label="Live campaigns">
       <div className="mb-sm flex flex-wrap items-center justify-between gap-sm">
-        <div className="flex flex-wrap gap-md text-[12px] text-secondary">
+        <div className="flex flex-wrap gap-md text-[11px] text-secondary">
           {LEGEND.map((state) => (
             <span key={state} className="inline-flex items-center gap-xs">
-              <StateIcon state={state} size={16} />
+              <StateIcon state={state} size={13} />
               {STATE_LABEL[state]}
             </span>
           ))}
@@ -82,33 +83,33 @@ export function WarRoomGrid({ clients }: { clients: WarRoomClient[] }) {
         </div>
       </div>
       <div className="overflow-x-auto rounded-card border border-border bg-surface">
-        <table className="w-full min-w-[1080px] border-collapse text-left text-body-sm">
+        <table className={`${TABLE} min-w-[1020px]`}>
           <thead>
-            <tr>
+            <tr className="bg-background">
               <td />
-              <th scope="colgroup" colSpan={TODAY_CHECKS.length} className="px-sm pt-sm text-center text-label uppercase tracking-label text-heading">
+              <th scope="colgroup" colSpan={TODAY_CHECKS.length} className="px-sm pt-[7px] text-center text-[11px] font-semibold uppercase tracking-[0.06em] text-heading">
                 Today
               </th>
-              <th scope="colgroup" colSpan={WEEK_CHECKS.length} className="border-l border-border px-sm pt-sm text-center text-label uppercase tracking-label text-heading">
+              <th scope="colgroup" colSpan={WEEK_CHECKS.length} className="border-l border-border px-sm pt-[7px] text-center text-[11px] font-semibold uppercase tracking-[0.06em] text-heading">
                 Next 7 Days
               </th>
               <td />
             </tr>
-            <tr className="whitespace-nowrap text-label uppercase tracking-label text-secondary">
-              <th scope="col" className="px-md py-sm font-medium">Client</th>
+            <tr className={THEAD_ROW}>
+              <th scope="col" className="px-md py-[6px] font-medium">Client</th>
               {TODAY_CHECKS.map((c) => (
-                <th key={c.id} scope="col" className="px-xs py-sm text-center font-medium">{c.label}</th>
+                <th key={c.id} scope="col" className="px-xs py-[6px] text-center font-medium">{c.label}</th>
               ))}
               {WEEK_CHECKS.map((c, i) => (
-                <th key={c.id} scope="col" className={`px-xs py-sm text-center font-medium ${i === 0 ? "border-l border-border" : ""}`}>{c.label}</th>
+                <th key={c.id} scope="col" className={`px-xs py-[6px] text-center font-medium ${i === 0 ? "border-l border-border" : ""}`}>{c.label}</th>
               ))}
-              <th scope="col" className="px-md py-sm font-medium">What to Look At</th>
+              <th scope="col" className="px-md py-[6px] font-medium">What to Look At</th>
             </tr>
           </thead>
           <tbody>
             {shown.length === 0 ? (
               <tr>
-                <td colSpan={columns} className="border-t border-border px-md py-lg text-secondary">
+                <td colSpan={columns} className="border-t border-border px-md py-md text-secondary">
                   {clients.length === 0 ? "No campaign is live." : "Nothing needs a look: every check on every campaign is green."}
                 </td>
               </tr>
@@ -117,13 +118,14 @@ export function WarRoomGrid({ clients }: { clients: WarRoomClient[] }) {
               const isOpen = open.has(client.id);
               return (
                 <Fragment key={client.id}>
-                  <tr>
-                    <td className="whitespace-nowrap border-t border-border px-md py-sm">
-                      <button type="button" aria-expanded={isOpen} onClick={() => toggle(client.id)} className="flex min-h-[44px] items-center gap-sm text-left">
-                        <StateIcon state={client.state} />
+                  <tr className={`border-t border-border transition-colors duration-hover hover:bg-background/60 ${isOpen ? "bg-background/60" : ""}`}>
+                    <td className="whitespace-nowrap px-md py-[6px]">
+                      <button type="button" aria-expanded={isOpen} onClick={() => toggle(client.id)} className="flex min-h-[34px] items-center gap-sm text-left">
+                        <span aria-hidden className={`w-[8px] text-[10px] text-secondary transition-transform duration-hover ${isOpen ? "rotate-90" : ""}`}>▸</span>
+                        <StateIcon state={client.state} size={16} />
                         <span>
-                          <span className="block font-medium text-heading">{client.company}</span>
-                          <span className="block text-[12px] text-secondary">{client.line}</span>
+                          <span className="block font-medium leading-tight text-heading">{client.company}</span>
+                          <span className="block text-[11px] leading-tight text-secondary">{client.line}</span>
                         </span>
                       </button>
                     </td>
@@ -133,7 +135,7 @@ export function WarRoomGrid({ clients }: { clients: WarRoomClient[] }) {
                     {WEEK_CHECKS.map((c) => (
                       <CheckCell key={c.id} cell={client.cells[c.id]} />
                     ))}
-                    <td className={`border-t border-border px-md py-sm text-[13px] ${client.state === "ok" ? "text-secondary" : "text-body"}`}>{client.note}</td>
+                    <td className={`px-md py-[6px] text-[12px] leading-snug ${client.state === "ok" ? "text-secondary" : "text-body"}`}>{client.note}</td>
                   </tr>
                   {isOpen ? (
                     <tr>
@@ -141,9 +143,9 @@ export function WarRoomGrid({ clients }: { clients: WarRoomClient[] }) {
                         <div className="grid grid-cols-2 gap-md md:grid-cols-5">
                           {client.numbers.map((n) => (
                             <div key={n.label}>
-                              <div className="text-label uppercase tracking-label text-secondary">{n.label}</div>
-                              <div className="mt-xs font-mono text-[15px] text-heading">{n.value}</div>
-                              <div className="text-[12px] text-secondary">{n.sub}</div>
+                              <div className="text-[10px] font-medium uppercase tracking-[0.06em] text-secondary">{n.label}</div>
+                              <div className="font-mono text-[14px] text-heading">{n.value}</div>
+                              <div className="text-[11px] leading-snug text-secondary">{n.sub}</div>
                             </div>
                           ))}
                         </div>
@@ -158,7 +160,7 @@ export function WarRoomGrid({ clients }: { clients: WarRoomClient[] }) {
                                 </li>
                               ))}
                           </ul>
-                          <Link href={client.href} className="text-body-sm text-primary hover:text-primary-hover">
+                          <Link href={client.href} className="text-[12px] text-primary hover:text-primary-hover">
                             Open client
                           </Link>
                         </div>

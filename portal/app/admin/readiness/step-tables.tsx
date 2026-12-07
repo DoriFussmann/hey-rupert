@@ -48,7 +48,7 @@ export function Step1({ view, weekNav }: { view: GuidedView; weekNav: { prev: { 
     <div>
       <div className="mb-sm flex items-center justify-between gap-sm">
         {weekNav.prev ? (
-          <Link href={`/admin/readiness?week=${weekNav.prev.weekStart}&step=1`} prefetch={false} className={arrow} aria-label={`Previous week: ${weekNav.prev.label}`}>
+          <Link href={`/admin/war-room/readiness?week=${weekNav.prev.weekStart}&step=1`} prefetch={false} className={arrow} aria-label={`Previous week: ${weekNav.prev.label}`}>
             ‹ {weekNav.prev.label}
           </Link>
         ) : (
@@ -58,7 +58,7 @@ export function Step1({ view, weekNav }: { view: GuidedView; weekNav: { prev: { 
           {monthDay(view.weekStart)} – {monthDay(weekCalendar(view.weekStart)[4].day)}
         </span>
         {weekNav.next ? (
-          <Link href={`/admin/readiness?week=${weekNav.next.weekStart}&step=1`} prefetch={false} className={arrow} aria-label={`Next week: ${weekNav.next.label}`}>
+          <Link href={`/admin/war-room/readiness?week=${weekNav.next.weekStart}&step=1`} prefetch={false} className={arrow} aria-label={`Next week: ${weekNav.next.label}`}>
             {weekNav.next.label} ›
           </Link>
         ) : (

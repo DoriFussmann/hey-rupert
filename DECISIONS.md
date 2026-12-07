@@ -285,3 +285,8 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
 - **Decided (CEO):** Needs Attention and "problems need you now" can be cleared; Replies lives in the War Room; the War Room is where the live campaigns are managed.
 - **Decided (Claude):** clearing is an acknowledgement, not a fix: the checks are worked out on every load, so a cleared line is saved by key (client or job, check, state) and comes back when the check gets worse or recurs. The status grid keeps the real state, so a cleared fault is never invisible. Replies moved to `/admin/war-room/replies` with a redirect from the old address; email links unchanged.
 - **Alternatives rejected:** clearing for a fixed time (a snooze returns lines that haven't changed); hiding cleared checks in the grid too (a paused campaign could look healthy); keeping Replies as its own menu item as well (two homes for one page).
+
+## 2026-12-07 · War Room hub: Analytics, Weekly Readiness, Timeline, Waiting on You, compact look
+- **Decided (CEO):** go on all three ideas (Analytics tab for all clients and per client; a "waiting on you" strip; Weekly Readiness and Timeline as tabs), and a tighter look: smaller type, slicker tables.
+- **Decided (Claude):** the all-clients total works its rates out from the summed counts, not by averaging clients. One client's analytics reuses the existing Campaign Analytics view inside the tab. Old addresses redirect; email links unchanged. The look lives in one file of shared classes for the War Room only; the rest of the admin keeps its sizes.
+- **Alternatives rejected:** changing the admin-wide type scale (touches every page, the client portal's included); moving the readiness components' files (many imports, no gain).

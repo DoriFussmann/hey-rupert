@@ -14,7 +14,7 @@ test("the admin nav has a Clients button, six groups, and keeps every page it ha
   assert.ok(!paths.has("/admin"), "Clients & Prospects is its own button, not in a menu");
   for (const href of [
     "/admin/nudge",
-    "/admin/timeline",
+    "/admin/war-room",
     "/admin/fund-database",
     "/admin/taxonomy",
     "/admin/matching",
@@ -36,7 +36,7 @@ test("the admin nav has a Clients button, six groups, and keeps every page it ha
 test("the current page opens its group and highlights its link", () => {
   assert.equal(activeNavGroup("/admin"), null);
   assert.equal(activeNavGroup("/admin/clients/abc/setup"), null);
-  assert.equal(activeNavGroup("/admin/timeline"), "activity");
+  assert.equal(activeNavGroup("/admin/war-room/timeline"), "activity");
   assert.equal(activeNavGroup("/admin/matching"), "matching");
   assert.equal(activeNavGroup("/admin/forms/nda"), "admin");
   assert.equal(activeNavGroup("/admin/forms/emails"), "emails");
@@ -49,7 +49,7 @@ test("the current page opens its group and highlights its link", () => {
   assert.ok(isClientsPath("/admin/clients/x"));
   assert.ok(isClientsPath("/admin/prospects/x"));
   assert.ok(!isClientsPath("/admin/clients/x/desk"));
-  assert.ok(!isClientsPath("/admin/timeline"));
+  assert.ok(!isClientsPath("/admin/war-room/timeline"));
 });
 
 test("section links: the one in the hash is current, the first one when there is no hash", () => {
@@ -85,7 +85,7 @@ test("menus: Agents is split into the lists and the prompts by area, every link 
   assert.ok(found.length > 0 && found.every((section) => section.items.every((entry) => /narrative/i.test(entry.label) && /email/i.test(entry.label))));
   assert.deepEqual(navSections(agents, "zzzz"), []);
   // The other groups are one plain list.
-  assert.deepEqual(navSections(group("activity")).map((section) => [section.label, section.items.length]), [[null, 4]]);
+  assert.deepEqual(navSections(group("activity")).map((section) => [section.label, section.items.length]), [[null, 2]]);
 });
 
 test("the Desk has its own link: the inbox, a client's Desk and its items", () => {
