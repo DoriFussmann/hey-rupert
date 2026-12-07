@@ -8,7 +8,7 @@ alter table public.outreach_replies
   -- Inbox replies) or counted in it (Other Replies).
   add column if not exists client_notified_at timestamptz;
 
--- Other Replies filed before the email existed: never counted in a first email.
+-- Replies passed to the client before the email existed: never put in a first email.
 update public.outreach_replies
    set client_notified_at = coalesce(decided_at, received_at)
- where visibility = 'other' and client_notified_at is null and received_at < '2026-12-07T20:00:00Z';
+ where visibility in ('released', 'other') and client_notified_at is null and received_at < '2026-12-07T20:00:00Z';

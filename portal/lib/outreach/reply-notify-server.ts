@@ -7,7 +7,7 @@ import { INVESTOR_REPLIES_KEY, renderEmail } from "@/lib/email-templates";
 import { clientAddress, firstNameOf, greetingFor, loadClientRow, PAUSED_REASON } from "@/lib/notify";
 import { PORTAL_URL } from "@/lib/portal-url";
 import { replyLabelText } from "@/lib/outreach/live";
-import { digestStatus, digestValues, type DigestStatus } from "@/lib/outreach/reply-notify";
+import { digestStatus, digestValues, easternDay, type DigestStatus } from "@/lib/outreach/reply-notify";
 import { selectAll } from "@/lib/match/db-server";
 
 // The client's "new in your Investor Inbox" email (reply gate, part 3). It is triggered by Rupert's
@@ -56,6 +56,7 @@ async function loadRows(supabase: ServiceClient, clientId?: string): Promise<Res
       .select("id, client_id, visibility, client_notified_at, sender_name, sender_email, person_name, lead_email, fund_name, label, received_at")
       .or("visibility.eq.pending,and(visibility.in.(released,other),client_notified_at.is.null)")
       .order("received_at")
+      .order("id")
       .range(from, to);
     if (clientId) query = query.eq("client_id", clientId);
     return query;
@@ -98,16 +99,14 @@ export async function digestOverview(supabase: ServiceClient): Promise<Result<{ 
   return { ok: true, value: { enabled, clients } };
 }
 
-/** The email as it would go now, without sending it: what Rupert reads before switching it on. */
-export async function renderDigest(
-  supabase: ServiceClient,
-  clientId: string,
-): Promise<Result<{ to: string; subject: string; body: string; replyIds: string[]; otherIds: string[]; paused: boolean }>> {
-  const [rows, row, settings] = await Promise.all([loadRows(supabase, clientId), loadClientRow(supabase, clientId), loadEmailSettings(supabase)]);
-  if (!rows.ok) return rows;
-  const replies = rows.value.filter((r) => r.visibility === "released");
-  const other = rows.value.filter((r) => r.visibility === "other");
+type Rendered = { to: string; subject: string; body: string; paused: boolean };
+
+/** The email for these replies (the Investor Inbox ones listed, the Other ones counted). */
+async function renderFor(supabase: ServiceClient, clientId: string, rows: ReplyRow[]): Promise<Result<Rendered>> {
+  const replies = rows.filter((r) => r.visibility === "released");
+  const other = rows.filter((r) => r.visibility === "other");
   if (replies.length === 0) return { ok: false, error: "Nothing passed to this client's Investor Inbox since their last email." };
+  const [row, settings] = await Promise.all([loadClientRow(supabase, clientId), loadEmailSettings(supabase)]);
   const to = clientAddress(row);
   if (!to) return { ok: false, error: "This client has no email address." };
   const lead = (r: ReplyRow) => str(r.lead_email, 320);
@@ -127,41 +126,70 @@ export async function renderDigest(
     signature: settings.signature,
     ...values,
   });
-  return { ok: true, value: { to, subject: rendered.subject, body: rendered.body, replyIds: replies.map((r) => r.id), otherIds: other.map((r) => r.id), paused: row.emails_paused === true } };
+  return { ok: true, value: { to, subject: rendered.subject, body: rendered.body, paused: row.emails_paused === true } };
+}
+
+/** The email as it would go now, without sending it: what Rupert reads before switching it on. */
+export async function renderDigest(supabase: ServiceClient, clientId: string): Promise<Result<Rendered>> {
+  const rows = await loadRows(supabase, clientId);
+  if (!rows.ok) return rows;
+  return renderFor(supabase, clientId, rows.value.filter((r) => r.visibility !== "pending"));
 }
 
 /**
  * Sends a client's email now, if there is something to tell. `scheduled`: the 5pm run or the pass of
  * the last waiting reply (respects the switch, the hold and the client's paused emails). `manual`:
  * Send Now or Pass and Notify Now (respects the switch only; Rupert sends it himself).
+ * The replies are claimed first and the email is written from the claimed ones only, so two runs at
+ * the same moment never put a reply in two emails.
  */
 export async function sendDigest(supabase: ServiceClient, clientId: string, mode: "scheduled" | "manual"): Promise<Result<{ sent: boolean; reason?: string }>> {
   if (!(await isDigestEnabled(supabase))) return { ok: true, value: { sent: false, reason: "The client email is switched off (Forms → Emails, New in Your Investor Inbox)." } };
-  const rendered = await renderDigest(supabase, clientId);
-  if (!rendered.ok) return { ok: true, value: { sent: false, reason: rendered.error } };
   if (mode === "scheduled") {
-    if (rendered.value.paused) return { ok: true, value: { sent: false, reason: PAUSED_REASON } };
-    const { count } = await supabase.from("outreach_replies").select("id", { count: "exact", head: true }).eq("client_id", clientId).eq("visibility", "pending");
+    const [{ data: client }, { count }] = await Promise.all([
+      supabase.from("clients").select("emails_paused").eq("id", clientId).maybeSingle(),
+      supabase.from("outreach_replies").select("id", { count: "exact", head: true }).eq("client_id", clientId).eq("visibility", "pending"),
+    ]);
+    if (client?.emails_paused === true) return { ok: true, value: { sent: false, reason: PAUSED_REASON } };
     if ((count ?? 0) > 0) return { ok: true, value: { sent: false, reason: "Held: replies still wait for Rupert." } };
   }
-  // Claim the replies first, so two runs (the 5pm cron and a pass at the same moment) never send twice.
   const now = new Date().toISOString();
-  const ids = [...rendered.value.replyIds, ...rendered.value.otherIds];
-  const { data: claimed, error } = await supabase.from("outreach_replies").update({ client_notified_at: now }).in("id", ids).is("client_notified_at", null).select("id");
+  const { data: claimed, error } = await supabase
+    .from("outreach_replies")
+    .update({ client_notified_at: now })
+    .eq("client_id", clientId)
+    .in("visibility", ["released", "other"])
+    .is("client_notified_at", null)
+    .select("id, client_id, visibility, client_notified_at, sender_name, sender_email, person_name, lead_email, fund_name, label, received_at");
   if (error) return { ok: false, error: error.message };
-  const claimedReplies = new Set((claimed ?? []).map((r) => String(r.id)));
-  if (!rendered.value.replyIds.some((id) => claimedReplies.has(id))) return { ok: true, value: { sent: false, reason: "Already sent." } };
-  const sent = await sendClientEmail(supabase, {
-    clientId,
-    kind: mode === "manual" ? "manual" : "automatic",
-    templateKey: INVESTOR_REPLIES_KEY,
-    to: [rendered.value.to],
-    subject: rendered.value.subject,
-    text: rendered.value.body,
-  });
+  const rows = ((claimed ?? []) as ReplyRow[]).sort((a, b) => a.received_at.localeCompare(b.received_at));
+  const release = () => (rows.length ? supabase.from("outreach_replies").update({ client_notified_at: null }).in("id", rows.map((r) => r.id)).eq("client_notified_at", now) : null);
+  if (!rows.some((r) => r.visibility === "released")) {
+    // Only Other Replies (or nothing): they wait to be counted in the next real email.
+    await release();
+    return { ok: true, value: { sent: false, reason: rows.length ? "Only Other Replies: nothing is sent for those alone." : "Nothing new to tell this client." } };
+  }
+  const rendered = await renderFor(supabase, clientId, rows);
+  if (!rendered.ok) {
+    await release();
+    return { ok: true, value: { sent: false, reason: rendered.error } };
+  }
+  let sent: Awaited<ReturnType<typeof sendClientEmail>>;
+  try {
+    sent = await sendClientEmail(supabase, {
+      clientId,
+      kind: mode === "manual" ? "manual" : "automatic",
+      templateKey: INVESTOR_REPLIES_KEY,
+      to: [rendered.value.to],
+      subject: rendered.value.subject,
+      text: rendered.value.body,
+    });
+  } catch (err) {
+    sent = { ok: false, reason: err instanceof Error ? err.message : String(err) };
+  }
   if (!sent.ok) {
     // Not sent: give the replies back to the next run.
-    await supabase.from("outreach_replies").update({ client_notified_at: null }).in("id", Array.from(claimedReplies)).eq("client_notified_at", now);
+    await release();
     return { ok: false, error: sent.reason };
   }
   return { ok: true, value: { sent: true } };
@@ -188,7 +216,10 @@ export async function sendDueDigests(supabase: ServiceClient) {
   return { ok: true as const, value: { off: false, sent, held, failed } };
 }
 
-/** After Rupert passes a reply: past 5pm Eastern, the client's held email goes once nothing waits. */
+/**
+ * After Rupert passes a reply: past 5pm Eastern, the client's held email goes once nothing waits, if
+ * no scheduled one went today (one a day; Send Now and Pass and Notify Now don't count).
+ */
 export async function sendIfDueAfterPass(supabase: ServiceClient, clientId: string) {
   const enabled = await isDigestEnabled(supabase);
   if (!enabled) return;
@@ -199,7 +230,20 @@ export async function sendIfDueAfterPass(supabase: ServiceClient, clientId: stri
     toSend: rows.value.filter((r) => r.visibility === "released").length,
     pending: rows.value.filter((r) => r.visibility === "pending").length,
   });
-  if (status === "due") await sendDigest(supabase, clientId, "scheduled");
+  if (status !== "due") return;
+  // One a day: when today's 5pm email (or an earlier held one) already went, the rest wait for tomorrow's.
+  const { data: last } = await supabase
+    .from("email_log")
+    .select("created_at")
+    .eq("client_id", clientId)
+    .eq("template_key", INVESTOR_REPLIES_KEY)
+    .eq("kind", "automatic")
+    .eq("status", "sent")
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (last?.created_at && easternDay(String(last.created_at)) === easternDay(new Date())) return;
+  await sendDigest(supabase, clientId, "scheduled");
 }
 
 /** Rupert's mid-afternoon reminder: replies still waiting for him, by client. Nothing waiting: no email. */

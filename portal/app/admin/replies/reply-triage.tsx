@@ -114,8 +114,8 @@ function ReplyCard({
     try {
       const result = await passAndNotifyAction(reply.id, edits);
       // The pass may have worked even when the email didn't: the page shows where it stands after a reload.
-      if (result.ok) onChange({ ...reply, ...edited, visibility: "released", withheld_reason: "" });
-      else setError(result.error);
+      if (result.ok || ("passed" in result && result.passed)) onChange({ ...reply, ...edited, visibility: "released", withheld_reason: "" });
+      if (!result.ok) setError(result.error);
     } finally {
       setBusy(false);
     }

@@ -395,7 +395,7 @@ export async function previewDigestAction(clientId: string) {
   const access = await requireAdmin(clientId);
   if (!access.ok) return access;
   const rendered = await renderDigest(access.supabase, clientId);
-  if (!rendered.ok) return rendered;
+  if (!rendered.ok) return { ok: false as const, error: rendered.error };
   return { ok: true as const, to: rendered.value.to, subject: rendered.value.subject, body: rendered.value.body };
 }
 
@@ -418,9 +418,9 @@ export async function passAndNotifyAction(replyId: string, decision: { notes?: P
   const { data: row } = await access.supabase.from("outreach_replies").select("client_id").eq("id", replyId).maybeSingle();
   revalidatePath("/admin/replies");
   revalidatePath("/portal/live-campaign");
-  if (!row?.client_id) return { ok: false as const, error: "Passed, but the client wasn't found: not emailed." };
+  if (!row?.client_id) return { ok: false as const, passed: true, error: "Passed, but the client wasn't found: not emailed." };
   const sent = await sendDigest(access.supabase, String(row.client_id), "manual");
-  if (!sent.ok) return { ok: false as const, error: `Passed to the Investor Inbox, but the email failed: ${sent.error}` };
-  if (!sent.value.sent) return { ok: false as const, error: `Passed to the Investor Inbox. Not emailed: ${sent.value.reason}` };
+  if (!sent.ok) return { ok: false as const, passed: true, error: `Passed to the Investor Inbox, but the email failed: ${sent.error}` };
+  if (!sent.value.sent) return { ok: false as const, passed: true, error: `Passed to the Investor Inbox. Not emailed: ${sent.value.reason}` };
   return { ok: true as const };
 }

@@ -11,6 +11,11 @@ export function isAfterDigestTime(now: Date = new Date()) {
   return hour >= DIGEST_HOUR;
 }
 
+/** The calendar day in Eastern time, e.g. "2026-12-07". */
+export function easternDay(at: Date | string) {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: DIGEST_TIME_ZONE, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(at));
+}
+
 export type DigestStatus = "nothing" | "held" | "scheduled" | "due" | "off";
 
 /**

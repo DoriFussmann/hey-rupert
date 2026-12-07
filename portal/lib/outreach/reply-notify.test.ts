@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { digestStatus, digestValues, isAfterDigestTime } from "./reply-notify.ts";
+import { digestStatus, digestValues, easternDay, isAfterDigestTime } from "./reply-notify.ts";
 
 test("the client's email goes at 5pm Eastern, winter and summer", () => {
   assert.equal(isAfterDigestTime(new Date("2026-12-07T21:59:00Z")), false); // 4:59pm EST
@@ -36,4 +36,9 @@ test("the email names who replied and counts the other replies in one line", () 
   assert.equal(two.reply_intro, "Two investors replied, and Rupert has reviewed them:");
   assert.equal(two.reply_list, "- Chris Saum, Active Capital (Pass)\n- Dana Lee");
   assert.equal(two.other_line, "Also two other replies (automatic replies, opt-outs and the like), under Other Replies.");
+});
+
+test("the Eastern day of a time", () => {
+  assert.equal(easternDay("2026-12-08T04:30:00Z"), "2026-12-07");
+  assert.equal(easternDay("2026-12-08T05:30:00Z"), "2026-12-08");
 });
