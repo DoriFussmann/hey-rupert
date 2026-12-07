@@ -34,7 +34,8 @@ export async function GET(request: NextRequest) {
       const recovered = settings.redirect_to_test_inbox ? [] : await recoverPendingBounces(supabase, clientId);
       if (row?.paused_at) return { recovered, checked: 0, passed: 0, errors: [], pushed: { pushed: 0, reason: "paused" } };
       const checked = await checkSwaps(supabase, clientId);
-      const pushed = checked.passed > 0 ? await pushSwapToday(supabase, clientId) : null;
+      // Also when no Swap passed: the bounce's place is then filled by the next investor in line (pushSwapToday).
+      const pushed = await pushSwapToday(supabase, clientId);
       return { recovered, ...checked, pushed: pushed?.ok ? pushed.value : pushed ? { pushed: 0, reason: pushed.error } : null };
     });
     return NextResponse.json(swap);

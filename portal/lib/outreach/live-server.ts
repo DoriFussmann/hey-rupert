@@ -1555,6 +1555,7 @@ export async function pushSwapToday(supabase: ServiceClient, clientId: string): 
   if (bouncesToday > SAME_DAY_SWAP_BOUNCE_LIMIT) {
     return { ok: true, value: { pushed: 0, reason: `${bouncesToday} bounces today: first in the next morning's batch` } };
   }
+  let freedToday = 0;
   if (SAME_DAY_SWAP_OVER_CAP) {
     const messages = all;
     // Every email that bounced today leaves its place free (the room below frees the same ones): a
@@ -1565,6 +1566,7 @@ export async function pushSwapToday(supabase: ServiceClient, clientId: string): 
         (m.pushed_at && m.bounced_at && localDate(m.bounced_at, tz) === today) ||
         (!m.pushed_at && m.bounce?.action === "new_address" && m.bounce.at && localDate(m.bounce.at, tz) === today),
     ).length;
+    freedToday = freed;
     if (freed > 0) {
       const week = paceWeekOf(row.value, settings, today);
       const limit = Math.min(MAX_DAILY_EMAILS + freed, capForWeek(settings, week) + freed);
@@ -1580,7 +1582,22 @@ export async function pushSwapToday(supabase: ServiceClient, clientId: string): 
     skipIfInCampaign: true,
   });
   if (!outcome.ok) return { ok: false, error: outcome.error };
-  return { ok: true, value: { pushed: outcome.pushed, reason: outcome.pushed ? "added today" : "no room today: first in the next morning's batch" } };
+  // A bounce whose fund has no one left who passes the check (so no Swap went out) still leaves its
+  // place free: the next investors in line who already passed the check take it, so the day reaches
+  // its number of delivered emails. The room is read again, so only places still free are filled.
+  let filled = 0;
+  if (SAME_DAY_SWAP_OVER_CAP && freedToday > 0) {
+    const fill = await pushBatchDetailed(supabase, clientId, { start: true, freeBouncedFirsts: true, skipIfInCampaign: true });
+    if (fill.ok) filled = fill.pushed;
+  }
+  const pushed = outcome.pushed + filled;
+  return {
+    ok: true,
+    value: {
+      pushed,
+      reason: pushed ? `added today${filled ? ` (${filled} next in line, for a bounce with no Swap)` : ""}` : "no room today: first in the next morning's batch",
+    },
+  };
 }
 
 /** Adds the next batch now, without waiting for tomorrow's (and any newly approved contacts). */
