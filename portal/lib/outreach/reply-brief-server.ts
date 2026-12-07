@@ -17,7 +17,8 @@ type Result<T> = { ok: true; value: T } | { ok: false; error: string };
 
 const str = (value: unknown, max = 20000) => (value == null ? "" : String(value)).slice(0, max);
 const MAX_SEARCHES = 4;
-/** The research may take a couple of minutes; the caller's request allows five. */
+/** The caller's request allows five minutes: a minute for the label, then the research. */
+const LABEL_TIMEOUT_MS = 60_000;
 const BRIEF_TIMEOUT_MS = 200_000;
 /** A draft that began this long ago and never finished is taken as dead. */
 const CLAIM_MS = 5 * 60_000;
@@ -64,6 +65,8 @@ export async function briefReply(supabase: ServiceClient, id: string, options: {
   }
   const clientId = String(reply.client_id);
   const firmId = str(reply.firm_id, 100);
+  // Marks the draft as running (Redraft included), so another request waits for it instead of starting its own.
+  await supabase.from("outreach_replies").update({ brief_started_at: new Date().toISOString(), brief_error: null }).eq("id", id);
 
   const [client, firmRows, research] = await Promise.all([
     supabase.from("clients").select("company_name").eq("id", clientId).maybeSingle(),
@@ -125,14 +128,14 @@ export async function briefReply(supabase: ServiceClient, id: string, options: {
   };
   const saved = await supabase
     .from("outreach_replies")
-    .update({ ...brief, briefed_at: new Date().toISOString(), brief_error: result.serverToolsSkipped ? "Drafted without web search (not available on this account): check the facts." : null })
+    .update({ ...brief, briefed_at: new Date().toISOString(), brief_started_at: null, brief_error: result.serverToolsSkipped ? "Drafted without web search (not available on this account): check the facts." : null })
     .eq("id", id);
   if (saved.error) return { ok: false, error: saved.error.message };
   return { ok: true, value: brief };
 }
 
 async function fail(supabase: ServiceClient, id: string, reason: string): Promise<Result<never>> {
-  await supabase.from("outreach_replies").update({ brief_error: str(reason, 500) }).eq("id", id);
+  await supabase.from("outreach_replies").update({ brief_error: str(reason, 500), brief_started_at: null }).eq("id", id);
   return { ok: false, error: reason };
 }
 
@@ -166,7 +169,7 @@ export async function prepareReply(supabase: ServiceClient, id: string): Promise
   let label = reply.label ? String(reply.label) : null;
   let labelled = false;
   if (!label) {
-    const result = await labelReply(supabase, id);
+    const result = await labelReply(supabase, id, { timeoutMs: LABEL_TIMEOUT_MS });
     if (!result.ok) return result;
     label = result.value.label;
     labelled = true;
@@ -186,12 +189,13 @@ export async function prepareReply(supabase: ServiceClient, id: string): Promise
     .select("id");
   if (!claimed?.length) {
     // Another request is drafting it: wait for that one instead of paying for a second.
-    const until = Date.now() + BRIEF_TIMEOUT_MS + 20_000;
+    const until = Date.now() + BRIEF_TIMEOUT_MS + 10_000;
     while (Date.now() < until) {
       await new Promise((resolve) => setTimeout(resolve, 5000));
-      const { data: now } = await supabase.from("outreach_replies").select("briefed_at, brief_error").eq("id", id).maybeSingle();
+      const { data: now } = await supabase.from("outreach_replies").select("briefed_at, brief_error, brief_started_at").eq("id", id).maybeSingle();
       if (now?.briefed_at) return { ok: true, value: { labelled, briefed: true } };
-      if (now?.brief_error) return { ok: false, error: String(now.brief_error) };
+      // The other request ended without a draft (it clears its claim when it fails).
+      if (now?.brief_error && !now.brief_started_at) return { ok: false, error: String(now.brief_error) };
     }
     return { ok: false, error: "The draft is taking longer than expected. Reload in a minute, or click Draft with AI." };
   }

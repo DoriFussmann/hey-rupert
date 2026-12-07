@@ -17,6 +17,7 @@ import {
   emailSender,
   emailsSentSoFar,
   isReactionEmail,
+  isRupertAdminEmail,
   replyFromElsewhere,
   replyInAnotherInbox,
   clientTotals,
@@ -91,6 +92,10 @@ export async function handleInstantlyEvent(supabase: ServiceClient, payload: Rec
   const emailId = str(payload.email_id, 200) || null;
   const body = isReply || eventType === "auto_reply_received" ? replyText(str(payload.reply_text), str(payload.reply_html)) : "";
   const reaction = isReply && isReactionEmail(body || str(payload.reply_text_snippet, 600));
+  // Rupert's own admin email (they all link into /admin), filed in the thread because it names the
+  // investor: only logged, whatever the sender lookup below would say. Checked on the raw mail, so a
+  // failed lookup can't turn an alert into a reply that alerts (and drafts a brief) again.
+  if ((isReply || eventType === "auto_reply_received") && isRupertAdminEmail(`${str(payload.reply_text)}\n${str(payload.reply_html)}\n${str(payload.reply_text_snippet, 2000)}`)) return "ok";
   let otherSender = "";
   let sender = { email: "", name: "" };
   if (isReply && !reaction && emailId && isInstantlyConfigured()) {

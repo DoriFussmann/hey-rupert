@@ -450,3 +450,13 @@ test("an unknown visibility reads as pending; other is the client's lower list",
   assert.equal(asReplyVisibility("other"), "other");
   assert.equal(asReplyVisibility("nonsense"), "pending");
 });
+
+import { isRupertAdminEmail } from "./live.ts";
+
+test("Rupert's own admin email in a thread is never a reply, whoever Instantly says sent it", () => {
+  assert.equal(isRupertAdminEmail("Client: Dex World\nReview it and pass it to the client: https://www.heyrupert.com/admin/replies?reply=abc"), true);
+  assert.equal(isRupertAdminEmail("<a href=\"https://www.HeyRupert.com/admin/clients/1/analytics\">Analytics</a>"), true);
+  assert.equal(isRupertAdminEmail("We huddled. We are going to have to pass though."), false);
+  assert.equal(isRupertAdminEmail("Saw heyrupert.com, interesting."), false);
+  assert.equal(isRupertAdminEmail(null), false);
+});

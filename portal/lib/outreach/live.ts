@@ -828,6 +828,14 @@ export function suggestsRelease(label: string | null | undefined) {
   return REPLY_LABELS.find((item) => item.value === label)?.release ?? false;
 }
 
+/**
+ * One of Rupert's own admin emails (they all link into /admin), filed by Instantly in an investor's
+ * thread because it names the investor. Never a reply: saving it as one would alert again (the Dec 5 loop).
+ */
+export function isRupertAdminEmail(text: string | null | undefined) {
+  return /heyrupert\.com\/admin\//i.test(String(text ?? ""));
+}
+
 /** An emoji reaction email (Gmail sends each reaction as an email on the thread): not a reply. */
 export function isReactionEmail(text: string | null | undefined) {
   return /\breacted via Gmail\b/i.test(String(text ?? "").slice(0, 600));

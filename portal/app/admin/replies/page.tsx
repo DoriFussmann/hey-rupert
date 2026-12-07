@@ -78,7 +78,7 @@ export default async function RepliesPage({ searchParams }: { searchParams: { sh
         </>
       )}
       {queue.ok ? (
-        <ReplyTriage key={`${filter}-${clientId}-${replyId}`} replies={queue.value.replies} claudeReady={isClaudeConfigured()} />
+        <ReplyTriage key={`${filter}-${clientId}-${replyId}`} replies={queue.value.replies} claudeReady={isClaudeConfigured()} autoPrepare={Boolean(replyId)} />
       ) : (
         <p role="alert" className="rounded-card border border-error/30 bg-surface px-lg py-md text-body-sm text-error">
           {queue.error}

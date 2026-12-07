@@ -44,13 +44,20 @@ function ReplyCard({ reply, drafting, claudeReady, onChange }: { reply: AdminRep
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
 
-  // A draft that arrives while the card is open fills the fields Rupert hasn't typed in.
-  const draftedAt = useRef(reply.briefed_at);
+  // A draft that arrives while the card is open fills only the fields Rupert hasn't changed: what he
+  // typed stays. (Redraft, which he confirms, replaces everything: see redraft.)
+  const shown = useRef(reply);
   useEffect(() => {
-    if (reply.briefed_at === draftedAt.current) return;
-    draftedAt.current = reply.briefed_at;
-    setNotes(notesOf(reply));
-    setSenderName((current) => current || reply.sender_name);
+    const before = shown.current;
+    if (before === reply) return;
+    shown.current = reply;
+    if (reply.briefed_at === before.briefed_at) return;
+    setNotes((current) => {
+      const next = { ...current };
+      for (const item of NOTES) if (!current[item.key].trim() || current[item.key] === before[item.key]) next[item.key] = reply[item.key];
+      return next;
+    });
+    setSenderName((current) => (!current.trim() || current === before.sender_name ? reply.sender_name : current));
   }, [reply]);
 
   const dirty = NOTES.some((item) => notes[item.key] !== reply[item.key]) || senderName !== reply.sender_name;
@@ -75,7 +82,10 @@ function ReplyCard({ reply, drafting, claudeReady, onChange }: { reply: AdminRep
   const edited = { ...notes, sender_name: senderName.trim() };
 
   async function save() {
-    if (await run(edits, edited)) setSaved(true);
+    if (await run(edits, edited)) {
+      setSenderName(edited.sender_name);
+      setSaved(true);
+    }
   }
 
   // Passing a reply on saves what is typed in the same step, so the client never sees a half-saved card.
@@ -84,14 +94,20 @@ function ReplyCard({ reply, drafting, claudeReady, onChange }: { reply: AdminRep
   }
 
   async function redraft() {
-    if (reply.briefed_at && !window.confirm("Write the briefs, the recommendation and the suggested answer again? What is in the fields now is replaced.")) return;
+    const typed = NOTES.some((item) => notes[item.key].trim());
+    if ((reply.briefed_at || typed) && !window.confirm("Write the briefs, the recommendation and the suggested answer again? What is in the fields now is replaced.")) return;
     setBusy(true);
     setError(null);
     try {
-      const result = await prepareReplyAction(reply.id, { redraft: true });
+      // Not labelled yet: label first, then the brief. Labelled: write the brief (again).
+      const result = await prepareReplyAction(reply.id, { redraft: Boolean(reply.label) });
       if (!result.ok) setError(result.error);
       else {
         if (result.warning) setError(result.warning);
+        // He asked for a new draft: it replaces what is in the fields.
+        shown.current = result.reply;
+        setNotes(notesOf(result.reply));
+        setSenderName((current) => current.trim() || result.reply.sender_name);
         onChange(result.reply);
       }
     } finally {
@@ -258,14 +274,16 @@ function ReplyCard({ reply, drafting, claudeReady, onChange }: { reply: AdminRep
   );
 }
 
-export function ReplyTriage({ replies, claudeReady }: { replies: AdminReply[]; claudeReady: boolean }) {
+export function ReplyTriage({ replies, claudeReady, autoPrepare }: { replies: AdminReply[]; claudeReady: boolean; autoPrepare: boolean }) {
   const [items, setItems] = useState(replies);
   const [drafting, setDrafting] = useState<string | null>(null);
   const started = useRef(false);
 
-  // Replies the webhook's own request didn't finish preparing (label, brief): one at a time.
+  // A reply opened from its alert link that the webhook's own request didn't finish preparing (label,
+  // brief) is prepared here. Not on the lists: a draft takes minutes, and the page's other buttons
+  // wait behind it. There each card has Draft with AI.
   useEffect(() => {
-    if (started.current || !claudeReady) return;
+    if (started.current || !claudeReady || !autoPrepare) return;
     started.current = true;
     const todo = replies.filter((reply) => reply.visibility === "pending" && !reply.auto_reply && !reply.not_investor && (!reply.label || (!reply.briefed_at && !reply.brief_error && suggestsRelease(reply.label))));
     if (todo.length === 0) return;
@@ -277,7 +295,7 @@ export function ReplyTriage({ replies, claudeReady }: { replies: AdminReply[]; c
       }
       setDrafting(null);
     })();
-  }, [replies, claudeReady]);
+  }, [replies, claudeReady, autoPrepare]);
 
   if (items.length === 0) {
     return (
