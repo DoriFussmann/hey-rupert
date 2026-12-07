@@ -248,7 +248,7 @@ export function LivePanel({ clientId }: { clientId: string }) {
                     {busy ? "Working…" : "Add Leads (Paused)"}
                   </button>
                   {!batchComplete(state.nextBatch) ? (
-                    <span className="text-body-sm text-warning">Opens once the next batch is checked and ready (above).</span>
+                    <span className="text-body-sm text-warning">Opens once the next batch is checked and ready.</span>
                   ) : (
                     <span className="text-body-sm text-secondary">
                       Adds the {state.nextBatch.ready} ready contact{state.nextBatch.ready === 1 ? "" : "s"} to a paused Instantly campaign. Nothing is sent. Send yourself a test first (below) if you haven&apos;t.

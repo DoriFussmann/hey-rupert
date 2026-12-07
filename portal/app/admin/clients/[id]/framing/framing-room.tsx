@@ -223,6 +223,12 @@ export function FramingRoom({
             actions={
               versions.length > 1 ? (
                 <ModalButton label={`History (${versions.length})`} title={`History (${versions.length} Versions)`}>
+                  {/* Restore is in this dialog: its result shows here too. */}
+                  {notice ? (
+                    <p role={notice.kind === "error" ? "alert" : "status"} className={`mb-md text-body-sm ${notice.kind === "ok" ? "text-success" : "text-error"}`}>
+                      {notice.text}
+                    </p>
+                  ) : null}
                   <ul className="grid gap-xs text-body-sm">
                     {versions.map((row) => (
                       <li key={row.version} className="flex flex-wrap items-baseline gap-sm">

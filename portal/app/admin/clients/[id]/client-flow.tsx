@@ -62,6 +62,16 @@ function StateIcon({ state }: { state: FlowState }) {
   );
 }
 
+/** The id a #hash names; null when it is empty or malformed. */
+function hashTarget(hash: string): string | null {
+  if (hash.length < 2) return null;
+  try {
+    return decodeURIComponent(hash.slice(1));
+  } catch {
+    return null;
+  }
+}
+
 /** The step a page element sits in, if any. */
 function stepOfElement(element: Element | null): FlowStepId | null {
   const value = element?.closest("[data-flow-step]")?.getAttribute("data-flow-step");
@@ -88,14 +98,17 @@ export function ClientFlow({ steps, initial, children }: { steps: FlowStepView[]
   useEffect(() => {
     const wanted = new URLSearchParams(window.location.search).get("step");
     if (isFlowStepId(wanted)) setActive(wanted);
-    if (window.location.hash.length > 1) openTarget(decodeURIComponent(window.location.hash.slice(1)), false);
+    const first = hashTarget(window.location.hash);
+    if (first) openTarget(first, false);
 
     const onHash = () => {
-      if (window.location.hash.length > 1) openTarget(decodeURIComponent(window.location.hash.slice(1)), true);
+      const target = hashTarget(window.location.hash);
+      if (target) openTarget(target, true);
     };
     // Links on this page to an element in a step that is not open (the router does not fire hashchange).
     const onClick = (event: MouseEvent) => {
-      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      // Not skipped when the router has already taken the click: it scrolls, but cannot open a step.
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       const link = (event.target as Element | null)?.closest?.("a[href]");
       const href = link?.getAttribute("href");
       if (!href || !href.includes("#")) return;
@@ -105,8 +118,8 @@ export function ClientFlow({ steps, initial, children }: { steps: FlowStepView[]
       } catch {
         return;
       }
-      if (url.pathname !== window.location.pathname || url.hash.length < 2) return;
-      openTarget(decodeURIComponent(url.hash.slice(1)), true);
+      const target = url.pathname === window.location.pathname ? hashTarget(url.hash) : null;
+      if (target) openTarget(target, true);
     };
     window.addEventListener("hashchange", onHash);
     document.addEventListener("click", onClick);

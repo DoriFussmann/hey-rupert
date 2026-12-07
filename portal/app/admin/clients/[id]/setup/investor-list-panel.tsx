@@ -351,21 +351,17 @@ export function InvestorListPanel({
 
   return (
     <section id={`setup-${item.id}`} className={`mt-lg ${item.status === "open" ? "opacity-60" : ""}`}>
-      {empty || summaries ? (
-        layout(null, null)
-      ) : (
-        <ListAuditSlots
-          key={audit.value?.id ?? "none"}
-          clientId={clientId}
-          initialAudit={audit.value}
-          loadError={audit.error}
-          fingerprint={fingerprint}
-          scheme={list.tier_scheme}
-          claudeReady={claudeReady}
-        >
-          {({ left, right }) => layout(left, right)}
-        </ListAuditSlots>
-      )}
+      {/* Always the same tree, so the email and the replies being written survive a finished audit or a new list. The audit shows only for a list of funds. */}
+      <ListAuditSlots
+        clientId={clientId}
+        initialAudit={audit.value}
+        loadError={audit.error}
+        fingerprint={fingerprint}
+        scheme={list.tier_scheme}
+        claudeReady={claudeReady}
+      >
+        {({ left, right }) => (empty || summaries ? layout(null, null) : layout(left, right))}
+      </ListAuditSlots>
     </section>
   );
 }

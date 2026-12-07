@@ -84,6 +84,19 @@ export function ListAuditSlots({
   const [pending, setPending] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice>(loadError ? { kind: "error", text: loadError } : null);
   const [removedSinceRefresh, setRemovedSinceRefresh] = useState(0);
+  // A newer audit from the server (after a run's refresh) starts this panel's
+  // own state again, and nothing else on the step: the email being written
+  // beside it stays as it is.
+  const initialId = initialAudit?.id ?? "none";
+  const [seenId, setSeenId] = useState(initialId);
+  if (seenId !== initialId) {
+    setSeenId(initialId);
+    setAudit(initialAudit);
+    setRunning(false);
+    setPending(null);
+    setNotice(loadError ? { kind: "error", text: loadError } : null);
+    setRemovedSinceRefresh(0);
+  }
 
   const progress = audit ? auditProgress(audit, fingerprint) : null;
   const busy = running || pending !== null;

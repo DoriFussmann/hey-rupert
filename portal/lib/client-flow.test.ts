@@ -30,11 +30,12 @@ test("panelsOf keeps the step's order and skips panels the page doesn't have", (
   assert.deepEqual(panelsOf(campaign, [p("campaign", false)]).map((x) => x.key), ["campaign"]);
 });
 
-test("the page opens on the current panel's step, then the pinned one, then the last with panels", () => {
+test("the page opens on the pinned step, then the current panel's, then the last with panels", () => {
   const steps = FLOW_STEPS.map((step) => ({ id: step.id, hasPanels: ["sow", "service_order", "nda", "intake"].includes(step.id) }));
   assert.equal(defaultFlowStep(steps, "materials"), "intake");
   assert.equal(defaultFlowStep(steps, "brief"), "narrative");
   assert.equal(defaultFlowStep(steps, null, "go_live"), "go_live");
+  assert.equal(defaultFlowStep(steps, "campaign", "go_live"), "go_live");
   assert.equal(defaultFlowStep(steps, null), "intake");
   assert.equal(defaultFlowStep([], null), "sow");
 });

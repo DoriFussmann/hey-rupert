@@ -74,19 +74,19 @@ export function flowState(panels: StepState[]): FlowState {
 }
 
 /**
- * The step the page opens on: the one holding the page's current panel
- * (arrangeSteps), else the pinned one (Go Live while live), else the last
- * step that has anything to show.
+ * The step the page opens on: the pinned one (Go Live while the client is
+ * live: the daily controls), else the one holding the page's current panel
+ * (arrangeSteps), else the last step that has anything to show.
  */
 export function defaultFlowStep(
   steps: { id: FlowStepId; hasPanels: boolean }[],
   currentPanelKey: string | null,
   pinnedPanelKey: string | null = null,
 ): FlowStepId {
-  const fromCurrent = currentPanelKey ? flowStepOf(currentPanelKey) : null;
-  if (fromCurrent) return fromCurrent;
   const fromPinned = pinnedPanelKey ? flowStepOf(pinnedPanelKey) : null;
   if (fromPinned) return fromPinned;
+  const fromCurrent = currentPanelKey ? flowStepOf(currentPanelKey) : null;
+  if (fromCurrent) return fromCurrent;
   const shown = steps.filter((step) => step.hasPanels);
   return shown[shown.length - 1]?.id ?? "sow";
 }

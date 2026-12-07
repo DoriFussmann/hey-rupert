@@ -354,8 +354,9 @@ export default async function ClientDetailPage({
     panels.push(...setup);
   }
 
-  // The page opens on the step holding the next move: Rupert's first, then
-  // the first that waits on the client (Go Live while the client is live).
+  // The page opens on Go Live while the client is live (the daily controls);
+  // before that, on the step holding the next move: Rupert's first, then the
+  // first that waits on the client.
   const arranged = arrangeSteps(panels, { pin: client.stage === "live" ? "go_live" : null });
   const onboardingItems = getOnboardingItems(client);
   const setupItems = isSetupOpen(client.stage) ? getSetupItems(setupSource) : [];
@@ -518,9 +519,10 @@ export default async function ClientDetailPage({
                   blockedReason={analyzeBlocked}
                   claudeReady={claudeReady}
                 />
-              ) : (
+              ) : null}
+              {!materials && !client.intake_completed_at && !matchProfile ? (
                 <p className="text-body-sm text-muted">The materials and the profile show here once the client completes the intake.</p>
-              )}
+              ) : null}
             </ModalButton>
             {client.nda_signed_at ? (
               <ModalButton label={`Feedback${feedbackItems.length > 0 ? ` · ${feedbackItems.length}` : ""}`} title="Client Feedback" size="lg" className={flowButton}>

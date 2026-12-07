@@ -54,6 +54,8 @@ export function ModalButton({
     const onKey = (event: KeyboardEvent) => {
       // The "Are you sure?" dialog is on top and takes Escape first.
       if (event.key !== "Escape" || event.defaultPrevented || document.querySelector("[data-confirm-dialog]")) return;
+      // A dialog opened from inside this one (archive, reset password) takes Escape itself.
+      if (box.current?.querySelector('[aria-modal="true"]')) return;
       // Only the dialog on top closes.
       const all = document.querySelectorAll("[data-flow-modal]:not([hidden])");
       if (all[all.length - 1] !== box.current?.parentElement) return;
