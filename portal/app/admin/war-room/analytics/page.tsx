@@ -76,7 +76,7 @@ export default async function WarRoomAnalyticsPage({ searchParams }: { searchPar
 
   return (
     <>
-      <ClientChips clients={hub.clients} current={null} />
+      <ClientChips clients={hub.live} current={null} />
       {hub.errors.map((e) => (
         <p key={e} role="alert" className="mb-sm rounded-card border border-error/30 bg-surface px-md py-sm text-[13px] text-error">
           Couldn&apos;t load: {e}
@@ -96,7 +96,7 @@ export default async function WarRoomAnalyticsPage({ searchParams }: { searchPar
           </nav>
         </div>
         {hub.clients.length === 0 ? (
-          <p className="px-md py-md text-[13px] text-secondary">No campaign is live.</p>
+          <p className="px-md py-md text-[13px] text-secondary">{hub.errors.length ? "Nothing could be loaded." : "No campaign is live."}</p>
         ) : (
           <div className="overflow-x-auto">
             <table className={`${TABLE} min-w-[820px]`}>
