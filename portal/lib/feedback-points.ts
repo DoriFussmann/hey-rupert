@@ -199,7 +199,6 @@ export type SentReply = {
   status: ReplyStatus;
 };
 
-/** The email that goes with "Respond": every reply being sent, point by point. */
 /**
  * What happened to the step itself when the replies went out with a handover:
  * - "client":  a new version is in the portal for the client to confirm
@@ -210,8 +209,8 @@ export type ReplyHandover = { kind: "client" | "applied"; version: number };
 /** The paragraph of the replies email that says what happened to the step. */
 export function handoverLine(stepLabel: string, handover: ReplyHandover): string {
   return handover.kind === "client"
-    ? `I've updated the ${stepLabel} to match: version ${handover.version} is in your portal. Please have a look and confirm it, or tell me what else you'd change.`
-    : `I've made the change in the ${stepLabel}: version ${handover.version} is in your portal, and I've marked it as confirmed, so there is nothing more for you to do on it.`;
+    ? `Version ${handover.version} of the ${stepLabel} is now in your portal. Please have a look and confirm it, or tell me what else you'd change.`
+    : `Version ${handover.version} of the ${stepLabel} is now in your portal, and I've marked it as confirmed, so there is nothing more for you to do on it.`;
 }
 
 /** The parts of the narrative that must be confirmed before it can go to the client; null when all are. */
@@ -232,6 +231,7 @@ export function handoverBlocked(parts: {
   return `First ${list}.`;
 }
 
+/** The email that goes with "Respond": every reply being sent, point by point. */
 export function replyEmail({
   firstName,
   stepLabel,

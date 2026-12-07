@@ -582,6 +582,14 @@ export async function respondAndHandOver(
   if (!saved.ok) return saved;
   const ready = await repliesToSend(clientId, step);
   if (!ready.ok) return ready;
+  // The one email is how the client hears about the new version: no address, no push.
+  if (!client.email) {
+    return { ok: false, error: "The client has no email address on file. Add one, or use Respond and then Send to Client." };
+  }
+  // A confirmed narrative has nowhere for the client to answer.
+  if (mode === "apply" && ready.rows.some((row) => row.status === "needs_input")) {
+    return { ok: false, error: `A reply says "Need your input". Use Respond & Client's Turn, or change that reply, before applying.` };
+  }
 
   const loaded = await loadSetupStep(access.supabase, clientId, step);
   if (!loaded.ok) return loaded;
@@ -616,7 +624,7 @@ export async function respondAndHandOver(
     revalidateSetup(clientId);
     return {
       ok: false,
-      error: `Version ${pushed.version} is in the client's portal${mode === "apply" ? " and confirmed" : ""}, but the replies did not send: ${sent.error} Use Respond to send them.`,
+      error: `Version ${pushed.version} is in the client's portal${mode === "apply" ? " and confirmed" : ""}, but the replies did not all go out and no email was sent: ${sent.error} Check the feedback card, and tell the client about version ${pushed.version} yourself.`,
     };
   }
   if (sent.emailed) await recordEmailed(access.supabase, clientId, step, pushed.version);

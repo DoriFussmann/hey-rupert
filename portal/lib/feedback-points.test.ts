@@ -142,9 +142,9 @@ test("the replies email says what happened to the step when they go out with a h
   const plain = replyEmail(base).body;
   assert.ok(!plain.includes("confirm it"));
   const client = replyEmail({ ...base, handover: { kind: "client", version: 3 } }).body;
-  assert.ok(client.includes("version 3 is in your portal. Please have a look and confirm it"));
-  assert.ok(client.indexOf("My reply:") < client.indexOf("version 3 is in your portal"));
-  assert.ok(client.indexOf("version 3 is in your portal") < client.indexOf("Open your portal:"));
+  assert.ok(client.includes("Version 3 of the Outreach Narrative is now in your portal. Please have a look and confirm it"));
+  assert.ok(client.indexOf("My reply:") < client.indexOf("Version 3 of the Outreach Narrative"));
+  assert.ok(client.indexOf("Version 3 of the Outreach Narrative") < client.indexOf("Open your portal:"));
   const applied = replyEmail({ ...base, handover: { kind: "applied", version: 3 } }).body;
   assert.ok(applied.includes("marked it as confirmed, so there is nothing more for you to do on it."));
   assert.equal(handoverLine("Outreach Narrative", { kind: "client", version: 3 }).includes("—"), false);

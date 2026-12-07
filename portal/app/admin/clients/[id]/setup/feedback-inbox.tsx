@@ -65,6 +65,7 @@ export function FeedbackInbox({
   );
   const toSend = items.filter((item) => isUnsent({ ...item, ...current(item) }));
   const open = items.filter((item) => current(item).status === "open").length;
+  const needsInput = toSend.some((item) => current(item).status === "needs_input");
   const latest = items.length > 0 ? Math.max(...items.map((item) => item.version)) : 0;
   const now = items.filter((item) => item.version === latest);
   const older = items.filter((item) => item.version !== latest);
@@ -131,11 +132,11 @@ export function FeedbackInbox({
         return;
       }
       setEdits({});
-      setNotice(
-        `Sent ${result.sent} ${result.sent === 1 ? "reply" : "replies"}. Version ${result.version} is in the portal${
-          mode === "client" ? `: it is ${who}'s turn to confirm.` : " and confirmed: matching is open."
-        }${result.emailed ? "" : " The email did not go out."}`,
-      );
+      const done = `Sent ${result.sent} ${result.sent === 1 ? "reply" : "replies"}. Version ${result.version} is in the portal${
+        mode === "client" ? `: it is ${who}'s turn to confirm.` : " and confirmed: matching is open."
+      }`;
+      if (result.emailed) setNotice(done);
+      else setError(`${done} But the email did not go out: ${who} has not been told about version ${result.version}. Tell them yourself.`);
       router.refresh();
     } catch {
       setError("That did not go through. Refresh to see what was sent before trying again.");
@@ -262,7 +263,8 @@ export function FeedbackInbox({
             <button
               type="button"
               className={`${flowButton} w-full`}
-              disabled={busy !== null || toSend.length === 0 || Boolean(handover.blocked)}
+              disabled={busy !== null || toSend.length === 0 || Boolean(handover.blocked) || needsInput}
+              title={needsInput ? `A reply says "Need your input": a confirmed narrative has nowhere for the client to answer.` : undefined}
               onClick={() => void handOver("apply")}
             >
               {busy === "apply" ? "Applying…" : "Respond & Apply"}
