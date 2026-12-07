@@ -311,3 +311,22 @@ test("source tag for the Calls Booked list: recorded source first, else the foun
   assert.deepEqual(sourceTag({ src: "direct", src_medium: "none" }, null), { label: "Direct", detail: "no referrer", tracked: true });
   assert.equal(sourceTag(null, "  "), null);
 });
+
+test("a booking on the email-campaign event type is tagged Instantly unless a source was recorded", () => {
+  const body = (extra: Record<string, unknown>) => ({
+    triggerEvent: "BOOKING_CREATED",
+    createdAt: "2026-12-04T17:11:55.553Z",
+    payload: { uid: "abc", startTime: "2026-12-10T18:00:00.000Z", endTime: "2026-12-10T18:30:00.000Z", attendees: [{ email: "a@b.co", name: "A" }], ...extra },
+  });
+  const consult = parseCalEvent(body({ eventTypeId: 8164655, type: "30-minutes-free-consult-call-w-dori-fussmann", metadata: { videoCallUrl: "https://meet.google.com/x" } }));
+  assert.equal(consult.kind, "booking");
+  if (consult.kind !== "booking") return;
+  assert.deepEqual(consult.booking.utm, { utm_source: "instantly", utm_medium: "email" });
+  assert.deepEqual(sourceTag(consult.booking.utm, "Email"), { label: "Instantly", detail: "email", tracked: true });
+
+  const tagged = parseCalEvent(body({ eventTypeId: 8164655, metadata: { utm_source: "instantly", utm_campaign: "dec" } }));
+  assert.equal(tagged.kind === "booking" && tagged.booking.utm?.utm_campaign, "dec");
+
+  const website = parseCalEvent(body({ eventTypeId: 7649721, type: "30min", metadata: {} }));
+  assert.equal(website.kind === "booking" && website.booking.utm, null);
+});

@@ -198,6 +198,10 @@ export function sourceTag(utm: Record<string, string> | null | undefined, heardF
   return null;
 }
 
+/** Cal.com event types whose booking link is only used in the Instantly email campaigns. */
+const INSTANTLY_EVENT_TYPE_IDS = ["8164655"];
+const INSTANTLY_EVENT_SLUGS = ["30-minutes-free-consult-call-w-dori-fussmann"];
+
 export function parseCalEvent(body: unknown): ParsedEvent {
   if (!isObj(body)) return { kind: "ignored", trigger: "UNKNOWN", uid: null, reason: "not an object" };
   const trigger = str(body.triggerEvent) ?? "UNKNOWN";
@@ -227,6 +231,13 @@ export function parseCalEvent(body: unknown): ParsedEvent {
   for (const key of SOURCE_KEYS) {
     const value = str(metadata[key]);
     if (value) utm[key] = value.slice(0, 200);
+  }
+  // The "Consult Call" event is only linked from the Instantly email campaigns
+  // (the website uses "Consultation Call"), so a booking on it with no recorded
+  // source came from those emails.
+  if (!utm.src && !utm.utm_source && (INSTANTLY_EVENT_TYPE_IDS.includes(String(p.eventTypeId)) || INSTANTLY_EVENT_SLUGS.includes(str(p.type) ?? ""))) {
+    utm.utm_source = "instantly";
+    utm.utm_medium = "email";
   }
   const typed = trigger as BookingTrigger;
   const status =
