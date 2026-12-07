@@ -3,6 +3,8 @@
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { saveFeedbackReplies, sendFeedbackReplies, type ReplyEdit } from "@/app/admin/feedback-reply-actions";
+import { respondAndHandOver } from "@/app/admin/setup-actions";
+import { askConfirm } from "@/components/confirm-dialog";
 import { FlowPanel, flowButton, flowPrimaryButton } from "@/components/flow/flow-layout";
 import { InfoButton, ModalButton } from "@/components/flow/modal-button";
 import { formatDateAtTime } from "@/lib/format";
@@ -34,14 +36,21 @@ export function FeedbackInbox({
   clientId,
   step,
   items,
+  handover = null,
 }: {
   clientId: string;
   step: ViewerCommentStep;
   items: InboxItem[];
+  /**
+   * The Outreach Narrative, when the client asked for changes: Respond can
+   * also move the step on (a new version for the client to confirm, or the
+   * change applied and confirmed). `blocked`: what Rupert has to do first.
+   */
+  handover?: { blocked: string | null; clientName: string } | null;
 }) {
   const router = useRouter();
   const [edits, setEdits] = useState<Record<string, Edit>>({});
-  const [busy, setBusy] = useState<"save" | "send" | null>(null);
+  const [busy, setBusy] = useState<"save" | "send" | "client" | "apply" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -56,6 +65,7 @@ export function FeedbackInbox({
   );
   const toSend = items.filter((item) => isUnsent({ ...item, ...current(item) }));
   const open = items.filter((item) => current(item).status === "open").length;
+  const needsInput = toSend.some((item) => current(item).status === "needs_input");
   const latest = items.length > 0 ? Math.max(...items.map((item) => item.version)) : 0;
   const now = items.filter((item) => item.version === latest);
   const older = items.filter((item) => item.version !== latest);
@@ -96,6 +106,40 @@ export function FeedbackInbox({
       router.refresh();
     } catch {
       setError("That did not go through. Please try again.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  /** Respond, and move the narrative on: to the client to confirm, or applied and confirmed. */
+  async function handOver(mode: "client" | "apply") {
+    if (busy || !handover) return;
+    const who = handover.clientName || "the client";
+    const count = `${toSend.length} ${toSend.length === 1 ? "reply" : "replies"}`;
+    const question =
+      mode === "client"
+        ? `Send ${count} and push the narrative as a new version for ${who} to confirm? One email goes out with both. It becomes their turn.`
+        : `Send ${count}, save the narrative as a new version and mark it confirmed (no second confirmation)? One email goes out with both, and matching opens.`;
+    if (!(await askConfirm(question))) return;
+    setBusy(mode);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await respondAndHandOver(clientId, payload(), mode);
+      if (!result.ok) {
+        setError(result.error);
+        router.refresh();
+        return;
+      }
+      setEdits({});
+      const done = `Sent ${result.sent} ${result.sent === 1 ? "reply" : "replies"}. Version ${result.version} is in the portal${
+        mode === "client" ? `: it is ${who}'s turn to confirm.` : " and confirmed: matching is open."
+      }`;
+      if (result.emailed) setNotice(done);
+      else setError(`${done} But the email did not go out: ${who} has not been told about version ${result.version}. Tell them yourself.`);
+      router.refresh();
+    } catch {
+      setError("That did not go through. Refresh to see what was sent before trying again.");
     } finally {
       setBusy(null);
     }
@@ -160,6 +204,17 @@ export function FeedbackInbox({
           <p>
             Reply to each, then Respond: the client and their viewers see every reply in the portal and get one email.
           </p>
+          {handover ? (
+            <>
+              <p>Respond sends the replies only. The step stays with you.</p>
+              <p>
+                Respond &amp; Client&apos;s Turn also pushes the narrative, as it is now, as a new version for the client to confirm. One email carries the replies and says the new version is ready.
+              </p>
+              <p>
+                Respond &amp; Apply also saves the narrative as a new version and marks it confirmed, without a second confirmation. Matching opens. One email carries the replies and says the change is made.
+              </p>
+            </>
+          ) : null}
         </InfoButton>
       }
     >
@@ -195,6 +250,28 @@ export function FeedbackInbox({
               ? `Respond: Send ${toSend.length} ${toSend.length === 1 ? "Reply" : "Replies"}`
               : "Respond"}
         </button>
+        {handover ? (
+          <>
+            <button
+              type="button"
+              className={`${flowButton} w-full`}
+              disabled={busy !== null || toSend.length === 0 || Boolean(handover.blocked)}
+              onClick={() => void handOver("client")}
+            >
+              {busy === "client" ? "Sending…" : "Respond & Client's Turn"}
+            </button>
+            <button
+              type="button"
+              className={`${flowButton} w-full`}
+              disabled={busy !== null || toSend.length === 0 || Boolean(handover.blocked) || needsInput}
+              title={needsInput ? `A reply says "Need your input": a confirmed narrative has nowhere for the client to answer.` : undefined}
+              onClick={() => void handOver("apply")}
+            >
+              {busy === "apply" ? "Applying…" : "Respond & Apply"}
+            </button>
+            {handover.blocked ? <p className="text-body-sm text-warning">To hand it over: {handover.blocked.replace(/^First /, "first ")}</p> : null}
+          </>
+        ) : null}
       </div>
       {error ? (
         <p role="alert" className="text-body-sm text-error">

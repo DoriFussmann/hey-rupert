@@ -7,6 +7,8 @@ import {
   isUnsent,
   pointsFromResponse,
   replyEmail,
+  handoverBlocked,
+  handoverLine,
   splitNote,
   REPLY_MAX,
 } from "./feedback-points.ts";
@@ -126,4 +128,38 @@ test("the email lists each reply with who said what", () => {
   assert.match(email.body, /1\. Nabil, Market Fit · Both emails:\n"Drop seed\."\n\nMy reply: Changed\. Now round\./);
   assert.match(email.body, /2\. Prathna Ramesh \(viewer\), Comment:/);
   assert.match(email.body, /Not changing\. They hurt deliverability\./);
+});
+
+test("the replies email says what happened to the step when they go out with a handover", () => {
+  const base = {
+    firstName: "Maya",
+    stepLabel: "Outreach Narrative",
+    version: 2,
+    replies: [{ author: "Maya", source: "client" as const, label: "Point 1", point: "Don't narrow it.", reply: "Done.", status: "changed" as const }],
+    portalUrl: "https://www.heyrupert.com/portal/setup/framing",
+    signature: "Dori",
+  };
+  const plain = replyEmail(base).body;
+  assert.ok(!plain.includes("confirm it"));
+  const client = replyEmail({ ...base, handover: { kind: "client", version: 3 } }).body;
+  assert.ok(client.includes("Version 3 of the Outreach Narrative is now in your portal. Please have a look and confirm it"));
+  assert.ok(client.indexOf("My reply:") < client.indexOf("Version 3 of the Outreach Narrative"));
+  assert.ok(client.indexOf("Version 3 of the Outreach Narrative") < client.indexOf("Open your portal:"));
+  const applied = replyEmail({ ...base, handover: { kind: "applied", version: 3 } }).body;
+  assert.ok(applied.includes("marked it as confirmed, so there is nothing more for you to do on it."));
+  assert.equal(handoverLine("Outreach Narrative", { kind: "client", version: 3 }).includes("—"), false);
+});
+
+test("a narrative goes to the client only with all four parts confirmed", () => {
+  const all = { pointsConfirmed: true, narrativeFinalized: true, feedbackConfirmed: true, questionsConfirmed: true };
+  assert.equal(handoverBlocked(all), null);
+  assert.equal(handoverBlocked({ ...all, pointsConfirmed: false }), "First confirm the 3 strongest selling points.");
+  assert.equal(
+    handoverBlocked({ ...all, pointsConfirmed: false, narrativeFinalized: false }),
+    "First confirm the 3 strongest selling points and finalize the Outreach Narrative.",
+  );
+  assert.equal(
+    handoverBlocked({ pointsConfirmed: false, narrativeFinalized: false, feedbackConfirmed: false, questionsConfirmed: true }),
+    "First confirm the 3 strongest selling points, finalize the Outreach Narrative and confirm the Company Materials Feedback.",
+  );
 });
