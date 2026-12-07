@@ -363,11 +363,14 @@ export async function loadWarRoom(supabase: ServiceClient, now: number = Date.no
     return { label: j.label, cell: jobCell(jobRun, now), at: jobRun.startedAt };
   });
 
+  const jobRows = JOBS.map((j, i) => ({ job: j.job, ...jobs[i] }));
   const attention: AttentionItem[] = [
-    ...errors.map((e) => ({ level: "now" as const, who: "War Room", what: `Couldn't load: ${e}` })),
-    ...jobs.filter((j) => j.cell.state === "problem" || j.cell.state === "watch").map((j) => ({ level: j.cell.state === "problem" ? ("now" as const) : ("watch" as const), who: "Machinery", what: `${j.cell.detail} Last run: ${when(j.at)}.` })),
-    ...sorted.flatMap((c) => attentionFor({ company: c.company, cells: c.cells, href: c.href })),
-    ...sorted.flatMap((c) => comingUp({ company: c.company, week: c.week, remaining: c.remaining, href: c.href })),
+    ...errors.map((e) => ({ key: `error:${e}`.slice(0, 300), group: `error:${e}`, level: "now" as const, who: "War Room", what: `Couldn't load: ${e}` })),
+    ...jobRows
+      .filter((j) => j.cell.state === "problem" || j.cell.state === "watch")
+      .map((j) => ({ key: `job:${j.job}:${j.cell.state}`, group: `job:${j.job}`, level: j.cell.state === "problem" ? ("now" as const) : ("watch" as const), who: "Machinery", what: `${j.cell.detail} Last run: ${when(j.at)}.` })),
+    ...sorted.flatMap((c) => attentionFor({ id: c.id, company: c.company, cells: c.cells, href: c.href })),
+    ...sorted.flatMap((c) => comingUp({ id: c.id, company: c.company, week: c.week, remaining: c.remaining, href: c.href })),
   ];
   const order = { now: 0, watch: 1, soon: 2 };
   attention.sort((a, b) => order[a.level] - order[b.level]);

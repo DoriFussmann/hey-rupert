@@ -15,7 +15,6 @@ export const adminNavGroups: readonly AdminNavGroup[] = [
       { href: "/admin/readiness", label: "Weekly Readiness" },
       { href: "/admin/timeline", label: "Timeline" },
       { href: "/admin/notifications", label: "Notify & Nudge" },
-      { href: "/admin/replies", label: "Replies" },
     ],
   },
   {

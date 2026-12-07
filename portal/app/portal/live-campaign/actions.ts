@@ -36,6 +36,6 @@ export async function setReplyStatusAction(replyId: string, status: ClientReplyS
   const saved = await setClientReplyStatus(access.supabase, access.user.id, replyId, status);
   if (!saved.ok) return saved;
   revalidatePath("/portal/live-campaign");
-  revalidatePath("/admin/replies");
+  revalidatePath("/admin/war-room", "layout");
   return { ok: true };
 }

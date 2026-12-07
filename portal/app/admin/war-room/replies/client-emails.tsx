@@ -65,7 +65,7 @@ function Row({ row, enabled }: { row: ClientEmailRow; enabled: boolean }) {
   return (
     <li className="px-lg py-sm text-body-sm">
       <div className="flex flex-wrap items-center gap-sm">
-        <Link href={`/admin/replies?client=${row.clientId}`} className="text-heading hover:text-primary">
+        <Link href={`/admin/war-room/replies?client=${row.clientId}`} className="text-heading hover:text-primary">
           {row.clientName || "Unnamed client"}
         </Link>
         <span className="text-secondary">{sent ? "Sent just now" : STATUS_TEXT[row.status](row)}</span>

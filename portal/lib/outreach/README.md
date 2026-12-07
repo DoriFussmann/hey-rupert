@@ -127,7 +127,7 @@ Not needed for sending: Go Live pushes everything to Instantly through the API (
 | Inbox, invoice, Go Live, test send, waves, pause | `live-server.ts` |
 | Webhook intake, triage decisions, client data | `replies-server.ts` (AI labelling in `reply-label-server.ts`) |
 | Routes | `/api/instantly/webhook`, `/api/cron/outreach` (daily, wave 2) |
-| Admin | Setup → Go Live panel; Clients → Replies (`/admin/replies`) |
+| Admin | Setup → Go Live panel; War Room → Replies (`/admin/war-room/replies`; `/admin/replies` redirects) |
 | Client | `/portal/setup/go-live`; Investor Inbox, Engagement Tracker, Campaign Analytics on real data |
 
 **Setup:**
@@ -159,6 +159,6 @@ Not needed for sending: Go Live pushes everything to Instantly through the API (
 
 - **Intake.** Every webhook event is logged in `outreach_events` and updates the contact: sent, opened, replied, bounced, unsubscribed, meeting. Replies go into `outreach_replies` as **pending**, deduplicated by Instantly's email id, with who actually wrote them (`sender_email`, `sender_name`: a colleague may answer for the contact emailed). Automatic replies are saved as **other** and need no review. Rupert gets an email for each real reply: client, fund, sender, the whole reply, what was sent, and a link to that reply.
 - **Draft** (`reply-brief-server.ts`). In its own request (`/api/cron/reply-brief?reply=`, kicked by the webhook; the admin page covers any it missed): Claude labels the reply (prompt `reply_triage`) and, for interested / question / not now / pass, drafts a fund brief, a contact brief, a recommendation and a suggested answer (prompt `reply_brief`, with web search). Sends nothing.
-- **Gate** (`/admin/replies`). Rupert edits the texts and passes the reply to the client's Investor Inbox (**released**) or Other Replies (**other**), takes it back, or withholds mail that no investor wrote (**withheld**, never shown).
+- **Gate** (`/admin/war-room/replies`). Rupert edits the texts and passes the reply to the client's Investor Inbox (**released**) or Other Replies (**other**), takes it back, or withholds mail that no investor wrote (**withheld**, never shown).
 - **The client** (`/portal/live-campaign?view=inbox`) sees two lists: the Investor Inbox (released), each reply with Rupert's recommendation, a suggested answer, briefs on the fund and the person, what was sent, and a status they set (replied, meeting booked, closed); and Other Replies (other), to read only. The Engagement Tracker and Campaign Analytics count released replies only. They answer from their own email, in the thread; there is no reply box in the portal.
 - **The client's email** (`reply-notify-server.ts`, template `client:investor_replies`, off until switched on in Forms → Emails): once a day at 5pm Eastern, naming what Rupert passed to the Investor Inbox since the last one; held while any of that client's replies waits for him, sent the moment he passes the last; Pass and Notify Now sends at once. Rupert gets a mid-afternoon reminder when replies wait.
