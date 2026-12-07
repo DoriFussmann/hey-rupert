@@ -113,7 +113,7 @@ function Line({ item, action, onAction, busy }: { item: AttentionItem; action: s
           <span className="font-medium text-heading">{item.who}</span>
         )}
         <span className="ml-xs text-[11px] uppercase tracking-[0.06em] text-secondary">{LEVEL[item.level].label}</span>
-        <span className="block text-[12px] text-body">{item.what}</span>
+        <span className="block text-[12px] text-[#2D2D2D]">{item.what}</span>
       </span>
       <button type="button" disabled={busy} onClick={onAction} aria-label={`${action}: ${item.who}, ${item.what}`} className={`flex-none ${BUTTON}`}>
         {action}
