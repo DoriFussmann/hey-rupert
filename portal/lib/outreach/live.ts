@@ -780,7 +780,40 @@ export const REPLY_LABELS = [
 ] as const;
 
 export type ReplyLabel = (typeof REPLY_LABELS)[number]["value"];
-export type ReplyVisibility = "pending" | "released" | "withheld";
+/**
+ * pending: waits for Rupert. released: the client's Investor Inbox. other: the client's Other Replies
+ * (auto-replies, opt-outs, "left the fund"). withheld: never shown (not an investor's mail).
+ */
+export type ReplyVisibility = "pending" | "released" | "other" | "withheld";
+export const REPLY_VISIBILITIES: ReplyVisibility[] = ["pending", "released", "other", "withheld"];
+
+export function asReplyVisibility(value: unknown): ReplyVisibility {
+  return REPLY_VISIBILITIES.includes(value as ReplyVisibility) ? (value as ReplyVisibility) : "pending";
+}
+
+/**
+ * Who wrote an email, from Instantly's record of it (GET /emails/{id}). Field names from the public
+ * v2 docs, read defensively: the address from `from_address_email`, the name from the first entry of
+ * `from_address_json` when it has one. Unknown shapes give empty strings.
+ */
+export function emailSender(record: unknown): { email: string; name: string } {
+  const r = record && typeof record === "object" ? (record as Record<string, unknown>) : {};
+  const list = Array.isArray(r.from_address_json) ? r.from_address_json : [];
+  const first = list[0] && typeof list[0] === "object" ? (list[0] as Record<string, unknown>) : {};
+  const email = String(r.from_address_email ?? first.address ?? "").trim().toLowerCase().slice(0, 320);
+  const name = String(first.name ?? "").trim().slice(0, 200);
+  // Some mail clients put the address in the name.
+  return { email: /^[^\s@]+@[^\s@]+$/.test(email) ? email : "", name: name.includes("@") ? "" : name };
+}
+
+/**
+ * The emails a contact has received so far: the first `lastStep` of their sequence that have a body
+ * (at least the first, since they replied to something).
+ */
+export function emailsSentSoFar<E extends { subject: string; body: string }>(emails: E[], lastStep: number | null | undefined): E[] {
+  const withBody = emails.filter((email) => email.body.trim());
+  return withBody.slice(0, Math.max(1, Math.min(withBody.length, Number(lastStep) || 1)));
+}
 
 export function asReplyLabel(value: unknown): ReplyLabel | null {
   return REPLY_LABELS.some((item) => item.value === value) ? (value as ReplyLabel) : null;

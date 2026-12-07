@@ -98,6 +98,8 @@ export async function loadCampaignData(supabase: ServiceClient, clientId: string
         .from("outreach_replies")
         .select("message_id, lead_email, received_at, auto_reply, visibility, fund_name, label")
         .eq("client_id", clientId)
+        // Mail in an investor's thread that no investor wrote is not a reply: never counted.
+        .eq("not_investor", false)
         .order("received_at")
         .range(from, to),
     ),

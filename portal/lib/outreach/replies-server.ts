@@ -2,16 +2,20 @@ import "server-only";
 import { recordDeliveryEvent } from "@/lib/outreach/presend-server";
 import { recoverBounce } from "@/lib/outreach/bounce-server";
 import { needsRecovery } from "@/lib/outreach/bounce";
-import { kickDaySummary, kickPresend } from "@/lib/outreach/presend-kick";
+import { kickDaySummary, kickPresend, kickReplyBrief } from "@/lib/outreach/presend-kick";
 import { campaignIdsOf } from "@/lib/outreach/live-server";
 import type { createServiceClient } from "@/lib/supabase/admin";
 import { sendAdminEmail } from "@/lib/email";
 import { getEmail, isInstantlyConfigured } from "@/lib/instantly";
 import { selectAll } from "@/lib/match/db-server";
 import { loadOutreachMessages } from "@/lib/outreach/core-server";
+import { asCoreEmails } from "@/lib/outreach/core";
 import {
   testAddressId,
   asReplyLabel,
+  asReplyVisibility,
+  emailSender,
+  emailsSentSoFar,
   isReactionEmail,
   replyFromElsewhere,
   replyInAnotherInbox,
@@ -88,11 +92,12 @@ export async function handleInstantlyEvent(supabase: ServiceClient, payload: Rec
   const body = isReply || eventType === "auto_reply_received" ? replyText(str(payload.reply_text), str(payload.reply_html)) : "";
   const reaction = isReply && isReactionEmail(body || str(payload.reply_text_snippet, 600));
   let otherSender = "";
+  let sender = { email: "", name: "" };
   if (isReply && !reaction && emailId && isInstantlyConfigured()) {
     // Best effort: when the lookup fails the reply is treated as the investor's, as before.
     const email = await getEmail(emailId);
-    const from = email.ok ? str(email.value?.from_address_email, 320).trim().toLowerCase() : "";
-    if (replyFromElsewhere(leadEmail, from)) otherSender = from;
+    if (email.ok) sender = emailSender(email.value);
+    if (replyFromElsewhere(leadEmail, sender.email)) otherSender = sender.email;
   }
   const stray = reaction || Boolean(otherSender);
   // A reaction is only logged (above). So is Rupert's own mail (an admin alert that Instantly filed
@@ -134,39 +139,103 @@ export async function handleInstantlyEvent(supabase: ServiceClient, payload: Rec
 
   if (eventType === "reply_received" || eventType === "auto_reply_received") {
     const auto = eventType === "auto_reply_received";
-    const { error } = await supabase.from("outreach_replies").insert({
-      client_id: clientId,
-      message_id: message?.id ?? null,
-      firm_id: message?.firm_id ?? "",
-      fund_name: message?.fund_name ?? "",
-      person_name: message?.person.name ?? "",
-      lead_email: leadEmail,
-      subject: str(payload.reply_subject, 500),
-      body: body || str(payload.reply_text_snippet, 2000),
-      auto_reply: auto,
-      received_at: at,
-      instantly_email_id: emailId,
-      unibox_url: str(payload.unibox_url, 1000) || null,
-      ...(auto ? { label: "out_of_office", summary: "Automatic reply.", labelled_at: new Date().toISOString() } : {}),
-      ...(otherSender ? { summary: `Sent by ${otherSender}, not the investor.` } : {}),
-    });
+    const now = new Date().toISOString();
+    // Who wrote it: a colleague at the fund may answer for the contact we emailed. Their name comes
+    // from Instantly, else from Rupert's own record of that person at the fund.
+    const senderEmail = sender.email || leadEmail;
+    const senderContact = messages.value.find((m) => m.person.email.trim().toLowerCase() === senderEmail && (!message || m.firm_id === message.firm_id));
+    const senderName = sender.name || senderContact?.person.name || "";
+    const { data: saved, error } = await supabase
+      .from("outreach_replies")
+      .insert({
+        client_id: clientId,
+        message_id: message?.id ?? null,
+        firm_id: message?.firm_id ?? "",
+        fund_name: message?.fund_name ?? "",
+        person_name: message?.person.name ?? "",
+        lead_email: leadEmail,
+        sender_email: senderEmail,
+        sender_name: senderName,
+        not_investor: Boolean(otherSender),
+        subject: str(payload.reply_subject, 500),
+        body: body || str(payload.reply_text_snippet, 2000),
+        auto_reply: auto,
+        received_at: at,
+        instantly_email_id: emailId,
+        unibox_url: str(payload.unibox_url, 1000) || null,
+        // An automatic reply needs no review: it is filed under the client's Other Replies as it arrives.
+        ...(auto ? { label: "out_of_office", summary: "Automatic reply.", labelled_at: now, visibility: "other", decided_by: "auto", decided_at: now } : {}),
+        ...(otherSender ? { summary: `Sent by ${otherSender}, not the investor.` } : {}),
+      })
+      .select("id")
+      .maybeSingle();
     // A retried delivery hits the unique email id: already saved.
     if (error && error.code !== "23505") return "error";
     // No alert for mail that isn't the investor's: it waits in Replies ("Sent by …, not the investor").
     // An alert per such mail looped on Dec 5 when the alert itself landed in a connected inbox.
     if (!error && !auto && !otherSender) {
-      const who = `${message?.person.name || leadEmail}${message?.fund_name ? ` (${message.fund_name})` : ""}`;
-      await sendAdminEmail(
-        otherSender ? `Not the investor: an email in ${message?.fund_name || leadEmail}'s thread` : `Investor reply: ${message?.fund_name || leadEmail}`,
-        [
-          otherSender ? `${otherSender} wrote in the thread with ${who}. It is not from the investor, so the contact is not marked as replied.` : `${who} replied.`,
-          body.slice(0, 600),
-          `Review and release it: ${PORTAL_URL}/admin/replies`,
-        ].join("\n\n"),
-      );
+      const { data: client } = await supabase.from("clients").select("company_name").eq("id", clientId).maybeSingle();
+      const alert = replyAlert({
+        clientName: str(client?.company_name, 200),
+        fundName: message?.fund_name ?? "",
+        senderName,
+        senderEmail,
+        contactName: message?.person.name ?? "",
+        contactEmail: leadEmail,
+        subject: str(payload.reply_subject, 500),
+        body,
+        sent: message ? emailsSentSoFar(message.emails, step ?? message.last_step) : [],
+        sentAt: message?.sent_at ?? null,
+        link: `${PORTAL_URL}/admin/replies${saved?.id ? `?reply=${saved.id}` : ""}`,
+      });
+      await sendAdminEmail(alert.subject, alert.text);
+      // Label and brief in their own request (the research takes a minute or more).
+      if (saved?.id) await kickReplyBrief(String(saved.id));
     }
   }
   return "ok";
+}
+
+/** Rupert's email for one investor reply: which client, which fund, who wrote it, the whole reply, what was sent. */
+export function replyAlert(input: {
+  clientName: string;
+  fundName: string;
+  senderName: string;
+  senderEmail: string;
+  contactName: string;
+  contactEmail: string;
+  subject: string;
+  body: string;
+  sent: { subject: string; body: string }[];
+  sentAt: string | null;
+  link: string;
+}) {
+  const who = input.senderName || input.senderEmail || input.contactName || input.contactEmail;
+  const from = input.senderName && input.senderEmail ? `${input.senderName} <${input.senderEmail}>` : input.senderEmail || input.contactName;
+  const other = input.senderEmail && input.contactEmail && input.senderEmail !== input.contactEmail;
+  const sentLines = input.sent.flatMap((email, index) => [
+    `--- Email ${index + 1}${index === 0 && input.sentAt ? ` (sent ${input.sentAt.slice(0, 10)})` : ""}${email.subject ? `: ${email.subject}` : ""}`,
+    email.body.trim(),
+    "",
+  ]);
+  return {
+    subject: ["Reply", input.clientName, input.fundName || input.contactEmail, who].filter(Boolean).join(" · ").slice(0, 200),
+    text: [
+      `Client: ${input.clientName || "(unknown)"}`,
+      `Fund: ${input.fundName || "(not matched to a fund)"}`,
+      `From: ${from}${other ? `\nWe emailed: ${input.contactName ? `${input.contactName} <${input.contactEmail}>` : input.contactEmail}` : ""}`,
+      input.subject ? `Subject: ${input.subject}` : "",
+      "",
+      "THEIR REPLY",
+      input.body.trim().slice(0, 8000) || "(empty)",
+      "",
+      ...(sentLines.length ? ["WHAT WE SENT", ...sentLines] : []),
+      `Review it and pass it to the client: ${input.link}`,
+      "The label, the briefs and a drafted recommendation are ready there in a minute or two.",
+    ]
+      .filter((line, index, all) => line !== "" || all[index - 1] !== "")
+      .join("\n"),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -179,6 +248,10 @@ export type AdminReply = {
   fund_name: string;
   person_name: string;
   lead_email: string;
+  /** Who wrote the reply; the same as the contact unless a colleague answered. */
+  sender_email: string;
+  sender_name: string;
+  not_investor: boolean;
   subject: string;
   body: string;
   auto_reply: boolean;
@@ -190,10 +263,26 @@ export type AdminReply = {
   withheld_reason: string;
   decided_by: string | null;
   decided_at: string | null;
+  fund_brief: string;
+  contact_brief: string;
+  recommendation: string;
+  suggested_reply: string;
+  briefed_at: string | null;
+  brief_error: string | null;
+  /** The emails the contact had received when they replied. */
+  sent: { subject: string; body: string }[];
+  sent_at: string | null;
 };
 
-function asAdminReply(row: Record<string, unknown>, names: Map<string, string>): AdminReply {
-  const visibility = row.visibility === "released" || row.visibility === "withheld" ? row.visibility : "pending";
+/** The texts Rupert edits before passing a reply on. */
+export const REPLY_NOTE_FIELDS = ["fund_brief", "contact_brief", "recommendation", "suggested_reply"] as const;
+export type ReplyNoteField = (typeof REPLY_NOTE_FIELDS)[number];
+
+type SentRow = { emails: unknown; last_step: unknown; sent_at: unknown };
+
+function asAdminReply(row: Record<string, unknown>, names: Map<string, string>, sentRows: Map<string, SentRow> = new Map()): AdminReply {
+  const visibility = asReplyVisibility(row.visibility);
+  const message = row.message_id ? sentRows.get(String(row.message_id)) : undefined;
   return {
     id: String(row.id),
     client_id: String(row.client_id),
@@ -201,6 +290,17 @@ function asAdminReply(row: Record<string, unknown>, names: Map<string, string>):
     fund_name: str(row.fund_name, 300),
     person_name: str(row.person_name, 200),
     lead_email: str(row.lead_email, 320),
+    sender_email: str(row.sender_email, 320) || str(row.lead_email, 320),
+    sender_name: str(row.sender_name, 200),
+    not_investor: Boolean(row.not_investor),
+    fund_brief: str(row.fund_brief, 6000),
+    contact_brief: str(row.contact_brief, 6000),
+    recommendation: str(row.recommendation, 6000),
+    suggested_reply: str(row.suggested_reply, 6000),
+    briefed_at: row.briefed_at ? String(row.briefed_at) : null,
+    brief_error: row.brief_error ? str(row.brief_error, 500) : null,
+    sent: message ? emailsSentSoFar(asCoreEmails(message.emails), Number(message.last_step) || 1) : [],
+    sent_at: message?.sent_at ? String(message.sent_at) : null,
     subject: str(row.subject, 500),
     body: str(row.body),
     auto_reply: Boolean(row.auto_reply),
@@ -215,25 +315,81 @@ function asAdminReply(row: Record<string, unknown>, names: Map<string, string>):
   };
 }
 
-export async function listAdminReplies(supabase: ServiceClient, filter: "pending" | "all"): Promise<Result<AdminReply[]>> {
+export type ReplyFilter = "pending" | "passed" | "all";
+export type ReplyQueue = {
+  replies: AdminReply[];
+  /** Every client that has a reply, with how many wait for Rupert: the filter and the per-client view. */
+  clients: { id: string; name: string; pending: number; total: number }[];
+};
+
+/**
+ * Rupert's queue. `pending`: waiting for him. `passed`: in a client's portal (Investor Inbox or Other
+ * Replies). `all`: everything, withheld mail included. Optionally one client's, or one reply (the
+ * link in the alert email).
+ */
+export async function listAdminReplies(
+  supabase: ServiceClient,
+  options: { filter: ReplyFilter; clientId?: string | null; replyId?: string | null },
+): Promise<Result<ReplyQueue>> {
   let query = supabase.from("outreach_replies").select("*").order("received_at", { ascending: false }).limit(300);
-  if (filter === "pending") query = query.eq("visibility", "pending");
-  const { data, error } = await query;
-  if (error) return { ok: false, error: /outreach_replies/.test(error.message) ? "Run portal/supabase/outreach_live.sql in Supabase first." : error.message };
-  const ids = Array.from(new Set((data ?? []).map((row) => String(row.client_id))));
+  if (options.replyId) query = query.eq("id", options.replyId);
+  else {
+    if (options.filter === "pending") query = query.eq("visibility", "pending");
+    if (options.filter === "passed") query = query.in("visibility", ["released", "other"]);
+    if (options.clientId) query = query.eq("client_id", options.clientId);
+  }
+  const [{ data, error }, counts] = await Promise.all([
+    query,
+    selectAll<Record<string, unknown>>((from, to) => supabase.from("outreach_replies").select("client_id, visibility").order("id").range(from, to)),
+  ]);
+  if (error) return { ok: false, error: /outreach_replies|sender_email|schema cache/.test(error.message) ? "Run portal/supabase/outreach_live.sql and reply_gate.sql in Supabase first." : error.message };
+
+  const tally = new Map<string, { pending: number; total: number }>();
+  for (const row of counts.ok ? counts.rows : []) {
+    const entry = tally.get(String(row.client_id)) ?? { pending: 0, total: 0 };
+    entry.total += 1;
+    if (row.visibility === "pending") entry.pending += 1;
+    tally.set(String(row.client_id), entry);
+  }
+  const ids = Array.from(new Set([...(data ?? []).map((row) => String(row.client_id)), ...Array.from(tally.keys())]));
   const names = new Map<string, string>();
   if (ids.length) {
     const { data: clients } = await supabase.from("clients").select("id, company_name").in("id", ids);
     for (const c of clients ?? []) names.set(String(c.id), String(c.company_name ?? ""));
   }
-  return { ok: true, value: (data ?? []).map((row) => asAdminReply(row, names)) };
+  // What each contact had been sent: the emails Rupert built for them, up to the step they reached.
+  const messageIds = Array.from(new Set((data ?? []).map((row) => (row.message_id ? String(row.message_id) : "")).filter(Boolean)));
+  const sentRows = new Map<string, SentRow>();
+  for (let i = 0; i < messageIds.length; i += 100) {
+    const { data: rows } = await supabase.from("outreach_messages").select("id, emails, last_step, sent_at").in("id", messageIds.slice(i, i + 100));
+    for (const row of rows ?? []) sentRows.set(String(row.id), row as SentRow);
+  }
+  return {
+    ok: true,
+    value: {
+      replies: (data ?? []).map((row) => asAdminReply(row, names, sentRows)),
+      clients: Array.from(tally.entries())
+        .map(([id, entry]) => ({ id, name: names.get(id) ?? "", ...entry }))
+        .sort((a, b) => b.pending - a.pending || a.name.localeCompare(b.name)),
+    },
+  };
 }
 
-/** Rupert releases a reply to the client, withholds it, or changes its label. */
+/** One reply as Rupert sees it (after a redraft). */
+export async function loadAdminReply(supabase: ServiceClient, id: string): Promise<Result<AdminReply>> {
+  const listed = await listAdminReplies(supabase, { filter: "all", replyId: id });
+  if (!listed.ok) return listed;
+  return listed.value.replies[0] ? { ok: true, value: listed.value.replies[0] } : { ok: false, error: "Reply not found." };
+}
+
+/**
+ * Rupert passes a reply to the client (released: Investor Inbox; other: Other Replies), withholds it,
+ * puts it back, changes its label, or edits who wrote it and the texts the client will read.
+ */
 export async function decideReply(
   supabase: ServiceClient,
   id: string,
-  decision: { visibility?: ReplyVisibility; reason?: string; label?: string },
+  decision: { visibility?: ReplyVisibility; reason?: string; label?: string; sender_name?: string; notes?: Partial<Record<ReplyNoteField, string>> },
   actor: string | null,
 ): Promise<Result<null>> {
   const patch: Record<string, unknown> = {};
@@ -242,12 +398,17 @@ export async function decideReply(
     if (!label) return { ok: false, error: "Unknown label." };
     patch.label = label;
   }
+  if (decision.sender_name !== undefined) patch.sender_name = str(decision.sender_name, 200).trim();
+  for (const field of REPLY_NOTE_FIELDS) {
+    if (decision.notes?.[field] !== undefined) patch[field] = str(decision.notes[field], 6000).trim();
+  }
   if (decision.visibility) {
     patch.visibility = decision.visibility;
     patch.withheld_reason = decision.visibility === "withheld" ? str(decision.reason, 500) : "";
     patch.decided_by = decision.visibility === "pending" ? null : actor;
     patch.decided_at = decision.visibility === "pending" ? null : new Date().toISOString();
   }
+  if (Object.keys(patch).length === 0) return { ok: true, value: null };
   const { error } = await supabase.from("outreach_replies").update(patch).eq("id", id);
   return error ? { ok: false, error: error.message } : { ok: true, value: null };
 }
@@ -300,9 +461,10 @@ export async function releasedRepliesFor(supabase: ServiceClient, clientId: stri
     const body = str(row.body);
     return {
       id: String(row.id),
-      investor: str(row.person_name, 200) || str(row.lead_email, 320),
+      // Who wrote it: a colleague may have answered for the contact Rupert emailed.
+      investor: str(row.sender_name, 200) || (row.sender_email && row.sender_email !== row.lead_email ? str(row.sender_email, 320) : str(row.person_name, 200) || str(row.lead_email, 320)),
       fund: str(row.fund_name, 300),
-      email: str(row.lead_email, 320),
+      email: str(row.sender_email, 320) || str(row.lead_email, 320),
       subject: str(row.subject, 500) || "(no subject)",
       preview: body.slice(0, 160),
       body,
