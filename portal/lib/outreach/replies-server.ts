@@ -596,7 +596,8 @@ export async function setClientReplyStatus(supabase: ServiceClient, clientId: st
   return { ok: true, value: null };
 }
 
-export type ClientFund = { firm_id: string; fund: string; contacts: string; tier: number; stage: PipelineStage };
+/** `answer`: what the fund said, from its passed-on replies ("Pass", "Interested", "Pass, Interested"); empty without one. */
+export type ClientFund = { firm_id: string; fund: string; contacts: string; tier: number; stage: PipelineStage; answer: string };
 
 /** The client's funds by stage, and totals. Only released replies count. */
 export async function clientLiveData(supabase: ServiceClient, clientId: string) {
@@ -609,8 +610,10 @@ export async function clientLiveData(supabase: ServiceClient, clientId: string) 
   for (const m of active) byFirm.set(m.firm_id, [...(byFirm.get(m.firm_id) ?? []), m]);
   const funds: ClientFund[] = [];
   byFirm.forEach((rows, firmId) => {
-    const stage = fundStage(rows, releasedRows.filter((reply) => reply.firm_id === firmId));
+    const replies = releasedRows.filter((reply) => reply.firm_id === firmId);
+    const stage = fundStage(rows, replies);
     if (!stage) return;
+    const answer = Array.from(new Set(replies.map((reply) => replyLabelText(reply.label)))).join(", ");
     funds.push({
       firm_id: firmId,
       fund: rows[0].fund_name,
@@ -618,6 +621,7 @@ export async function clientLiveData(supabase: ServiceClient, clientId: string) 
       contacts: `${rows.length} investor${rows.length === 1 ? "" : "s"} contacted`,
       tier: rows[0].tier,
       stage,
+      answer,
     });
   });
   return { funds, totals: clientTotals(active, releasedRows) };

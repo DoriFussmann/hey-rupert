@@ -1,16 +1,15 @@
 import Link from "next/link";
-import { StatusBadge } from "@/components/status-badge";
 import type { PipelineStage } from "@/lib/outreach/live";
 import type { ClientFund } from "@/lib/outreach/replies-server";
 
-// The Engagement Tracker: where each fund stands, with a tier filter. Shown on the Live Campaign page.
+// The Engagement Tracker: where each fund stands, one table under the other, with a tier filter.
+// Shown on the Live Campaign page. Replied holds every fund that answered, passes included, with
+// what it said; funds whose emails are only queued are not shown.
 
-const columns: { status: PipelineStage; label: string }[] = [
-  { status: "queued", label: "Queued" },
-  { status: "contacted", label: "Contacted" },
-  { status: "replied", label: "Replied" },
-  { status: "meeting", label: "Meeting" },
-  { status: "passed", label: "Passed" },
+const TABLES: { id: string; label: string; hint: string; stages: PipelineStage[] }[] = [
+  { id: "contacted", label: "Contacted", hint: "Emailed, no answer yet.", stages: ["contacted"] },
+  { id: "replied", label: "Replied", hint: "Answered, with what they said.", stages: ["replied", "passed"] },
+  { id: "meeting", label: "Meeting Booked", hint: "A meeting is on the calendar.", stages: ["meeting"] },
 ];
 
 const TIER: Record<number, string> = { 1: "Core", 2: "Sphere", 3: "Tier 3", 4: "Tier 4" };
@@ -52,31 +51,43 @@ export function PipelineBoard({
           );
         })}
       </nav>
-      <div className="grid gap-md xl:grid-cols-3">
-        {columns.map((column) => {
-          const items = funds.filter((fund) => fund.stage === column.status);
+      <div className="grid gap-lg">
+        {TABLES.map((table) => {
+          const items = funds.filter((fund) => table.stages.includes(fund.stage)).sort((a, b) => a.fund.localeCompare(b.fund));
+          const answered = table.id === "replied";
           return (
-            <section key={column.status} className="rounded-card border border-border bg-surface p-md">
-              <div className="mb-md flex items-center justify-between gap-sm">
-                <h2 className="text-h4">{column.label}</h2>
+            <section key={table.id} aria-label={table.label} className="overflow-hidden rounded-card border border-border bg-surface">
+              <div className="flex flex-wrap items-baseline gap-sm border-b border-border px-md py-sm">
+                <h2 className="text-h4">{table.label}</h2>
                 <span className="font-mono text-mono text-muted">{items.length}</span>
+                <span className="text-body-sm text-muted">{table.hint}</span>
               </div>
-              <ul className="grid gap-sm">
-                {items.length === 0 ? (
-                  <li className="px-sm py-md text-body-sm text-muted">Empty</li>
-                ) : (
-                  items.map((fund) => (
-                    <li key={fund.firm_id} className="rounded-md border border-border bg-background px-md py-md">
-                      <p className="text-body-sm text-heading">{fund.fund}</p>
-                      {fund.contacts ? <p className="mt-xs text-body-sm text-muted">{fund.contacts}</p> : null}
-                      <div className="mt-sm flex items-center gap-sm">
-                        <StatusBadge status={fund.stage} />
-                        <span className="text-body-sm text-muted">{TIER[fund.tier] ?? ""}</span>
-                      </div>
-                    </li>
-                  ))
-                )}
-              </ul>
+              {items.length === 0 ? (
+                <p className="px-md py-md text-body-sm text-muted">None yet.</p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full border-collapse text-left text-body-sm">
+                    <thead>
+                      <tr className="bg-background text-label uppercase tracking-label text-muted">
+                        <th scope="col" className="px-md py-xs font-medium">Fund</th>
+                        {answered ? <th scope="col" className="px-md py-xs font-medium">Their Answer</th> : null}
+                        <th scope="col" className="px-md py-xs font-medium">Investors</th>
+                        <th scope="col" className="px-md py-xs font-medium">Tier</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {items.map((fund) => (
+                        <tr key={fund.firm_id} className="border-t border-border">
+                          <td className="px-md py-sm text-heading">{fund.fund}</td>
+                          {answered ? <td className="px-md py-sm text-heading">{fund.answer || "–"}</td> : null}
+                          <td className="whitespace-nowrap px-md py-sm text-muted">{fund.contacts}</td>
+                          <td className="whitespace-nowrap px-md py-sm text-muted">{TIER[fund.tier] ?? ""}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </section>
           );
         })}

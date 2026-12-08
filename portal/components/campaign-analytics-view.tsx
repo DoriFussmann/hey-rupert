@@ -74,11 +74,13 @@ export function CampaignAnalyticsView({
   const { totals, tiers, types, daily } = view.analytics;
   const max = Math.max(1, ...daily.map((d) => d.sent));
 
-  const cards = [
+  // A count on each card, and under it the rate it is judged by. Opened and Replied are of delivered
+  // emails; their footnotes are at the bottom of the page.
+  const cards: { label: string; value: string; rate?: string; note?: string; href: string }[] = [
     { label: "Sent", value: String(totals.sent), href: "#who-we-sent-to" },
-    { label: "Delivered", value: percent(totals.sent ? totals.delivered / totals.sent : null), href: "#who-got-it" },
-    { label: "Opened", value: percent(totals.openRate), href: "#who-opened" },
-    { label: "Replied", value: String(totals.replies), href: "#who-replied" },
+    { label: "Delivered", value: String(totals.delivered), rate: `${percent(totals.sent ? totals.delivered / totals.sent : null)} of sent`, href: "#who-got-it" },
+    { label: "Opened", value: String(totals.opened), rate: `${percent(totals.openRate)} of delivered`, note: "1", href: "#who-opened" },
+    { label: "Replied", value: String(totals.replies), rate: `${percent(totals.replyRate)} of delivered`, note: "2", href: "#who-replied" },
     { label: "Booked", value: String(totals.meetings), href: "#who-booked" },
   ];
 
@@ -109,6 +111,12 @@ export function CampaignAnalyticsView({
           >
             <p className="text-label uppercase tracking-label text-muted transition-colors duration-hover group-hover:text-primary">{card.label}</p>
             <p className="mt-xs font-mono text-h2 text-heading">{card.value}</p>
+            {card.rate ? (
+              <p className="mt-xs text-body-sm text-secondary">
+                {card.rate}
+                {card.note ? <sup className="ml-[2px] text-[10px] text-muted">{card.note}</sup> : null}
+              </p>
+            ) : null}
           </a>
         ))}
       </div>
@@ -156,9 +164,18 @@ export function CampaignAnalyticsView({
         />
       </section>
 
-      <p className="mt-lg max-w-prose text-body-sm text-muted">
-        Delivered is sent minus bounced. Links aren&apos;t tracked: the emails carry none, and tracked links hurt delivery.
-      </p>
+      <div className="mt-lg max-w-prose space-y-xs text-[12px] leading-relaxed text-muted">
+        <p>Delivered is sent minus bounced. Links aren&apos;t tracked: the emails carry none, and tracked links hurt delivery.</p>
+        <p>
+          <sup className="mr-[2px]">1</sup>Open rate: delivered emails opened at least once, out of all delivered emails (a first email and each follow-up
+          count separately). Opens come from a tiny image in the email, so they are an estimate: some email apps block it, and some (Apple Mail) load it
+          on their own.
+        </p>
+        <p>
+          <sup className="mr-[2px]">2</sup>Reply rate: investor replies out of all delivered emails. Automatic replies, such as out-of-office notes, are
+          not counted.
+        </p>
+      </div>
     </>
   );
 }
