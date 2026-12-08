@@ -3,7 +3,7 @@ import type { PipelineStage } from "@/lib/outreach/live";
 import type { ClientFund } from "@/lib/outreach/replies-server";
 
 // The Engagement Tracker: where each fund stands, one table under the other, with a tier filter.
-// Shown on the Live Campaign page. Replied holds every fund that answered, passes included, with
+// Shown on the Live Campaign page. Each table is a panel, closed until clicked. Replied holds every fund that answered, passes included, with
 // what it said; funds whose emails are only queued are not shown.
 
 const TABLES: { id: string; label: string; hint: string; stages: PipelineStage[] }[] = [
@@ -51,17 +51,19 @@ export function PipelineBoard({
           );
         })}
       </nav>
-      <div className="grid gap-lg">
+      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-sm">
         {TABLES.map((table) => {
           const items = funds.filter((fund) => table.stages.includes(fund.stage)).sort((a, b) => a.fund.localeCompare(b.fund));
           const answered = table.id === "replied";
           return (
-            <section key={table.id} aria-label={table.label} className="overflow-hidden rounded-card border border-border bg-surface">
-              <div className="flex flex-wrap items-baseline gap-sm border-b border-border px-md py-sm">
+            <details key={table.id} aria-label={table.label} className="group min-w-0 overflow-hidden rounded-card border border-border bg-surface">
+              <summary className="flex cursor-pointer list-none flex-wrap items-baseline gap-sm px-md py-sm transition-colors duration-hover hover:bg-background [&::-webkit-details-marker]:hidden">
+                <span aria-hidden className="w-[10px] text-[10px] text-muted transition-transform duration-hover group-open:rotate-90">▸</span>
                 <h2 className="text-h4">{table.label}</h2>
                 <span className="font-mono text-mono text-muted">{items.length}</span>
                 <span className="text-body-sm text-muted">{table.hint}</span>
-              </div>
+              </summary>
+              <div className="border-t border-border">
               {items.length === 0 ? (
                 <p className="px-md py-md text-body-sm text-muted">None yet.</p>
               ) : (
@@ -88,7 +90,8 @@ export function PipelineBoard({
                   </table>
                 </div>
               )}
-            </section>
+              </div>
+            </details>
           );
         })}
       </div>

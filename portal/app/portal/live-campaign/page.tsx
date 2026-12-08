@@ -95,7 +95,7 @@ export default async function LiveCampaignPage({
       ) : null}
 
       {client?.stage === "live" ? (
-        <section aria-label="Chosen view" className="mb-lg">
+        <section aria-label="Chosen view" className="mb-lg min-w-0">
           {view === "analytics" ? (
             data && analyticsRange ? (
               <CampaignAnalyticsView
