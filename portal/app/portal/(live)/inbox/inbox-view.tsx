@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { markReplyRead } from "@/app/portal/setup/actions";
 import { setReplyStatusAction } from "@/app/portal/live-campaign/actions";
 import { formatDateTime } from "@/lib/format";
@@ -15,7 +15,7 @@ function Block({ title, children }: { title: string; children: React.ReactNode }
   return (
     <section className="mt-lg">
       <h3 className={label}>{title}</h3>
-      <div className="mt-xs max-w-prose whitespace-pre-wrap text-body-sm leading-relaxed text-body">{children}</div>
+      <div className="mt-xs max-w-prose whitespace-pre-wrap text-body-sm leading-relaxed text-body [overflow-wrap:anywhere]">{children}</div>
     </section>
   );
 }
@@ -57,13 +57,8 @@ function Detail({ reply, readOnly, onStatus }: { reply: ClientReply; readOnly: b
   }
 
   return (
-    <div className="px-lg py-lg">
-      <p className={label}>
-        {reply.fund}
-        {reply.label ? ` · ${reply.label}` : ""}
-      </p>
-      <h2 className="mt-sm text-h3">{reply.investor}</h2>
-      <p className="mt-xs text-body-sm text-muted">
+    <div className="min-w-0 border-t border-border bg-background/40 px-lg pb-lg pt-md">
+      <p className="text-body-sm text-muted [overflow-wrap:anywhere]">
         {reply.email} · {formatDateTime(reply.received_at)}
         {reply.answered_for ? ` · answered for ${reply.answered_for}, who we emailed` : ""}
       </p>
@@ -73,7 +68,7 @@ function Detail({ reply, readOnly, onStatus }: { reply: ClientReply; readOnly: b
       {reply.recommendation ? (
         <section className="mt-lg max-w-prose rounded-md bg-primary-tint px-md py-md">
           <h3 className={label}>Rupert&apos;s Recommendation</h3>
-          <p className="mt-xs whitespace-pre-wrap text-body-sm leading-relaxed text-heading">{reply.recommendation}</p>
+          <p className="mt-xs whitespace-pre-wrap text-body-sm leading-relaxed text-heading [overflow-wrap:anywhere]">{reply.recommendation}</p>
         </section>
       ) : null}
 
@@ -83,7 +78,7 @@ function Detail({ reply, readOnly, onStatus }: { reply: ClientReply; readOnly: b
             <h3 className={label}>Suggested Answer</h3>
             <CopyButton text={reply.suggested_reply} />
           </div>
-          <p className="mt-xs whitespace-pre-wrap rounded-md border border-border px-md py-sm text-body-sm leading-relaxed text-body">{reply.suggested_reply}</p>
+          <p className="mt-xs whitespace-pre-wrap rounded-md border border-border px-md py-sm text-body-sm leading-relaxed text-body [overflow-wrap:anywhere]">{reply.suggested_reply}</p>
         </section>
       ) : null}
 
@@ -130,7 +125,7 @@ function Detail({ reply, readOnly, onStatus }: { reply: ClientReply; readOnly: b
           {reply.sent.map((email, index) => (
             <div key={index} className="mt-sm rounded-md border border-border px-md py-sm">
               <p className="text-heading">{email.subject || `Email ${index + 1}`}</p>
-              <p className="mt-xs whitespace-pre-wrap leading-relaxed text-body">{email.body}</p>
+              <p className="mt-xs whitespace-pre-wrap leading-relaxed text-body [overflow-wrap:anywhere]">{email.body}</p>
             </div>
           ))}
         </details>
@@ -142,8 +137,7 @@ function Detail({ reply, readOnly, onStatus }: { reply: ClientReply; readOnly: b
 export function InboxView({ replies, readOnly }: { replies: ClientReplies; readOnly: boolean }) {
   const [items, setItems] = useState(replies.inbox);
   const [other, setOther] = useState(replies.other);
-  const [selectedId, setSelectedId] = useState(replies.inbox.find((r) => r.status === "new")?.id ?? replies.inbox[0]?.id ?? null);
-  const selected = useMemo(() => items.find((item) => item.id === selectedId) ?? null, [items, selectedId]);
+  const [selectedId, setSelectedId] = useState<string | null>(replies.inbox.find((r) => r.status === "new")?.id ?? replies.inbox[0]?.id ?? null);
   const toHandle = items.filter((item) => item.status === "new").length;
 
   function read(id: string, list: ClientReply[], update: (next: ClientReply[]) => void) {
@@ -194,36 +188,34 @@ export function InboxView({ replies, readOnly }: { replies: ClientReplies; readO
             </p>
           </div>
         ) : (
-          <div className={`grid min-h-[32rem] overflow-hidden ${card} lg:grid-cols-[22rem_minmax(0,1fr)]`}>
-            <ul className="border-b border-border lg:border-b-0 lg:border-r">
-              {items.map((item) => {
-                const active = item.id === selectedId;
-                return (
-                  <li key={item.id} className="border-b border-border last:border-b-0">
-                    <button type="button" onClick={() => open(item.id)} className={`block w-full px-md py-md text-left ${active ? "bg-primary-tint" : "bg-surface"}`}>
-                      <p className="flex items-center justify-between gap-sm text-body-sm text-heading">
-                        <span>
-                          {item.investor}
-                          {item.fund ? <span className="text-muted"> · {item.fund}</span> : null}
-                        </span>
-                        {item.unread ? <span aria-label="Unread" className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary" /> : null}
-                      </p>
-                      <p className="mt-xs flex flex-wrap items-center gap-xs">
-                        <span className={chip}>{clientReplyStatusText(item.status)}</span>
-                        {item.label ? <span className={chip}>{item.label}</span> : null}
-                      </p>
-                      <p className="mt-xs line-clamp-2 text-body-sm text-muted">{item.preview}</p>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-            {selected ? (
-              <Detail key={selected.id} reply={selected} readOnly={readOnly} onStatus={(status) => setStatus(selected.id, status)} />
-            ) : (
-              <p className="px-lg py-lg text-body-sm text-muted">Select a reply to read it.</p>
-            )}
-          </div>
+          <ul className={`${card} divide-y divide-border overflow-hidden`}>
+            {items.map((item) => {
+              const isOpen = item.id === selectedId;
+              return (
+                <li key={item.id}>
+                  <button
+                    type="button"
+                    aria-expanded={isOpen}
+                    onClick={() => (isOpen ? setSelectedId(null) : open(item.id))}
+                    className={`grid w-full grid-cols-[1rem_minmax(0,1fr)_auto] items-center gap-x-sm px-md py-sm text-left transition-colors duration-hover sm:grid-cols-[1rem_minmax(0,14rem)_minmax(0,1fr)_auto_auto] ${isOpen ? "bg-primary-tint" : "bg-surface hover:bg-background"}`}
+                  >
+                    <span aria-hidden className={`text-[10px] text-muted transition-transform duration-hover ${isOpen ? "rotate-90" : ""}`}>▸</span>
+                    <span className="flex min-w-0 items-center gap-xs text-body-sm text-heading">
+                      <span className="truncate">{item.investor}</span>
+                      {item.unread ? <span aria-label="Unread" className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary" /> : null}
+                    </span>
+                    <span className="hidden min-w-0 truncate text-body-sm text-muted sm:block">{item.fund}</span>
+                    <span className="flex flex-wrap justify-end gap-xs">
+                      {item.label ? <span className={chip}>{item.label}</span> : null}
+                      <span className={chip}>{clientReplyStatusText(item.status)}</span>
+                    </span>
+                    <span className="hidden whitespace-nowrap text-right text-[12px] text-muted sm:block">{formatDateTime(item.received_at)}</span>
+                  </button>
+                  {isOpen ? <Detail key={item.id} reply={item} readOnly={readOnly} onStatus={(status) => setStatus(item.id, status)} /> : null}
+                </li>
+              );
+            })}
+          </ul>
         )}
       </section>
 
@@ -251,7 +243,7 @@ export function InboxView({ replies, readOnly }: { replies: ClientReplies; readO
                       {item.email}
                       {item.answered_for ? ` · answered for ${item.answered_for}` : ""} · {item.subject}
                     </p>
-                    <p className="mt-xs max-w-prose whitespace-pre-wrap text-body-sm leading-relaxed text-body">{item.body || "(empty)"}</p>
+                    <p className="mt-xs max-w-prose whitespace-pre-wrap text-body-sm leading-relaxed text-body [overflow-wrap:anywhere]">{item.body || "(empty)"}</p>
                   </div>
                 </details>
               </li>
