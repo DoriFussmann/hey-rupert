@@ -50,6 +50,7 @@ export default async function PortalLayout({
     <AppShell
       brand={viewer ? portalGreeting(null, viewer.firstName) : portalGreeting(client)}
       eyebrow="Portal"
+      defaultCollapsed={client?.stage === "live"}
       navigation={
         <>
           <PortalNav
