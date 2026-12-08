@@ -88,14 +88,14 @@ test("the documents agree on the sending plan", () => {
   const so = DEFAULT_SERVICE_ORDER;
   const sow = DEFAULT_STATEMENT_OF_WORK;
   const lc = source("./launch-confirmation.ts");
-  assert.match(so, /up to 15 delivered emails per Business Day/);
-  assert.match(so, /up to 30 delivered emails per Business Day/);
+  assert.match(so, /up to 15 emails per Business Day/);
+  assert.match(so, /up to 30 emails per Business Day/);
   assert.match(so, /5 Business Days after the first email/);
-  assert.match(sow, /up to 15 delivered emails a day/);
-  assert.match(sow, /up to 30 delivered emails a day/);
+  assert.match(sow, /up to 15 emails sent a day/);
+  assert.match(sow, /up to 30 emails sent a day/);
   assert.match(sow, /5 business days later/);
-  assert.match(lc, /up to 15 delivered emails per Business Day/);
-  assert.match(lc, /up to 30 delivered emails per Business Day/);
+  assert.match(lc, /up to 15 emails sent per Business Day/);
+  assert.match(lc, /up to 30 emails sent per Business Day/);
   assert.match(lc, /5 Business Days later/);
 });
 

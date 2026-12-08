@@ -69,14 +69,14 @@ test("the campaign: three variable steps, follow-ups in the same thread, stop fo
   assert.equal(test.sequences[0].steps[0].delay_unit, "minutes");
 });
 
-test("a lead carries its own emails as HTML variables, opt-out on the first only", () => {
+test("a lead carries its own emails as HTML variables, opt-out and address on every email", () => {
   const lead = leadFor(message("a"), "Not relevant? Tell me.");
   assert.equal(lead.custom_variables.body_1, "Hi Ana,<br/><br/>Three &lt;lines&gt;.<br/><br/>Dana<br/><br/>Not relevant? Tell me.");
-  assert.equal(lead.custom_variables.body_2, "One more.<br/><br/>Dana");
+  assert.equal(lead.custom_variables.body_2, "One more.<br/><br/>Dana<br/><br/>Not relevant? Tell me.");
   assert.equal(lead.last_name, "Lopez");
   const withAddress = leadFor(message("a"), "Not relevant? Tell me.", undefined, "12 Main St, Austin, TX 78701");
   assert.ok(withAddress.custom_variables.body_1.endsWith("Not relevant? Tell me.<br/>12 Main St, Austin, TX 78701"));
-  assert.equal(withAddress.custom_variables.body_2, "One more.<br/><br/>Dana");
+  assert.ok(withAddress.custom_variables.body_2.endsWith("Not relevant? Tell me.<br/>12 Main St, Austin, TX 78701"));
   assert.equal(leadFor(message("a"), "", "dori@test.com").email, "dori@test.com");
   assert.equal(toInstantlyHtml("a & b\r\nc"), "a &amp; b<br/>c");
   assert.equal(toInstantlySequenceHtml("Hi {{firstName}},\n\na & b\r\nc"), "<div>Hi {{firstName}},</div><div><br /></div><div>a &amp; b</div><div>c</div>");
@@ -269,7 +269,7 @@ test("a lead never carries an empty email", () => {
   const lead = leadFor({ ...message("m1"), emails: two }, "Not relevant? Tell me.", undefined, "1 Main St, Austin, TX");
   assert.deepEqual(Object.keys(lead.custom_variables).sort(), ["body_1", "body_2", "subject_1", "subject_2"]);
   assert.match(lead.custom_variables.body_1, /Not relevant\? Tell me\.<br\/>1 Main St, Austin, TX$/);
-  assert.doesNotMatch(lead.custom_variables.body_2, /Main St/);
+  assert.match(lead.custom_variables.body_2, /Not relevant\? Tell me\.<br\/>1 Main St, Austin, TX$/);
 });
 
 test("one follow-up: only that day is held back, and the plan is shorter than with two", () => {

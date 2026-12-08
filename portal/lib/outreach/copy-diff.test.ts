@@ -21,7 +21,7 @@ const labelsOf = (instantly: { variants: { subject: string; body: string }[] }[]
 test("what Rupert's email 1 ends with: the opt-out line, then the client's postal address", () => {
   const text = readableText(rupert()[0].body);
   assert.ok(text.endsWith(`${FALLBACK_OPT_OUT_LINE}\n${footer.postalAddress}`));
-  assert.ok(!readableText(rupert()[1].body).includes(footer.postalAddress), "only email 1 has the address");
+  assert.ok(readableText(rupert()[1].body).includes(footer.postalAddress), "the follow-up carries the address too");
 });
 
 test("matches: Instantly holds exactly what Rupert writes", () => {

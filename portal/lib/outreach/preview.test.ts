@@ -18,13 +18,13 @@ const group: TypedGroupCopy = {
 
 const text = (segments: { text: string }[]) => segments.map((s) => s.text).join("");
 
-test("fills the lead's details, the tier line for their tier, and the opt-out on email 1", () => {
+test("fills the lead's details, the tier line for their tier, and the opt-out on every email", () => {
   const lead = { first_name: "Ana", person_name: "Ana Lopez", fund_name: "North Fund", tier: 2 as const, quick_fact: null };
   const out = previewEmail(group, "others", 0, lead, "Not relevant? Tell me.");
   assert.equal(text(out.subject), "Vault Extracts for North Fund");
   assert.equal(text(out.body), "Hi Ana,\n\nNorth Fund backs CPG brands next to ours.\n\nJohn\n\nNot relevant? Tell me.");
   assert.ok(out.body.some((s) => s.field === "tier_line" && !s.missing));
-  assert.equal(text(previewEmail(group, "others", 1, lead, "Opt").body), "More for North Fund.\n\nJohn");
+  assert.equal(text(previewEmail(group, "others", 1, lead, "Opt").body), "More for North Fund.\n\nJohn\n\nOpt");
 });
 
 test("a missing value is shown, marked, not silently blank", () => {

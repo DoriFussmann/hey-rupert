@@ -14,7 +14,7 @@ test("toInstantlyVariables: Rupert's fields as Instantly variables", () => {
   assert.equal(toInstantlyVariables("Hi {{first_name}}, {{fund_name}} backed {{ backed_company }}; {{focus}} {{other}}"), "Hi {{firstName}}, {{companyName}} backed {{backed_company}}; {{focus}} {{other}}");
 });
 
-test("groupSequenceSteps: the real text, variables, footer under the first email only, follow-up in the thread", () => {
+test("groupSequenceSteps: the real text, variables, footer under every email, follow-up in the thread", () => {
   const steps = groupSequenceSteps(group, { optOutLine: "If this isn't relevant, tell me.", postalAddress: "230 Frankel Ln", delays: [7], delayUnit: "days" });
   assert.equal(steps.length, 2);
   assert.equal(steps[0].variants[0].subject, "Post-acute care for health plans");
@@ -25,7 +25,7 @@ test("groupSequenceSteps: the real text, variables, footer under the first email
   assert.doesNotMatch(steps[0].variants[0].body.replace(/<div>[^<]*<\/div>|<div><br \/><\/div>/g, ""), /\S/);
   assert.equal(steps[0].delay, 7);
   assert.equal(steps[1].variants[0].subject, "");
-  assert.doesNotMatch(steps[1].variants[0].body, /Frankel/);
+  assert.match(steps[1].variants[0].body, /<div>230 Frankel Ln<\/div>$/);
   assert.equal(steps[1].delay, 0);
 });
 

@@ -77,7 +77,7 @@ test("blockers: client confirmation and every active Core contact approved", () 
   assert.match(buildBlockers({ copyConfirmed: true, copyByType: true, coreFunds: 2, core: [] })[0], /Line up and write/);
 });
 
-test("export: approved text only, opt-out on the first email, waves by position", () => {
+test("export: approved text only, opt-out on every email, waves by position", () => {
   const edited = message("c", { position: 1 });
   edited.emails = [{ ...edited.emails[0], body: "Edited after approval" }, edited.emails[1], edited.emails[2]];
   const all = [message("a"), message("b", { position: 1 }), edited, message("r", { slot: "reserve" })];
@@ -85,7 +85,7 @@ test("export: approved text only, opt-out on the first email, waves by position"
   assert.deepEqual(rows.map((r) => r.email), ["a@north.vc", "b@north.vc"]);
   assert.deepEqual(skipped.map((m) => m.id), ["c"]);
   assert.equal(rows[0].body_1, "Hi Ana,\n\nThree lines.\n\nDana\n\nNot relevant? Tell me.");
-  assert.equal(rows[0].body_2, "One more.\n\nDana");
+  assert.equal(rows[0].body_2, "One more.\n\nDana\n\nNot relevant? Tell me.");
   assert.equal(rows[0].last_name, "Maria Lopez");
   assert.equal(rows[0].tier, "Core");
   assert.equal(rows[1].wave, "2");

@@ -401,7 +401,7 @@ export function sourceCopyIssues(copy: SourceCopy): CopyIssue[] {
 // ---------------------------------------------------------------------------
 // Rendering
 
-/** One email of a group for one fund; fields without a value stay as {{field}}. The opt-out line goes under the first email only. */
+/** One email of a group for one fund; fields without a value stay as {{field}}. The opt-out line goes under every email. */
 export function renderSourceEmail(group: Pick<SourceGroupCopy, "emails">, index: number, values: Record<string, string>, optOutLine: string): CopyEmail {
   const email = group.emails[index] ?? { subject: "", body: "" };
   return renderEmail(email, values, optOutFor(index, optOutLine));

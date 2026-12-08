@@ -634,9 +634,9 @@ export function renderEmail(email: CopyEmail, values: Record<string, string>, op
   return { subject: fill(email.subject), body: optOut ? `${body}\n\n${optOut}` : body };
 }
 
-/** The opt-out line goes under the first email only; the follow-ups sit in the same thread. */
-export function optOutFor(index: number, optOutLine: string) {
-  return index === 0 ? optOutLine : "";
+/** The opt-out line goes under every campaign email, follow-ups included (CAN-SPAM; the Launch Confirmation says each email carries it). */
+export function optOutFor(_index: number, optOutLine: string) {
+  return optOutLine;
 }
 
 /** One group's email for one tier: {{tier_line}} filled for Sphere, Tier 3 and Tier 4. */

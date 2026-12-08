@@ -132,7 +132,7 @@ test("checks: the hook field, 'your fund', a follow-up subject, unknown fields, 
   assert.ok(!sourceEmailIssues({ subject: "S", body: "Your fund backed {{backed_company}}. Raising $2M, closing by year-end." }, 0, "competitor").some((i) => /busy|quarter|\$2M/.test(i.text)));
 });
 
-test("rendering fills the fund's values; the opt-out goes under the first email only", () => {
+test("rendering fills the fund's values; the opt-out goes under every email", () => {
   const funds = outreachFunds(plan);
   const values = sourceValues(funds[0], "Dana");
   const first = renderSourceEmail(good.groups[0], 0, values, good.opt_out_line);
@@ -140,7 +140,7 @@ test("rendering fills the fund's values; the opt-out goes under the first email 
   assert.match(first.body, /Your fund backed SunMed,/);
   assert.ok(first.body.endsWith(good.opt_out_line));
   const follow = renderSourceEmail(good.groups[0], 1, values, good.opt_out_line);
-  assert.ok(!follow.body.includes(good.opt_out_line));
+  assert.ok(follow.body.endsWith(good.opt_out_line));
   // A fund with no hook keeps the field, so the gap is visible.
   assert.match(renderSourceEmail(good.groups[0], 0, sourceValues({ name: "F", bucket: "competitor", hook: "" }), "").body, /\{\{backed_company\}\}/);
 });
