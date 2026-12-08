@@ -474,7 +474,7 @@ export function SourceCopyEditor({
         ) : null}
 
         <label className="mt-xl block border-t border-border pt-lg text-body-sm text-secondary">
-          Opt-out line (first email only)
+          Opt-out line (every email)
           <input
             className={`${inputClass} mt-sm`}
             maxLength={300}

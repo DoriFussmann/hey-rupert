@@ -12,7 +12,7 @@ import { federalHolidayOn } from "./holidays.ts";
 // ---------------------------------------------------------------------------
 // Sending settings
 
-/** Never more than this many delivered emails a day from one inbox, follow-ups included (a bounce doesn't count; see SAME_DAY_SWAP_OVER_CAP). */
+/** The daily limit of emails sent from one inbox, follow-ups included. A bounce counts as sent; a same-day Swap may go over it (SAME_DAY_SWAP_OVER_CAP), as the Service Order 4.2 allows. */
 export const MAX_DAILY_EMAILS = 30;
 
 /**
@@ -284,14 +284,14 @@ export function toInstantlyHtml(value: string) {
 export type LeadMessage = Pick<CoreMessage, "id" | "person" | "fund_name" | "emails" | "slot" | "status" | "approved_hash" | "position">;
 
 /**
- * One contact as an Instantly lead: their own emails as variables. The first
+ * One contact as an Instantly lead: their own emails as variables. Every
  * email ends with the opt-out line and the client's postal address.
  */
 export function leadFor(message: LeadMessage, optOutLine: string, overrideEmail?: string, postalAddress = "") {
   const vars: Record<string, string> = {};
   message.emails.filter((email: CopyEmail) => email.body.trim()).forEach((email: CopyEmail, index) => {
     const optOut = optOutFor(index, optOutLine).trim();
-    const footer = [optOut, index === 0 ? postalAddress.trim() : ""].filter(Boolean).join("\n");
+    const footer = [optOut, postalAddress.trim()].filter(Boolean).join("\n");
     const body = footer ? `${email.body.trimEnd()}\n\n${footer}` : email.body;
     vars[`subject_${index + 1}`] = email.subject.trim();
     vars[`body_${index + 1}`] = toInstantlyHtml(body);

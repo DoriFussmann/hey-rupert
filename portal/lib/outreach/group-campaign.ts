@@ -30,14 +30,14 @@ export function groupEmails(group: Pick<SourceGroupCopy, "emails">): CopyEmail[]
   return group.emails.filter((email) => email.body.trim());
 }
 
-/** The group's sequence steps for Instantly: its real text, the footer under the first email. */
+/** The group's sequence steps for Instantly: its real text, the footer under every email. */
 export function groupSequenceSteps(
   group: Pick<SourceGroupCopy, "emails">,
   options: { optOutLine: string; postalAddress: string; delays: number[]; delayUnit: "days" | "minutes" },
 ) {
   const emails = groupEmails(group);
   return emails.map((email, i) => {
-    const footer = [optOutFor(i, options.optOutLine).trim(), i === 0 ? options.postalAddress.trim() : ""].filter(Boolean).join("\n");
+    const footer = [optOutFor(i, options.optOutLine).trim(), options.postalAddress.trim()].filter(Boolean).join("\n");
     const body = footer ? `${email.body.trimEnd()}\n\n${footer}` : email.body;
     return {
       type: "email",

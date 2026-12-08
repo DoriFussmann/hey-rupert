@@ -233,8 +233,8 @@ export function GoLiveView({
         </div>
         <p className="mt-md max-w-prose text-body-sm text-secondary">
           Each investor gets a first email and a follow-up 5 business days later, in the same thread; anyone who replies gets no more.
-          The pace starts at up to 15 delivered emails a day for the first 10 business days, so your inbox builds a good sending record,
-          and never goes above 30 delivered emails a day (a bounce doesn&apos;t count: another partner at that fund is Swapped in).
+          The pace starts at up to 15 emails sent a day for the first 10 business days, so your inbox builds a good sending record,
+          and then up to 30 a day. A bounced email counts as sent; Rupert may try another partner at that fund in its place, but can&apos;t guarantee it.
           {live ? "" : " Dates assume sending starts the next weekday."}
         </p>
         <LaunchTimeline weeks={plan} live={Boolean(live)} requested={Boolean(requested)} />
@@ -356,8 +356,13 @@ export function GoLiveView({
         <Step n={3} done={false} title="Confirm and Approve the Launch" vt={LAUNCH_VT.confirm}>
           <ul className="mb-md max-w-prose list-disc pl-lg">
             <li>
-              Up to 15 delivered emails a day from your inbox for the first 10 business days, then never more than 30 a day, follow-ups
-              included. A bounce doesn&apos;t count toward the day: another partner at that fund is Swapped in. New investors are added each weekday, mixed across your tiers, until all {total} are reached.
+              Up to 15 emails sent a day from your inbox for the first 10 business days, then up to 30 a day, follow-ups included.
+              New investors are added each weekday, mixed across your tiers, until all {total} are reached.
+            </li>
+            <li>
+              A bounced email counts as sent. Rupert may try to send to another partner at that fund in its place, the same day when
+              there&apos;s time, but can&apos;t guarantee a replacement. Rupert monitors bounce rates and may slow or pause sending to protect
+              your inbox and domain.
             </li>
             <li>Each investor gets a first email and a follow-up 5 business days later, in the same thread. Anyone who replies gets no follow-up.</li>
             <li>Emails go out from your inbox, in your name. Rupert reads every reply first; the ones that need you appear in your Investor Inbox.</li>

@@ -142,5 +142,5 @@ test("rendering fills known fields, the tier line, and adds the opt-out line", (
   const core = renderForTier(copy.core[0], 0, null, { first_name: "Alex" }, "");
   assert.equal(core.body, "Hi Alex,\n\nShort and plain.\n\nDana");
   const followUp = renderForTier(copy.others[0], 1, 2, { first_name: "Alex" }, copy.opt_out_line);
-  assert.ok(!followUp.body.includes(DEFAULT_OPT_OUT_LINE), "follow-ups in the thread carry no opt-out line");
+  assert.ok(followUp.body.includes(DEFAULT_OPT_OUT_LINE), "follow-ups carry the opt-out line too");
 });
