@@ -39,3 +39,27 @@ test("cleanLabels: only allowed labels, once, in the allowed order", () => {
   assert.deepEqual(cleanLabels(["europe", "Mars", "United States", "Europe", 4], ["United States", "Canada", "Europe"]), ["United States", "Europe"]);
   assert.deepEqual(cleanLabels("United States", ["United States"]), []);
 });
+
+test("withLessons: a sector lesson takes removed sectors away, keeping a raw value that also means a kept sector", () => {
+  const f = { id: "F9", name: "Betaworks", stages: ["Seed"], fin: ["Equity"], geo: ["USA"], ind: ["Financial Services", "Software"], vert: ["Fintech", "Web3", "AI/ML", "Crypto & AI"] };
+  const map: Record<string, string[]> = {
+    "industry|Financial Services": ["Financial Services"],
+    "industry|Software": ["Software"],
+    "vertical|Fintech": ["Fintech"],
+    "vertical|Web3": ["Web3"],
+    "vertical|AI/ML": ["AI/ML"],
+    "vertical|Crypto & AI": ["Blockchain", "AI/ML"],
+  };
+  const removal: FundLesson = { ...lesson("F9", "sector", []), removed: ["Financial Services", "fintech", "Web3", "Blockchain"] };
+  const [out] = withLessons([f], [removal], (_f, l) => l, sectorField, (field, raw) => map[`${field}|${raw}`] ?? []);
+  assert.deepEqual(out.ind, ["Software"]);
+  assert.deepEqual(out.vert, ["AI/ML", "Crypto & AI"]);
+  // Without the lookup nothing is taken away.
+  assert.deepEqual(withLessons([f], [removal], (_f, l) => l, sectorField)[0].vert, f.vert);
+});
+
+test("lessonsRevision: a removal alone counts, and changes the fingerprint", () => {
+  const removal: FundLesson = { ...lesson("F9", "sector", []), removed: ["Fintech"] };
+  assert.notEqual(lessonsRevision([removal]), "");
+  assert.notEqual(lessonsRevision([removal]), lessonsRevision([{ ...removal, removed: ["Web3"] }]));
+});
