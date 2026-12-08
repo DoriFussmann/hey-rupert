@@ -10,23 +10,39 @@ export function AppShell({
   brand,
   eyebrow,
   navigation,
+  defaultCollapsed = false,
   children,
 }: {
   brand: string;
   eyebrow: string;
   navigation: ReactNode;
+  /**
+   * Start with the menu collapsed (a live client's portal: they need the room, not the menu). Kept
+   * under its own key, so the new default reaches everyone once and their own choice sticks after.
+   */
+  defaultCollapsed?: boolean;
   children: ReactNode;
 }) {
-  const [collapsed, setCollapsed] = useState(false);
+  const key = defaultCollapsed ? `${STORAGE_KEY}-live` : STORAGE_KEY;
+  const [collapsed, setCollapsed] = useState(defaultCollapsed);
 
   useEffect(() => {
-    setCollapsed(window.localStorage.getItem(STORAGE_KEY) === "1");
-  }, []);
+    try {
+      const stored = window.localStorage.getItem(key);
+      if (stored === "1" || stored === "0") setCollapsed(stored === "1");
+    } catch {
+      // No storage (private mode): the default stands.
+    }
+  }, [key]);
 
   function toggle() {
     setCollapsed((current) => {
       const next = !current;
-      window.localStorage.setItem(STORAGE_KEY, next ? "1" : "0");
+      try {
+        window.localStorage.setItem(key, next ? "1" : "0");
+      } catch {
+        // Not remembered; the click still works.
+      }
       return next;
     });
   }
