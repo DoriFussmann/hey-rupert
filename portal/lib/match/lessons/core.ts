@@ -1,9 +1,10 @@
 // Lessons for Rupert: fixes to a Fund Database record, made by the admin in
 // Step 2C / 3C when the fund's own website contradicts the record ("it does
 // invest in the US"). Each lesson adds values to one field of one fund when
-// the database is loaded for matching, for every client. The provider file
-// is never edited: re-uploads keep the lesson, and removing it removes what
-// it added. Pure module.
+// the database is loaded for matching, for every client. A sector lesson can
+// also take sectors away ("it doesn't invest in fintech"). The provider file
+// is never edited: re-uploads keep the lesson, and removing it undoes it.
+// Pure module.
 
 import { createHash } from "node:crypto";
 
@@ -15,6 +16,8 @@ export type FundLesson = {
   field: LessonField;
   /** Taxonomy labels added to the fund for the field. */
   labels: string[];
+  /** Sector lessons only: taxonomy labels taken away from the fund (the provider lists them, the fund doesn't invest there). */
+  removed?: string[];
   note: string;
   by: string | null;
   at: string;
@@ -24,16 +27,19 @@ export type FundLesson = {
 type LessonFirm = { id: string; stages: string[]; fin: string[]; geo: string[]; ind: string[]; vert: string[] };
 
 /**
- * The firms with every lesson's values added (never removing one). `rawFor`
- * turns a taxonomy label into a raw value the taxonomy maps to it;
- * `sectorField` says whether a sector label is an industry (broad) or a
- * vertical (null: not a sector the taxonomy knows, skipped).
+ * The firms with every lesson's values added, and a sector lesson's removed sectors taken away.
+ * `rawFor` turns a taxonomy label into a raw value the taxonomy maps to it; `sectorField` says
+ * whether a sector label is an industry (broad) or a vertical (null: not a sector the taxonomy
+ * knows, skipped). `labelsOf` gives the sector labels a raw industry / vertical value maps to: a raw
+ * value is taken away only when every label it maps to is removed (one that also means a kept
+ * sector stays). Without `labelsOf`, nothing is taken away.
  */
 export function withLessons<F extends LessonFirm>(
   firms: F[],
   lessons: FundLesson[],
   rawFor: (field: string, label: string) => string,
   sectorField: (label: string) => "industry" | "vertical" | null,
+  labelsOf?: (field: "industry" | "vertical", raw: string) => string[],
 ): F[] {
   if (!lessons.length) return firms;
   const byFirm = new Map<string, FundLesson[]>();
@@ -55,6 +61,15 @@ export function withLessons<F extends LessonFirm>(
           if (field) add(field === "industry" ? next.ind : next.vert, rawFor(field, label));
         }
       }
+      const removed = new Set((lesson.field === "sector" ? (lesson.removed ?? []) : []).map((l) => l.toLowerCase()));
+      if (removed.size && labelsOf) {
+        const keep = (field: "industry" | "vertical") => (raw: string) => {
+          const labels = labelsOf(field, raw);
+          return !(labels.length && labels.every((l) => removed.has(l.toLowerCase())));
+        };
+        next.ind = next.ind.filter(keep("industry"));
+        next.vert = next.vert.filter(keep("vertical"));
+      }
     }
     return { ...f, ...next };
   });
@@ -62,7 +77,10 @@ export function withLessons<F extends LessonFirm>(
 
 /** A fingerprint of the lessons, so a new one shows as "the data changed since". "" when none. */
 export function lessonsRevision(lessons: FundLesson[]): string {
-  const lines = lessons.filter((l) => l.labels.length).map((l) => `${l.firmId}|${l.field}|${[...l.labels].sort().join(",")}`).sort();
+  const lines = lessons
+    .filter((l) => l.labels.length || l.removed?.length)
+    .map((l) => `${l.firmId}|${l.field}|${[...l.labels].sort().join(",")}${l.removed?.length ? `|-${[...l.removed].sort().join(",")}` : ""}`)
+    .sort();
   if (!lines.length) return "";
   return createHash("sha256").update(lines.join("\n")).digest("hex").slice(0, 12);
 }

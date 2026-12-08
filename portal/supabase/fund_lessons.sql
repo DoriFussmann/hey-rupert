@@ -26,3 +26,7 @@ create table if not exists public.fund_lessons (
 
 -- No policies on purpose: only the service role (server code) reads or writes.
 alter table public.fund_lessons enable row level security;
+
+-- Dec 8, 2026: a sector lesson can also take sectors away (the provider lists
+-- them, the fund's own site and deals say it doesn't invest there).
+alter table public.fund_lessons add column if not exists removed_labels text[] not null default '{}';
