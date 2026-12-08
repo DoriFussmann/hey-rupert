@@ -442,7 +442,8 @@ export function LivePanel({ clientId }: { clientId: string }) {
                   ) : null}
                   {email ? (
                     <div className="grid gap-sm rounded-card border border-border px-md py-md text-body-sm">
-                      <p className="text-label uppercase tracking-label text-muted">Email to the client</p>
+                      <p className="text-label uppercase tracking-label text-muted">Email to the client: draft, not sent yet</p>
+                      <p className="text-muted">Review and edit it. Nothing goes out until you click Send Launch Package below.</p>
                       <input className={inputClass} value={email.subject} aria-label="Subject" onChange={(e) => setEmail({ ...email, subject: e.target.value })} />
                       <AutoTextarea className={inputClass} value={email.body} aria-label="Email" onChange={(e) => setEmail({ ...email, body: e.target.value })} />
                       <p className="text-muted">Check the invoice link in the email matches the one above.</p>
@@ -476,7 +477,7 @@ export function LivePanel({ clientId }: { clientId: string }) {
                       title={state.campaignReady ? undefined : (state.campaignNote ?? "Build the campaign first.")}
                       onClick={() => void draftEmail()}
                     >
-                      {busy ? "Working…" : state.step ? "Send the launch package again…" : "Send Launch Package…"}
+                      {busy ? "Working…" : state.step ? "Draft the Launch Email Again" : "Draft the Launch Email"}
                     </button>
                   )}
                   <button
