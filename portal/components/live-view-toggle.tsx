@@ -1,5 +1,11 @@
 import Link from "next/link";
 
+// No prefetch on these links (nor on the tier filters or the portal and admin
+// navs): each is this same page with another view, and the browser fetched
+// every one of them the moment the page showed. For a client with a few
+// thousand contacts that was eight full loads of the page at once, each
+// slowing the others and the page the person actually asked for.
+
 // The toggle beside the "Live Campaign" title: Campaign Analytics, Investor Inbox or Engagement
 // Tracker. The chosen one shows right under the Live banner. Plain links; no client script.
 
@@ -24,7 +30,7 @@ export function LiveViewToggle({ view }: { view: LiveView }) {
       {LIVE_VIEWS.map((v) => {
         const on = v.value === view;
         return (
-          <Link
+          <Link prefetch={false}
             key={v.value}
             href={liveViewPath(v.value)}
             aria-current={on ? "page" : undefined}

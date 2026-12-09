@@ -40,7 +40,7 @@ export function PipelineBoard({
         {FILTERS.map((f) => {
           const on = f.tier === tier;
           return (
-            <Link
+            <Link prefetch={false}
               key={f.label}
               href={f.tier ? `${basePath}${join}tier=${f.tier}` : basePath}
               aria-current={on ? "page" : undefined}

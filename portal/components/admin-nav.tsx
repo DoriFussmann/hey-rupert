@@ -73,7 +73,7 @@ function Menu({
                 const href = item.hash ? `${item.href}#${item.hash}` : item.href;
                 return (
                   <li key={href}>
-                    <Link
+                    <Link prefetch={false}
                       href={href}
                       aria-current={active ? "page" : undefined}
                       onClick={() => onPick(item.hash ?? "")}
@@ -127,13 +127,13 @@ export function AdminTopBar({ unreadCount = 0, deskCount = 0 }: { unreadCount?: 
   return (
     <header className="sticky top-0 z-30 border-b border-border bg-surface">
       <div ref={bar} className="relative flex flex-wrap items-center gap-x-lg gap-y-xs px-md py-sm lg:px-xl">
-        <Link href="/admin" className="flex items-baseline gap-sm no-underline">
+        <Link prefetch={false} href="/admin" className="flex items-baseline gap-sm no-underline">
           <span className="font-light text-h4 tracking-headline text-heading">Rupert</span>
           <span className="text-label uppercase tracking-label text-muted">Admin</span>
         </Link>
         <nav aria-label="Admin" className="flex flex-wrap items-center gap-xs">
           {/* Clients & Prospects is the home page: one button, no menu. */}
-          <Link
+          <Link prefetch={false}
             href={CLIENTS_NAV_HREF}
             aria-current={isClientsPath(pathname) ? "page" : undefined}
             className={`flex items-center gap-xs rounded-md px-sm py-xs text-body-sm no-underline transition-colors duration-hover ${
@@ -178,7 +178,7 @@ export function AdminTopBar({ unreadCount = 0, deskCount = 0 }: { unreadCount?: 
             );
           })}
           {/* The Desk is checked daily: its own link, with what is waiting on us. */}
-          <Link
+          <Link prefetch={false}
             href={DESK_NAV_HREF}
             aria-current={isDeskPath(pathname) ? "page" : undefined}
             className={`flex items-center gap-xs rounded-md px-sm py-xs text-body-sm no-underline transition-colors duration-hover ${
