@@ -3,7 +3,7 @@ import { EmptyState } from "@/components/empty-state";
 import { PageHeader } from "@/components/page-header";
 import { DeskFilters } from "@/components/desk/desk-filters";
 import { AssetShelf, DeskCard, ItemList, ItemRow } from "@/components/desk/desk-parts";
-import { getPortalView } from "@/lib/data";
+import { getPortalShell } from "@/lib/data";
 import {
   arrangeItems,
   assetShelf,
@@ -33,7 +33,7 @@ export default async function DeskPage({
 }: {
   searchParams?: { step?: string; type?: string; status?: string };
 }) {
-  const { client, viewAs } = await getPortalView();
+  const { client, viewAs } = await getPortalShell();
 
   if (!client || !isServiceRoleConfigured()) {
     return (

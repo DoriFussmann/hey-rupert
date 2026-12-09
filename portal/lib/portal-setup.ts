@@ -1,5 +1,5 @@
 import "server-only";
-import { getPortalView } from "@/lib/data";
+import { getPortalShell, getPortalView } from "@/lib/data";
 import {
   getSetupItems,
   type SetupItem,
@@ -7,9 +7,12 @@ import {
   type SetupStepState,
 } from "@/lib/setup";
 
-/** The signed-in client's Setup state, for the portal Setup pages. */
+/**
+ * The signed-in client's Setup state, for the portal Setup pages. With a step,
+ * its row comes with its content; without one, statuses only.
+ */
 export async function getPortalSetup(step?: SetupStepId) {
-  const { client, viewAs } = await getPortalView();
+  const { client, viewAs } = await (step ? getPortalView() : getPortalShell());
   const items = getSetupItems(client);
   const item: SetupItem | null = step
     ? (items.find((entry) => entry.id === step) ?? null)

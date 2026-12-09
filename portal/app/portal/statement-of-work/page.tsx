@@ -1,11 +1,11 @@
 import { redirect } from "next/navigation";
 import { StatementOfWorkPanel } from "@/app/portal/statement-of-work/statement-of-work-panel";
-import { getPortalView } from "@/lib/data";
+import { getPortalShell } from "@/lib/data";
 import { isSupabaseConfigured } from "@/lib/env";
 import { isEngagementStage } from "@/lib/types";
 
 export default async function StatementOfWorkPage() {
-  const { client, viewAs } = await getPortalView();
+  const { client, viewAs } = await getPortalShell();
 
   if (
     isSupabaseConfigured() &&

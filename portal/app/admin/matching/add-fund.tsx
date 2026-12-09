@@ -1,9 +1,10 @@
 "use client";
+import { loadPart } from "@/app/admin/matching/load-part";
 import { askConfirm } from "@/components/confirm-dialog";
 
 import { createContext, useCallback, useContext, useEffect, useId, useState, type ReactNode } from "react";
 import { inputClass, labelClass, primaryButton, secondaryButton, smallButton } from "@/app/admin/clients/[id]/match/ui";
-import { deleteManualFund, fillManualFund, huntManualEmails, loadManualFunds, saveManualFund } from "@/app/admin/manual-fund-actions";
+import { deleteManualFund, fillManualFund, huntManualEmails, saveManualFund } from "@/app/admin/manual-fund-actions";
 import type { AddedContact, AddedFund } from "@/lib/match/added/core";
 import type { ManualFundInput, ManualOptions } from "@/lib/match/added/manual";
 
@@ -31,7 +32,7 @@ export function AddFundProvider({ clientId, onChanged, children }: { clientId: s
   const [flags, setFlags] = useState({ hunter: false, claude: false });
   const [error, setError] = useState<string | null>(null);
   const reload = useCallback(async () => {
-    const r = await loadManualFunds(clientId);
+    const r = await loadPart("funds", clientId);
     if (!r.ok) {
       setError(r.error);
       return;

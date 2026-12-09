@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { BackLink } from "@/components/back-link";
 import { DeskCard, MessageThread, StatusChip, itemMeta } from "@/components/desk/desk-parts";
-import { getPortalView } from "@/lib/data";
+import { getPortalShell } from "@/lib/data";
 import { DESK_PATH, STEP_OPEN_LABEL, isDeskId } from "@/lib/desk";
 import { loadDeskItem, signDeskFiles } from "@/lib/desk-server";
 import { isServiceRoleConfigured } from "@/lib/env";
@@ -14,7 +14,7 @@ export const metadata = { title: "The Desk" };
 
 /** One item on the client's Desk: what was asked, every answer, and the reply box. */
 export default async function DeskItemPage({ params }: { params: { itemId: string } }) {
-  const { client, viewAs } = await getPortalView();
+  const { client, viewAs } = await getPortalShell();
   if (!client || !isServiceRoleConfigured() || !isDeskId(params.itemId)) notFound();
 
   const supabase = createServiceClient();

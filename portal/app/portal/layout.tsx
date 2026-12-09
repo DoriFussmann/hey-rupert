@@ -4,7 +4,7 @@ import { PortalNav } from "@/components/portal-nav";
 import { ViewAsBanner, ViewerBanner } from "@/components/view-as-banner";
 import { requirePortalUser } from "@/lib/auth";
 import { bookCallHref } from "@/lib/book-call";
-import { getPortalView } from "@/lib/data";
+import { getPortalShell } from "@/lib/data";
 import { countWaitingOnClient } from "@/lib/desk-server";
 import { isServiceRoleConfigured, isSupabaseConfigured } from "@/lib/env";
 import { createServiceClient } from "@/lib/supabase/admin";
@@ -41,7 +41,7 @@ export default async function PortalLayout({
     await requirePortalUser();
   }
 
-  const { client, viewAs, viewer } = await getPortalView();
+  const { client, viewAs, viewer } = await getPortalShell();
   const setupItems = getSetupItems(client);
   const deskWaiting =
     client && isServiceRoleConfigured() ? await countWaitingOnClient(createServiceClient(), client.id) : 0;

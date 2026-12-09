@@ -9,7 +9,7 @@ import type { createServiceClient } from "@/lib/supabase/admin";
 import { sendAdminEmail } from "@/lib/email";
 import { getEmail, isInstantlyConfigured } from "@/lib/instantly";
 import { selectAll } from "@/lib/match/db-server";
-import { loadOutreachMessages } from "@/lib/outreach/core-server";
+import { loadOutreachMessages, type OutreachMessageView } from "@/lib/outreach/core-server";
 import { asCoreEmails } from "@/lib/outreach/core";
 import {
   testAddressId,
@@ -600,8 +600,8 @@ export async function setClientReplyStatus(supabase: ServiceClient, clientId: st
 export type ClientFund = { firm_id: string; fund: string; contacts: string; tier: number; stage: PipelineStage; answer: string };
 
 /** The client's funds by stage, and totals. Only released replies count. */
-export async function clientLiveData(supabase: ServiceClient, clientId: string) {
-  const messages = await loadOutreachMessages(supabase, clientId);
+export async function clientLiveData(supabase: ServiceClient, clientId: string, preloaded?: OutreachMessageView[]) {
+  const messages = preloaded ? { ok: true as const, value: preloaded } : await loadOutreachMessages(supabase, clientId);
   if (!messages.ok) return { funds: [] as ClientFund[], totals: clientTotals([], []) };
   const active = messages.value.filter((m) => m.slot === "active");
   const released = await supabase.from("outreach_replies").select("firm_id, label").eq("client_id", clientId).eq("visibility", "released");

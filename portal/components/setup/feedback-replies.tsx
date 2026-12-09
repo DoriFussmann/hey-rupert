@@ -1,4 +1,4 @@
-import { getPortalView } from "@/lib/data";
+import { getPortalShell } from "@/lib/data";
 import { formatDateAtTime } from "@/lib/format";
 import { REPLY_STATUS_LABEL, type ReplyStatus } from "@/lib/feedback-points";
 import { listReplyRows } from "@/lib/feedback-points-server";
@@ -17,7 +17,7 @@ const STATUS_TONE: Record<ReplyStatus, string> = {
  * Only replies Rupert has sent ("Respond") are shown.
  */
 export async function FeedbackReplies({ step }: { step: ViewerCommentStep }) {
-  const { client } = await getPortalView();
+  const { client } = await getPortalShell();
   if (!client?.id) return null;
   const rows = (await listReplyRows(client.id, step)).filter((row) => row.publishedAt);
   if (rows.length === 0) return null;
