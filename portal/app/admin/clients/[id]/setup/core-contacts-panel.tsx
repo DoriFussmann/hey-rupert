@@ -1,4 +1,5 @@
 "use client";
+import { loadPanel } from "@/app/admin/clients/[id]/setup/panel-load";
 import { askConfirm } from "@/components/confirm-dialog";
 
 import { EmailBodyField } from "@/components/email-body-field";
@@ -6,7 +7,6 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   approveCoreAction,
   editCoreAction,
-  loadCoreAction,
   setCoreSlotAction,
   syncCoreAction,
   writeCoreAction,
@@ -219,7 +219,7 @@ export function CoreContactsPanel({ clientId, claudeReady }: { clientId: string;
   const [typeFilter, setTypeFilter] = useState("");
 
   const refresh = useCallback(async () => {
-    const result = await loadCoreAction(clientId);
+    const result = await loadPanel("core", clientId);
     if (!result.ok) setLoadError(result.error);
     else {
       setLoadError(null);

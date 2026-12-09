@@ -1,8 +1,8 @@
 "use client";
+import { loadPanel } from "@/app/admin/clients/[id]/setup/panel-load";
 import { askConfirm } from "@/components/confirm-dialog";
 
 import type { PreviewLeads } from "@/lib/outreach/preview";
-import { loadPreviewLeadsAction, loadSourceWorkspaceAction } from "@/app/admin/outreach-actions";
 import { EmailBodyField } from "@/components/email-body-field";
 import { useEffect, useMemo, useState } from "react";
 import { draftClientEmailCopy, draftClientTypedCopy } from "@/app/admin/agent-actions";
@@ -134,7 +134,7 @@ export function EmailCopyPanel({
   useEffect(() => {
     if (!groupsKey) return;
     let live = true;
-    void loadPreviewLeadsAction(clientId).then((result) => {
+    void loadPanel("leads", clientId).then((result) => {
       if (live && result.ok) setPreviewLeads(result.leads);
     });
     return () => {
@@ -149,7 +149,7 @@ export function EmailCopyPanel({
   useEffect(() => {
     if (!bySource) return;
     let live = true;
-    void loadSourceWorkspaceAction(clientId)
+    void loadPanel("source", clientId)
       .then((result) => {
         if (!live) return;
         if (!result.ok) return setWorkspaceError(result.error);

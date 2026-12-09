@@ -1,11 +1,11 @@
 "use client";
+import { loadPanel } from "@/app/admin/clients/[id]/setup/panel-load";
 import { askConfirm } from "@/components/confirm-dialog";
 
 import { useCallback, useEffect, useState } from "react";
 import {
   buildCampaignAction,
   draftBlurbAction,
-  loadCampaignAction,
   overrideKnownAction,
   saveBlurbAction,
 } from "@/app/admin/outreach-campaign-actions";
@@ -35,7 +35,7 @@ export function CampaignPanel({ clientId, claudeReady, bySource = false }: { cli
 
   useEffect(() => {
     void (async () => {
-      const result = await loadCampaignAction(clientId);
+      const result = await loadPanel("campaign", clientId);
       if (result.ok) apply(result.state);
       else setMessage({ kind: "error", text: result.error });
     })();
