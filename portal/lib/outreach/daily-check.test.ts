@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DEFAULT_LIVE_SETTINGS } from "./live.ts";
+import { plannedByDayOf } from "./readiness-flow.ts";
 import {
   bounceSwaps,
   checkDay,
@@ -116,21 +117,63 @@ test("rule: the campaign, the inbox and sending from the War Room's cells; worst
   assert.match(inbox.lessons[0], /step 11 \(Inbox Connection\)/);
 });
 
-test("the day's plan from stored data: weekly planned days, loaded first emails, follow-ups due", () => {
+test("the day's plan: new leads from the week's stored plan, loaded first emails, follow-ups due", () => {
   const contacts: DailyContact[] = [
-    // Planned by the weekly push for Tue Dec 8 (pushed Sat).
+    // Pushed by the weekly push for Tue Dec 8 (Sat).
     { id: "a", slot: "active", pushed_at: "2026-12-05T20:00:00Z", planned_send_day: "2026-12-08" },
     { id: "b", slot: "active", pushed_at: "2026-12-05T20:00:00Z", planned_send_day: "2026-12-08" },
     { id: "c", slot: "active", pushed_at: "2026-12-05T20:00:00Z", planned_send_day: "2026-12-09" },
     // First email Tue Dec 1 → follow-up 7 days later, Tue Dec 8; one replied before.
-    { id: "d", slot: "active", pushed_at: "2026-12-01T01:00:00Z" },
+    { id: "d", slot: "active", pushed_at: "2026-12-01T01:00:00Z", sent_at: "2026-12-01T15:00:00Z" },
     { id: "e", slot: "active", pushed_at: "2026-12-01T01:00:00Z", replied_at: "2026-12-03T15:00:00Z" },
   ];
-  const p = dayPlan({ contacts, day: "2026-12-08", settings: S, followups: 1, sendStartDay: null, paceStart: "2026-11-30" });
+  const p = dayPlan({ contacts, day: "2026-12-08", settings: S, followups: 1, sendStartDay: null, paceStart: "2026-11-30", weeklyPlan: 2 });
   assert.deepEqual([p.plannedNew, p.plannedBy, p.loaded, p.followupsDue, p.total, p.cap], [2, "weekly", 2, 1, 3, 15]);
-  // No weekly plan that week: the plan is what the evening push loaded.
-  const nightly = dayPlan({ contacts: [{ id: "x", slot: "active", pushed_at: "2026-12-08T01:00:00Z" }], day: "2026-12-08", settings: S, followups: 1, sendStartDay: null, paceStart: "2026-11-02" });
-  assert.deepEqual([nightly.plannedNew, nightly.plannedBy, nightly.cap], [1, "nightly", 30]);
+  // No stored plan for the week: planned = what was loaded.
+  const none = dayPlan({ contacts, day: "2026-12-08", settings: S, followups: 1, sendStartDay: null, paceStart: "2026-11-02" });
+  assert.deepEqual([none.plannedNew, none.plannedBy, none.cap], [2, "loaded", 30]);
+});
+
+test("the week's plan wanted 20 for Monday, 15 loaded: a watch, 5 of 20 not loaded", () => {
+  const pushed = Array.from({ length: 15 }, (_, i): DailyContact => ({ id: `p${i}`, slot: "active", pushed_at: "2026-12-12T20:00:00Z", planned_send_day: "2026-12-14" }));
+  const p = dayPlan({ contacts: pushed, day: "2026-12-14", settings: S, followups: 1, sendStartDay: null, paceStart: "2026-11-02", weeklyPlan: 20 });
+  assert.deepEqual([p.plannedNew, p.loaded], [20, 15]);
+  const r = dailyVerdict(input({ plan: p, ready: 0 }));
+  assert.equal(r.verdict, "watch");
+  assert.equal(r.findings[0].what, "5 of 20 planned first emails not loaded.");
+  // The same day with no stored weekly plan: no shortfall is claimed.
+  const q = dayPlan({ contacts: pushed, day: "2026-12-14", settings: S, followups: 1, sendStartDay: null, paceStart: "2026-11-02" });
+  assert.equal(q.plannedBy, "loaded");
+  assert.equal(dailyVerdict(input({ plan: q, ready: 0 })).findings.some((f) => /not loaded/.test(f.what)), false);
+});
+
+test("a planned contact Swapped out before it went doesn't count; its Swap holds the place", () => {
+  const contacts: DailyContact[] = [
+    { id: "a", slot: "active", pushed_at: "2026-12-05T20:00:00Z", planned_send_day: "2026-12-08" },
+    { id: "b", slot: "removed", pushed_at: "2026-12-05T20:00:00Z", planned_send_day: "2026-12-08" },
+    { id: "b2", slot: "active", pushed_at: "2026-12-07T15:00:00Z", planned_send_day: "2026-12-08", replaces_message_id: "b" },
+    // Went, then bounced and moved out: it held its place that day.
+    { id: "c", slot: "removed", pushed_at: "2026-12-05T20:00:00Z", planned_send_day: "2026-12-08", sent_at: "2026-12-08T15:00:00Z", bounced_at: "2026-12-08T15:05:00Z" },
+  ];
+  const p = dayPlan({ contacts, day: "2026-12-08", settings: S, followups: 1, sendStartDay: null, paceStart: "2026-11-02", weeklyPlan: 3 });
+  assert.equal(p.loaded, 3);
+  assert.equal(dailyVerdict(input({ plan: p })).label, "All good");
+});
+
+test("Instantly couldn't be read: a watch saying so, no lesson, and the day isn't saved", () => {
+  const unknown = { state: "watch" as const, value: "Unknown", detail: "Couldn't confirm with Instantly that the campaign is running: 429." };
+  const r = dailyVerdict(input({ cells: { running: unknown, inbox: ok, sending: ok } }));
+  assert.equal(r.verdict, "watch");
+  assert.deepEqual(r.lessons, []);
+  assert.equal(r.unreadable, true);
+  assert.match(r.findings[0].what, /^Couldn't read Instantly: the campaign's status\./);
+  const inbox = dailyVerdict(input({ cells: { running: ok, inbox: { state: "watch", value: "Not checked", detail: "x" }, sending: ok }, limit: null }));
+  assert.match(inbox.findings[0].what, /the inbox's status, the daily limit/);
+  assert.equal(inbox.unreadable, true);
+  assert.equal(dailyVerdict(input()).unreadable, false);
+  // A real finding alongside still gives its lesson (it comes from Rupert's own data).
+  const both = dailyVerdict(input({ cells: { running: unknown, inbox: ok, sending: ok }, plan: plan({ loaded: 15 }), ready: 0 }));
+  assert.equal(both.lessons.length, 1);
 });
 
 test("sends and bounces of the day: last send time; each bounce's Swap", () => {
@@ -169,7 +212,20 @@ test("the 5-day strip: saved verdict first; else from planned vs sent; today nev
   assert.equal(stripVerdict({ planned: 30, sent: 25 }), "watch");
   assert.equal(stripVerdict({ planned: 30, sent: 10 }), "problem");
   assert.equal(stripVerdict({ planned: 0, sent: 0 }), "none");
+  // The worse of the saved verdict and the numbers'.
   assert.equal(stripVerdict({ planned: 30, sent: 30, saved: "watch" }), "watch");
+  assert.equal(stripVerdict({ planned: 30, sent: 10, saved: "ok" }), "problem");
+  assert.equal(stripVerdict({ planned: 0, sent: 0, saved: "watch" }), "watch");
   assert.equal(stripVerdict({ planned: 30, sent: 5, inProgress: true }), "watch");
   assert.deepEqual(lastSendingDays("2026-12-08"), ["2026-12-02", "2026-12-03", "2026-12-04", "2026-12-07", "2026-12-08"]);
+});
+
+test("the plan step 17 stores per day: loaded before + the slots the push fills", () => {
+  const days = [
+    { day: "2026-12-14", sending: true, loaded: 3, needed: 12 },
+    { day: "2026-12-15", sending: true, loaded: 0, needed: 15 },
+    { day: "2026-12-16", sending: false, loaded: 0, needed: 0 },
+  ];
+  const pushDays = [...Array(12).fill("2026-12-14"), ...Array(5).fill("2026-12-15")];
+  assert.deepEqual(plannedByDayOf({ days } as unknown as Parameters<typeof plannedByDayOf>[0], pushDays), { "2026-12-14": 15, "2026-12-15": 5 });
 });

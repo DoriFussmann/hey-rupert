@@ -561,6 +561,17 @@ export function plannedDays(plan: Pick<WeekPlan, "days">): string[] {
   return plan.days.filter((d) => d.sending).flatMap((d) => Array.from({ length: Math.max(0, d.needed) }, () => d.day));
 }
 
+/**
+ * The week's plan for new leads per sending day, stored with step 17 for the Daily Check: what each
+ * day already had loaded plus the slots this push fills (`days`: plannedDays up to To add).
+ */
+export function plannedByDayOf(plan: Pick<WeekPlan, "days">, days: readonly string[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const d of plan.days.filter((x) => x.sending)) out[d.day] = d.loaded;
+  for (const d of days) out[d] = (out[d] ?? 0) + 1;
+  return out;
+}
+
 /** "Mon 30, Tue 28": the planned days of a list, counted. */
 export function byDayText(days: readonly string[]) {
   const counts = new Map<string, number>();

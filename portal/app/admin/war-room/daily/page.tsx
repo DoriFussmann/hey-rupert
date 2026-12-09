@@ -28,7 +28,7 @@ function Strip({ days }: { days: StripDay[] }) {
   return (
     <span className="mt-[3px] flex items-center gap-[3px]" aria-label="Last 5 sending days">
       {days.map((d) => (
-        <span key={d.day} title={`${dayShort(d.day)}: ${d.planned} planned, ${d.sent} sent`} className={`inline-block h-[8px] w-[8px] rounded-full ${DOT[d.verdict]}`} />
+        <span key={d.day} title={`${dayShort(d.day)}: ${d.planned} planned, ${d.sent} sent${d.checkedAt ? ` · checked ${eastern(d.checkedAt, { weekday: "short", hour: "numeric", minute: "2-digit" })} ET` : " · not checked that day"}`} className={`inline-block h-[8px] w-[8px] rounded-full ${DOT[d.verdict]}`} />
       ))}
     </span>
   );
@@ -50,9 +50,10 @@ function Row({ r, isToday }: { r: DailyRow; isToday: boolean }) {
           </Link>
           <Strip days={r.strip} />
         </td>
-        <td className={`${TD_NUM} ${muted}`} title={`${p.plannedNew} new (${p.plannedBy === "weekly" ? "planned by the weekly push" : "loaded by the evening push: no weekly plan for this week"}) + ${p.followupsDue} follow-ups`}>
+        <td className={`${TD_NUM} ${muted}`} title={`${p.plannedNew} new (${p.plannedBy === "weekly" ? "the week's plan, stored by Weekly Readiness's push" : "no weekly plan stored for this week: planned = what was loaded"}) + ${p.followupsDue} follow-ups`}>
           {r.off ? "—" : `${p.plannedNew} + ${p.followupsDue} = ${p.total}`}
           {r.off ? null : <span className="text-secondary"> / {p.cap}</span>}
+          {!r.off && p.plannedBy === "loaded" ? <span className="block text-[11px] text-secondary">planned = what was loaded</span> : null}
         </td>
         <td className={`${TD_NUM} ${muted}`}>
           {r.off ? "—" : p.loaded}

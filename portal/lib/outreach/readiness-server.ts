@@ -105,6 +105,7 @@ import {
   selectWeekLeads,
   landedCell,
   plannedDays,
+  plannedByDayOf,
   pushCell,
   type LandedCampaign,
   type PushNumbers,
@@ -1449,7 +1450,10 @@ async function weekSelection(supabase: ServiceClient, ctx: Context, stored: Reco
   };
   const preview: PushPreviewLead[] = pick.push.map((m, i) => ({ id: m.id, person: m.person.name, fund: m.fund_name, campaign: label(m), plannedDay: days[i] ?? days[days.length - 1] ?? ctx.weekStart }));
   const failedRecheck = pick.failed.map((f) => `${f.lead.person.name} (${f.lead.fund_name}): ${f.reason}`);
-  return { limit, days: days.slice(0, limit), ready: pick.push, already, preview, label, failedRecheck };
+  // The week's plan for new leads per day, stored with the push for the Daily Check: what each day
+  // already had loaded plus the slots this push fills (up to To add).
+  const plannedByDay = plannedByDayOf(plan, days.slice(0, limit));
+  return { limit, days: days.slice(0, limit), ready: pick.push, already, preview, label, failedRecheck, plannedByDay };
 }
 
 /** Shared delivery proof per address (contact_delivery: the table the nightly check reads), for the re-check. */
@@ -1515,9 +1519,9 @@ async function pushStep(supabase: ServiceClient, ctx: Context, stored: Record<st
       first_pushed_at: first,
       last_pushed_at: pushedNow > 0 ? new Date().toISOString() : undefined,
       pushed_by: by,
-      result: { ...numbers, perCampaign, byDay: byDayText(planned.map((m) => m.planned_send_day!)) },
+      result: { ...numbers, perCampaign, byDay: byDayText(planned.map((m) => m.planned_send_day!)), plannedByDay: pick.plannedByDay },
     });
-    return stamp(pushCell(numbers), { ...numbers, perCampaign, weekPushed: planned.length, byDay: byDayText(planned.map((m) => m.planned_send_day!)) });
+    return stamp(pushCell(numbers), { ...numbers, perCampaign, weekPushed: planned.length, byDay: byDayText(planned.map((m) => m.planned_send_day!)), plannedByDay: pick.plannedByDay });
   } catch (err) {
     await release({});
     throw err;

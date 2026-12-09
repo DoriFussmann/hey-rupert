@@ -59,6 +59,11 @@ export type DailyCheck = {
   errors: string[];
 };
 
+/** How long one client's limit read may take before it counts as unread (the page has 60 s in all). */
+const LIMIT_READ_MS = 8_000;
+
+const withTimeout = <T,>(p: Promise<T>, ms: number) => Promise.race([p, new Promise<never>((_, reject) => setTimeout(() => reject(new Error("timed out")), ms))]);
+
 /** The lowest daily limit across a client's running campaigns in Instantly; null when any can't be read. */
 async function instantlyLimit(campaignIds: string[]): Promise<number | null> {
   if (!isInstantlyConfigured() || campaignIds.length === 0) return null;
@@ -71,11 +76,45 @@ async function instantlyLimit(campaignIds: string[]): Promise<number | null> {
   return limits.some((l) => l == null) ? null : Math.min(...(limits as number[]));
 }
 
-/** Saved verdicts by client and day (empty when the table isn't there). */
-async function savedVerdicts(supabase: ServiceClient, days: string[]): Promise<{ map: Map<string, Verdict>; error: string | null }> {
-  const { data, error } = await supabase.from("daily_checks").select("client_id, day, verdict").in("day", days);
+/** Saved verdicts (and when they were saved) by client and day (empty when the table isn't there). */
+async function savedVerdicts(supabase: ServiceClient, days: string[]): Promise<{ map: Map<string, { verdict: Verdict; checkedAt: string | null }>; error: string | null }> {
+  const { data, error } = await supabase.from("daily_checks").select("client_id, day, verdict, checked_at").in("day", days);
   if (error) return { map: new Map(), error: error.message };
-  return { map: new Map(((data ?? []) as { client_id: unknown; day: unknown; verdict: unknown }[]).map((r) => [`${r.client_id}|${String(r.day).slice(0, 10)}`, r.verdict as Verdict])), error: null };
+  const rows = (data ?? []) as { client_id: unknown; day: unknown; verdict: unknown; checked_at: unknown }[];
+  return { map: new Map(rows.map((r) => [`${r.client_id}|${String(r.day).slice(0, 10)}`, { verdict: r.verdict as Verdict, checkedAt: r.checked_at ? String(r.checked_at) : null }])), error: null };
+}
+
+const mondayOf = (day: string) => addDays(day, -((new Date(`${day}T12:00:00Z`).getUTCDay() + 6) % 7));
+
+/**
+ * The weeks' stored plans for new leads per day: Weekly Readiness step 17's `plannedByDay`
+ * (weekly_readiness.steps.s17.data.plannedByDay, written by the push since 2026-12-08), per client
+ * and week. A client held out of a week, or a week pushed before that field, has no plan.
+ */
+async function weeklyPlans(supabase: ServiceClient, weeks: string[]): Promise<Map<string, Record<string, number>>> {
+  const out = new Map<string, Record<string, number>>();
+  const [{ data: rows }, { data: flows }] = await Promise.all([
+    supabase.from("weekly_readiness").select("client_id, week_start, steps").in("week_start", weeks),
+    supabase.from("readiness_weeks").select("week_start, held").in("week_start", weeks),
+  ]);
+  const held = new Map(((flows ?? []) as { week_start: unknown; held: unknown }[]).map((f) => [String(f.week_start).slice(0, 10), Array.isArray(f.held) ? (f.held as unknown[]).map(String) : []]));
+  for (const r of (rows ?? []) as { client_id: unknown; week_start: unknown; steps: unknown }[]) {
+    const week = String(r.week_start).slice(0, 10);
+    if (held.get(week)?.includes(String(r.client_id))) continue;
+    const s17 = (r.steps as Record<string, { data?: { plannedByDay?: unknown } } | undefined> | null)?.s17;
+    const by = s17?.data?.plannedByDay;
+    if (!by || typeof by !== "object") continue;
+    const clean: Record<string, number> = {};
+    for (const [d, n] of Object.entries(by as Record<string, unknown>)) if (typeof n === "number" && Number.isFinite(n)) clean[d] = n;
+    out.set(`${r.client_id}|${week}`, clean);
+  }
+  return out;
+}
+
+/** Test Pilot clients (never saved, never in the lessons). */
+async function testPilots(supabase: ServiceClient): Promise<Set<string>> {
+  const { data } = await supabase.from("clients").select("id").eq("is_test_pilot", true);
+  return new Set(((data ?? []) as { id: unknown }[]).map((r) => String(r.id)));
 }
 
 const HISTORY_NOTE = "History isn't kept yet (apply supabase/daily_checks.sql): the strip's dots come from the numbers only, and Weekly Readiness can't show last week's lessons.";
@@ -87,7 +126,16 @@ export async function loadDailyCheck(supabase: ServiceClient, now: number = Date
   const { day, isToday, note } = checkDay(today);
   const ids = room.clients.map((c) => c.id);
   const stripDays = lastSendingDays(isToday ? day : addDays(day, -1), 5);
-  const [choices, saved] = await Promise.all([loadDayChoices(supabase, [day], ids), savedVerdicts(supabase, stripDays)]);
+  const weeks = Array.from(new Set([day, ...stripDays].map(mondayOf)));
+  // Every client's Instantly limit up front, at once, each given LIMIT_READ_MS (a slow Instantly reads as "unread", not a timeout of the page).
+  const [choices, saved, plans, pilots, limitReads] = await Promise.all([
+    loadDayChoices(supabase, [day], ids),
+    savedVerdicts(supabase, stripDays),
+    weeklyPlans(supabase, weeks),
+    testPilots(supabase),
+    Promise.allSettled(room.clients.map((c) => withTimeout(instantlyLimit(activeCampaignIdsOf(keep.get(c.id)?.campaign ?? {})), LIMIT_READ_MS))),
+  ]);
+  const limits = new Map(room.clients.map((c, i) => [c.id, limitReads[i].status === "fulfilled" ? (limitReads[i] as PromiseFulfilledResult<number | null>).value : null]));
   const errors = [...room.errors];
 
   const rows: DailyRow[] = [];
@@ -102,10 +150,10 @@ export async function loadDailyCheck(supabase: ServiceClient, now: number = Date
         person_name: m.person.name,
         fund_name: m.fund_name,
       }));
-      const planFor = (d: string) => dayPlan({ contacts, day: d, settings, followups: data.followups, sendStartDay: data.sendStartDay, paceStart: data.paceStart });
+      const planFor = (d: string) => dayPlan({ contacts, day: d, settings, followups: data.followups, sendStartDay: data.sendStartDay, paceStart: data.paceStart, weeklyPlan: plans.get(`${c.id}|${mondayOf(d)}`)?.[d] ?? null });
       const plan = planFor(day);
       const off = data.sendStartDay && data.sendStartDay > day ? `Starts ${data.sendStartDay}` : offDayFor(day, choices.get(c.id)?.get(day)) ? "Off today (Weekly Readiness)" : null;
-      const limit = off ? null : await instantlyLimit(activeCampaignIdsOf(campaign));
+      const limit = limits.get(c.id) ?? null;
       // For a shortfall's cause: passed and not pushed; second contacts held by the delay.
       const waiting = messages.filter((m) => m.slot === "active" && !m.pushed_at && isApproved(m) && m.send_check !== "fail" && !m.fund_stopped_at);
       const available = dripQueue(messages, { delayDays: settings.wave2_delay_days, releasedEarly: Boolean(campaign.wave2_pushed_at), limit: 0, now }).filter((m) => m.send_check !== "fail");
@@ -127,8 +175,9 @@ export async function loadDailyCheck(supabase: ServiceClient, now: number = Date
       const strip: StripDay[] = stripDays.map((d) => {
         const p = d === day ? plan : planFor(d);
         const s = sentOn(data.events, d, settings.timezone).sent;
-        const mine = d === today ? result.verdict : saved.map.get(`${c.id}|${d}`) ?? null;
-        return { day: d, planned: p.total, sent: s, verdict: stripVerdict({ planned: Math.min(p.total, p.cap || p.total), sent: s, saved: mine, inProgress: d === today }) };
+        const stored = saved.map.get(`${c.id}|${d}`) ?? null;
+        const mine = d === today ? result.verdict : stored?.verdict ?? null;
+        return { day: d, planned: p.total, sent: s, checkedAt: stored?.checkedAt ?? null, verdict: stripVerdict({ planned: Math.min(p.total, p.cap || p.total), sent: s, saved: mine, inProgress: d === today }) };
       });
       rows.push({ id: c.id, company: c.company, href: c.href, plan, limit, sent, bounces, inbox: c.cells.inbox, running: c.cells.running, result, off, strip });
     } catch (err) {
@@ -140,10 +189,12 @@ export async function loadDailyCheck(supabase: ServiceClient, now: number = Date
 
   // The day's row per client, saved on open and on Refresh (only for today: a weekend's look at Monday isn't Monday's check).
   let historyNote = saved.error ? HISTORY_NOTE : null;
-  if (isToday && rows.length && !saved.error) {
+  // Not saved: a Test Pilot client, an off day, or a client Instantly couldn't be read for (no false history or lesson).
+  const toSave = rows.filter((r) => !pilots.has(r.id) && !r.off && !r.result.unreadable);
+  if (isToday && toSave.length && !saved.error) {
     const checkedAt = new Date(now).toISOString();
     const { error } = await supabase.from("daily_checks").upsert(
-      rows.map((r) => ({
+      toSave.map((r) => ({
         client_id: r.id,
         day,
         verdict: r.result.verdict,
@@ -168,7 +219,8 @@ export async function loadLastWeekLessons(supabase: ServiceClient, weekStart: st
   try {
     const { data, error } = await supabase.from("daily_checks").select("client_id, day, lessons").gte("day", from).lte("day", to);
     if (error || !data) return [];
-    const byClient = lessonsByClient((data as { client_id: unknown; day: unknown; lessons: unknown }[]).map((r) => ({ clientId: String(r.client_id), day: String(r.day).slice(0, 10), lessons: r.lessons })));
+    const pilots = await testPilots(supabase);
+    const byClient = lessonsByClient((data as { client_id: unknown; day: unknown; lessons: unknown }[]).filter((r) => !pilots.has(String(r.client_id))).map((r) => ({ clientId: String(r.client_id), day: String(r.day).slice(0, 10), lessons: r.lessons })));
     return Array.from(byClient.entries()).map(([clientId, lessons]) => ({ clientId, lessons }));
   } catch {
     return [];

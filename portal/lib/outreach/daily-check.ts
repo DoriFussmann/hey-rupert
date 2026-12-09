@@ -57,6 +57,7 @@ export type DailyContact = {
   slot: string;
   pushed_at?: string | null;
   planned_send_day?: string | null;
+  sent_at?: string | null;
   replied_at?: string | null;
   bounced_at?: string | null;
   unsubscribed_at?: string | null;
@@ -71,9 +72,12 @@ export type DailyContact = {
 
 export type DayPlan = {
   day: string;
-  /** New leads planned for the day: by the weekly push (planned_send_day), else what the evening push loaded. */
+  /**
+   * New leads planned for the day: the week's plan as Weekly Readiness's push stored it (step 17,
+   * plannedByDay); with no stored plan for the week, what was loaded ("loaded": no shortfall can be told).
+   */
   plannedNew: number;
-  plannedBy: "weekly" | "nightly";
+  plannedBy: "weekly" | "loaded";
   /** Follow-ups due that day (the forecast the week's plan uses: followupDaysFor from each first email). */
   followupsDue: number;
   total: number;
@@ -86,33 +90,36 @@ export type DayPlan = {
 type PlanSettings = Pick<LiveSettings, "ramp" | "daily_limit" | "followup_days" | "timezone" | "to">;
 
 /**
- * One day's plan for one client, from what is stored: the weekly push's planned days (firstDayOf /
- * planned_send_day), the follow-ups each first email puts on later days, and the pace. A contact
- * that replied, bounced, unsubscribed or was stopped before the day has no follow-up that day.
+ * Whether a pushed contact holds a first-email place on its day: still in the campaign, or it went
+ * (sent or bounced). A contact Swapped out before it went doesn't: its Swap holds the place.
  */
-export function dayPlan(input: { contacts: DailyContact[]; day: string; settings: PlanSettings; followups: number; sendStartDay: string | null; paceStart: string }): DayPlan {
+const holdsPlace = (c: DailyContact) => c.slot === "active" || Boolean(c.sent_at) || Boolean(c.bounced_at);
+
+/**
+ * One day's plan for one client. New leads: the week's stored plan for the day (`weeklyPlan`: step
+ * 17's plannedByDay), else what was loaded. Loaded: pushed contacts whose first day is the day and
+ * that hold a place (holdsPlace). Follow-ups: from each first email (followupDaysFor, the plan's
+ * forecast); a contact that replied, bounced, unsubscribed or was stopped before the day has none.
+ */
+export function dayPlan(input: { contacts: DailyContact[]; day: string; settings: PlanSettings; followups: number; sendStartDay: string | null; paceStart: string; weeklyPlan?: number | null }): DayPlan {
   const { day, settings } = input;
-  const weekStart = addDays(day, -((new Date(`${day}T12:00:00Z`).getUTCDay() + 6) % 7));
-  const weekEnd = addDays(weekStart, 4);
-  let planned = 0;
   let loaded = 0;
   let followupsDue = 0;
-  let weekly = false;
   const before = (at: string | null | undefined) => Boolean(at) && localDate(at as string, settings.timezone) < day;
   for (const c of input.contacts) {
     if (!c.pushed_at) continue;
-    if (c.planned_send_day && c.planned_send_day >= weekStart && c.planned_send_day <= weekEnd) weekly = true;
-    if (c.planned_send_day === day) planned += 1;
     const added = firstDayOf(c, settings);
     if (!added) continue;
     const first = input.sendStartDay && input.sendStartDay > added ? input.sendStartDay : added;
-    if (first === day && c.slot === "active") loaded += 1;
+    if (first === day && holdsPlace(c)) loaded += 1;
+    if (!holdsPlace(c)) continue;
     if ([c.replied_at, c.bounced_at, c.unsubscribed_at, c.sequence_stopped_at, c.fund_stopped_at].some(before)) continue;
     if (followupDaysFor(first, settings.followup_days, input.followups).includes(day)) followupsDue += 1;
   }
-  const plannedNew = weekly ? planned : loaded;
+  const weekly = typeof input.weeklyPlan === "number" && Number.isFinite(input.weeklyPlan);
+  const plannedNew = weekly ? (input.weeklyPlan as number) : loaded;
   const cap = capForWeek(settings, paceWeek(input.paceStart, day));
-  return { day, plannedNew, plannedBy: weekly ? "weekly" : "nightly", followupsDue, total: plannedNew + followupsDue, cap, loaded };
+  return { day, plannedNew, plannedBy: weekly ? "weekly" : "loaded", followupsDue, total: plannedNew + followupsDue, cap, loaded };
 }
 
 /** Sends on a day from Rupert's records (Instantly's webhook events), with the time of the last. */
@@ -173,6 +180,8 @@ export type Finding = { level: Verdict; what: string; fix: string; lesson: strin
 
 export type DailyResult = {
   verdict: Verdict;
+  /** Instantly couldn't be read for part of the check: the day's row isn't saved (no false history or lesson). */
+  unreadable: boolean;
   /** "Off today" or "All good" / "Watch" / "Problem". */
   label: string;
   findings: Finding[];
@@ -182,6 +191,10 @@ export type DailyResult = {
   lessons: string[];
 };
 
+/** The War Room cells' values for "Instantly couldn't be asked" (war-room.ts runningCell, inboxCell). */
+export const RUNNING_UNKNOWN = "Unknown";
+export const INBOX_UNKNOWN = "Not checked";
+
 const level = (state: CellState): Verdict => (state === "problem" ? "problem" : state === "watch" ? "watch" : "ok");
 
 /** One rule per cause; each finding says what is wrong, the fix now, and the lesson for the next weekly. */
@@ -189,17 +202,26 @@ export function dailyFindings(i: DailyInput): Finding[] {
   const out: Finding[] = [];
   const { plan } = i;
 
-  // The campaign isn't running (paused, stopped, Instantly unknown).
-  if (level(i.cells.running.state) !== "ok") {
+  // Instantly couldn't be asked (a timeout, a 429, not configured): a watch saying so, no lesson
+  // (it says nothing about the week's preparation), and the day isn't saved (DailyResult.unreadable).
+  const unknown = [
+    i.cells.running.value === RUNNING_UNKNOWN ? "the campaign's status" : null,
+    i.cells.inbox.value === INBOX_UNKNOWN ? "the inbox's status" : null,
+    i.limit == null ? "the daily limit" : null,
+  ].filter((x): x is string => Boolean(x));
+  if (unknown.length) out.push({ level: "watch", what: `Couldn't read Instantly: ${unknown.join(", ")}.`, fix: "Refresh in a few minutes; if it stays unread, look at the campaign in Instantly.", lesson: null });
+
+  // The campaign isn't running (paused, stopped).
+  if (level(i.cells.running.state) !== "ok" && i.cells.running.value !== RUNNING_UNKNOWN) {
     out.push({ level: level(i.cells.running.state), what: i.cells.running.detail, fix: i.cells.running.detail, lesson: `the campaign wasn't running: check ${step(15)} before the week` });
   }
   // The inbox isn't connected or healthy.
-  if (level(i.cells.inbox.state) !== "ok") {
+  if (level(i.cells.inbox.state) !== "ok" && i.cells.inbox.value !== INBOX_UNKNOWN) {
     out.push({ level: level(i.cells.inbox.state), what: i.cells.inbox.detail, fix: i.cells.inbox.detail, lesson: `the inbox needed attention: check ${step(12)} before the week` });
   }
 
-  // Fewer first emails loaded than planned.
-  const short = plan.plannedNew - plan.loaded;
+  // Fewer first emails loaded than the week's plan wanted (only with a stored plan: "loaded" can't fall short of itself).
+  const short = plan.plannedBy === "weekly" ? plan.plannedNew - plan.loaded : 0;
   if (short > 0) {
     const lesson =
       i.heldSeconds > 0 && i.ready < short
@@ -214,7 +236,7 @@ export function dailyFindings(i: DailyInput): Finding[] {
       : i.ready >= short
         ? "Nothing to do now: the evening push fills the day."
         : "Approve more investors before the evening push.";
-    out.push({ level: plan.loaded === 0 && i.isToday ? "problem" : "watch", what: `${plan.loaded} of ${plan.plannedNew} planned first emails loaded.`, fix, lesson });
+    out.push({ level: plan.loaded === 0 && i.isToday ? "problem" : "watch", what: `${short} of ${plan.plannedNew} planned first emails not loaded.`, fix, lesson });
   }
 
   // More due than the day's cap: follow-ups larger than the plan left room for.
@@ -227,10 +249,8 @@ export function dailyFindings(i: DailyInput): Finding[] {
     });
   }
 
-  // Instantly's daily limit: unreadable, or below the day's cap.
-  if (i.limit == null) {
-    out.push({ level: "watch", what: "Instantly's daily limit couldn't be read.", fix: "Look at the campaign's daily limit in Instantly.", lesson: null });
-  } else if (plan.cap > 0 && i.limit < plan.cap) {
+  // Instantly's daily limit below the day's cap (unreadable: above).
+  if (i.limit != null && plan.cap > 0 && i.limit < plan.cap) {
     out.push({
       level: "watch",
       what: `Instantly's daily limit is ${i.limit}, under the day's cap of ${plan.cap}.`,
@@ -259,11 +279,12 @@ export function dailyFindings(i: DailyInput): Finding[] {
 
 /** The verdict for one client and day, worst first. An off day is all good. */
 export function dailyVerdict(i: DailyInput): DailyResult {
-  if (i.off) return { verdict: "ok", label: "Off today", findings: [], fixNow: null, lessons: [] };
+  if (i.off) return { verdict: "ok", unreadable: false, label: "Off today", findings: [], fixNow: null, lessons: [] };
   const findings = dailyFindings(i).sort((a, b) => RANK[b.level] - RANK[a.level]);
   const verdict = findings.reduce<Verdict>((v, f) => worse(v, f.level), "ok");
   return {
     verdict,
+    unreadable: findings.some((f) => f.what.startsWith("Couldn't read Instantly")),
     label: VERDICT_TEXT[verdict],
     findings,
     fixNow: findings[0]?.fix ?? null,
@@ -298,17 +319,19 @@ export function lessonsByClient(rows: { clientId: string; day: string; lessons: 
 // ---------------------------------------------------------------------------
 // The last 5 sending days
 
-export type StripDay = { day: string; planned: number; sent: number; verdict: Verdict | "none" };
+export type StripDay = { day: string; planned: number; sent: number; verdict: Verdict | "none"; /** When the day's row was saved (the page opened that day), if it was. */ checkedAt?: string | null };
 
-/**
- * A past day's dot: the verdict saved that day when there is one; else from the numbers: nothing
- * planned is none; sent at least the plan is all good; at least 80% a watch; less a problem. A day
- * still under way (today) is a watch until it reaches the plan, never a problem.
- */
-export function stripVerdict(input: { planned: number; sent: number; saved?: Verdict | null; inProgress?: boolean }): Verdict | "none" {
-  if (input.saved) return input.saved;
+/** A day's dot from the numbers: nothing planned is none; at the plan all good; at least 80% a watch; less a problem (a day still under way: a watch). */
+function numbersVerdict(input: { planned: number; sent: number; inProgress?: boolean }): Verdict | "none" {
   if (input.planned <= 0) return "none";
   if (input.sent >= input.planned) return "ok";
   if (input.inProgress) return "watch";
   return input.sent >= input.planned * 0.8 ? "watch" : "problem";
+}
+
+/** A day's dot: the worse of the verdict saved that day and the numbers' (either alone when the other is missing). */
+export function stripVerdict(input: { planned: number; sent: number; saved?: Verdict | null; inProgress?: boolean }): Verdict | "none" {
+  const n = numbersVerdict(input);
+  if (!input.saved) return n;
+  return n === "none" ? input.saved : worse(input.saved, n);
 }
