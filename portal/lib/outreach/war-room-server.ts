@@ -303,7 +303,11 @@ const JOBS: { job: string; label: string; staleMs?: number }[] = [
   { job: "daily-summary", label: "The Day done emails", staleMs: 74 * 60 * 60 * 1000 },
 ];
 
-export async function loadWarRoom(supabase: ServiceClient, now: number = Date.now()): Promise<WarRoom> {
+/** One live client's loaded data, for a caller that needs more than the War Room's cells (the Daily Check). */
+export type WarRoomClientData = { messages: OutreachMessageView[]; data: CampaignData; campaign: Row };
+
+/** `keep`: filled with each live client's loaded data (by client id), so a caller doesn't load it twice. */
+export async function loadWarRoom(supabase: ServiceClient, now: number = Date.now(), keep?: Map<string, WarRoomClientData>): Promise<WarRoom> {
   const errors: string[] = [];
   const [clientsRes, campaignsRes, stepsRes, cronRes, eventRes] = await Promise.all([
     supabase.from("clients").select("id, company_name, stage, archived_at, is_test_pilot").is("archived_at", null),
@@ -347,6 +351,7 @@ export async function loadWarRoom(supabase: ServiceClient, now: number = Date.no
       errors.push(`${company}: ${item.error}`);
       continue;
     }
+    keep?.set(String(item.c.id), { messages: item.messages, data: item.data, campaign: campaigns.get(String(item.c.id)) ?? {} });
     try {
       rows.push(liveClient({ id: String(item.c.id), company, campaign: campaigns.get(String(item.c.id)) ?? {}, copyStatus: copyStatus.get(String(item.c.id)) ?? null, messages: item.messages, data: item.data, instantly, now }));
     } catch (err) {

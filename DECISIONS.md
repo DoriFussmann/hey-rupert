@@ -295,3 +295,14 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
 - **Decided (CEO):** cards show a count with a rate (Delivered of sent; Opened and Replied of delivered, each footnoted); Booked a count only. Investor Inbox one line per reply (investor, fund, status) with the reply, recommendation and the rest beneath. Engagement Tracker without Queued, tables one under the other, and Replied must count the funds that answered.
 - **Decided (Claude):** Replied was 0 because every answer was a pass, and a fund whose answers are all passes sat in a separate Passed column. Replied now holds every fund that answered, with a Their Answer column (Pass, Interested…); the Passed column is gone. Meeting Booked stays as its own table. Long words in replies now wrap, which is what widened the page.
 - **Alternatives rejected:** keeping Passed as a fourth table (the CEO counts a pass as a reply); changing fundStage (tests and other callers rely on it; the board groups instead).
+
+## 2026-12-08 · Daily Check in the War Room
+- **Decided (CEO):** a daily quick check after the weekly: all good, or a fix now and a lesson for the next weekly; lessons carried into Weekly Readiness.
+- **Decided (Claude):**
+  - Its own tab right after Overview (the first thing looked at each morning).
+  - "Planned today" is reconstructed from what is stored: the weekly push's `planned_send_day` for new leads (with no weekly plan in that week, what the evening push loaded), plus follow-ups from each first email (`followupDaysFor`, as the plan forecasts them); the cap from the pace rule. No new stored plan.
+  - A lost Swap is read from the data (a passed Swap not pushed on its bounce's day); the push's own reason isn't stored, so the text says "the day was full or the window had closed".
+  - Instantly's limit is the lowest across the client's running campaigns (the evening push sets each to the cap).
+  - History in a new additive table `daily_checks`, saved on open and Refresh, only for a real sending day; the page works without it. `loadWarRoom` takes an optional map to hand back each client's loaded data, so the Daily Check doesn't load it twice.
+- **Rejected:** a cron (the CEO asked for compute on open); saving a weekend's look at Monday as Monday's check.
+
