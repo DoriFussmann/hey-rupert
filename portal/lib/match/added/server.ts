@@ -171,15 +171,29 @@ export async function addedAsDb(
   index: TaxIndex,
   clientId: string,
 ): Promise<Pick<FundDb, "firms" | "contacts"> & { revision: string }> {
-  if (!/^[0-9a-f-]{36}$/i.test(clientId)) return { firms: [], contacts: [], revision: "" };
+  return addedFromRows(await addedRows(supabase, clientId), index);
+}
+
+/**
+ * The rows `addedAsDb` reads, on their own: the read doesn't need the taxonomy, so a caller that is
+ * still loading it can start this at the same time and finish with `addedFromRows`. Null as
+ * `addedAsDb` treats a failed read or a bad client id: no added funds.
+ */
+export async function addedRows(supabase: ServiceClient, clientId: string): Promise<Row[] | null> {
+  if (!/^[0-9a-f-]{36}$/i.test(clientId)) return null;
   const { data, error } = await supabase
     .from("added_funds")
     .select("*")
     .or(`status.eq.approved,and(status.eq.pending,found_for_client.eq.${clientId})`)
     .range(0, 9999);
-  if (error || !data) return { firms: [], contacts: [], revision: "" };
+  if (error || !data) return null;
+  return data as Row[];
+}
+
+export function addedFromRows(rows: Row[] | null, index: TaxIndex): Pick<FundDb, "firms" | "contacts"> & { revision: string } {
+  if (!rows) return { firms: [], contacts: [], revision: "" };
   const rawFor = rawForFn(index);
-  const funds = (data as Row[]).map(fromRow);
+  const funds = rows.map(fromRow);
   return { firms: funds.map((f) => toFirm(f, rawFor)), contacts: funds.flatMap(toContacts), revision: addedRevision(funds) };
 }
 

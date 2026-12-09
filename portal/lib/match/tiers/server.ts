@@ -2,7 +2,7 @@ import "server-only";
 import { createHash } from "node:crypto";
 import RME, { type Contact, type Firm, type FundDb, type RankedContact, type SiteResult } from "@/lib/match/engine/index.mjs";
 import { applyCorrections, loadChecksForFirms, loadDecisions } from "@/lib/match/corrections-server";
-import { addedAsDb, withAdded } from "@/lib/match/added/server";
+import { addedAsDb, addedFromRows, addedRows, withAdded } from "@/lib/match/added/server";
 import { applyProven, loadProven } from "@/lib/match/proven/server";
 import { provenRevision, type Proof } from "@/lib/match/proven/core";
 import { applyLessons, loadLessons } from "@/lib/match/lessons/server";
@@ -436,12 +436,13 @@ async function prepare(
 ): Promise<Result<Prepared>> {
   const withIdentities = options.identities !== false;
   // Reads that don't depend on each other go out together.
-  const [clientRead, context, provenRows, lessonRows, fofRead] = await Promise.all([
+  const [clientRead, context, provenRows, lessonRows, fofRead, added0] = await Promise.all([
     supabase.from("clients").select("id, company_name, is_match_sandbox").eq("id", clientId).maybeSingle(),
     loadMatchContext(supabase, clientId),
     loadProven(supabase),
     loadLessons(supabase),
     withIdentities ? loadFofExceptions(supabase) : null,
+    addedRows(supabase, clientId),
   ]);
   const { data: client, error: clientError } = clientRead;
   if (clientError) return { ok: false, error: clientError.message };
@@ -460,7 +461,7 @@ async function prepare(
 
   // Funds added by Rupert join the provider records (approved ones for every client, pending ones for the
   // client they were found for); corrections then apply to all of them alike.
-  const added = await addedAsDb(supabase, index, clientId);
+  const added = addedFromRows(added0, index);
   // Then what each fund's recorded investments prove (the sub-sectors of the companies it backed, the
   // stages of those rounds) is added to its record: an investment is proof, whatever the provider lists.
   const proven = applyProven(withAdded(run.live.db, added), index, provenRows);
