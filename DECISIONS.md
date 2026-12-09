@@ -312,3 +312,9 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
 - **Alternatives rejected:** a signed header from the middleware to the page (custom auth crypto); one combined Matching load (rewrites six large components at once); a request-wide cache on `loadOutreachMessages` (code that writes and re-reads in one request would see old rows); stored daily campaign numbers (a new table; the computing turned out to be the formatter, not the counting).
 - **Not done:** keeping the Fund Database snapshot between cold starts (needs a paid store or a file over the 2 MB cache limit).
 
+## 2026-12-09: The middleware verifies sessions locally
+- **Decision:** the middleware checks the session token's signature and expiry itself instead of asking Supabase on every request. CEO yes, 2026-12-09.
+- **Why:** the call was 0.1–0.5 s of every page, prefetch and server action, admin and portal alike.
+- **Accepted cost:** a session ended elsewhere stays valid until its token expires (an hour at most).
+- **Alternatives rejected:** keeping the call only on admin routes (admin pages are the ones that felt slow).
+
