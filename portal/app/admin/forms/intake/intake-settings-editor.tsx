@@ -101,7 +101,7 @@ export function IntakeSettingsEditor({
         <h2 className="text-h4">Rupert&apos;s Instructions</h2>
         <p className="mt-xs text-body-sm text-muted">
           Persona, interview style, and how to open and close are a managed prompt, with every version kept.{" "}
-          <Link href="/admin/forms/agents/intake_interviewer" className="text-primary underline hover:text-primary-hover">
+          <Link prefetch={false} href="/admin/forms/agents/intake_interviewer" className="text-primary underline hover:text-primary-hover">
             Edit the Intake interviewer prompt
           </Link>
           . Rupert also receives the company details you entered and the topics below.

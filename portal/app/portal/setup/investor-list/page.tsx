@@ -58,7 +58,7 @@ export default async function InvestorListPage() {
   return (
     <>
       <p className="mb-md">
-        <Link
+        <Link prefetch={false}
           href="/portal/setup"
           className="inline-flex min-h-[44px] items-center text-body text-primary underline"
         >
@@ -74,7 +74,7 @@ export default async function InvestorListPage() {
       {row?.status === "confirmed" && knownCount > 0 ? (
         <p className="mb-lg text-body text-secondary">
           You marked {knownCount} fund{knownCount === 1 ? "" : "s"} as ones you know. They&apos;re left out of the emails:{" "}
-          <Link href="/portal/setup/warm-intros" className="text-primary underline">
+          <Link prefetch={false} href="/portal/setup/warm-intros" className="text-primary underline">
             see Your warm intros
           </Link>
           .

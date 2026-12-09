@@ -225,7 +225,7 @@ export function NudgeWorkspace({ detail }: { detail: NudgeDetail }) {
             <span className="inline-flex whitespace-nowrap rounded-full bg-primary-tint px-sm py-xs text-body-sm text-heading">
               {detail.stageLabel}
             </span>
-            <Link
+            <Link prefetch={false}
               href={`/admin/clients/${detail.id}`}
               className="text-body-sm text-primary hover:text-primary-hover"
             >

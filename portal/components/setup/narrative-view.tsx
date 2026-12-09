@@ -97,7 +97,7 @@ function FeedbackPanel({ feedback }: { feedback: NarrativeFeedback }) {
           })}
         </ul>
       )}
-      <Link
+      <Link prefetch={false}
         href={feedback.href}
         className="mt-md inline-block text-body-sm text-primary hover:text-primary-hover"
       >

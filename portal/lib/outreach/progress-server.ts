@@ -61,13 +61,15 @@ export async function outreachSteps(
 ): Promise<OutreachSteps> {
   if (!input.listConfirmed || !(input.fourTier || input.bySource)) return { core: NONE, campaign: NONE, live: NONE, coreWarning: null };
   try {
-    const [messages, campaignRead] = await Promise.all([
-      loadOutreachMessages(supabase, clientId),
-      supabase.from("outreach_campaigns").select("*").eq("client_id", clientId).maybeSingle(),
-    ]);
-    const rows = messages.ok ? messages.value.filter((m) => m.slot === "active") : [];
+    const campaignRead = await supabase.from("outreach_campaigns").select("*").eq("client_id", clientId).maybeSingle();
     const campaign = (campaignRead.data ?? null) as Record<string, unknown> | null;
     const live = Boolean(campaign?.live_at);
+    // Live: every step below is done whatever the contact rows say, so they aren't read (megabytes for a live client).
+    if (live) {
+      return { coreWarning: null, core: { done: true, turn: "none" }, campaign: { done: true, turn: "none" }, live: { done: true, turn: "none" } };
+    }
+    const messages = await loadOutreachMessages(supabase, clientId);
+    const rows = messages.ok ? messages.value.filter((m) => m.slot === "active") : [];
 
     // Core: every active Core contact written and approved.
     const core = input.bySource ? [] : rows.filter((m) => m.tier === 1);

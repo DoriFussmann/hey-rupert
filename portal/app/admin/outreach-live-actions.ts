@@ -60,10 +60,13 @@ async function withState(clientId: string, supabase: ReturnType<typeof createSer
   return { ok: true, state: loaded.value, ...extra };
 }
 
-export async function loadLiveAction(clientId: string) {
+// The panel's load when it opens. No revalidatePath, unlike the actions that change something: with
+// it, every open of the admin client page also re-rendered that whole page inside this call (seconds).
+export async function loadLiveAction(clientId: string): Promise<Result<{ state: LiveState } & Record<string, unknown>>> {
   const access = await requireAdmin(clientId);
   if (!access.ok) return access;
-  return withState(clientId, access.supabase);
+  const loaded = await loadLiveState(access.supabase, clientId);
+  return loaded.ok ? { ok: true, state: loaded.value } : loaded;
 }
 
 export async function saveLiveSettingsAction(clientId: string, settings: unknown) {

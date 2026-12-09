@@ -106,7 +106,7 @@ function Line({ item, action, onAction, busy }: { item: AttentionItem; action: s
       <span className={`mt-[6px] h-[7px] w-[7px] flex-none rounded-full ${LEVEL[item.level].className}`} aria-hidden />
       <span className="min-w-0 flex-1 text-[13px] leading-snug">
         {item.href ? (
-          <Link href={item.href} className="font-medium text-primary hover:text-primary-hover">
+          <Link prefetch={false} href={item.href} className="font-medium text-primary hover:text-primary-hover">
             {item.who}
           </Link>
         ) : (

@@ -110,7 +110,7 @@ export function CompanyProfileCard({
           >
             {pending ? "Analyzing…" : state ? "Re-Analyze" : "Analyze"}
           </button>
-          <Link
+          <Link prefetch={false}
             href={`/admin/clients/${clientId}/profile`}
             className="rounded-md border border-border bg-surface px-md py-sm text-body-sm text-secondary no-underline transition-colors duration-hover hover:text-heading"
           >

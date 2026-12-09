@@ -68,7 +68,7 @@ export function ItemRow({
   const days = mine ? daysWaiting(item.lastMessageAt, now) : 0;
   return (
     <li className={action ? "flex items-center" : undefined}>
-      <Link
+      <Link prefetch={false}
         href={href}
         className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-md gap-y-xs px-lg py-md no-underline transition-colors duration-hover hover:bg-background"
       >
@@ -155,7 +155,7 @@ function AttachmentLink({
   return (
     <li className="text-body-sm">
       {isPortalUrl(attachment.url) ? (
-        <Link href={attachment.url} className="text-primary no-underline hover:text-primary-hover">
+        <Link prefetch={false} href={attachment.url} className="text-primary no-underline hover:text-primary-hover">
           {text}
         </Link>
       ) : (
@@ -258,12 +258,12 @@ export function AssetShelf({
               </span>
             </span>
             <span className="flex shrink-0 items-center gap-md">
-              <Link href={itemHref(asset.itemId)} className="text-body-sm text-muted no-underline hover:text-heading">
+              <Link prefetch={false} href={itemHref(asset.itemId)} className="text-body-sm text-muted no-underline hover:text-heading">
                 On the Desk
               </Link>
               {href ? (
                 internal ? (
-                  <Link href={href} className={open}>
+                  <Link prefetch={false} href={href} className={open}>
                     Open
                   </Link>
                 ) : (

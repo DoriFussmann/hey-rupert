@@ -181,7 +181,7 @@ export function InvestorListPanel({
             }
           >
             <p className="text-body-sm text-muted">{sendStatus(row)}</p>
-            <Link href={matchPath(clientId)} className={`${flowButton} w-full`}>
+            <Link prefetch={false} href={matchPath(clientId)} className={`${flowButton} w-full`}>
               Open Matching
             </Link>
             <ClientAnswer row={row} hideWaiting />

@@ -46,7 +46,7 @@ export function TurnBanner({
         {detail ? <p className="text-body-sm text-muted">{detail}</p> : null}
       </div>
       {href && cta ? (
-        <Link
+        <Link prefetch={false}
           href={href}
           className="rounded-md bg-primary px-md py-sm text-body-sm text-white no-underline transition-colors duration-hover hover:bg-primary-hover"
         >

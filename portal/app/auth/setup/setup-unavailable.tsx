@@ -9,7 +9,7 @@ export function SetupUnavailable({ message }: { message: string }) {
       </p>
       <p className="bp-text">
         Already set your password?{" "}
-        <Link className="bp-link" href="/login">
+        <Link prefetch={false} className="bp-link" href="/login">
           Log in
         </Link>
       </p>

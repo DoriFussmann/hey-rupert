@@ -784,7 +784,7 @@ export function IntakeExperience({
 
       {materials.submitted ? (
         <div className="border-t border-border px-lg py-md">
-          <Link
+          <Link prefetch={false}
             href="/portal/materials"
             className="text-body-sm text-primary no-underline hover:text-primary-hover"
           >
@@ -909,7 +909,7 @@ export function IntakeExperience({
                   Last step: share your deck and materials
                 </p>
               </div>
-              <Link
+              <Link prefetch={false}
                 href="/portal/materials"
                 className="rounded-md bg-primary px-md py-sm text-body-sm text-white no-underline transition-colors duration-hover hover:bg-primary-hover"
               >
@@ -1078,7 +1078,7 @@ export function IntakeExperience({
         </p>
         <div className="mt-sm flex flex-wrap gap-sm">
           {completed ? (
-            <Link href="/portal" className={`${primaryButton} no-underline`}>
+            <Link prefetch={false} href="/portal" className={`${primaryButton} no-underline`}>
               Back to your portal
             </Link>
           ) : intakeDone ? (
@@ -1122,11 +1122,11 @@ export function IntakeExperience({
             Confirmed{completedAt ? ` on ${formatDate(completedAt)}` : ""}. {comeBackLine}
           </p>
           <div className="mt-sm flex flex-wrap gap-sm">
-            <Link href="/portal" className={`${primaryButton} no-underline`}>
+            <Link prefetch={false} href="/portal" className={`${primaryButton} no-underline`}>
               Back to your portal
             </Link>
             {materials.submitted ? null : (
-              <Link
+              <Link prefetch={false}
                 href="/portal/materials"
                 className={`${secondaryButton} no-underline`}
               >

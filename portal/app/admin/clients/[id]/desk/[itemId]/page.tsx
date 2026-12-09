@@ -38,11 +38,11 @@ export default async function AdminDeskItemPage({ params }: { params: { id: stri
   return (
     <>
       <div className="mb-md flex flex-wrap items-baseline justify-between gap-md">
-        <Link href={adminDeskPath(client.id)} className="text-body-sm text-primary no-underline hover:text-primary-hover">
+        <Link prefetch={false} href={adminDeskPath(client.id)} className="text-body-sm text-primary no-underline hover:text-primary-hover">
           {`${client.company_name} · Desk`}
         </Link>
         {next ? (
-          <Link
+          <Link prefetch={false}
             href={adminDeskPath(next.clientId, next.id)}
             className="max-w-full truncate text-body-sm text-primary no-underline hover:text-primary-hover"
           >
@@ -60,7 +60,7 @@ export default async function AdminDeskItemPage({ params }: { params: { id: stri
             {item.sourceHref ? (
               <>
                 {" · "}
-                <Link href={`/admin/clients/${client.id}`} className="text-primary no-underline hover:text-primary-hover">
+                <Link prefetch={false} href={`/admin/clients/${client.id}`} className="text-primary no-underline hover:text-primary-hover">
                   Client page
                 </Link>
               </>

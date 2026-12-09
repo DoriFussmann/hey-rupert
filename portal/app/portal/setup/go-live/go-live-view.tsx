@@ -284,7 +284,7 @@ export function GoLiveView({
             New investors are added each weekday, mixed across your tiers; the second contact at a fund follows a few days
             after the first. Replies that need you appear in your Investor Inbox.
           </p>
-          <Link href="/portal/live-campaign" className={`${primary} mt-md inline-block`}>
+          <Link prefetch={false} href="/portal/live-campaign" className={`${primary} mt-md inline-block`}>
             Open Live Campaign
           </Link>
         </LiveBanner>

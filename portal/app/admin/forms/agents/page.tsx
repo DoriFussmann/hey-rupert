@@ -49,7 +49,7 @@ export default async function AgentsPage() {
                 return (
                   <li key={prompt.key} className="flex flex-wrap items-start justify-between gap-sm px-lg py-md">
                     <div className="min-w-0 max-w-prose">
-                      <Link href={`/admin/forms/agents/${prompt.key}`} className="text-body text-heading underline-offset-2 hover:underline">
+                      <Link prefetch={false} href={`/admin/forms/agents/${prompt.key}`} className="text-body text-heading underline-offset-2 hover:underline">
                         {prompt.title}
                       </Link>
                       <p className="mt-xs text-body-sm text-muted">{prompt.usedBy}</p>

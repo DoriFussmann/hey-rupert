@@ -934,7 +934,7 @@ function FeedbackStage({
               {busy === "deck-confirm" ? "Skipping…" : "No Deck: Skip"}
             </button>
           ) : null}
-          <Link href="/admin/forms/feedback-topics" className={`${secondaryButton} no-underline`}>
+          <Link prefetch={false} href="/admin/forms/feedback-topics" className={`${secondaryButton} no-underline`}>
             Edit the List
           </Link>
         </>
@@ -1642,7 +1642,7 @@ function PointsPanel({
               Rupert scores all {list.length} for this raise and picks the top {SELLING_POINTS_CHOSEN}. Change any score, swap points, set the order (#1 leads) and edit what to say. The narrative leads with these.
             </p>
           </InfoButton>
-          <Link href="/admin/forms/selling-points" className={`${secondaryButton} no-underline`}>
+          <Link prefetch={false} href="/admin/forms/selling-points" className={`${secondaryButton} no-underline`}>
             Edit the List
           </Link>
           <button

@@ -72,7 +72,7 @@ export default async function ProspectPage({ params }: { params: { id: string } 
         description={[prospect.company_name, prospect.email, STATUS_LABEL[prospect.status]].filter(Boolean).join(" · ")}
         actions={
           prospect.client_id ? (
-            <Link href={`/admin/clients/${prospect.client_id}`} className="rounded-md bg-primary px-md py-sm text-body-sm text-white no-underline hover:bg-primary-hover">
+            <Link prefetch={false} href={`/admin/clients/${prospect.client_id}`} className="rounded-md bg-primary px-md py-sm text-body-sm text-white no-underline hover:bg-primary-hover">
               Open Client →
             </Link>
           ) : (

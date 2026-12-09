@@ -150,7 +150,7 @@ function ReplyCard({
       <div className="flex flex-wrap items-baseline gap-sm">
         <span className="text-body-sm text-heading">
           {reply.client_name ? (
-            <Link href={`/admin/clients/${reply.client_id}`} className="text-primary hover:text-primary-hover">
+            <Link prefetch={false} href={`/admin/clients/${reply.client_id}`} className="text-primary hover:text-primary-hover">
               {reply.client_name}
             </Link>
           ) : (

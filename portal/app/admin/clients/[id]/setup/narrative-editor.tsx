@@ -181,7 +181,7 @@ function NarrativeEditorInner({
     <>
       {aside}
       <FlowPanel tone={item.status === "waiting" ? "mine" : "plain"} title={item.title} meta={status.label}>
-        <Link
+        <Link prefetch={false}
           href={`/admin/clients/${clientId}#setup-brief`}
           className={`${hasText ? flowButton : flowPrimaryButton} w-full no-underline`}
         >

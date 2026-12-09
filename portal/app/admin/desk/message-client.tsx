@@ -31,7 +31,7 @@ export function MessageClient({ clients }: { clients: MessageClientOption[] }) {
           </select>
         </label>
         {client ? (
-          <Link href={adminDeskPath(client.id)} className="pb-sm text-body-sm text-primary hover:text-primary-hover">
+          <Link prefetch={false} href={adminDeskPath(client.id)} className="pb-sm text-body-sm text-primary hover:text-primary-hover">
             Open their Desk
           </Link>
         ) : null}

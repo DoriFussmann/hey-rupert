@@ -45,7 +45,7 @@ function Row({ r, isToday }: { r: DailyRow; isToday: boolean }) {
     <>
       <tr className={ROW}>
         <td className={TD}>
-          <Link href={r.href} className="font-medium text-heading hover:underline">
+          <Link prefetch={false} href={r.href} className="font-medium text-heading hover:underline">
             {r.company}
           </Link>
           <Strip days={r.strip} />

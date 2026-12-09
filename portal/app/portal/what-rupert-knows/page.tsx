@@ -90,10 +90,10 @@ export default async function WhatRupertKnowsPage({
         description="Everything Rupert is working from for your raise, in one place. Something new or out of date? Tell Rupert or add a file, and he is notified right away."
         actions={
           <div className="flex flex-wrap gap-sm">
-            <Link href="/portal/intake" className={actionButton}>
+            <Link prefetch={false} href="/portal/intake" className={actionButton}>
               Tell Rupert
             </Link>
-            <Link
+            <Link prefetch={false}
               href="/portal/what-rupert-knows?open=files#files"
               className="rounded-md bg-primary px-md py-sm text-body-sm text-white no-underline transition-colors duration-hover hover:bg-primary-hover"
             >
@@ -146,7 +146,7 @@ export default async function WhatRupertKnowsPage({
               ) : null}
               <MarkdownBody content={read.read} emptyLabel="" />
               <p>
-                <Link href="/portal/setup/framing" className={link}>
+                <Link prefetch={false} href="/portal/setup/framing" className={link}>
                   Open the Narrative
                 </Link>
               </p>
@@ -196,7 +196,7 @@ export default async function WhatRupertKnowsPage({
             </div>
           ) : null}
           <p className="mt-md">
-            <Link href="/portal/intake" className={link}>
+            <Link prefetch={false} href="/portal/intake" className={link}>
               Add or Correct Something
             </Link>
           </p>
@@ -276,7 +276,7 @@ export default async function WhatRupertKnowsPage({
                         {row.status === "done" ? "View Invoice" : "Pay Invoice"}
                       </a>
                     ) : (
-                      <Link href={row.href} className={`${link} shrink-0`}>
+                      <Link prefetch={false} href={row.href} className={`${link} shrink-0`}>
                         Open
                       </Link>
                     )

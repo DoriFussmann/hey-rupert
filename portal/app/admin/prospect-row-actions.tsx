@@ -232,7 +232,7 @@ export function ProspectRow({ prospect, children }: { prospect: RowProspect; chi
                     <button type="button" className={secondary} onClick={archive} disabled={pending}>
                       {prospect.archived ? "Unarchive" : "Archive"}
                     </button>
-                    <Link href={`/admin/prospects/${prospect.id}`} className="text-body-sm text-primary no-underline hover:text-primary-hover">
+                    <Link prefetch={false} href={`/admin/prospects/${prospect.id}`} className="text-body-sm text-primary no-underline hover:text-primary-hover">
                       Brief &amp; Follow-Up →
                     </Link>
                   </div>

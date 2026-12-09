@@ -213,7 +213,7 @@ function ClientRows({
                 onClick={() => router.push(href)}
               >
                 <td className="px-lg py-md">
-                  <Link
+                  <Link prefetch={false}
                     href={href}
                     onClick={(event) => event.stopPropagation()}
                     className="text-primary no-underline transition-colors duration-hover hover:text-primary-hover"

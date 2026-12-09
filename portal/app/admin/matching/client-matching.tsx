@@ -53,7 +53,7 @@ function ReadinessCard({ clientId, readiness }: { clientId: string; readiness: P
         <p className="text-heading">
           Profile: <span className={TEXT[level]}>{level === "limited" ? "Limited: runs, with warnings" : READINESS_LABEL[level]}</span>
         </p>
-        <Link href={`/admin/clients/${clientId}/profile`} className="text-primary underline hover:text-primary-hover">
+        <Link prefetch={false} href={`/admin/clients/${clientId}/profile`} className="text-primary underline hover:text-primary-hover">
           Open the company profile
         </Link>
       </div>
@@ -77,7 +77,7 @@ function Tabs({ clientId, tab }: { clientId: string; tab: MatchTab }) {
   return (
     <nav aria-label="Results" className="mb-md flex flex-wrap gap-xs border-b border-border">
       {MATCH_TABS.map((key) => (
-        <Link
+        <Link prefetch={false}
           key={key}
           href={matchPath(clientId, key)}
           aria-current={key === tab ? "page" : undefined}
@@ -136,7 +136,7 @@ async function HistoryTab({ clientId, runId }: { clientId: string; runId: string
         <ul className="space-y-xs text-body-sm">
           {tierRuns.map((run) => (
             <li key={run.id}>
-              <Link href={`${matchPath(clientId, "history")}&run=${run.id}`} className={run.id === picked ? "text-heading underline" : "text-secondary hover:text-heading"}>
+              <Link prefetch={false} href={`${matchPath(clientId, "history")}&run=${run.id}`} className={run.id === picked ? "text-heading underline" : "text-secondary hover:text-heading"}>
                 {when(run.ranAt)}
               </Link>{" "}
               <span className="text-muted">
@@ -267,7 +267,7 @@ export async function ClientMatching({
                   <span className="text-heading">Campaign: {planned.size.toLocaleString("en-US")} funds</span> · plan version {plan.version},{" "}
                   {plan.inputs.months} month{plan.inputs.months === 1 ? "" : "s"}, {plan.inputs.contactsPerFirm} contact{plan.inputs.contactsPerFirm === 1 ? "" : "s"} emailed per fund. Each tier lists its campaign funds; the rest are under &quot;Not in this
                   campaign&quot;.{" "}
-                  <Link href={matchPath(client.id, "plan")} className="text-primary underline hover:text-primary-hover">
+                  <Link prefetch={false} href={matchPath(client.id, "plan")} className="text-primary underline hover:text-primary-hover">
                     Change the plan
                   </Link>
                 </p>
@@ -276,7 +276,7 @@ export async function ClientMatching({
           ) : (
             <Alert tone="warning">
               No campaign plan for this run yet: every fund in the tiers is shown.{" "}
-              <Link href={matchPath(client.id, "plan")} className="underline">
+              <Link prefetch={false} href={matchPath(client.id, "plan")} className="underline">
                 Build the plan
               </Link>{" "}
               to pick the campaign&apos;s funds.

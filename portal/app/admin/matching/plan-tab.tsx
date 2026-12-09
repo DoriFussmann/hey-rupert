@@ -21,7 +21,7 @@ function ConfirmedPlan({ clientId, plan, rebuilds }: { clientId: string; plan: S
       <p className="text-body-sm text-secondary">
         {n(allocation.planned)} funds over {plan.inputs.months} month{plan.inputs.months === 1 ? "" : "s"}
         {allocation.monthsNeeded !== null ? ` (they need ${allocation.monthsNeeded})` : ""}.{" "}
-        <Link href={matchPath(clientId, "tiers")} className="text-primary underline hover:text-primary-hover">
+        <Link prefetch={false} href={matchPath(clientId, "tiers")} className="text-primary underline hover:text-primary-hover">
           See the campaign on the Tiers tab
         </Link>
         .

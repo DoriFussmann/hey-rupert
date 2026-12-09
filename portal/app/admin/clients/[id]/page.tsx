@@ -473,7 +473,7 @@ export default async function ClientDetailPage({
   return (
     <>
       <p className="mb-md">
-        <Link
+        <Link prefetch={false}
           href="/admin"
           className="text-body-sm text-primary no-underline hover:text-primary-hover"
         >
@@ -492,20 +492,20 @@ export default async function ClientDetailPage({
               label={client.company_name}
               variant="button"
             />
-            <Link href={matchPath(client.id)} className={toolLink}>
+            <Link prefetch={false} href={matchPath(client.id)} className={toolLink}>
               Matching
             </Link>
-            <Link href={adminDeskPath(client.id)} className={toolLink}>
+            <Link prefetch={false} href={adminDeskPath(client.id)} className={toolLink}>
               Desk{deskWaiting > 0 ? ` · ${deskWaiting} waiting on us` : ""}
             </Link>
             {client.stage === "live" ? (
-              <Link href={`/admin/clients/${client.id}/analytics`} className={toolLink}>
+              <Link prefetch={false} href={`/admin/clients/${client.id}/analytics`} className={toolLink}>
                 Analytics
               </Link>
             ) : null}
             <ModalButton label="Company" title="Company" size="xl" className={flowButton}>
               <p className="mb-lg">
-                <Link href={`/admin/clients/${client.id}/profile`} className="text-body-sm text-primary no-underline hover:text-primary-hover">
+                <Link prefetch={false} href={`/admin/clients/${client.id}/profile`} className="text-body-sm text-primary no-underline hover:text-primary-hover">
                   Open the Company Profile page
                 </Link>
               </p>

@@ -35,7 +35,7 @@ export function NudgeClientPicker({
         </Select>
       </label>
       {selectedId ? (
-        <Link href="/admin/nudge" className="pb-sm text-body-sm text-primary hover:text-primary-hover">
+        <Link prefetch={false} href="/admin/nudge" className="pb-sm text-body-sm text-primary hover:text-primary-hover">
           Back to all clients
         </Link>
       ) : null}
