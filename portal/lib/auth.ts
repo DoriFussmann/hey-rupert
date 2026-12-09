@@ -61,9 +61,11 @@ function accessTokenFromCookies() {
 /**
  * The signed-in user from the session cookie's access token, with the token's
  * signature and expiry checked here against the project's public signing keys
- * (`getClaims`; the keys are fetched once and kept). The middleware has already
- * asked Supabase Auth about this same request, so asking a second time from the
- * page only added a round trip to every page view and server action.
+ * (`getClaims`; the keys are fetched once and kept). Asking Supabase Auth
+ * instead added a round trip to every page view and server action. The
+ * middleware checks the same way, so no layer asks Supabase whether the
+ * session was ended elsewhere: it stays good until the token expires, an hour
+ * at most (CEO decision, 2026-12-09). Don't rely on a revocation check here.
  * Null when the token can't be verified here: the caller then asks Supabase.
  */
 async function userFromToken(

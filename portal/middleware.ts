@@ -34,13 +34,33 @@ export async function middleware(request: NextRequest) {
     },
   );
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  // Who is signed in, from the session cookie. `getClaims` refreshes an expired
+  // session (the one case that goes to Supabase) and checks the access token's
+  // signature and expiry here, against the project's public signing keys, which
+  // are fetched once and kept. Asking Supabase about every request (`getUser`)
+  // added 0.1 to 0.5 s to each page, prefetch and server action. The cost: a
+  // session ended elsewhere (sign-out on another device, a removed user) stays
+  // good until its token expires, an hour at most (CEO decision, 2026-12-09).
+  // A token that can't be verified here is still put to Supabase.
+  let user: { app_metadata?: Record<string, unknown> | null } | null = null;
+  try {
+    const { data, error } = await supabase.auth.getClaims();
+    const claims = error ? null : data?.claims;
+    if (claims && typeof claims.sub === "string" && claims.sub) {
+      user = { app_metadata: (claims.app_metadata ?? null) as Record<string, unknown> | null };
+    }
+  } catch {
+    user = null;
+  }
 
   const {
     data: { session },
   } = await supabase.auth.getSession();
+
+  if (!user && session) {
+    const { data } = await supabase.auth.getUser();
+    user = data.user;
+  }
 
   const role = getRole(session?.access_token) ?? roleFromUser(user);
 

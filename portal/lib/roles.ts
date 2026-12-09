@@ -1,5 +1,3 @@
-import type { User } from "@supabase/supabase-js";
-
 // "viewer": a view-only login on one client's portal (lib/viewers.ts).
 export type AppRole = "admin" | "client" | "viewer";
 
@@ -49,7 +47,7 @@ export function getRole(accessToken: string | null | undefined): AppRole | null 
   );
 }
 
-export function roleFromUser(user: User | null): AppRole | null {
+export function roleFromUser(user: { app_metadata?: Record<string, unknown> | null } | null): AppRole | null {
   if (!user) return null;
 
   return roleFromValue(user.app_metadata?.role);
