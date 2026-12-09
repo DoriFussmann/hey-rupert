@@ -37,17 +37,20 @@ export function LazyInvestorListPanel({ stamp, ...props }: Omit<PanelProps, "row
     };
   }, [clientId, stamp, attempt]);
 
-  if (!loaded) {
-    return error ? (
-      <p className="text-body-sm text-muted">
-        {error}{" "}
-        <button type="button" className="underline" onClick={() => setAttempt((n) => n + 1)}>
-          Try again
-        </button>
-      </p>
-    ) : (
-      <p className="text-body-sm text-muted">Loading the investor list…</p>
-    );
-  }
-  return <InvestorListPanel {...props} row={loaded.row} />;
+  const problem = error ? (
+    <p className="text-body-sm text-muted">
+      {loaded ? "The investor list below may be out of date: the latest version did not load." : error}{" "}
+      <button type="button" className="underline" onClick={() => setAttempt((n) => n + 1)}>
+        Try again
+      </button>
+    </p>
+  ) : null;
+
+  if (!loaded) return problem ?? <p className="text-body-sm text-muted">Loading the investor list…</p>;
+  return (
+    <>
+      {problem}
+      <InvestorListPanel {...props} row={loaded.row} />
+    </>
+  );
 }
