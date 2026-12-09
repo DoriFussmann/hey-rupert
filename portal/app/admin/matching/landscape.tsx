@@ -1,10 +1,11 @@
 "use client";
+import { loadPart } from "@/app/admin/matching/load-part";
 import { askConfirm } from "@/components/confirm-dialog";
 
 import { useStepReady } from "@/app/admin/matching/step-order";
 import { useLandscapeKind } from "@/app/admin/matching/landscape-kind";
 import { useCallback, useEffect, useState } from "react";
-import { fillCompetitorSectors, loadLandscape, saveLandscape, showCompetitors, startOverLandscape } from "@/app/admin/landscape-actions";
+import { fillCompetitorSectors, saveLandscape, showCompetitors, startOverLandscape } from "@/app/admin/landscape-actions";
 import { InvestorsStep } from "@/app/admin/matching/investors-step";
 import { DatabaseCheck, NextStepCard } from "@/app/admin/matching/database-check";
 import type { Competitor, LinkState } from "@/lib/match/landscape/core";
@@ -354,7 +355,7 @@ export function CompetitiveLandscape({ clientId, stepOneConfirmed, refreshKey = 
   useEffect(() => {
     let live = true;
     setLoaded(false);
-    void loadLandscape(clientId, kind).then((result) => {
+    void loadPart("landscape", clientId, kind).then((result) => {
       if (!live) return;
       setLoaded(true);
       if (!result.ok) return setError(result.error);

@@ -2,11 +2,11 @@ import { redirect } from "next/navigation";
 import { PageHeader } from "@/components/page-header";
 import { BackLink } from "@/components/back-link";
 import { ServiceOrderPanel } from "@/app/portal/service-order/service-order-panel";
-import { getActiveServiceOrder, getPortalView } from "@/lib/data";
+import { getActiveServiceOrder, getPortalShell } from "@/lib/data";
 import { isSupabaseConfigured } from "@/lib/env";
 
 export default async function ServiceOrderPage() {
-  const { client, viewAs } = await getPortalView();
+  const { client, viewAs } = await getPortalShell();
 
   if (isSupabaseConfigured() && client && !client.sow_confirmed_at) {
     redirect("/portal/statement-of-work");

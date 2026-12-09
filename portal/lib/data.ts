@@ -195,9 +195,9 @@ async function withSetupSteps(clients: Client[], content = true): Promise<Client
   }
 }
 
-async function withClientSetup(client: Client | null) {
+async function withClientSetup(client: Client | null, content = true) {
   if (!client) return null;
-  const [withSteps] = await withSetupSteps([client]);
+  const [withSteps] = await withSetupSteps([client], content);
   return withSteps;
 }
 
@@ -464,7 +464,7 @@ export type PortalView = {
   viewer?: { firstName: string } | null;
 };
 
-async function loadClientById(id: string) {
+async function loadClientById(id: string, content = true) {
   if (!isServiceRoleConfigured()) return null;
 
   try {
@@ -475,13 +475,13 @@ async function loadClientById(id: string) {
       .eq("id", id)
       .maybeSingle();
     if (error || !data) return null;
-    return withClientSetup(asClient(data as Record<string, unknown>));
+    return withClientSetup(asClient(data as Record<string, unknown>), content);
   } catch {
     return null;
   }
 }
 
-export const getPortalView = cache(async (): Promise<PortalView> => {
+async function loadPortalView(content: boolean): Promise<PortalView> {
   if (!isSupabaseConfigured()) {
     const preview = placeholderClients[2] ?? placeholderClients[0];
     return {
@@ -504,14 +504,14 @@ export const getPortalView = cache(async (): Promise<PortalView> => {
   if (role === "admin") {
     const clientId = readViewAsClientId();
     if (!clientId) return { client: null, viewAs: false };
-    const client = await loadClientById(clientId);
+    const client = await loadClientById(clientId, content);
     return { client, viewAs: Boolean(client) };
   }
 
   if (role === "viewer") {
     // Always read-only, even when the client can't be loaded.
     const viewer = await findViewerById(user.id);
-    const client = viewer ? await loadClientById(viewer.clientId) : null;
+    const client = viewer ? await loadClientById(viewer.clientId, content) : null;
     return {
       client,
       viewAs: true,
@@ -528,7 +528,7 @@ export const getPortalView = cache(async (): Promise<PortalView> => {
       .maybeSingle();
     if (!error && data) {
       return {
-        client: await withClientSetup(asClient(data as Record<string, unknown>)),
+        client: await withClientSetup(asClient(data as Record<string, unknown>), content),
         viewAs: false,
       };
     }
@@ -536,11 +536,27 @@ export const getPortalView = cache(async (): Promise<PortalView> => {
     // Fall through to the service-role lookup.
   }
 
-  return { client: await loadClientById(user.id), viewAs: false };
-});
+  return { client: await loadClientById(user.id, content), viewAs: false };
+}
 
+/**
+ * The portal as the signed-in person sees it, with every Setup step's content
+ * (drafts and published versions). Only for pages that show a step's content.
+ */
+export const getPortalView = cache(() => loadPortalView(true));
+
+/**
+ * The same view with each Setup step's status but not its content: `draft` is
+ * `{}` and `published` is null. For the layout, the nav and every page that
+ * only needs who the client is and where each step stands. The content runs to
+ * megabytes per client (investor lists), and anything passed to a client
+ * component is sent to the browser with the page.
+ */
+export const getPortalShell = cache(() => loadPortalView(false));
+
+/** The portal's client with step statuses only (see `getPortalShell`). */
 export const getPortalClient = cache(
-  async (): Promise<Client | null> => (await getPortalView()).client,
+  async (): Promise<Client | null> => (await getPortalShell()).client,
 );
 
 export async function listAcknowledgements() {

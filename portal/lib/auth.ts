@@ -58,6 +58,36 @@ function accessTokenFromCookies() {
   }
 }
 
+/**
+ * The signed-in user from the session cookie's access token, with the token's
+ * signature and expiry checked here against the project's public signing keys
+ * (`getClaims`; the keys are fetched once and kept). The middleware has already
+ * asked Supabase Auth about this same request, so asking a second time from the
+ * page only added a round trip to every page view and server action.
+ * Null when the token can't be verified here: the caller then asks Supabase.
+ */
+async function userFromToken(
+  supabase: ReturnType<typeof createClient>,
+  token: string,
+): Promise<User | null> {
+  try {
+    const { data, error } = await supabase.auth.getClaims(token);
+    const claims = error ? null : data?.claims;
+    if (!claims || typeof claims.sub !== "string" || !claims.sub) return null;
+    if (claims.is_anonymous === true) return null;
+    return {
+      id: claims.sub,
+      email: typeof claims.email === "string" ? claims.email : undefined,
+      app_metadata: (claims.app_metadata ?? {}) as User["app_metadata"],
+      user_metadata: (claims.user_metadata ?? {}) as User["user_metadata"],
+      aud: typeof claims.aud === "string" ? claims.aud : "authenticated",
+      created_at: "",
+    };
+  } catch {
+    return null;
+  }
+}
+
 async function loadAuthContext(): Promise<AuthContext> {
   if (!isSupabaseConfigured()) {
     return { user: null, role: null };
@@ -65,6 +95,12 @@ async function loadAuthContext(): Promise<AuthContext> {
 
   const supabase = createClient();
   const cookieToken = accessTokenFromCookies();
+
+  const verified = cookieToken ? await userFromToken(supabase, cookieToken) : null;
+  if (verified) {
+    return { user: verified, role: getRole(cookieToken) ?? roleFromUser(verified) };
+  }
+
   const {
     data: { user },
   } = cookieToken
@@ -88,9 +124,8 @@ async function loadAuthContext(): Promise<AuthContext> {
 }
 
 /**
- * Who is signed in, checked against Supabase Auth once per request: the admin
- * layout, the page and each loader it calls all ask, and without the cache each
- * ask was its own round trip to Supabase.
+ * Who is signed in, worked out once per request: the admin layout, the page and
+ * each loader it calls all ask.
  */
 export const getAuthContext = cache(loadAuthContext);
 

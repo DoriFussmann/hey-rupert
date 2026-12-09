@@ -1,8 +1,9 @@
 "use client";
 
+import { loadPart } from "@/app/admin/matching/load-part";
 import { useStepReady } from "@/app/admin/matching/step-order";
 import { useCallback, useEffect, useState } from "react";
-import { confirmFinalRoster, dismissRosterSuggestion, skipRosterFields, fillRosterFields, loadFinalRoster, reopenFinalRoster, suggestRosterFields } from "@/app/admin/roster-actions";
+import { confirmFinalRoster, dismissRosterSuggestion, skipRosterFields, fillRosterFields, reopenFinalRoster, suggestRosterFields } from "@/app/admin/roster-actions";
 import { MissingFields } from "@/app/admin/matching/missing-fields";
 import { primaryButton, secondaryButton } from "@/app/admin/clients/[id]/match/ui";
 import { BigNumber, Card } from "@/app/admin/matching/dry-match";
@@ -173,7 +174,7 @@ export function FinalRoster({ clientId, clientName, refreshKey, onChanged }: { c
   const [open, setOpen] = useState<"added" | "exclusions" | "list" | null>(null);
 
   const load = useCallback(async () => {
-    const result = await loadFinalRoster(clientId);
+    const result = await loadPart("roster", clientId);
     if (!result.ok) return setError(result.error);
     setError(null);
     setState(result.state);

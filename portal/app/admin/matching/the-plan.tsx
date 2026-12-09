@@ -1,8 +1,9 @@
 "use client";
 
+import { loadPart } from "@/app/admin/matching/load-part";
 import { useStepReady } from "@/app/admin/matching/step-order";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { confirmThePlan, loadThePlan, reopenThePlan } from "@/app/admin/plan-actions";
+import { confirmThePlan, reopenThePlan } from "@/app/admin/plan-actions";
 import { inputClass, labelClass, primaryButton, secondaryButton } from "@/app/admin/clients/[id]/match/ui";
 import { BigNumber, Card } from "@/app/admin/matching/dry-match";
 import {
@@ -205,7 +206,7 @@ export function ThePlan({
   const [boxes, setBoxes] = useState<Boxes>(toBoxes(PLAN_DEFAULTS));
 
   const load = useCallback(async () => {
-    const result = await loadThePlan(clientId);
+    const result = await loadPart("plan", clientId);
     if (!result.ok) return setError(result.error);
     setError(null);
     setState(result.state);

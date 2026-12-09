@@ -161,7 +161,8 @@ export default async function ClientDetailPage({
   // Files Rupert attached to the narrative draft.
   const setupFiles = narrativeRow ? asNarrative(narrativeRow.draft).attachments : [];
   const service = isServiceRoleConfigured() ? createServiceClient() : null;
-  const [materialLinks, setupFileLinks, materialFields] = await Promise.all([
+  // Reads that don't depend on each other go out together.
+  const [materialLinks, setupFileLinks, materialFields, nudgeLoaded, auditLoaded, factUpdates, deskItems] = await Promise.all([
     materialsRow && service
       ? signMaterialLinks(
           service,
@@ -178,12 +179,14 @@ export default async function ClientDetailPage({
     service
       ? loadMaterialFields(service)
       : Promise.resolve(DEFAULT_MATERIAL_FIELDS),
+    // Best effort: without it the header just has no Nudge button.
+    service && !client.archived_at ? loadNudgeDetail(service, client.id) : null,
+    service && isSetupOpen(client.stage) ? latestAudit(service, client.id) : null,
+    service ? listFactUpdates(service, client.id) : { ok: true as const, value: [] },
+    service ? listDeskItems(service, client.id) : null,
   ]);
-  // Best effort: without it the header just has no Nudge button.
-  const nudgeLoaded = service && !client.archived_at ? await loadNudgeDetail(service, client.id) : null;
   const nudgeDetail = nudgeLoaded?.ok ? nudgeLoaded.detail : null;
   const claudeReady = isClaudeConfigured();
-  const auditLoaded = service && isSetupOpen(client.stage) ? await latestAudit(service, client.id) : null;
   const listAudit: { value: ListAudit | null; error: string | null } = auditLoaded
     ? auditLoaded.ok
       ? { value: auditLoaded.value, error: null }
@@ -431,7 +434,6 @@ export default async function ClientDetailPage({
       : null;
   const narrative = narrativeRow ? asNarrative(narrativeRow.draft ?? narrativeRow.published) : null;
   const brief = interview?.admin_brief ?? null;
-  const factUpdates = service ? await listFactUpdates(service, client.id) : { ok: true as const, value: [] };
   const lastFactUpdate = factUpdates.ok ? (factUpdates.value[0] ?? null) : null;
   const reanalysis = reanalyzeState({
     intakeCompleted: Boolean(client.intake_completed_at),
@@ -456,7 +458,6 @@ export default async function ClientDetailPage({
     },
   });
   // Best effort: before desk.sql is run the link just shows no count.
-  const deskItems = service ? await listDeskItems(service, client.id) : null;
   const deskWaiting = deskItems?.ok ? deskItems.value.filter((item) => item.status === "waiting_us").length : 0;
   const showWelcome =
     !client.is_test_pilot && (access.status === "pending" || access.status === "expired");

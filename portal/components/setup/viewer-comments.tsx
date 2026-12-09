@@ -1,5 +1,5 @@
 import { ViewerCommentForm } from "@/components/setup/viewer-comment-form";
-import { getPortalView } from "@/lib/data";
+import { getPortalShell } from "@/lib/data";
 import { formatDateAtTime } from "@/lib/format";
 import { listViewerComments } from "@/lib/viewer-comments-server";
 import type { ViewerComment, ViewerCommentStep } from "@/lib/viewer-comments";
@@ -24,7 +24,7 @@ export function ViewerCommentItem({ comment }: { comment: ViewerComment }) {
  * box to add one. Shows nothing when there are no comments and no one to add.
  */
 export async function ViewerComments({ step }: { step: ViewerCommentStep }) {
-  const { client, viewer } = await getPortalView();
+  const { client, viewer } = await getPortalShell();
   if (!client?.id) return null;
   const comments = await listViewerComments(client.id, step);
   if (!viewer && comments.length === 0) return null;

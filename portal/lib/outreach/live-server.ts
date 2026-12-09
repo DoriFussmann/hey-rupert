@@ -1803,8 +1803,13 @@ export function webhookAuthorized(header: string | null) {
 export async function loadUpcoming(
   supabase: ServiceClient,
   clientId: string,
+  /** The client's contact rows when the caller has just read them (one read for a whole page). */
+  preloaded?: OutreachMessageView[],
 ): Promise<Result<{ days: UpcomingDay[]; paused: boolean; timezone: string; left: number } | null>> {
-  const [row, messages] = await Promise.all([loadLiveRow(supabase, clientId), loadOutreachMessages(supabase, clientId)]);
+  const [row, messages] = await Promise.all([
+    loadLiveRow(supabase, clientId),
+    preloaded ? Promise.resolve({ ok: true as const, value: preloaded }) : loadOutreachMessages(supabase, clientId),
+  ]);
   if (!row.ok) return row;
   if (!messages.ok) return messages;
   const r = row.value;

@@ -1,9 +1,10 @@
 "use client";
+import { loadPart } from "@/app/admin/matching/load-part";
 import { askConfirm } from "@/components/confirm-dialog";
 
 import { useStepReady } from "@/app/admin/matching/step-order";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { confirmDryMatch, loadDryMatch, startOverDryMatch, type DryFacts, type SavedDryList } from "@/app/admin/dry-match-actions";
+import { confirmDryMatch, startOverDryMatch, type DryFacts, type SavedDryList } from "@/app/admin/dry-match-actions";
 import { DEBT_HALT, DEBT_ONLY_FUNDS, DRY_STEPS, DRY_STEP_LABEL, allFunds, choosesDebt, expandStage, funnel, type DryData, type DryFund, type DryStep } from "@/lib/match/dry/core";
 import { primaryButton, secondaryButton, smallButton } from "@/app/admin/clients/[id]/match/ui";
 
@@ -237,7 +238,7 @@ export function DryMatch({
     setConfirmed({});
     setOpen(0);
     setDone(false);
-    void loadDryMatch(clientId).then((result) => {
+    void loadPart("dry", clientId).then((result) => {
       if (!live) return;
       if (!result.ok) return setError(result.error);
       setData(result.data);
@@ -275,7 +276,7 @@ export function DryMatch({
       return setError(result.error);
     }
     // Rebuild from the live data: the database may have changed since the page opened.
-    const fresh = await loadDryMatch(clientId);
+    const fresh = await loadPart("dry", clientId);
     setBusy(null);
     if (!fresh.ok) return setError(fresh.error);
     setData(fresh.data);

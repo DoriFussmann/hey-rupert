@@ -1,5 +1,5 @@
 import { PageHeader } from "@/components/page-header";
-import { getPortalView } from "@/lib/data";
+import { getPortalShell } from "@/lib/data";
 import { isSetupOpen } from "@/lib/setup";
 
 export default async function SetupLayout({
@@ -7,7 +7,7 @@ export default async function SetupLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const { client } = await getPortalView();
+  const { client } = await getPortalShell();
   if (!isSetupOpen(client?.stage)) {
     return (
       <PageHeader

@@ -12,6 +12,7 @@ import { DaySummaryCard } from "@/components/day-summary-card";
 import { clientAnalytics, loadCampaignData } from "@/lib/outreach/analytics-server";
 import { daySummary, rangeFrom } from "@/lib/outreach/day-summary";
 import { createServiceClient } from "@/lib/supabase/admin";
+import { loadOutreachMessages } from "@/lib/outreach/core-server";
 import { isSupabaseConfigured } from "@/lib/env";
 import { LiveBanner } from "@/components/live-banner";
 import { LiveViewToggle, liveViewFrom, liveViewPath } from "@/components/live-view-toggle";
@@ -34,13 +35,25 @@ export default async function LiveCampaignPage({
   const unlocked = isLiveUnlocked(client?.stage);
   const live = client?.stage === "live" && isSupabaseConfigured();
   const view = liveViewFrom(searchParams?.view);
-  const upcoming = client && live ? await loadUpcoming(createServiceClient(), client.id) : null;
+  // The contact rows are read once and shared; everything that doesn't depend on something else loads together.
+  const supabase = client && live ? createServiceClient() : null;
+  const [messagesRead, stopRead, { viewAs }, replies] = await Promise.all([
+    supabase && client ? loadOutreachMessages(supabase, client.id) : null,
+    supabase && client ? loadStopState(supabase, client.id) : null,
+    getPortalSetup(),
+    // Only the chosen view's data is loaded.
+    supabase && client && view === "inbox" ? clientRepliesFor(supabase, client.id) : { inbox: [], other: [] },
+  ]);
+  // A failed read leaves each loader to read (and report) for itself, as before.
+  const messages = messagesRead?.ok ? messagesRead.value : undefined;
+  const [upcoming, campaign, tracker] = await Promise.all([
+    supabase && client ? loadUpcoming(supabase, client.id, messages) : null,
+    supabase && client ? loadCampaignData(supabase, client.id, messages) : null,
+    supabase && client && view === "tracker" ? clientLiveData(supabase, client.id, messages) : null,
+  ]);
   const next = upcoming?.ok ? upcoming.value : null;
-  const stopRead = client && live ? await loadStopState(createServiceClient(), client.id) : null;
   const stopState = stopRead?.ok ? stopRead.value : null;
-  const { viewAs } = await getPortalSetup();
   const inboxDownEmail = stopState?.inboxDown ?? null;
-  const campaign = client && live ? await loadCampaignData(createServiceClient(), client.id) : null;
   const data = campaign?.ok ? campaign.value : null;
 
   // The Day Summary is always the current sending day; other periods are in Campaign Analytics.
@@ -59,9 +72,6 @@ export default async function LiveCampaignPage({
   const clock = data ? clockIn(Date.now(), data.settings.timezone) : "";
   const sendingNow = data ? !isWeekendDay(data.today) && clock >= data.settings.from && clock < data.settings.to : false;
 
-  // Only the chosen view's data is loaded.
-  const replies = client && live && view === "inbox" ? await clientRepliesFor(createServiceClient(), client.id) : { inbox: [], other: [] };
-  const tracker = client && live && view === "tracker" ? await clientLiveData(createServiceClient(), client.id) : null;
   // Analytics presets (Day, 7 Days, 30 Days, Week to Date, Month to Date); defaults to 30 Days.
   const analyticsRange = data && view === "analytics" ? rangeFrom(searchParams ?? {}, data.today, data.launchDay, "30d") : null;
 

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { getPortalView } from "@/lib/data";
+import { getPortalShell } from "@/lib/data";
 import { DESK_PATH, STEP_LABEL, type DeskStep } from "@/lib/desk";
 import { isServiceRoleConfigured } from "@/lib/env";
 import { createServiceClient } from "@/lib/supabase/admin";
@@ -10,7 +10,7 @@ import { createServiceClient } from "@/lib/supabase/admin";
  * one such item, so it never points at an empty list.
  */
 export async function DeskNote({ step }: { step: DeskStep }) {
-  const { client } = await getPortalView();
+  const { client } = await getPortalShell();
   if (!client || !isServiceRoleConfigured()) return null;
 
   let open = 0;

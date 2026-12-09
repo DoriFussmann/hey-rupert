@@ -3,7 +3,7 @@ import type { BounceRecord } from "@/lib/outreach/bounce";
 import type { createServiceClient } from "@/lib/supabase/admin";
 import { callClaudeAgent, webSearchTool, type ClaudeTool } from "@/lib/anthropic";
 import { outreachCompanyContext } from "@/lib/agents-server";
-import { selectAll } from "@/lib/match/db-server";
+import { matchTableError } from "@/lib/match/db-server";
 import { reachablePeople } from "@/lib/match/tiers/client-list";
 import { verifyStateOf } from "@/lib/match/tiers/export";
 import { contactStates, loadTierRun } from "@/lib/match/tiers/server";
@@ -168,18 +168,52 @@ function deliveryOf(row: Record<string, unknown>): Delivery {
   };
 }
 
-/** Every contact row for a client, all tiers. */
-export async function loadOutreachMessages(supabase: ServiceClient, clientId: string): Promise<Result<OutreachMessageView[]>> {
-  const rows = await selectAll<Record<string, unknown>>((from, to) =>
+const MESSAGE_PAGE = 1000;
+
+/**
+ * Every contact row for a client, in the order the pages show them. The first
+ * page comes back with the total, and the remaining pages are fetched together:
+ * one after another, a client with a few thousand contacts took a round trip
+ * per thousand on every page that reads them. `id` settles ties so a row never
+ * falls between two pages.
+ */
+async function messageRows(supabase: ServiceClient, clientId: string): Promise<{ ok: true; rows: Record<string, unknown>[] } | { ok: false; error: string }> {
+  const page = (from: number, withCount: boolean) =>
     supabase
       .from("outreach_messages")
-      .select("*")
+      .select("*", withCount ? { count: "exact" } : undefined)
       .eq("client_id", clientId)
       .order("tier")
       .order("fund_name")
       .order("position")
-      .range(from, to),
-  );
+      .order("id")
+      .range(from, from + MESSAGE_PAGE - 1);
+  const first = await page(0, true);
+  if (first.error) return { ok: false, error: matchTableError(first.error.message, first.error.code) };
+  const rows = (first.data ?? []) as Record<string, unknown>[];
+  if (rows.length < MESSAGE_PAGE) return { ok: true, rows };
+  // Without a total, go on page by page as before.
+  if (first.count == null) {
+    for (let from = MESSAGE_PAGE; ; from += MESSAGE_PAGE) {
+      const next = await page(from, false);
+      if (next.error) return { ok: false, error: matchTableError(next.error.message, next.error.code) };
+      rows.push(...((next.data ?? []) as Record<string, unknown>[]));
+      if (!next.data || next.data.length < MESSAGE_PAGE) return { ok: true, rows };
+    }
+  }
+  const starts: number[] = [];
+  for (let from = MESSAGE_PAGE; from < first.count; from += MESSAGE_PAGE) starts.push(from);
+  const rest = await Promise.all(starts.map((from) => page(from, false)));
+  for (const next of rest) {
+    if (next.error) return { ok: false, error: matchTableError(next.error.message, next.error.code) };
+    rows.push(...((next.data ?? []) as Record<string, unknown>[]));
+  }
+  return { ok: true, rows };
+}
+
+/** Every contact row for a client, all tiers. */
+export async function loadOutreachMessages(supabase: ServiceClient, clientId: string): Promise<Result<OutreachMessageView[]>> {
+  const rows = await messageRows(supabase, clientId);
   if (!rows.ok) return { ok: false, error: tableError(rows.error) };
   return {
     ok: true,

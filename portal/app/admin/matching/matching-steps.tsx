@@ -1,4 +1,5 @@
 "use client";
+import { loadPart } from "@/app/admin/matching/load-part";
 import { askConfirm } from "@/components/confirm-dialog";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -17,12 +18,11 @@ import {
 } from "@/app/admin/clients/[id]/match/ui";
 import {
   finalizeTheMatching,
-  loadFinalization,
   pushSummariesToClient,
   reopenTheMatching,
 } from "@/app/admin/summary-actions";
 import type { Finalization } from "@/lib/match/summary/server";
-import { buildMatchProfile, matchProfileStatus } from "@/app/admin/match-actions";
+import { buildMatchProfile } from "@/app/admin/match-actions";
 
 const when = (iso: string) =>
   new Date(iso).toLocaleString("en-US", {
@@ -173,7 +173,7 @@ export function MatchingSteps({
   const ensureProfile = useCallback(async () => {
     setProfileError(null);
     setProfile("checking");
-    const status = await matchProfileStatus(clientId);
+    const status = await loadPart("profile", clientId);
     if (!status.ok) {
       setProfileError(status.error);
       setProfile("failed");
@@ -197,7 +197,7 @@ export function MatchingSteps({
 
   useEffect(() => {
     let live = true;
-    void loadFinalization(clientId).then((r) => {
+    void loadPart("finalization", clientId).then((r) => {
       if (!live) return;
       if (!r.ok) {
         setError(r.error);
