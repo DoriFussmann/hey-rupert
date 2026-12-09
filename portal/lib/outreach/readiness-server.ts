@@ -12,6 +12,7 @@ import { loadDecisions } from "@/lib/match/corrections-server";
 import { emailKey } from "@/lib/match/verify";
 import { classifyLeadsDetailed, runCheckStage, type StageLead, type StageResult } from "@/lib/outreach/presend-server";
 import { PORTAL_URL } from "@/lib/portal-url";
+import { loadLastWeekLessons } from "@/lib/outreach/daily-check-server";
 import { compareCampaignCopy, isWarning, warningEmails, type EmailCompare } from "@/lib/outreach/copy-diff";
 import { asSourceBucket, BUCKET_LABEL, SOURCE_BUCKETS, type SourceBucket } from "@/lib/outreach/source-copy";
 import { loadWarRoom, type WarRoom } from "@/lib/outreach/war-room-server";
@@ -1575,13 +1576,15 @@ async function buildSummary(supabase: ServiceClient, weekStart: string, flow: Fl
 // The page's view
 
 export async function loadGuidedView(supabase: ServiceClient, weekStart: string) {
-  const [week, scope, results, leads, busy, night] = await Promise.all([
+  const [week, scope, results, leads, busy, night, lessons] = await Promise.all([
     loadWeek(supabase, weekStart),
     readinessScope(supabase),
     loadClientResults(supabase, weekStart),
     loadLeads(supabase, weekStart),
     readinessRunInProgress(supabase),
     nightlyGate(supabase),
+    // The Daily Check's lessons from the week before (empty until daily_checks.sql is applied).
+    loadLastWeekLessons(supabase, weekStart),
   ]);
   const errors = [week.ok ? null : week.error, scope.error, leads.error].filter((e): e is string => Boolean(e));
   const flow = week.ok ? week.value.flow : asFlow(null);
@@ -1621,6 +1624,8 @@ export async function loadGuidedView(supabase: ServiceClient, weekStart: string)
     ) as Record<string, { toAdd: number; spares: number; target: number; exhausted: boolean }>,
     clientStates,
     states,
+    /** "Lessons from last week": the Daily Check's lessons per client, each once (step 1). */
+    lessons,
     lock: busy ? { job: busy.job, startedAt: busy.started_at } : null,
     /** The nightly check's window: lead steps and chunks wait until `retryAt`. */
     nightly: night,

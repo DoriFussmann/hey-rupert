@@ -4,7 +4,7 @@ import { isServiceRoleConfigured } from "@/lib/env";
 import { createServiceClient } from "@/lib/supabase/admin";
 
 // The War Room is where the live campaigns are run from. Each part is a tab: the overview of every
-// campaign, the replies waiting for Rupert, the numbers, the week's preparation and the timeline.
+// campaign, today's Daily Check, the replies waiting for Rupert, the numbers, the week's preparation and the timeline.
 // Page titles are smaller here than elsewhere in the admin: the tabs already say where you are.
 export const dynamic = "force-dynamic";
 
@@ -26,6 +26,7 @@ export default async function WarRoomLayout({ children }: { children: React.Reac
       <WarRoomTabs
         tabs={[
           { href: "/admin/war-room", label: "Overview" },
+          { href: "/admin/war-room/daily", label: "Daily Check" },
           { href: "/admin/war-room/replies", label: "Replies", count: waiting },
           { href: "/admin/war-room/analytics", label: "Analytics" },
           { href: "/admin/war-room/readiness", label: "Weekly Readiness" },

@@ -70,6 +70,30 @@ function ClientCells({ n, view, extra }: { n: number; view: GuidedView; extra?: 
 }
 
 
+/** Step 1: the Daily Check's lessons from the week before, per client (nothing shown when there are none). */
+function LastWeekLessons({ view }: { view: GuidedView }) {
+  const names = new Map(view.clients.map((c) => [c.id, c.company]));
+  const rows = view.lessons.filter((l) => l.lessons.length && names.has(l.clientId));
+  if (!rows.length) return null;
+  return (
+    <div className="mb-md rounded-md border border-warning/40 bg-background p-sm text-[13px]">
+      <p className="text-label uppercase tracking-label text-secondary">Lessons from last week</p>
+      <ul className="mt-xs grid gap-xs">
+        {rows.map((r) => (
+          <li key={r.clientId}>
+            <span className="font-medium text-heading">{names.get(r.clientId)}</span>
+            <ul className="ml-md list-disc text-body">
+              {r.lessons.map((l) => (
+                <li key={l}>{l}</li>
+              ))}
+            </ul>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 export function StepView({
   n,
   view,
@@ -89,6 +113,7 @@ export function StepView({
     case 1:
       return (
         <Frame n={1} view={view}>
+          <LastWeekLessons view={view} />
           <Step1 view={view} weekNav={weekNav} />
         </Frame>
       );
