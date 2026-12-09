@@ -328,7 +328,6 @@ export function isWave2Due(liveAt: string | null, delayDays: number, now = Date.
 // from the launch day (Week 1 = launch day and the next 4 weekdays). Dates
 // are local calendar days ("YYYY-MM-DD") in the campaign's timezone.
 
-/** The calendar day of an instant in a timezone, as YYYY-MM-DD. */
 // One formatter per time zone, kept: building an Intl.DateTimeFormat costs far more than using it, and
 // these two are called once per contact per day on every page that plans or counts sends (a few
 // thousand contacts made it most of a second per page).
@@ -344,6 +343,7 @@ function kept(cache: Map<string, Intl.DateTimeFormat>, timeZone: string, make: (
   return format;
 }
 
+/** The calendar day of an instant in a timezone, as YYYY-MM-DD. */
 export function localDate(at: string | number | Date, timeZone: string) {
   const date = at instanceof Date ? at : new Date(at);
   try {

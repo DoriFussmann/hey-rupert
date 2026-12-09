@@ -306,3 +306,9 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
   - History in a new additive table `daily_checks`, saved on open and Refresh, only for a real sending day; the page works without it. `loadWarRoom` takes an optional map to hand back each client's loaded data, so the Daily Check doesn't load it twice.
 - **Rejected:** a cron (the CEO asked for compute on open); saving a weekend's look at Monday as Monday's check.
 
+## 2026-12-09: Speed passes (#310 and the pass after it)
+- **Decision:** the portal loads Setup statuses by default and content only where a page shows it; pages verify the session token locally after the middleware has asked Supabase (CEO yes on the auth change, 2026-12-08); Matching's reads on open are parallel GETs, not server actions; the match snapshot skips the duplicate search; date formatters are kept.
+- **Why:** audit on 2026-12-08: the database was healthy; pages were slow because every portal page loaded and sent megabytes of Setup content, each request asked Supabase Auth twice, Matching's loads queued behind each other, and date formatting inside loops took most of a second per page.
+- **Alternatives rejected:** a signed header from the middleware to the page (custom auth crypto); one combined Matching load (rewrites six large components at once); a request-wide cache on `loadOutreachMessages` (code that writes and re-reads in one request would see old rows); stored daily campaign numbers (a new table; the computing turned out to be the formatter, not the counting).
+- **Not done:** keeping the Fund Database snapshot between cold starts (needs a paid store or a file over the 2 MB cache limit).
+
