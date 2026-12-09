@@ -63,7 +63,7 @@ faqs:
 
 ## The Short Answer
 
-**Personalized investor outreach** means writing each email to what a specific investor is structurally built to care about—**stage, check size, return profile, and mandate**—not to a generic idea of "an investor." A VC needs to see a fund-returning outcome; a family office often prioritizes capital efficiency; an angel frequently backs the founder as much as the market. For Pre-Seed through Series A founders, the main options are doing the research yourself, a **managed service like Rupert** (setup fee then flat monthly, no percentage), or a **success-fee advisor**.
+**Personalized [investor outreach](/articles/where-to-find-startup-investors-warm-intros-vs-cold-outreach/)** means writing each email to what a specific investor is structurally built to care about—**stage, check size, return profile, and mandate**—not to a generic idea of "an investor." A VC needs to see a fund-returning outcome; a family office often prioritizes capital efficiency; an angel frequently backs the founder as much as the market. For Pre-Seed through Series A founders, the main options are doing the research yourself, a **managed service like Rupert** (setup fee then flat monthly, no percentage), or a **success-fee advisor**.
 
 ---
 
