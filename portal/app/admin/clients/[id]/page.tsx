@@ -284,8 +284,9 @@ export default async function ClientDetailPage({
     const listRow = setupSource.setup_steps.find((row) => row.step === "investor_list");
     const copyRow = setupSource.setup_steps.find((row) => row.step === "email_copy");
     const list = asInvestorList(listRow?.published);
-    const outreach = service
-      ? await outreachSteps(service, client.id, {
+    // The step statuses, the brief, the viewers' comments and the replies don't depend on each other.
+    const outreachRead = service
+      ? outreachSteps(service, client.id, {
           listConfirmed: listRow?.status === "confirmed",
           fourTier: list.tier_scheme === "four",
           bySource: Boolean(list.summaries),
@@ -295,11 +296,15 @@ export default async function ClientDetailPage({
           coreFunds: list.rows.filter((row) => copyTierOf(row) === 1).length,
           goLivePushed: (setupSource.setup_steps.find((row) => row.step === "go_live")?.version ?? 0) > 0,
         })
-      : { core: { done: false, turn: "none" as const }, campaign: { done: false, turn: "none" as const }, live: { done: false, turn: "none" as const }, coreWarning: null };
-    let briefData: Awaited<ReturnType<typeof loadBriefPanel>> | null = null;
+      : Promise.resolve({ core: { done: false, turn: "none" as const }, campaign: { done: false, turn: "none" as const }, live: { done: false, turn: "none" as const }, coreWarning: null });
+    const [outreach, briefData, viewerComments, replyRows] = await Promise.all([
+      outreachRead,
+      service ? loadBriefPanel(service, client.id) : null,
+      listViewerComments(client.id),
+      listReplyRows(client.id),
+    ]);
     let briefPanel: { done: boolean; turn: "admin" | "client" | "none" } | null = null;
-    if (service) {
-      briefData = await loadBriefPanel(service, client.id);
+    if (briefData) {
       const framingRow = setupSource.setup_steps.find((row) => row.step === "framing");
       // The brief (with the narrative's Send to Client stage) stays open until
       // the client confirms the narrative: when they ask for changes it is
@@ -328,8 +333,8 @@ export default async function ClientDetailPage({
       claudeReady,
       listAudit,
       outreach,
-      viewerComments: await listViewerComments(client.id),
-      replyRows: await listReplyRows(client.id),
+      viewerComments,
+      replyRows,
       brief: briefData?.brief ?? null,
       briefTopics: briefData?.topics ?? [],
       profileAnswers: matchProfile?.answers ?? null,
