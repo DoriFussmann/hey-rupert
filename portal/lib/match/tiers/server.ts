@@ -424,16 +424,29 @@ type Prepared = {
 };
 
 /** Everything both engines need for a client, loaded once. */
-async function prepare(supabase: ServiceClient, clientId: string, actor: string | null): Promise<Result<Prepared>> {
-  const { data: client, error: clientError } = await supabase
-    .from("clients")
-    .select("id, company_name, is_match_sandbox")
-    .eq("id", clientId)
-    .maybeSingle();
+async function prepare(
+  supabase: ServiceClient,
+  clientId: string,
+  actor: string | null,
+  /**
+   * `identities: false` leaves out the duplicate search over the whole database and the fund-of-funds
+   * exceptions: only a tier run reads them, and the search is the slowest part of every other load.
+   */
+  options: { identities?: boolean } = {},
+): Promise<Result<Prepared>> {
+  const withIdentities = options.identities !== false;
+  // Reads that don't depend on each other go out together.
+  const [clientRead, context, provenRows, lessonRows, fofRead] = await Promise.all([
+    supabase.from("clients").select("id, company_name, is_match_sandbox").eq("id", clientId).maybeSingle(),
+    loadMatchContext(supabase, clientId),
+    loadProven(supabase),
+    loadLessons(supabase),
+    withIdentities ? loadFofExceptions(supabase) : null,
+  ]);
+  const { data: client, error: clientError } = clientRead;
   if (clientError) return { ok: false, error: clientError.message };
   if (!client) return { ok: false, error: "Client not found." };
 
-  const context = await loadMatchContext(supabase, clientId);
   if (!context.ok) return context;
   const run = context.value;
 
@@ -450,9 +463,9 @@ async function prepare(supabase: ServiceClient, clientId: string, actor: string 
   const added = await addedAsDb(supabase, index, clientId);
   // Then what each fund's recorded investments prove (the sub-sectors of the companies it backed, the
   // stages of those rounds) is added to its record: an investment is proof, whatever the provider lists.
-  const proven = applyProven(withAdded(run.live.db, added), index, await loadProven(supabase));
+  const proven = applyProven(withAdded(run.live.db, added), index, provenRows);
   // Then the lessons for Rupert: what the admin fixed on a fund's record (e.g. "it does invest in the US").
-  const lessoned = applyLessons(proven.db, index, await loadLessons(supabase));
+  const lessoned = applyLessons(proven.db, index, lessonRows);
   const db = applyCorrections(lessoned.db, run.corrections, run.decisions);
   const rejected: Record<string, string> = {};
   run.reviews.forEach((review, firmId) => {
@@ -462,15 +475,19 @@ async function prepare(supabase: ServiceClient, clientId: string, actor: string 
   run.hidden.forEach((item) => {
     suppressed[item.id] = item.reason || "Hidden for all clients";
   });
-  const fof = await loadFofExceptions(supabase);
-  if (!fof.ok) return fof;
-  const identity = await resolvedIdentities(supabase, db, index);
-  if (!identity.ok) return identity;
-  const groups = appliedGroups(identity.value.resolved);
-  const grouped = new Set(groups.flatMap((g) => g.memberIds));
-  // Groups not applied stay as flags; nothing is merged without a decision.
-  const flags = duplicateFlags(identity.value.report);
-  grouped.forEach((id) => flags.delete(id));
+  if (fofRead && !fofRead.ok) return fofRead;
+  const fofExceptions: Map<string, FofRecord> = fofRead?.ok ? fofRead.value : new Map();
+  let groups: ReturnType<typeof appliedGroups> = [];
+  let flags: ReturnType<typeof duplicateFlags> = new Map();
+  if (withIdentities) {
+    const identity = await resolvedIdentities(supabase, db, index);
+    if (!identity.ok) return identity;
+    groups = appliedGroups(identity.value.resolved);
+    const grouped = new Set(groups.flatMap((g) => g.memberIds));
+    // Groups not applied stay as flags; nothing is merged without a decision.
+    flags = duplicateFlags(identity.value.report);
+    grouped.forEach((id) => flags.delete(id));
+  }
 
   const label = (id: string | null) => (id ? index.nodes.get(id)?.label ?? id : null);
   return {
@@ -490,7 +507,7 @@ async function prepare(supabase: ServiceClient, clientId: string, actor: string 
         legacy: run.profile,
         suppressed,
         rejected,
-        fofExceptions: fof.value,
+        fofExceptions,
         duplicates: flags,
         identities: groups,
         stageReach: run.state.settings.stageReach,
@@ -530,7 +547,7 @@ async function prepare(supabase: ServiceClient, clientId: string, actor: string 
         basis: profileBasis(run.state),
         // The identity groups this run applied, with their decisions.
         identities: groups,
-        fofExceptions: Array.from(fof.value.values()).filter((e) => e.status === "approved").map((e) => e.firmId),
+        fofExceptions: Array.from(fofExceptions.values()).filter((e) => e.status === "approved").map((e) => e.firmId),
         // The Rupert-added funds this run used ("" when none).
         addedFunds: added.revision,
         provenInvestments: proven.revision,
@@ -546,7 +563,8 @@ async function prepare(supabase: ServiceClient, clientId: string, actor: string 
  * exclusions. For the "Download match data" export. Read only.
  */
 export async function matchDataSnapshot(supabase: ServiceClient, clientId: string) {
-  const prepared = await prepare(supabase, clientId, null);
+  // Nothing returned here comes from the duplicate search or the fund-of-funds exceptions.
+  const prepared = await prepare(supabase, clientId, null, { identities: false });
   if (!prepared.ok) return prepared;
   const { db, index, input, common, profileInputs, addedRevision, provenRevision, lessonsRevision, proof } = prepared.value;
   const base = String(common.fund_db_version ?? "");

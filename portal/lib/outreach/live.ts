@@ -328,11 +328,26 @@ export function isWave2Due(liveAt: string | null, delayDays: number, now = Date.
 // from the launch day (Week 1 = launch day and the next 4 weekdays). Dates
 // are local calendar days ("YYYY-MM-DD") in the campaign's timezone.
 
+// One formatter per time zone, kept: building an Intl.DateTimeFormat costs far more than using it, and
+// these two are called once per contact per day on every page that plans or counts sends (a few
+// thousand contacts made it most of a second per page).
+const dayFormats = new Map<string, Intl.DateTimeFormat>();
+const clockFormats = new Map<string, Intl.DateTimeFormat>();
+function kept(cache: Map<string, Intl.DateTimeFormat>, timeZone: string, make: () => Intl.DateTimeFormat) {
+  let format = cache.get(timeZone);
+  if (!format) {
+    // Throws on an unknown time zone, as building it in place did: nothing is kept for it.
+    format = make();
+    cache.set(timeZone, format);
+  }
+  return format;
+}
+
 /** The calendar day of an instant in a timezone, as YYYY-MM-DD. */
 export function localDate(at: string | number | Date, timeZone: string) {
   const date = at instanceof Date ? at : new Date(at);
   try {
-    return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
+    return kept(dayFormats, timeZone, () => new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" })).format(date);
   } catch {
     return date.toISOString().slice(0, 10);
   }
@@ -484,7 +499,7 @@ export type PacedContact = {
 /** HH:MM on the clock of `timeZone`. */
 export function clockIn(at: string | number, timeZone: string) {
   try {
-    const parts = new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(at));
+    const parts = kept(clockFormats, timeZone, () => new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" })).formatToParts(new Date(at));
     const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "00";
     return `${get("hour")}:${get("minute")}`;
   } catch {

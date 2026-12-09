@@ -34,8 +34,10 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ ok: false, error: "Unknown request." }, { status: 400 });
   }
   try {
+    const started = Date.now();
     const result = await loaders[part](clientId, params.get("kind"));
-    return NextResponse.json(result, { headers: { "Cache-Control": "no-store" } });
+    // How long the server took, readable in the browser's network timings.
+    return NextResponse.json(result, { headers: { "Cache-Control": "no-store", "Server-Timing": `load;dur=${Date.now() - started}` } });
   } catch (err) {
     return NextResponse.json({ ok: false, error: err instanceof Error ? err.message : "That did not load." });
   }

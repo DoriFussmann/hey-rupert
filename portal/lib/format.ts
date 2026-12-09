@@ -1,34 +1,21 @@
 import { ENGAGEMENT_STAGES, type AcknowledgementType } from "@/lib/types";
 
+// Built once: building a formatter costs far more than using it, and tables call these per row.
+const dateFormat = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" });
+const dateTimeFormat = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const timeFormat = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" });
+
 export function formatDate(value: string) {
-  return new Intl.DateTimeFormat("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  }).format(new Date(value));
+  return dateFormat.format(new Date(value));
 }
 
 export function formatDateTime(value: string) {
-  return new Intl.DateTimeFormat("en-US", {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  }).format(new Date(value));
+  return dateTimeFormat.format(new Date(value));
 }
 
 export function formatDateAtTime(value: string) {
   const date = new Date(value);
-  const day = new Intl.DateTimeFormat("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  }).format(date);
-  const time = new Intl.DateTimeFormat("en-US", {
-    hour: "numeric",
-    minute: "2-digit",
-  }).format(date);
-  return `${day} at ${time}`;
+  return `${dateFormat.format(date)} at ${timeFormat.format(date)}`;
 }
 
 export function statusLabel(status: string) {
