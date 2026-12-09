@@ -330,7 +330,7 @@ export function ReanalyzeBanner({
       {outcome && busy === null && outcome.matchRerun ? (
         <p className="border-t border-border px-lg py-md text-body-sm text-warning">
           Match needs re-run: the company profile changed since the last match.{" "}
-          <Link href={matchPath(clientId, "tiers")} className="text-primary no-underline hover:text-primary-hover">
+          <Link prefetch={false} href={matchPath(clientId, "tiers")} className="text-primary no-underline hover:text-primary-hover">
             Open Matching
           </Link>
         </p>

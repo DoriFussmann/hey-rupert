@@ -91,7 +91,7 @@ export default async function LiveCampaignPage({
       {inboxDownEmail ? (
         <p role="alert" className="mb-lg max-w-prose rounded-card border border-error bg-surface px-lg py-md text-body-sm text-heading">
           Your sending inbox {inboxDownEmail} is no longer connected, so no emails are going out.{" "}
-          <Link href="/portal/setup/go-live" className="text-primary underline underline-offset-2 hover:text-primary-hover">
+          <Link prefetch={false} href="/portal/setup/go-live" className="text-primary underline underline-offset-2 hover:text-primary-hover">
             Reconnect it
           </Link>{" "}
           (about a minute).

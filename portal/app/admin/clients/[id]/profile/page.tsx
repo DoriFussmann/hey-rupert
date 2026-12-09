@@ -106,7 +106,7 @@ export default async function CompanyProfilePage({ params }: { params: { id: str
             >
               Download Everything (Framing Pack)
             </a>
-            <Link
+            <Link prefetch={false}
               href={`/admin/clients/${client.id}`}
               className="rounded-md bg-primary px-md py-sm text-body-sm text-white no-underline transition-colors duration-hover hover:bg-primary-hover"
             >

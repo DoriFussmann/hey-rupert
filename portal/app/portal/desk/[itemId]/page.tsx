@@ -39,7 +39,7 @@ export default async function DeskItemPage({ params }: { params: { itemId: strin
 
       {item.sourceHref && item.step !== "general" ? (
         <p className="mb-lg">
-          <Link
+          <Link prefetch={false}
             href={item.sourceHref}
             className="inline-flex rounded-md border border-primary/30 bg-primary-tint px-md py-sm text-body-sm text-primary no-underline transition-colors duration-hover hover:border-primary"
           >

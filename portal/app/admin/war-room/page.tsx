@@ -112,7 +112,7 @@ export default async function WarRoomPage() {
               {room.launching.map((c) => (
                 <tr key={c.id} className={ROW}>
                   <td className="whitespace-nowrap px-md py-[6px]">
-                    <Link href={c.href} className="font-medium text-heading hover:text-primary">{c.company}</Link>
+                    <Link prefetch={false} href={c.href} className="font-medium text-heading hover:text-primary">{c.company}</Link>
                   </td>
                   {c.gates.map((g) => (
                     <td key={g.label} className="px-xs py-[6px] text-center" title={g.cell.detail}>

@@ -65,7 +65,7 @@ function Row({ row, enabled }: { row: ClientEmailRow; enabled: boolean }) {
   return (
     <li className="px-lg py-sm text-body-sm">
       <div className="flex flex-wrap items-center gap-sm">
-        <Link href={`/admin/war-room/replies?client=${row.clientId}`} className="text-heading hover:text-primary">
+        <Link prefetch={false} href={`/admin/war-room/replies?client=${row.clientId}`} className="text-heading hover:text-primary">
           {row.clientName || "Unnamed client"}
         </Link>
         <span className="text-secondary">{sent ? "Sent just now" : STATUS_TEXT[row.status](row)}</span>
@@ -105,7 +105,7 @@ export function ClientEmails({ enabled, rows }: { enabled: boolean; rows: Client
         <p className="w-full text-body-sm text-muted">
           One email per client at 5pm Eastern about what you passed to their Investor Inbox that day, held until none of their replies waits for you.
           {enabled ? " " : " Off: passing a reply puts it in the client's portal without emailing them. "}
-          <Link href="/admin/forms/emails" className="text-primary hover:text-primary-hover">
+          <Link prefetch={false} href="/admin/forms/emails" className="text-primary hover:text-primary-hover">
             Edit the wording or switch it {enabled ? "off" : "on"} in Forms → Emails (New in Your Investor Inbox)
           </Link>
           .

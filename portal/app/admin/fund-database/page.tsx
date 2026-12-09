@@ -197,7 +197,7 @@ export default async function FundDatabasePage({
             {n(classified.unclassified)} value{classified.unclassified === 1 ? " is" : "s are"} not classified yet. Funds that depend on them stay
             &ldquo;unresolved&rdquo; in matching until they are.
           </span>
-          <Link href="/admin/taxonomy" className="text-primary underline hover:text-primary-hover">
+          <Link prefetch={false} href="/admin/taxonomy" className="text-primary underline hover:text-primary-hover">
             Classify them in Taxonomy →
           </Link>
         </p>

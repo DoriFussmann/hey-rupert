@@ -24,7 +24,7 @@ export function RangePicker({
       {RANGE_PRESETS.map((p) => {
         const on = range?.preset === p.value;
         return (
-          <Link
+          <Link prefetch={false}
             key={p.value}
             href={`${basePath}${join}range=${p.value}${anchor}`}
             aria-current={on ? "page" : undefined}

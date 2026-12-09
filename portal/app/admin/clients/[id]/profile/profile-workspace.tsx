@@ -273,7 +273,7 @@ export function ProfileWorkspace({
               {building ? "Building…" : state?.builtAt ? "Rebuild from Intake" : "Build from Intake"}
             </button>
           ) : null}
-          <Link href={matchPath(clientId)} className={`${primaryButton} no-underline`}>
+          <Link prefetch={false} href={matchPath(clientId)} className={`${primaryButton} no-underline`}>
             Open Matching
           </Link>
         </div>

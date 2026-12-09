@@ -140,7 +140,7 @@ function ItemRow({ item }: { item: ChecklistRowItem }) {
 
   if (item.clickable && item.href) {
     return (
-      <Link href={item.href} className="block no-underline">
+      <Link prefetch={false} href={item.href} className="block no-underline">
         {content}
       </Link>
     );

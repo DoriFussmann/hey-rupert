@@ -64,7 +64,7 @@ function SowPushStatus({
     return (
       <p className="text-body-sm text-muted">
         The Statement of Work was not pushed.{" "}
-        <Link
+        <Link prefetch={false}
           href={`/admin/clients/${clientId}`}
           className="text-primary no-underline hover:text-primary-hover"
         >
@@ -278,7 +278,7 @@ export function AddClientButton({ initial, label = "Add Client" }: { initial?: A
                   >
                     Add Another
                   </button>
-                  <Link
+                  <Link prefetch={false}
                     href={`/admin/clients/${created.clientId}`}
                     className={`${secondaryButton} no-underline`}
                   >

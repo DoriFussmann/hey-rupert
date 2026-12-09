@@ -94,7 +94,7 @@ export default async function NudgePage({
               {overview.clients.map((client) => (
                 <tr key={client.id} className="border-t border-border align-top">
                   <td className="px-md py-sm">
-                    <Link
+                    <Link prefetch={false}
                       href={`/admin/nudge?client=${encodeURIComponent(client.id)}`}
                       className="text-heading hover:text-primary"
                     >

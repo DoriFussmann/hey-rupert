@@ -62,7 +62,7 @@ export default async function TimelinePage() {
                 return (
                   <tr key={client.id} className="border-b border-border transition-colors duration-hover last:border-b-0 hover:bg-background/60">
                     <th scope="row" className="whitespace-nowrap px-md py-[7px] font-normal">
-                      <Link
+                      <Link prefetch={false}
                         href={`/admin/clients/${client.id}`}
                         className="font-medium text-heading no-underline hover:text-primary"
                       >

@@ -83,7 +83,7 @@ export default async function TaxonomyPage() {
       title="Taxonomy"
       description="The Fund Database, classified: clean categories, how each provider value maps to them, and how sectors relate."
       actions={
-        <Link href="/admin/fund-database" className="text-body-sm text-secondary hover:text-heading">
+        <Link prefetch={false} href="/admin/fund-database" className="text-body-sm text-secondary hover:text-heading">
           Fund Database →
         </Link>
       }
@@ -196,7 +196,7 @@ export default async function TaxonomyPage() {
               </tbody>
             </table>
             <p className="mt-sm text-body-sm">
-              <Link href="/admin/taxonomy/duplicates" className="text-secondary underline hover:text-heading">
+              <Link prefetch={false} href="/admin/taxonomy/duplicates" className="text-secondary underline hover:text-heading">
                 Open the duplicate report and decide
               </Link>
             </p>

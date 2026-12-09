@@ -286,7 +286,7 @@ function TierPanel({
       <div className="border-t border-border px-lg py-md">
         {verifyHref && funds > 0 ? (
           <p className="mb-sm">
-            <Link href={verifyHref} className="text-body-sm text-primary hover:text-primary-hover">
+            <Link prefetch={false} href={verifyHref} className="text-body-sm text-primary hover:text-primary-hover">
               Verify these funds
             </Link>
           </p>

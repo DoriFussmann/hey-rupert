@@ -69,7 +69,7 @@ export function IssuesSection({ issues, error }: { issues: IssueSummary[]; error
         <ul>
           {issues.map((issue) => (
             <li key={issue.id} className="border-b border-border last:border-b-0">
-              <Link href={`/admin/newsletter/issues/${issue.id}`} className="flex flex-wrap items-baseline justify-between gap-sm px-lg py-md no-underline hover:bg-background">
+              <Link prefetch={false} href={`/admin/newsletter/issues/${issue.id}`} className="flex flex-wrap items-baseline justify-between gap-sm px-lg py-md no-underline hover:bg-background">
                 <span className="min-w-0 flex-1">
                   <span className={`block text-body ${issue.title ? "text-heading" : "text-muted"}`}>{issue.title || "Untitled draft"}</span>
                   <span className="mt-xs block text-body-sm text-muted">For {issue.audience}</span>

@@ -99,7 +99,7 @@ export function MatchControls({
           >
             {runId ? "Re-Run Match" : "Run Match"}
           </button>
-          <Link href={matchPath(clientId, "verify")} className={`${secondaryButton} no-underline`}>
+          <Link prefetch={false} href={matchPath(clientId, "verify")} className={`${secondaryButton} no-underline`}>
             Verify Emails
           </Link>
           <a
@@ -112,7 +112,7 @@ export function MatchControls({
           <button type="button" className={primaryButton} disabled={!runId || Boolean(pushBlocked) || Boolean(busy)} onClick={push}>
             Push to Client
           </button>
-          <Link href={`/admin/clients/${clientId}#current-step`} className={`${secondaryButton} no-underline`}>
+          <Link prefetch={false} href={`/admin/clients/${clientId}#current-step`} className={`${secondaryButton} no-underline`}>
             To Client
           </Link>
         </div>

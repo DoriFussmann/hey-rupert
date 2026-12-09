@@ -65,7 +65,7 @@ export default async function SetupPage() {
       {open ? (
         <p className="mt-lg text-body-sm text-muted">
           Have an updated deck or something new?{" "}
-          <Link
+          <Link prefetch={false}
             href="/portal/what-rupert-knows?open=files#files"
             className="text-primary no-underline hover:text-primary-hover"
           >

@@ -53,7 +53,7 @@ export default async function RepliesPage({ searchParams }: { searchParams: { sh
       {!replyId && emails.ok ? <ClientEmails enabled={emails.value.enabled} rows={emails.value.clients} /> : null}
       {replyId ? (
         <p className="mb-md text-body-sm">
-          <Link href="/admin/war-room/replies" className="text-primary hover:text-primary-hover">
+          <Link prefetch={false} href="/admin/war-room/replies" className="text-primary hover:text-primary-hover">
             ← All replies waiting for you{waiting ? ` (${waiting})` : ""}
           </Link>
         </p>
@@ -61,7 +61,7 @@ export default async function RepliesPage({ searchParams }: { searchParams: { sh
         <>
           <div className="mb-sm flex flex-wrap gap-md text-body-sm">
             {TABS.map((tab) => (
-              <Link key={tab.value} href={path(tab.value, clientId)} className={link(filter === tab.value)}>
+              <Link prefetch={false} key={tab.value} href={path(tab.value, clientId)} className={link(filter === tab.value)}>
                 {tab.label}
                 {tab.value === "pending" && waiting ? ` (${waiting})` : ""}
               </Link>
@@ -69,11 +69,11 @@ export default async function RepliesPage({ searchParams }: { searchParams: { sh
           </div>
           {clients.length > 0 ? (
             <div className="mb-md flex flex-wrap gap-md text-body-sm">
-              <Link href={path(filter, null)} className={link(!clientId)}>
+              <Link prefetch={false} href={path(filter, null)} className={link(!clientId)}>
                 All clients
               </Link>
               {clients.map((c) => (
-                <Link key={c.id} href={path(filter, c.id)} className={link(clientId === c.id)}>
+                <Link prefetch={false} key={c.id} href={path(filter, c.id)} className={link(clientId === c.id)}>
                   {c.name || "Unnamed client"}
                   <span className="text-muted"> · {c.pending ? `${c.pending} waiting` : `${c.total} total`}</span>
                 </Link>
@@ -104,7 +104,7 @@ export default async function RepliesPage({ searchParams }: { searchParams: { sh
                 <span className="text-muted">
                   {item.name} · {item.email}
                 </span>
-                <Link href={`/admin/clients/${item.client_id}#setup-core-contacts`} className="ml-auto text-primary hover:text-primary-hover">
+                <Link prefetch={false} href={`/admin/clients/${item.client_id}#setup-core-contacts`} className="ml-auto text-primary hover:text-primary-hover">
                   Client
                 </Link>
               </li>

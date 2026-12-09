@@ -13,7 +13,7 @@ function ClientList({ clients, done, waiting }: { clients: VersionClient[]; done
     <ul className="mt-sm space-y-xs text-body-sm">
       {clients.map((client) => (
         <li key={client.client_id} className={client.current ? "text-body" : "text-muted"}>
-          <Link href={`/admin/clients/${client.client_id}`} className="text-primary hover:text-primary-hover">
+          <Link prefetch={false} href={`/admin/clients/${client.client_id}`} className="text-primary hover:text-primary-hover">
             {client.company_name || "Unnamed client"}
           </Link>
           {" · "}

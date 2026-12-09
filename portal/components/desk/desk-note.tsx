@@ -33,7 +33,7 @@ export async function DeskNote({ step }: { step: DeskStep }) {
   return (
     <p className="mt-lg rounded-card border border-border bg-surface px-lg py-md text-body-sm text-secondary">
       Everything you send from this page is also on your Desk, with Rupert&apos;s answers.{" "}
-      <Link href={`${DESK_PATH}?step=${step}`} className="text-primary no-underline hover:text-primary-hover">
+      <Link prefetch={false} href={`${DESK_PATH}?step=${step}`} className="text-primary no-underline hover:text-primary-hover">
         {STEP_LABEL[step]} on your Desk
         {open > 0 ? ` (${open} open)` : ""}
       </Link>

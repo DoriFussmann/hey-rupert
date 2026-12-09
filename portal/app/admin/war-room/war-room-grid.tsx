@@ -162,7 +162,7 @@ export function WarRoomGrid({ clients }: { clients: WarRoomClient[] }) {
                                 </li>
                               ))}
                           </ul>
-                          <Link href={client.href} className="text-[12px] text-primary hover:text-primary-hover">
+                          <Link prefetch={false} href={client.href} className="text-[12px] text-primary hover:text-primary-hover">
                             Open client
                           </Link>
                         </div>

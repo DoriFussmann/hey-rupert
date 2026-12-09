@@ -505,7 +505,7 @@ export function VerifyWorkspace({
       {!overview && !run ? (
         <p className={`${cardClass} px-lg py-md text-body-sm text-muted`}>
           Verification is not available until the match can run.{" "}
-          <Link href={matchPath(clientId)} className="text-primary hover:text-primary-hover">
+          <Link prefetch={false} href={matchPath(clientId)} className="text-primary hover:text-primary-hover">
             Open Matching
           </Link>
         </p>
@@ -597,7 +597,7 @@ export function VerifyWorkspace({
             <button type="button" className={secondaryButton} disabled={busy} onClick={() => void newRun()}>
               {busy ? "Loading…" : "Start a New Run"}
             </button>
-            <Link href={matchPath(clientId, "tiers")} className={`${secondaryButton} no-underline`}>
+            <Link prefetch={false} href={matchPath(clientId, "tiers")} className={`${secondaryButton} no-underline`}>
               Back to the Tiers
             </Link>
           </div>
