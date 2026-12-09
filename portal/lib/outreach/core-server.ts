@@ -204,9 +204,18 @@ async function messageRows(supabase: ServiceClient, clientId: string): Promise<{
   const starts: number[] = [];
   for (let from = MESSAGE_PAGE; from < first.count; from += MESSAGE_PAGE) starts.push(from);
   const rest = await Promise.all(starts.map((from) => page(from, false)));
+  let lastFull = true;
   for (const next of rest) {
     if (next.error) return { ok: false, error: matchTableError(next.error.message, next.error.code) };
     rows.push(...((next.data ?? []) as Record<string, unknown>[]));
+    lastFull = (next.data?.length ?? 0) === MESSAGE_PAGE;
+  }
+  // Rows added since the total was counted: a full last page means there may be more.
+  for (let from = MESSAGE_PAGE * (starts.length + 1); lastFull; from += MESSAGE_PAGE) {
+    const next = await page(from, false);
+    if (next.error) return { ok: false, error: matchTableError(next.error.message, next.error.code) };
+    rows.push(...((next.data ?? []) as Record<string, unknown>[]));
+    lastFull = (next.data?.length ?? 0) === MESSAGE_PAGE;
   }
   return { ok: true, rows };
 }
