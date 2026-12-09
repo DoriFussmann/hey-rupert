@@ -13,6 +13,7 @@ Last updated: 2026-12-08 (client Live Campaign: analytics cards with counts and 
 - Loading skeletons: admin (all), portal only under `live-campaign`, `desk`, `setup`, `materials` (under a loading boundary a redirect happens in the browser).
 - **How to time a page:** Supabase's API log (`edge_logs`) lists every query of a request with its time; a gap between two queries is the server computing.
 - **Admin client page:** the investor list panel fetches its row from `/admin/clients/[id]/list-row` after the page loads (`LazyInvestorListPanel`; the page sends a `stamp` that changes when the row does). Don't pass a step's `draft`/`published` to a client component from the page.
+- **No link prefetch where a page has many links to heavy pages** (`prefetch={false}` on the Live Campaign view toggle, the tier filters, the portal nav and the admin nav, as the War Room already had): Next fetched every visible link at once, and the API log showed eight full loads of a client's campaign page inside two seconds, each slowing the rest. A page's own timing (one `fetch`) does not show this; the API log does.
 - **Still open:** the Fund Database snapshot is downloaded again on every cold start (no place to keep it between instances without a paid store). The Dry Match load is about 1.5–2 s of reads and computing per open; its 1.4 MB answer is already compact (245 kB on the wire), so there is nothing left to trim there.
 
 ## What this is

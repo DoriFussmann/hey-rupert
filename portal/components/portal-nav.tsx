@@ -112,7 +112,7 @@ export function PortalNav({
         const progress = isLocked ? "Not open yet" : phase.id === "live" ? "" : `${complete} of ${total} complete`;
 
         return (
-          <Link
+          <Link prefetch={false}
             key={phase.id}
             href={phase.href}
             className={`rounded-md px-sm py-sm no-underline transition-colors duration-hover ${
@@ -160,7 +160,7 @@ export function PortalNav({
           </Link>
         );
       })}
-      <Link
+      <Link prefetch={false}
         href={DESK_HREF}
         aria-current={pathInPhase(pathname, [DESK_HREF]) ? "page" : undefined}
         className={`mt-sm rounded-md border-t border-border px-sm pb-sm pt-md no-underline transition-colors duration-hover ${
@@ -185,7 +185,7 @@ export function PortalNav({
         </span>
       </Link>
       {onboarding?.intake_completed_at ? (
-        <Link
+        <Link prefetch={false}
           href={KNOWS_HREF}
           aria-current={pathInPhase(pathname, [KNOWS_HREF]) ? "page" : undefined}
           className={`rounded-md px-sm py-sm no-underline transition-colors duration-hover ${
