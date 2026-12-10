@@ -203,18 +203,21 @@ test("gate: the week ahead (War Room, Weekly Readiness, Daily Check, Next 5 Send
   assert.deepEqual(approved.filter((d) => d.sending).map((d) => [d.day, d.cap]), [["2026-12-09", 15], ["2026-12-10", 15], ["2026-12-11", 15], ["2026-12-14", 15], ["2026-12-15", 30]]);
 });
 
-test("gate: the client's plan forecasts Go Live from today when not approved, and follows an approval", () => {
-  // Before launch (no today): full pace assumed from day 11, as before the gate.
+test("gate: the client's plan assumes day 11 until day 10 is over, then shows the held pace; it follows an approval", () => {
+  // Before launch (no today): full pace assumed from day 11, as before the gate (the Launch Confirmation's months don't change).
   const before = sendingPlan({ total: 400, settings: HELD, launchDay: "2026-12-02", today: null });
-  assert.deepEqual(before.slice(0, 3).map((w) => [w.phase, w.cap]), [["Soft Launch", 15], ["Follow-ups only", 15], ["Full pace", 30]]);
-  // Live, day 13 (Fri 18 Dec), not approved: the forecast is full pace from the next sending day (Mon 21 Dec).
+  assert.deepEqual(before.slice(0, 3).map((w) => [w.phase, w.cap, Boolean(w.assumed)]), [["Soft Launch", 15, false], ["Follow-ups only", 15, false], ["Full pace", 30, true]]);
+  // Day 10 (Tue 15 Dec), not approved: still assumed from day 11, and marked so.
+  const day10 = sendingPlan({ total: 400, settings: HELD, launchDay: "2026-12-02", today: "2026-12-15" });
+  assert.deepEqual([day10[2].cap, day10[2].assumed], [30, true]);
+  // Day 13 (Fri 18 Dec), not approved: held at 15, as the caps really are; nothing says 30.
   const held = sendingPlan({ total: 400, settings: HELD, launchDay: "2026-12-02", today: "2026-12-18" });
-  // Week 3 (Wed 16 Dec on): three days held at 15, then 30.
-  assert.deepEqual(held.slice(0, 3).map((w) => [w.phase, w.cap, w.start]), [["Soft Launch", 15, "2026-12-02"], ["Follow-ups only", 15, "2026-12-09"], ["Full pace", 30, "2026-12-16"]]);
-  assert.ok(held[2].emails < 30 * 5, "three of its days are at 15");
-  // Approved for Fri 18 Dec: week 3 (Wed 16 Dec on) holds two days at 15, then 30.
+  assert.ok(held.every((w) => w.cap === 15 && !w.assumed));
+  assert.ok(held.every((w) => w.phase !== "Full pace"));
+  // Approved for Fri 18 Dec: week 3 (Wed 16 Dec on) holds two days at 15, then 30; not an assumption.
   const approved = sendingPlan({ total: 400, settings: { ...HELD, full_pace_from: "2026-12-18" }, launchDay: "2026-12-02", today: "2026-12-17" });
   assert.equal(approved[2].cap, 30);
+  assert.equal(Boolean(approved[2].assumed), false);
   assert.ok(approved[2].emails < 30 * 5, "two of its days are at 15");
 });
 

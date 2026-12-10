@@ -2,7 +2,8 @@ import { weekLabel, type PlanWeek } from "@/lib/outreach/live";
 
 // The week-by-week sending plan: shown to the client before and after launch,
 // and to Rupert. The current week (or, before launch, the first) is
-// highlighted in the Live banner's green.
+// highlighted in the Live banner's green. A week at full pace only if Rupert approves Go Live after
+// the Soft Launch (not approved yet) says so under its number.
 
 const STATUS: Record<PlanWeek["status"], string> = {
   done: "Done",
@@ -50,7 +51,10 @@ export function SendingPlanTable({ weeks, note }: { weeks: PlanWeek[]; note?: st
                       {week.phase}
                     </span>
                   </td>
-                  <td className="px-sm py-sm text-right font-mono text-mono">{week.cap}</td>
+                  <td className="px-sm py-sm text-right font-mono text-mono" title={week.assumed ? "Once Rupert approves the full pace after the Soft Launch" : undefined}>
+                    {week.cap}
+                    {week.assumed ? <span className="block font-sans text-[11px] text-muted">once approved</span> : null}
+                  </td>
                   <td className="px-sm py-sm text-right font-mono text-mono">{week.newInvestors}</td>
                   <td className="px-sm py-sm text-right font-mono text-mono">~{week.emails}</td>
                   <td className="py-sm pl-sm pr-sm" style={on ? { color: "#0e5e4f", fontWeight: 500 } : { color: "#5f5f5a" }}>

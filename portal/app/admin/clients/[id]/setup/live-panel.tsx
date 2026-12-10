@@ -739,7 +739,7 @@ export function LivePanel({ clientId }: { clientId: string }) {
                       : ""}
                     {live.holidayPausedAt && !live.pausedAt ? " · paused today for a federal holiday, starts again on the next Business Day" : ""} ·{" "}
                     {state.counts.pushed} contacts in Instantly · {state.counts.waiting} waiting
-                    {` (emails a day: ${[...settings.ramp, settings.daily_limit].join(" → ")}, follow-ups first${state.testMode ? "" : ", weekdays"})`} ·{" "}
+                    {` (emails a day: ${settings.ramp.length ? `${settings.ramp.join(" → ")} (Soft Launch) → ${settings.daily_limit} ${settings.full_pace_from ? `from ${settings.full_pace_from}` : "after Go Live is approved (War Room → Soft Launch)"}` : settings.daily_limit}, follow-ups first${state.testMode ? "" : ", weekdays"})`} ·{" "}
                     {live.wave2PushedAt ? "second contacts released" : `second contacts start ${settings.wave2_delay_days} days after the first`}
                   </p>
                 </FlowPanel>
