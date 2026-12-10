@@ -20,7 +20,7 @@ function Spinner() {
 }
 
 /**
- * The next send day's batch: how many investors it takes (starting pace or full pace), how many passed the
+ * The next send day's batch: how many investors it takes (Soft Launch or full pace), how many passed the
  * pre-send email check, and the button that checks it (web search, then Hunter), with progress and a
  * summary. Short after a check: load more contacts from the list and check them.
  */
@@ -75,7 +75,7 @@ export function NextBatchCard({
         <div>
           <p className="text-label uppercase tracking-label text-muted">Next Batch</p>
           <p className="mt-xs text-body text-heading">
-            {dayText(batch.day)} · {batch.warmup ? `Starting pace, days ${(batch.week - 1) * 5 + 1}–${batch.week * 5}` : "Full pace"} · {batch.room} new investor{batch.room === 1 ? "" : "s"}
+            {dayText(batch.day)} · {batch.warmup ? (batch.paceHint ?? "Soft Launch") : "Full pace"} · {batch.room} new investor{batch.room === 1 ? "" : "s"}
           </p>
           <p className="text-muted">
             Up to {batch.cap} emails that day, follow-ups first. Only contacts that pass the check (web search, then Hunter) are added.

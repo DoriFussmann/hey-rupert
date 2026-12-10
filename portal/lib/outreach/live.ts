@@ -40,8 +40,16 @@ export type LiveSettings = {
   /** Days after a fund's first contact is sent before its other contacts start. */
   wave2_delay_days: number;
   track_opens: boolean;
-  /** The first weeks' email caps, before full pace: [15, 15] = 15 emails a day in weeks 1 and 2. */
+  /** The Soft Launch's email caps, in blocks of 5 sending days: [15, 15] = 15 emails a day for the first 10 sending days. */
   ramp: number[];
+  /**
+   * The Soft Launch gate (CEO, 2026-12-10): the first day at full pace (YYYY-MM-DD), set when Rupert
+   * approves Go Live (soft-launch-server.ts) and cleared by its undo. Null: not approved, so after the
+   * Soft Launch's days the cap stays at the Soft Launch pace. Kept in `settings` because every pace
+   * caller already reads them (the nightly check's pinned select included), and settings can't be
+   * saved once live (launch.ts settingsBlocker), so nothing else writes them.
+   */
+  full_pace_from: string | null;
   /** Test mode (Test Pilot clients, or any client with redirect_to_test_inbox): every email goes to a + address of this inbox. */
   test_recipient: string;
   /**
@@ -72,8 +80,10 @@ export const DEFAULT_LIVE_SETTINGS: LiveSettings = {
   followup_days: [7, 7],
   wave2_delay_days: 3,
   track_opens: true,
-  // The starting pace (Service Order 4.2): up to 15 a day for the first 10 sending days, in blocks of 5 sending days. Not Instantly's warm-up.
+  // The Soft Launch (Service Order 4.2's warm-up): up to 15 a day for the first 10 sending days, in blocks of 5 sending days, then
+  // 15 until Rupert approves Go Live. Not Instantly's warm-up.
   ramp: [15, 15],
+  full_pace_from: null,
   test_recipient: "",
   redirect_to_test_inbox: false,
   contact_limit: 0,
@@ -106,6 +116,7 @@ export function asLiveSettings(value: unknown): LiveSettings {
     wave2_delay_days: int(raw.wave2_delay_days, 0, 14, d.wave2_delay_days),
     track_opens: typeof raw.track_opens === "boolean" ? raw.track_opens : d.track_opens,
     ramp,
+    full_pace_from: typeof raw.full_pace_from === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw.full_pace_from) ? raw.full_pace_from : null,
     test_recipient: typeof raw.test_recipient === "string" && EMAIL.test(raw.test_recipient.trim()) ? raw.test_recipient.trim().toLowerCase() : "",
     redirect_to_test_inbox: raw.redirect_to_test_inbox === true,
     contact_limit: int(raw.contact_limit, 0, 100000, 0),
@@ -396,11 +407,13 @@ export function weekRange(launchDay: string, week: number) {
 }
 
 // ---------------------------------------------------------------------------
-// The pace (CEO, 2026-12-06): the first 10 SENDING days of every client are at the starting pace
-// (15 a day), then full pace (30). A sending day is a weekday that isn't a federal holiday, on or
-// after the client's first sending day; a holiday doesn't count in the ten, and the launch day
-// counts only if emails went out that day. `ramp` keeps its meaning in blocks of 5 sending days
-// ([15, 15] = 10 days at 15). This has nothing to do with Instantly's warm-up (the inbox feature).
+// The pace (CEO, 2026-12-06; the gate 2026-12-10): the first 10 SENDING days of every client are the
+// Soft Launch (15 a day). A sending day is a weekday that isn't a federal holiday, on or after the
+// client's first sending day; a holiday doesn't count in the ten, and the launch day counts only if
+// emails went out that day. `ramp` keeps its meaning in blocks of 5 sending days ([15, 15] = 10 days
+// at 15). After the Soft Launch the cap stays at its last block's pace until Rupert approves Go Live
+// (settings.full_pace_from); from that day on, full pace (30). No approval, no full pace: there is no
+// deadline and nothing automatic. This has nothing to do with Instantly's warm-up (the inbox feature).
 
 /** Days per ramp block: each `ramp` entry covers this many sending days. */
 export const PACE_BLOCK_DAYS = 5;
@@ -436,32 +449,79 @@ export function sendingDayNumber(start: string, day: string) {
   return n;
 }
 
-/** The pace block (1-based) a day falls in: the first 5 sending days are block 1, the next 5 block 2… Before the start: block 1. */
-export function paceWeek(start: string, day: string) {
-  return Math.max(1, Math.ceil(sendingDayNumber(start, day) / PACE_BLOCK_DAYS));
+/** The date of sending day `n` (1-based) from `start`. */
+export function nthSendingDay(start: string, n: number) {
+  let d = start;
+  let count = 0;
+  for (;;) {
+    if (isPaceDay(d)) count += 1;
+    if (count >= Math.max(1, n)) return d;
+    d = addDays(d, 1);
+  }
 }
 
-/** The pace block for a campaign row (live_at, send_start_day): what every cap is read from. */
-export function paceWeekOf(row: { live_at?: unknown; send_start_day?: unknown }, settings: { timezone: string; from: string }, day: string) {
+/** What the pace rule reads from the settings: the Soft Launch's blocks and the Go Live approval. */
+export type PaceGate = Pick<LiveSettings, "ramp" | "full_pace_from">;
+
+/** How many sending days the Soft Launch has: 10 with the default ramp. 0: no Soft Launch (full pace from the start). */
+export const softLaunchDays = (settings: Pick<LiveSettings, "ramp">) => settings.ramp.length * PACE_BLOCK_DAYS;
+
+/** Whether `day` is at full pace by the Go Live approval: approved, and its first full-pace day reached. */
+export const goLiveReached = (settings: PaceGate, day: string) => Boolean(settings.full_pace_from) && day >= String(settings.full_pace_from);
+
+/**
+ * The pace block (1-based) a day falls in: the first 5 sending days are block 1, the next 5 block 2…
+ * Before the start: block 1. After the Soft Launch's blocks: the last Soft Launch block (its pace)
+ * until Go Live is approved and its day reached (`settings.full_pace_from`), then the block itself.
+ * The one pace rule: every cap is capForWeek(settings, paceWeek(...)).
+ */
+export function paceWeek(start: string, day: string, settings: PaceGate) {
+  const block = Math.max(1, Math.ceil(sendingDayNumber(start, day) / PACE_BLOCK_DAYS));
+  const blocks = settings.ramp.length;
+  if (blocks === 0 || block <= blocks) return block;
+  return goLiveReached(settings, day) ? block : blocks;
+}
+
+/** The pace block for a campaign row (live_at, send_start_day) and its settings (the gate): what every cap is read from. */
+export function paceWeekOf(row: { live_at?: unknown; send_start_day?: unknown }, settings: { timezone: string; from: string } & PaceGate, day: string) {
   const start = paceStartOf({ liveAt: row.live_at ? String(row.live_at) : null, sendStartDay: row.send_start_day ? String(row.send_start_day) : null, settings });
-  return start ? paceWeek(start, day) : 1;
+  return start ? paceWeek(start, day, settings) : 1;
 }
 
 /** The first sending day from a launch day alone (no time of day known): that day if it sends, else the next sending day. */
 export const paceStartFromDay = (launchDay: string) => sendingDayFrom(launchDay);
 
-/** "Starting pace · day 7 of 10" for a day at the starting pace; null at full pace. */
-export function startingPaceHint(settings: Pick<LiveSettings, "ramp" | "daily_limit">, start: string, day: string) {
+/**
+ * The first day at full pace when Go Live is approved on `approvedOn` (Eastern day): the later of the
+ * first day after the Soft Launch (sending day 11) and the next sending day after the approval.
+ */
+export function fullPaceStart(start: string, settings: Pick<LiveSettings, "ramp">, approvedOn: string) {
+  const afterSoftLaunch = nthSendingDay(start, softLaunchDays(settings) + 1);
+  const next = sendingDayFrom(addDays(approvedOn, 1));
+  return afterSoftLaunch > next ? afterSoftLaunch : next;
+}
+
+const MONTH_DAY = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+const monthDayText = (day: string) => MONTH_DAY.format(new Date(`${day}T12:00:00Z`));
+
+/** "Soft Launch · day 7 of 10" for a day at the Soft Launch pace (after day 10: waiting for Go Live, or its day); null at full pace. */
+export function softLaunchHint(settings: Pick<LiveSettings, "ramp" | "daily_limit"> & PaceGate, start: string, day: string) {
   const n = sendingDayNumber(start, day);
-  const days = settings.ramp.length * PACE_BLOCK_DAYS;
-  if (n < 1 || n > days || capForWeek(settings, paceWeek(start, day)) >= Math.min(MAX_DAILY_EMAILS, settings.daily_limit)) return null;
-  return `Starting pace · day ${n} of ${days}`;
+  const days = softLaunchDays(settings);
+  if (n < 1 || days === 0 || capForWeek(settings, paceWeek(start, day, settings)) >= Math.min(MAX_DAILY_EMAILS, settings.daily_limit)) return null;
+  if (n <= days) return `Soft Launch · day ${n} of ${days}`;
+  return settings.full_pace_from ? `Soft Launch · full pace from ${monthDayText(settings.full_pace_from)}` : "Soft Launch · until Go Live is approved";
 }
 
 /** The email cap (first emails and follow-ups) in a pace block (or campaign week): the ramp, then full pace, never above 30. */
 export function capForWeek(settings: Pick<LiveSettings, "ramp" | "daily_limit">, week: number) {
   const cap = week >= 1 && week <= settings.ramp.length ? settings.ramp[week - 1] : settings.daily_limit;
   return Math.max(0, Math.min(MAX_DAILY_EMAILS, cap));
+}
+
+/** The day's cap by the one pace rule, for a client whose first sending day is `start`. */
+export function paceCap(settings: Pick<LiveSettings, "ramp" | "daily_limit"> & PaceGate, start: string, day: string) {
+  return capForWeek(settings, paceWeek(start, day, settings));
 }
 
 /**
@@ -599,7 +659,7 @@ export function sameDaySwapOpen(now: number, settings: { timezone: string; from:
   return clock >= settings.from && clock < cutoffText;
 }
 
-export type PlanPhase = "Starting pace" | "Ramp-up" | "Full pace" | "Follow-ups only";
+export type PlanPhase = "Soft Launch" | "Ramp-up" | "Full pace" | "Follow-ups only";
 
 export type PlanWeek = {
   week: number;
@@ -614,6 +674,8 @@ export type PlanWeek = {
   /** The week's new investors by tier: every batch mixes the tiers in proportion. */
   byTier: { label: string; count: number }[];
   status: "done" | "current" | "next" | "planned";
+  /** Full pace this week only if Rupert approves Go Live after the Soft Launch (not approved yet). */
+  assumed?: boolean;
 };
 
 /** `total` split by `counts` in proportion, in whole numbers that add up (largest remainders). */
@@ -635,15 +697,18 @@ export function proportional(total: number, counts: number[]) {
 /**
  * The week-by-week sending plan for `total` contacts from the first sending day (`launchDay`: the
  * client's first sending day, or the launch day, moved to the next sending day). A plan week is 5
- * sending days (a federal holiday isn't one), so week 1 and 2 are the starting pace's 10 days. Each
- * sending day sends at most that week's cap; follow-ups due go first (one due on a holiday goes the
- * next sending day) and new investors fill the rest. Each investor is assumed to get every follow-up
- * (`followups`), so the plan is the slower case. `today` marks the current week (or, before launch,
- * the first week as next).
+ * sending days (a federal holiday isn't one), so week 1 and 2 are the Soft Launch's 10 days. Each
+ * sending day sends at most its cap by the one pace rule (paceWeek); follow-ups due go first (one due
+ * on a holiday goes the next sending day) and new investors fill the rest. Each investor is assumed to
+ * get every follow-up (`followups`), so the plan is the slower case. `today` marks the current week
+ * (or, before launch, the first week as next). The gate as planGate reads it: approved, its day; not
+ * approved and the Soft Launch still running (or not started), full pace assumed from day 11 (each
+ * such week is marked `assumed`); not approved after day 10, held at the Soft Launch pace, as sent.
+ * One running sending-day count, the gate applied inline (paceWeek per day was quadratic).
  */
 export function sendingPlan(input: {
   total: number;
-  settings: Pick<LiveSettings, "ramp" | "followup_days" | "daily_limit">;
+  settings: Pick<LiveSettings, "ramp" | "followup_days" | "daily_limit"> & { full_pace_from?: string | null };
   launchDay: string;
   today: string | null;
   /** Investors per tier (Core, Sphere, …), to show which tiers each week reaches. */
@@ -656,6 +721,9 @@ export function sendingPlan(input: {
   let cumulative = 0;
   let cumulativeByTier = tiers.map(() => 0);
   const start = paceStartFromDay(input.launchDay);
+  const gate = planGate(start, settings, input.today);
+  const blocks = settings.ramp.length;
+  let n = 0;
   const due = new Map<string, number>();
   let remaining = Math.max(0, Math.floor(input.total));
   let backlog = 0;
@@ -664,37 +732,50 @@ export function sendingPlan(input: {
   // Follow-ups due on days that don't send (a weekend, a holiday) join the next sending day.
   let counted = addDays(start, -1);
   for (let w = 1; w <= 52; w += 1) {
-    const cap = capForWeek(settings, w);
+    // The week's highest cap, and whether its last day is still at the Soft Launch pace (or held at it).
+    let cap = 0;
+    let soft = true;
+    let assumed = false;
     let newInvestors = 0;
     let emails = 0;
     const weekStart = day;
     let weekEnd = day;
     for (let i = 0; i < PACE_BLOCK_DAYS; i += 1, day = sendingDayFrom(addDays(day, 1))) {
+      // Every plan day is a sending day: the count goes up by one (paceWeek, inline).
+      n += 1;
+      let block = Math.max(1, Math.ceil(n / PACE_BLOCK_DAYS));
+      if (blocks > 0 && block > blocks) {
+        if (gate.full_pace_from && day >= gate.full_pace_from) assumed = assumed || gate.assumed;
+        else block = blocks;
+      }
+      const dayCap = capForWeek(settings, block);
+      cap = Math.max(cap, dayCap);
+      soft = block <= blocks;
       for (let d = addDays(counted, 1); d <= day; d = addDays(d, 1)) {
         backlog += due.get(d) ?? 0;
         due.delete(d);
       }
       counted = day;
       weekEnd = day;
-      const fresh = Math.min(remaining, Math.max(0, cap - backlog));
+      const fresh = Math.min(remaining, Math.max(0, dayCap - backlog));
       remaining -= fresh;
       newInvestors += fresh;
       if (fresh > 0) {
         for (const d of followupDaysFor(day, settings.followup_days, input.followups ?? 2)) due.set(d, (due.get(d) ?? 0) + fresh);
       }
-      const sent = Math.min(cap, backlog + fresh);
+      const sent = Math.min(dayCap, backlog + fresh);
       backlog = backlog + fresh - sent;
       emails += sent;
     }
     if (newInvestors === 0 && emails === 0) break;
     const range = { start: weekStart, end: weekEnd };
-    const phase: PlanPhase = newInvestors === 0 ? "Follow-ups only" : w <= settings.ramp.length ? (cap === capForWeek(settings, 1) ? "Starting pace" : "Ramp-up") : "Full pace";
+    const phase: PlanPhase = newInvestors === 0 ? "Follow-ups only" : soft && settings.ramp.length > 0 ? (cap === capForWeek(settings, 1) ? "Soft Launch" : "Ramp-up") : "Full pace";
     const status: PlanWeek["status"] = !input.today ? (w === 1 ? "next" : "planned") : "planned";
     cumulative += newInvestors;
     const nextByTier = proportional(cumulative, tiers.map((t) => t.count));
     const byTier = tiers.map((t, i) => ({ label: t.label, count: nextByTier[i] - cumulativeByTier[i] })).filter((t) => t.count > 0);
     cumulativeByTier = nextByTier;
-    weeks.push({ week: w, ...range, phase, cap, newInvestors, emails, byTier, status });
+    weeks.push({ week: w, ...range, phase, cap, newInvestors, emails, byTier, status, assumed });
     if (remaining === 0 && due.size === 0 && backlog === 0) break;
   }
   // The current week: the last one that has started by today (week 1 before the first sending day).
@@ -704,6 +785,20 @@ export function sendingPlan(input: {
     for (const x of weeks) x.status = x.week < current ? "done" : x.week === current ? "current" : "planned";
   }
   return weeks;
+}
+
+/**
+ * The gate a plan forecasts with. Approved: its day. No Soft Launch: none. Not approved and the
+ * Soft Launch not over (today on or before day 10, or before launch): full pace assumed from day 11
+ * (`assumed`), so pre-launch plans and the Launch Confirmation are as before. Not approved after day
+ * 10: held at the Soft Launch pace, as the caps really are.
+ */
+export function planGate(start: string, settings: Pick<LiveSettings, "ramp"> & { full_pace_from?: string | null }, today: string | null): { full_pace_from: string | null; assumed: boolean } {
+  if (settings.full_pace_from) return { full_pace_from: settings.full_pace_from, assumed: false };
+  const days = softLaunchDays(settings);
+  if (days === 0) return { full_pace_from: null, assumed: false };
+  if (today && today > nthSendingDay(start, days)) return { full_pace_from: null, assumed: false };
+  return { full_pace_from: nthSendingDay(start, days + 1), assumed: true };
 }
 
 /** "Nov 2 – 6" or "Nov 30 – Dec 4"; one day reads "Jan 14". */

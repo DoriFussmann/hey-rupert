@@ -19,7 +19,8 @@ import {
 
 // The Daily Check (CEO, 2026-12-08): planned vs loaded vs sent, a fix now and a lesson for the next weekly.
 
-const S = { ...DEFAULT_LIVE_SETTINGS };
+// Go Live approved long ago (the Soft Launch gate, 2026-12-10): full pace from sending day 11, as these tests were written for.
+const S = { ...DEFAULT_LIVE_SETTINGS, full_pace_from: "2000-01-01" };
 const ok = { state: "ok" as const, value: "OK", detail: "fine" };
 const plan = (o: Partial<DayPlan> = {}): DayPlan => ({ day: "2026-12-08", plannedNew: 20, plannedBy: "weekly", followupsDue: 10, total: 30, cap: 30, loaded: 20, ...o });
 const input = (o: Partial<DailyInput> = {}): DailyInput => ({

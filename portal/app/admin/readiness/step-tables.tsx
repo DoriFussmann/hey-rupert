@@ -115,8 +115,8 @@ export function Step2({ view, busy, onHold }: { view: GuidedView; busy: boolean;
   );
 }
 
-/** The starting pace (a client's first 10 sending days at 15 a day). Not Instantly's warm-up. */
-function StartingPaceIcon({ hint }: { hint: string }) {
+/** The Soft Launch (a client's first 10 sending days at 15 a day). Not Instantly's warm-up. */
+function SoftLaunchIcon({ hint }: { hint: string }) {
   return (
     <svg role="img" aria-label={hint} width="12" height="12" viewBox="0 0 12 12" className="inline-block">
       <title>{hint}</title>
@@ -126,7 +126,7 @@ function StartingPaceIcon({ hint }: { hint: string }) {
 }
 
 /**
- * Step 3: a checkbox per client and day, with the emails that day would send (15 or 30, starting pace
+ * Step 3: a checkbox per client and day, with the emails that day would send (15 or 30, Soft Launch
  * marked). Totals over checked days: per client, per day and in all.
  */
 export function Step3({ view, busy, onDayChoice }: { view: GuidedView; busy: boolean; onDayChoice: (clientId: string, day: string, sending: boolean) => void }) {
@@ -171,7 +171,7 @@ export function Step3({ view, busy, onDayChoice }: { view: GuidedView; busy: boo
                   <label className="inline-grid grid-cols-[16px_22px_14px] items-center gap-[4px]">
                     <input type="checkbox" aria-label={`${c.company} sends on ${dayLabel(d.day)}`} checked={checked} disabled={frozen || cell.locked || cell.tooLate} onChange={(e) => onDayChoice(c.id, d.day, e.target.checked)} />
                     <span className={`text-right font-mono ${checked ? "text-heading" : "text-muted line-through"}`}>{cell.cap}</span>
-                    <span className="flex justify-center">{cell.warmup ? <StartingPaceIcon hint={cell.paceHint ?? "Starting pace"} /> : null}</span>
+                    <span className="flex justify-center">{cell.warmup ? <SoftLaunchIcon hint={cell.paceHint ?? "Soft Launch"} /> : null}</span>
                   </label>
                 </td>
               );

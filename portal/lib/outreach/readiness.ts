@@ -124,7 +124,7 @@ export function weekPlan(input: {
   weekStart: string;
   launchDay: string;
   sendStartDay: string | null;
-  settings: Pick<LiveSettings, "ramp" | "daily_limit" | "followup_days" | "timezone" | "to">;
+  settings: Pick<LiveSettings, "ramp" | "daily_limit" | "full_pace_from" | "followup_days" | "timezone" | "to">;
   followups: number;
   contacts: PacedContact[];
   /** Approved investors not in Instantly yet. */

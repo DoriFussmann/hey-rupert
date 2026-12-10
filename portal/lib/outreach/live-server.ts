@@ -60,6 +60,7 @@ import {
   capForWeek,
   paceStartOf,
   paceWeekOf,
+  softLaunchHint,
   localDate,
   MAX_DAILY_EMAILS,
   newInvestorRoom,
@@ -262,7 +263,10 @@ export type NextBatch = {
   /** The send day (YYYY-MM-DD) the batch is for. */
   day: string;
   week: number;
+  /** At the Soft Launch pace (its first 10 sending days, or after them until Go Live is approved). Kept under its old name. */
   warmup: boolean;
+  /** "Soft Launch · day 7 of 10", or null at full pace. */
+  paceHint: string | null;
   /** Emails a day that week (first emails and follow-ups). */
   cap: number;
   /** New investors that fit that day: the batch size. */
@@ -282,10 +286,12 @@ function nextBatchOf(messages: OutreachMessageView[], r: LiveRow, now = Date.now
   const cap = capForWeek(settings, week);
   const room = newInvestorRoom(messages, day, settings, cap, emailsPerContact(messages) - 1, r.send_start_day);
   const queue = dripQueue(messages, { delayDays: settings.wave2_delay_days, releasedEarly: Boolean(r.wave2_pushed_at), limit: 0, now: pushInstant(day) });
+  const start = paceStartOf({ liveAt: r.live_at, sendStartDay: r.send_start_day, settings });
   return {
     day,
     week,
     warmup: week <= settings.ramp.length,
+    paceHint: start ? softLaunchHint(settings, start, day) : null,
     cap,
     room,
     ready: Math.min(room, queue.filter((m) => m.send_check === "pass").length),
@@ -320,7 +326,7 @@ export type LiveState = {
   counts: { funds: number; wave1: number; wave2: number; pushed: number; waiting: number };
   /** Pre-send email check, for contacts not yet in Instantly: passed, failed (moved out), not checked yet. */
   presend: { passed: number; failed: number; unchecked: number; lastAt: string | null };
-  /** The next send day's batch: its size (starting pace or full pace) and how much of it passed the pre-send check. */
+  /** The next send day's batch: its size (Soft Launch or full pace) and how much of it passed the pre-send check. */
   nextBatch: NextBatch;
   /** Setup step 4: pushed to the client (with the invoice and an email), and confirmed when live. */
   step: { version: number; pushedAt: string | null; emailedAt: string | null; status: string } | null;
@@ -786,7 +792,8 @@ export async function saveLiveSettings(supabase: ServiceClient, clientId: string
   if (!row.ok) return row;
   const blocked = settingsBlocker(launchRowOf(row.value));
   if (blocked) return { ok: false, error: blocked };
-  const settings = asLiveSettings(value);
+  // The Go Live approval is never set from this form: it keeps whatever is stored (soft-launch-server.ts writes it).
+  const settings = { ...asLiveSettings(value), full_pace_from: row.value.settings.full_pace_from };
   const saved = await saveLive(supabase, clientId, { settings });
   return saved.ok ? { ok: true, value: settings } : saved;
 }
@@ -1611,7 +1618,7 @@ export async function runDueWaves(supabase: ServiceClient) {
     const realClient = !(await isTestPilot(supabase, String(row.client_id)));
     // A federal holiday, or a day Weekly Readiness turned off for this client; a holiday it turned on sends.
     if (realClient && offDayFor(day, (await loadDayChoices(supabase, [day], [String(row.client_id)])).get(String(row.client_id))?.get(day))) continue;
-    // That day's email cap in Instantly: the starting pace for the first 10 sending days, then full pace (never more than 30).
+    // That day's email cap in Instantly: the Soft Launch pace for the first 10 sending days and until Go Live is approved, then full pace (never more than 30).
     const week = paceWeekOf(row, settings, day);
     // Each group campaign, and the inbox itself (which holds the total across them), at this week's cap.
     const cap = capForWeek(settings, week);

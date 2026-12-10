@@ -233,8 +233,8 @@ export function GoLiveView({
         </div>
         <p className="mt-md max-w-prose text-body-sm text-secondary">
           Each investor gets a first email and a follow-up 5 business days later, in the same thread; anyone who replies gets no more.
-          The pace starts at up to 15 emails sent a day for the first 10 business days, so your inbox builds a good sending record,
-          and then up to 30 a day. A bounced email counts as sent; Rupert may try another partner at that fund in its place, but can&apos;t guarantee it.
+          The pace starts with the Soft Launch: up to 15 emails sent a day for the first 10 business days, so your inbox builds a good
+          sending record. Once Rupert has reviewed it, up to 30 a day. A bounced email counts as sent; Rupert may try another partner at that fund in its place, but can&apos;t guarantee it.
           {live ? "" : " Dates assume sending starts the next weekday."}
         </p>
         <LaunchTimeline weeks={plan} live={Boolean(live)} requested={Boolean(requested)} />
@@ -356,7 +356,8 @@ export function GoLiveView({
         <Step n={3} done={false} title="Confirm and Approve the Launch" vt={LAUNCH_VT.confirm}>
           <ul className="mb-md max-w-prose list-disc pl-lg">
             <li>
-              Up to 15 emails sent a day from your inbox for the first 10 business days, then up to 30 a day, follow-ups included.
+              The Soft Launch: up to 15 emails sent a day from your inbox for the first 10 business days, then up to 30 a day once Rupert
+              has reviewed it, follow-ups included.
               New investors are added each weekday, mixed across your tiers, until all {total} are reached.
             </li>
             <li>

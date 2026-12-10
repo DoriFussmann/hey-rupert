@@ -52,8 +52,8 @@ export type CapacityInputs = {
 export const INPUT_LIMITS: Record<keyof CapacityInputs, { min: number; max: number; label: string; whole: boolean }> = {
   inboxes: { min: 1, max: 100, label: "Sending inboxes", whole: true },
   emailsPerInboxPerDay: { min: 1, max: MAX_EMAILS_PER_INBOX, label: "Emails per inbox per sending day", whole: true },
-  warmupWeeks: { min: 0, max: 12, label: "Starting-pace weeks", whole: true },
-  warmupPercent: { min: 0, max: 100, label: "First starting-pace week (%)", whole: true },
+  warmupWeeks: { min: 0, max: 12, label: "Soft Launch weeks", whole: true },
+  warmupPercent: { min: 0, max: 100, label: "First Soft Launch week (%)", whole: true },
   sendingDaysPerWeek: { min: 1, max: 7, label: "Sending days per week", whole: true },
   months: { min: 1, max: 12, label: "Campaign months", whole: true },
   contactsPerFirm: { min: 1, max: 10, label: "Contacts per firm", whole: true },
@@ -92,8 +92,8 @@ export function inputProblems(inputs: CapacityInputs): string[] {
   }
   if (problems.length > 0) return problems;
   const days = campaignDays(inputs.months);
-  if (inputs.warmupWeeks * 7 >= days) problems.push("The starting pace lasts as long as the whole campaign: shorten it or lengthen the campaign.");
-  if (inputs.warmupWeeks > 0 && inputs.warmupPercent === 0 && inputs.warmupWeeks * 7 >= days) problems.push("Nothing can be sent: the starting pace sends 0% for the whole campaign.");
+  if (inputs.warmupWeeks * 7 >= days) problems.push("The Soft Launch lasts as long as the whole campaign: shorten it or lengthen the campaign.");
+  if (inputs.warmupWeeks > 0 && inputs.warmupPercent === 0 && inputs.warmupWeeks * 7 >= days) problems.push("Nothing can be sent: the Soft Launch sends 0% for the whole campaign.");
   if (inputs.contactsPerFirm > dailyCapacity(inputs, false)) {
     problems.push(`One firm needs ${inputs.contactsPerFirm} emails on the same day, more than the inboxes send in a day (${dailyCapacity(inputs, false)}).`);
   }
@@ -296,7 +296,7 @@ function bottlenecksOf(inputs: CapacityInputs, r: CapacityResult, stopAt: number
   if (r.capacity === 0) return ["The inboxes send nothing in this campaign."];
   if (r.warmupCapacity > 0 || inputs.warmupWeeks > 0) {
     const lost = r.warmupLost;
-    if (lost > 0) notes.push(`Starting pace: ${lost.toLocaleString("en-US")} sends fewer than at full capacity (${pct(lost / (r.capacity + lost))} of the campaign).`);
+    if (lost > 0) notes.push(`Soft Launch: ${lost.toLocaleString("en-US")} sends fewer than at full capacity (${pct(lost / (r.capacity + lost))} of the campaign).`);
   }
   if (r.tailUnused > 0) {
     notes.push(

@@ -118,7 +118,8 @@ test("leads: a watch under 5 sending days left", () => {
 });
 
 test("week ahead: first emails on the day they go out, follow-ups 7 days on, free places filled from the line", () => {
-  const settings = { ...DEFAULT_LIVE_SETTINGS, to: "17:00" };
+  // Go Live approved long ago: full pace from sending day 11 (the Soft Launch gate, 2026-12-10).
+  const settings = { ...DEFAULT_LIVE_SETTINGS, to: "17:00", full_pace_from: "2000-01-01" };
   const pushed = (at: string, n: number, over: object = {}) => Array.from({ length: n }, () => ({ slot: "active", pushed_at: at, ...over }));
   const contacts = [
     // Added Thu Nov 26 in the evening push (8pm Eastern): first emails Fri Nov 27, follow-ups Fri Dec 4.
@@ -149,7 +150,7 @@ test("week ahead: first emails on the day they go out, follow-ups 7 days on, fre
   const xmas = weekAhead({ today: "2026-12-24", launchDay: "2026-11-27", sendStartDay: null, settings, followups: 1, contacts: [], queued: 0, nextPushDay: "2026-12-28" });
   assert.equal(xmas[1].sending, false);
   assert.ok(xmas[1].holiday);
-  // The starting pace is 10 sending days of 15, then 30 (here counted from the launch day, Fri 27 Nov, as no paceStart is given).
+  // The Soft Launch is 10 sending days of 15, then 30 (here counted from the launch day, Fri 27 Nov, as no paceStart is given).
   const ramp = weekAhead({ today: "2026-12-09", launchDay: "2026-11-27", sendStartDay: null, settings, followups: 1, contacts: [], queued: 0, nextPushDay: "2026-12-10" });
   assert.deepEqual(ramp.filter((d) => d.sending).map((d) => d.cap), [15, 15, 30, 30, 30]);
 });

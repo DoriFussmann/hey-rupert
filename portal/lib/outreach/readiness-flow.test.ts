@@ -133,7 +133,8 @@ test("week: next week at the weekend; this or next on a weekday; holidays named 
   assert.equal(xmas[0].holiday, null);
 });
 
-const settings = { ...DEFAULT_LIVE_SETTINGS };
+// Go Live approved long ago (the Soft Launch gate, 2026-12-10): full pace from sending day 11, as these tests were written for.
+const settings = { ...DEFAULT_LIVE_SETTINGS, full_pace_from: "2000-01-01" };
 
 test("pace, capacity and required: from the week plan, with unsent leftovers subtracted", () => {
   const plan = weekPlan({ weekStart: "2026-12-21", launchDay: "2026-12-16", sendStartDay: "2026-12-16", settings, followups: 2, contacts: [], waiting: 400, nextPushDay: "2026-12-21" });

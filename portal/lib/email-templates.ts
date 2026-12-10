@@ -34,7 +34,12 @@ export type EmailToken =
   | "setup_fee"
   | "reply_intro"
   | "reply_list"
-  | "other_line";
+  | "other_line"
+  | "soft_launch_intro"
+  | "soft_launch_sent"
+  | "soft_launch_tested"
+  | "soft_launch_response"
+  | "soft_launch_next";
 
 /**
  * The 30-minute pre-launch call, offered under the Email Copy email. The
@@ -44,7 +49,7 @@ export const LAUNCH_CALL_URL = process.env.NEXT_PUBLIC_LAUNCH_CALL_URL || "https
 
 export function launchCallText(url: string = LAUNCH_CALL_URL) {
   // One paragraph, the call named once, the link once: the portal already has "Book a call" in the left panel.
-  return `Once you've confirmed the emails, let's take 30 minutes before anything goes out, to walk through the launch plan: who gets emailed first and when, the pace (up to 15 emails a day from your inbox for the first 10 business days, then up to 30), how the follow-ups work, how replies reach you through Rupert, and what we'll need from you once investors start answering. Pick a time here: ${url}`;
+  return `Once you've confirmed the emails, let's take 30 minutes before anything goes out, to walk through the launch plan: who gets emailed first and when, the pace (the Soft Launch: up to 15 emails a day from your inbox for the first 10 business days, then up to 30 once Rupert has reviewed it), how the follow-ups work, how replies reach you through Rupert, and what we'll need from you once investors start answering. Pick a time here: ${url}`;
 }
 
 export const TOKEN_HELP: Record<EmailToken, string> = {
@@ -64,6 +69,11 @@ export const TOKEN_HELP: Record<EmailToken, string> = {
   reply_intro: '"One investor replied, and Rupert has reviewed it:" (or the number, when more replied)',
   reply_list: 'One line per reply: "- Chris Saum, Active Capital (Pass)"',
   other_line: '"Also 2 other replies (automatic replies, opt-outs), under Other Replies." (blank when there are none)',
+  soft_launch_intro: '"Your Soft Launch is complete. For the first 10 sending days we sent…"',
+  soft_launch_sent: "What we sent: emails sent of planned, investors who got a first email, follow-ups (one line each)",
+  soft_launch_tested: "What we tested: inbox and domain, delivery with bounces and Swaps, sending 15 a day, copy as approved",
+  soft_launch_response: "Early response: replies, interested, questions, meetings; passes in a sentence; why it is too early to judge the copy",
+  soft_launch_next: "What happens next: the Live date at 30 a day, or continuing at 15 for now with your note",
   task_summary:
     '"sign your NDA", or "complete 2 waiting steps" when several are waiting',
   task_links:
@@ -110,6 +120,13 @@ export const SAMPLE_VALUES: Record<EmailToken, string> = {
   reply_intro: "Two investors replied, and Rupert has reviewed them:",
   reply_list: "- Chris Saum, Active Capital (Pass)\n- Dana Lee, Northgate Ventures (Interested)",
   other_line: "Also 1 other reply (an automatic reply), under Other Replies.",
+  soft_launch_intro: "Your Soft Launch is complete. For the first 10 sending days we sent from your inbox at up to 15 emails a day, to check that everything works before sending more.",
+  soft_launch_sent: "- 148 emails sent of the 150 planned\n- 112 investors received a first email\n- 36 follow-ups",
+  soft_launch_tested:
+    "- Your inbox and domain: connected and sending normally.\n- Delivery: 146 of 148 delivered (98.6%). 2 bounces: 2 Swapped with another partner at the same fund.\n- Sending at 15 a day: 10 of 10 sending days reached 15.\n- Your emails: sent as you approved them.",
+  soft_launch_response:
+    "- 4 replies: 1 interested, 1 question.\n- 2 investors passed or said not now. That is a normal part of outreach, and each one closes the loop with that fund.\n- 148 emails are too few to judge the copy. The picture becomes clearer over the coming weeks.",
+  soft_launch_next: "From Mon, Dec 21 we send at the full pace of up to 30 emails a day, follow-ups included. Replies keep reaching your Investor Inbox after Rupert has reviewed them.",
 };
 
 const TOKEN_PATTERN = /\{([a-z_]+)\}/g;
@@ -209,7 +226,8 @@ export type EmailTemplateKey =
   | typeof WELCOME_EMAIL_KEY
   | typeof VIEWER_WELCOME_KEY
   | typeof QUESTION_ANSWERED_KEY
-  | typeof INVESTOR_REPLIES_KEY;
+  | typeof INVESTOR_REPLIES_KEY
+  | typeof SOFT_LAUNCH_SUMMARY_KEY;
 
 export type EmailTemplateGroup = "client" | "admin" | "reminder";
 
@@ -303,6 +321,36 @@ const INVESTOR_REPLIES_TEMPLATE: EmailTemplateDefinition = {
   ].join("\n\n"),
   tokens: ["greeting", "first_name", "company", "reply_intro", "reply_list", "other_line", "portal_link", "signature"],
   path: "/portal/live-campaign?view=inbox",
+  switchable: true,
+  defaultEnabled: false,
+};
+
+export const SOFT_LAUNCH_SUMMARY_KEY = "client:soft_launch_summary";
+
+/**
+ * The client's email at the end of the Soft Launch (lib/outreach/soft-launch-server.ts). Two variants,
+ * chosen at send time by whether Go Live is approved: Live at 30 a day, or continuing at 15 with
+ * Rupert's note. Both are in {soft_launch_next}.
+ */
+const SOFT_LAUNCH_SUMMARY_TEMPLATE: EmailTemplateDefinition = {
+  key: SOFT_LAUNCH_SUMMARY_KEY,
+  group: "client",
+  title: "Soft Launch Summary",
+  trigger:
+    "Once per client, after the sending of their 10th sending day is done, only if you approved the client summary by then (War Room → Soft Launch); if you approve it later, at approval. Never without your approval. Respects the client's paused emails. Off until you switch it on.",
+  subject: "Your Soft Launch is complete",
+  body: [
+    "{greeting}",
+    "{soft_launch_intro}",
+    "What we sent\n{soft_launch_sent}",
+    "What we tested\n{soft_launch_tested}",
+    "Early response\n{soft_launch_response}",
+    "What happens next\n{soft_launch_next}",
+    "[Open your Live Campaign] → {portal_link}",
+    "{signature}",
+  ].join("\n\n"),
+  tokens: ["greeting", "first_name", "company", "soft_launch_intro", "soft_launch_sent", "soft_launch_tested", "soft_launch_response", "soft_launch_next", "portal_link", "signature"],
+  path: "/portal/live-campaign",
   switchable: true,
   defaultEnabled: false,
 };
@@ -665,6 +713,7 @@ export const EMAIL_TEMPLATES: EmailTemplateDefinition[] = [
   ...CLIENT_TEMPLATES,
   QUESTION_ANSWERED_TEMPLATE,
   INVESTOR_REPLIES_TEMPLATE,
+  SOFT_LAUNCH_SUMMARY_TEMPLATE,
   ...ADMIN_TEMPLATES,
   REMINDER_TEMPLATE,
 ];

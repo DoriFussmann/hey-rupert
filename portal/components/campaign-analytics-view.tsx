@@ -160,7 +160,7 @@ export function CampaignAnalyticsView({
         <h2 className="text-h4">Sending Plan</h2>
         <SendingPlanTable
           weeks={data.plan}
-          note={`${data.activeTotal} investors · weekdays only, 9am–5pm Eastern · up to 30 emails sent a day, follow-ups included, bounces counted as sent · follow-ups ${data.settings.followup_days[0]} and ${data.settings.followup_days[1]} days apart.`}
+          note={`${data.activeTotal} investors · weekdays only, 9am–5pm Eastern · up to 15 emails sent a day in the Soft Launch, then up to 30 once Rupert approves the full pace, follow-ups included, bounces counted as sent · follow-ups ${data.settings.followup_days[0]} and ${data.settings.followup_days[1]} days apart.`}
         />
       </section>
 

@@ -7,12 +7,11 @@ import { loadCampaignData, type CampaignData } from "@/lib/outreach/analytics-se
 import { dayFinished, dayVerdict } from "@/lib/outreach/day-summary";
 import {
   addDays,
-  paceWeek,
+  paceCap,
   inboxHealthy,
   firstDayOf,
   SAME_DAY_SWAP_OVER_CAP,
   sameDaySwapOpen,
-  capForWeek,
   inboxStatusText,
   isWeekendDay,
   localDate,
@@ -23,6 +22,7 @@ import {
 } from "@/lib/outreach/live";
 import { PORTAL_URL } from "@/lib/portal-url";
 import { CLAIM_NOTE } from "@/lib/outreach/bounce";
+import { afterDayDone } from "@/lib/outreach/soft-launch-server";
 
 // Rupert's daily summary, weekdays at 5pm Eastern: per live client, what was
 // sent today, what needs him (replies to review, bounces to replace), the
@@ -72,7 +72,7 @@ function summarize(data: CampaignData, company: string, test: boolean, inbox: st
   const started = data.messages.filter((m) => m.pushed_at).length;
 
   const tomorrow = nextWeekday(addDays(today, 1));
-  const tomorrowCap = capForWeek(data.settings, paceWeek(data.paceStart, tomorrow));
+  const tomorrowCap = paceCap(data.settings, data.paceStart, tomorrow);
   const remaining = Math.max(0, data.activeTotal - started);
   const tomorrowRoom = newInvestorRoom(data.messages, tomorrow, data.settings, tomorrowCap, data.followups);
   const tomorrowNew = Math.min(tomorrowRoom, remaining);
@@ -109,7 +109,7 @@ function summarize(data: CampaignData, company: string, test: boolean, inbox: st
       : `Tomorrow (${weekLabel(tomorrow, tomorrow)}): up to ${tomorrowCap} emails: ${tomorrowCap - tomorrowRoom} follow-ups and ${tomorrowNew} new investor${tomorrowNew === 1 ? "" : "s"}, ${data.settings.from}–${data.settings.to} Eastern.`,
     `Analytics: ${PORTAL_URL}/admin/clients/${data.clientId}/analytics`,
   ];
-  const todayCap = capForWeek(data.settings, paceWeek(data.paceStart, today));
+  const todayCap = paceCap(data.settings, data.paceStart, today);
   // What the day was set to deliver: its scheduled emails (a bounced one included), less the places a
   // same-day Swap took over (the Swap fills the bounce's place, it doesn't add one).
   const bouncedIds = new Set(bouncedToday.map((m) => m.id));
@@ -148,12 +148,35 @@ export async function dayLooksFinished(supabase: ServiceClient, clientId: string
  * Rupert's "Day done" email for one client: once a day, when the day's sending is finished (from the
  * webhook, after a short wait so a last bounce is in), or at the end of the window (the 5pm run) for a
  * day that didn't finish. `force`: send whatever the state (the 5pm run). Claimed on
- * outreach_campaigns.day_summary_on, so it goes once.
+ * outreach_campaigns.day_summary_on, so it goes once. `softLaunch` (the webhook's kick and the 5pm
+ * run only, never Rupert's "send now"): once the day's sending is really over (a finished day's Day
+ * done email went now, or the 5pm run after the window closed), the Soft Launch emails due after that
+ * day follow (soft-launch-server.ts: Rupert's day-5 check and day-9 gate, the client's summary), each
+ * claimed so it goes once. Nothing there can stop or fail the Day done email: errors are logged.
  */
 export async function sendClientDaySummary(
   supabase: ServiceClient,
   clientId: string,
-  options: { force?: boolean; resend?: boolean } = {},
+  options: { force?: boolean; resend?: boolean; softLaunch?: boolean } = {},
+): Promise<{ sent: boolean; reason?: string }> {
+  const result = await sendDaySummaryOnly(supabase, clientId, options);
+  // A Day done email sent without `force` went because the day finished; with `force` (the 5pm run) the window has closed.
+  const dayOver = result.sent || (options.force === true && result.reason === "already sent today");
+  if (options.softLaunch && !options.resend && dayOver) {
+    try {
+      const soft = await afterDayDone(supabase, clientId);
+      if (soft.errors.length) console.error(`Soft Launch emails for ${clientId}: ${soft.errors.join("; ")}`);
+    } catch (err) {
+      console.error(`Soft Launch emails for ${clientId}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  return result;
+}
+
+async function sendDaySummaryOnly(
+  supabase: ServiceClient,
+  clientId: string,
+  options: { force?: boolean; resend?: boolean },
 ): Promise<{ sent: boolean; reason?: string }> {
   const { data: row } = await supabase
     .from("outreach_campaigns")
@@ -213,7 +236,7 @@ export async function sendDailySummary(
   let sent = 0;
   for (const row of rows) {
     const id = String(row.client_id);
-    const result = await sendClientDaySummary(supabase, id, { force: true }).catch((err) => ({ sent: false, reason: err instanceof Error ? err.message : String(err) }));
+    const result = await sendClientDaySummary(supabase, id, { force: true, softLaunch: true }).catch((err) => ({ sent: false, reason: err instanceof Error ? err.message : String(err) }));
     if (result.sent) sent += 1;
     else if (result.reason && result.reason !== "already sent today" && result.reason !== "not live") errors.push(`${id}: ${result.reason}`);
   }

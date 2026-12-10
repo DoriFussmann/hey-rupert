@@ -7,7 +7,7 @@ import { CLAIM_NOTE } from "@/lib/outreach/bounce";
 import { loadOutreachMessages, type OutreachMessageView } from "@/lib/outreach/core-server";
 import { isApproved } from "@/lib/outreach/core";
 import { federalHolidayOn } from "@/lib/outreach/holidays";
-import { EASTERN, addDays, capForWeek, clockIn, firstDayOf, isWeekendDay, localDate, newInvestorRoom, paceWeek, weekdaysBetween } from "@/lib/outreach/live";
+import { EASTERN, addDays, clockIn, firstDayOf, isWeekendDay, localDate, newInvestorRoom, paceCap, weekdaysBetween } from "@/lib/outreach/live";
 import { activeCampaignIdsOf } from "@/lib/outreach/live-server";
 import { targetSendDay } from "@/lib/outreach/presend";
 import {
@@ -172,7 +172,7 @@ function liveClient(input: {
   const bouncedIds = new Set(bouncedToday.map((m) => m.id));
   const swapsToday = messages.filter((m) => m.replaces_message_id && bouncedIds.has(m.replaces_message_id) && m.pushed_at && firstDayOf(m, settings) === today).length;
   // The same sum as the Day done email (daily-summary-server.ts), so the two never disagree.
-  const todayCap = capForWeek(settings, paceWeek(data.paceStart, today));
+  const todayCap = paceCap(settings, data.paceStart, today);
   const planned = todayDay.sending ? Math.max(0, todayCap - newInvestorRoom(messages, today, settings, todayCap, data.followups, data.sendStartDay) - swapsToday) : 0;
   const unhandled = bouncedToday.filter((m) => !m.bounce || m.bounce.note === CLAIM_NOTE).length;
 
@@ -306,8 +306,18 @@ const JOBS: { job: string; label: string; staleMs?: number }[] = [
 /** One live client's loaded data, for a caller that needs more than the War Room's cells (the Daily Check). */
 export type WarRoomClientData = { messages: OutreachMessageView[]; data: CampaignData; campaign: Row };
 
-/** `keep`: filled with each live client's loaded data (by client id), so a caller doesn't load it twice. */
-export async function loadWarRoom(supabase: ServiceClient, now: number = Date.now(), keep?: Map<string, WarRoomClientData>): Promise<WarRoom> {
+/**
+ * `keep`: filled with each live client's loaded data (by client id), so a caller doesn't load it twice.
+ * `only`: one client's checks (the Soft Launch emails), without loading every other client.
+ */
+export async function loadWarRoom(
+  supabase: ServiceClient,
+  now: number = Date.now(),
+  keep?: Map<string, WarRoomClientData>,
+  only?: string,
+  /** `testPilots`: include Test Pilot clients (the Soft Launch tab); the War Room itself leaves them out. */
+  options: { testPilots?: boolean } = {},
+): Promise<WarRoom> {
   const errors: string[] = [];
   const [clientsRes, campaignsRes, stepsRes, cronRes, eventRes] = await Promise.all([
     supabase.from("clients").select("id, company_name, stage, archived_at, is_test_pilot").is("archived_at", null),
@@ -318,7 +328,7 @@ export async function loadWarRoom(supabase: ServiceClient, now: number = Date.no
   ]);
   for (const res of [clientsRes, campaignsRes, stepsRes, cronRes, eventRes]) if (res.error) errors.push(res.error.message);
 
-  const clients = ((clientsRes.data ?? []) as Row[]).filter((c) => !c.is_test_pilot);
+  const clients = ((clientsRes.data ?? []) as Row[]).filter((c) => (options.testPilots || !c.is_test_pilot) && (!only || String(c.id) === only));
   const campaigns = new Map(((campaignsRes.data ?? []) as Row[]).map((row) => [String(row.client_id), row]));
   const copyStatus = new Map(((stepsRes.data ?? []) as Row[]).map((row) => [String(row.client_id), s(row.status)]));
 

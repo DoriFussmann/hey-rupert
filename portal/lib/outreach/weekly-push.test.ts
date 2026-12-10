@@ -10,7 +10,8 @@ import { byDayText, landedCell, plannedDays, pushCell, selectWeekLeads, summaryE
 // Weekly Readiness Part B: a week pushed on Saturday, each lead with its planned first-email day.
 // Every pacing rule reads the planned day; with none (every contact today) nothing changes.
 
-const settings = { ...DEFAULT_LIVE_SETTINGS };
+// Go Live approved long ago (the Soft Launch gate, 2026-12-10): full pace from sending day 11, as these tests were written for.
+const settings = { ...DEFAULT_LIVE_SETTINGS, full_pace_from: "2000-01-01" };
 const SATURDAY_PUSH = "2026-12-05T20:30:00Z"; // Sat Dec 5, 3:30 pm ET
 const WEEK = ["2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11"];
 

@@ -19,7 +19,8 @@ import {
   weekPlan,
 } from "./readiness.ts";
 
-const settings = { ...DEFAULT_LIVE_SETTINGS };
+// Go Live approved long ago (the Soft Launch gate, 2026-12-10): full pace from sending day 11, as these tests were written for.
+const settings = { ...DEFAULT_LIVE_SETTINGS, full_pace_from: "2000-01-01" };
 
 /** `n` contacts pushed at one instant. */
 const pushed = (at: string, n: number) => Array.from({ length: n }, () => ({ slot: "active", pushed_at: at }));
