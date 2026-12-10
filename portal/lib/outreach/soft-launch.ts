@@ -10,8 +10,8 @@ import { daySummary, type SummaryMessage } from "./day-summary.ts";
 import { computeAnalytics, percent, type AnalyticsEvent, type AnalyticsMessage, type AnalyticsReply } from "./analytics.ts";
 import {
   addDays,
-  firstEmailDay,
-  fullPaceStart,
+  clockIn,
+  sendingDayFrom,
   goLiveReached,
   isPaceDay,
   localDate,
@@ -22,12 +22,12 @@ import {
   softLaunchDays,
   type LiveSettings,
 } from "./live.ts";
-import { dayTooLate } from "./readiness-flow.ts";
 import { bounceCell, type Cell, type CellState } from "./war-room.ts";
 
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-export const dayText = (day: string) => new Intl.DateTimeFormat("en-US", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`));
+const DAY_TEXT = new Intl.DateTimeFormat("en-US", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+export const dayText = (day: string) => DAY_TEXT.format(new Date(`${day}T12:00:00Z`));
 
 // ---------------------------------------------------------------------------
 // Where a client stands
@@ -45,22 +45,40 @@ export type SoftLaunchProgress = {
   completed: number;
   /** The last Soft Launch day's date (day 10). */
   lastDay: string | null;
+  /** The last day the client's summary still goes by itself (CLIENT_EMAIL_GRACE sending days after day 10). */
+  clientEmailUntil: string | null;
   /** Still inside the Soft Launch's days. */
   inSoftLaunch: boolean;
 };
 
+/** Sending days after day 10 during which an approved, unsent client summary still goes by itself (the 5pm run). */
+export const CLIENT_EMAIL_GRACE = 5;
+
 /**
- * Where a client stands. `daySummaryOn`: the day of its last Day done email
- * (outreach_campaigns.day_summary_on), which says today's sending is done.
+ * Whether today's sending is over, for a page or an approval: its Day done email went today and the
+ * sending window has closed. (Rupert's "send now" mid-day sets day_summary_on too; it doesn't end the
+ * day.) The Day done path itself knows the day is over and passes true.
  */
-export function softLaunchProgress(input: { start: string | null; today: string; daySummaryOn: string | null; settings: Pick<LiveSettings, "ramp"> }): SoftLaunchProgress {
+export function todayDone(input: { daySummaryOn: string | null; today: string; now: number; settings: Pick<LiveSettings, "timezone" | "to"> }) {
+  return input.daySummaryOn === input.today && clockIn(input.now, input.settings.timezone) >= input.settings.to;
+}
+
+/** Where a client stands. `todayDone`: today's sending is over (todayDone, or the Day done path). */
+export function softLaunchProgress(input: { start: string | null; today: string; todayDone: boolean; settings: Pick<LiveSettings, "ramp"> }): SoftLaunchProgress {
   const days = softLaunchDays(input.settings);
-  if (!input.start) return { days, today: 0, completed: 0, lastDay: null, inSoftLaunch: days > 0 };
+  if (!input.start) return { days, today: 0, completed: 0, lastDay: null, clientEmailUntil: null, inSoftLaunch: days > 0 };
   const today = sendingDayNumber(input.start, input.today);
   const before = sendingDayNumber(input.start, addDays(input.today, -1));
-  const doneToday = isPaceDay(input.today) && today > before && input.daySummaryOn === input.today;
+  const doneToday = isPaceDay(input.today) && today > before && input.todayDone;
   const completed = before + (doneToday ? 1 : 0);
-  return { days, today, completed, lastDay: days > 0 ? nthSendingDay(input.start, days) : null, inSoftLaunch: days > 0 && completed < days };
+  return {
+    days,
+    today,
+    completed,
+    lastDay: days > 0 ? nthSendingDay(input.start, days) : null,
+    clientEmailUntil: days > 0 ? nthSendingDay(input.start, days + CLIENT_EMAIL_GRACE) : null,
+    inSoftLaunch: days > 0 && completed < days,
+  };
 }
 
 /** What the Soft Launch promised so far: each completed sending day's cap (15), added up. */
@@ -228,25 +246,35 @@ export const EMPTY_REVIEW: SoftLaunchReview = {
 export const NOTE_MAX = 1000;
 
 /**
- * The first full-pace day if Go Live is approved at `now`: the later of sending day 11 and the next
- * sending day whose leads aren't loaded yet. During the sending window that is the next sending day
- * after today (the CEO's rule); once the window has closed, the evening push has loaded (or is about
- * to load) the next sending day at 15, so it is the one after (readiness-flow.ts dayTooLate, the
- * Weekly Readiness rule for a day that can't change any more).
+ * Whether the evening push for `day` has (or may have) run: the presend cron at 01:00 UTC on `day`
+ * (8 pm ET the evening before, 9 pm in summer) loads it and sets Instantly's limit for it. From 00:30
+ * UTC on, it counts as run: in doubt, the later day.
  */
-export function goLiveFrom(start: string, settings: Pick<LiveSettings, "ramp" | "timezone" | "to">, now: number) {
-  return fullPaceStart(start, settings, firstEmailDay(new Date(now).toISOString(), settings));
+export const pushRanFor = (day: string, now: number) => now >= Date.parse(`${day}T00:30:00Z`);
+
+/**
+ * The first full-pace day if Go Live is approved at `now` (CEO rule): the later of sending day 11 and
+ * the next sending day after the approval (its Eastern day), or the one after that if its evening push
+ * has already run. Friday 6 pm or the weekend before Sunday's push: Monday; Sunday after it: Tuesday.
+ */
+export function goLiveFrom(start: string, settings: Pick<LiveSettings, "ramp" | "timezone">, now: number) {
+  let next = sendingDayFrom(addDays(localDate(now, settings.timezone), 1));
+  if (pushRanFor(next, now)) next = sendingDayFrom(addDays(next, 1));
+  const afterSoftLaunch = nthSendingDay(start, softLaunchDays(settings) + 1);
+  return afterSoftLaunch > next ? afterSoftLaunch : next;
 }
 
 /**
- * Whether Go Live can still be undone: until its first full-pace day is loaded (dayTooLate: from 5 pm
- * the sending day before, and all weekend for a Monday) and while no weekly push has planned leads on
- * or after it (`plannedFrom`: how many; the caller reads it). After that the day already sends at 30.
+ * Whether Go Live can still be undone: not once the client was told it is Live; not once the evening
+ * push for its first full-pace day has run (that day is loaded at 30); not once leads were loaded at
+ * full pace since the approval (`loadedSinceApproval`: pushed after it, first email on or after its
+ * day; the caller counts them, an unreadable count refuses).
  */
-export function goLiveUndo(input: { fullPaceFrom: string | null; now: number; settings: Pick<LiveSettings, "timezone" | "to">; plannedFrom: number }): { ok: true } | { ok: false; why: string } {
+export function goLiveUndo(input: { fullPaceFrom: string | null; now: number; loadedSinceApproval: number; liveEmailSent: boolean }): { ok: true } | { ok: false; why: string } {
   if (!input.fullPaceFrom) return { ok: false, why: "Go Live isn't approved." };
-  if (dayTooLate(input.fullPaceFrom, input.now, input.settings)) return { ok: false, why: `Too late to undo: ${dayText(input.fullPaceFrom)} is already loaded at full pace.` };
-  if (input.plannedFrom > 0) return { ok: false, why: `Too late to undo: the weekly push already planned ${plural(input.plannedFrom, "lead")} for days at full pace (from ${dayText(input.fullPaceFrom)}).` };
+  if (input.liveEmailSent) return { ok: false, why: "Can't undo: the client was already emailed that they are Live at full pace." };
+  if (pushRanFor(input.fullPaceFrom, input.now)) return { ok: false, why: `Too late to undo: ${dayText(input.fullPaceFrom)} is already loaded at full pace.` };
+  if (input.loadedSinceApproval > 0) return { ok: false, why: `Too late to undo: ${plural(input.loadedSinceApproval, "lead")} ${input.loadedSinceApproval === 1 ? "was" : "were"} loaded since the approval for days at full pace (from ${dayText(input.fullPaceFrom)}).` };
   return { ok: true };
 }
 
@@ -261,9 +289,9 @@ export type EmailsDue = { check: boolean; gate: boolean; client: boolean };
 /**
  * Which emails are due once a day's sending is done. Rupert's check on day 5 (only before the gate's
  * day, so a client met late gets the gate, not both); his gate summary from day 9 (once, catching up
- * a missed day while Go Live isn't approved); the client's summary after day 10's sending if Rupert
- * approved it by then (on day 10, or the next sending day if day 10's run was missed). The client's
- * email at a later approval goes from the approval itself (soft-launch-server.ts), never from here.
+ * a missed day while Go Live isn't approved); the client's summary once day 10's sending is over and
+ * Rupert approved it, at each run up to CLIENT_EMAIL_GRACE sending days after day 10 (so one held by
+ * paused emails or the switch goes once they allow it); after that only a new approval sends it.
  */
 export function emailsDue(input: { progress: SoftLaunchProgress; review: SoftLaunchReview; goLiveApproved: boolean }): EmailsDue {
   const { progress: p, review: r } = input;
@@ -272,7 +300,7 @@ export function emailsDue(input: { progress: SoftLaunchProgress; review: SoftLau
   return {
     check: p.completed >= checkDayOf(p.days) && p.completed < gateDay && !r.checkSentAt && !r.gateSentAt,
     gate: p.completed >= gateDay && !r.gateSentAt && (!input.goLiveApproved || p.completed <= p.days),
-    client: p.completed >= p.days && p.today <= p.days + 1 && Boolean(r.summaryApprovedAt) && !r.clientEmailSentAt,
+    client: p.completed >= p.days && p.today <= p.days + CLIENT_EMAIL_GRACE && Boolean(r.summaryApprovedAt) && !r.clientEmailSentAt,
   };
 }
 
@@ -293,13 +321,22 @@ export function goLiveEffect(input: { approvedFrom: string | null; wouldStart: s
   return input.wouldStart ? `Approving now: ${full} a day from ${dayText(input.wouldStart)}. Until then, and without it, ${input.settings.ramp[input.settings.ramp.length - 1] ?? full} a day.` : "";
 }
 
-export function summaryEffect(input: { review: SoftLaunchReview; progress: SoftLaunchProgress; enabled: boolean; paused: boolean }) {
+export function summaryEffect(input: { review: SoftLaunchReview; progress: SoftLaunchProgress; enabled: boolean; paused: boolean; testPilot?: boolean }) {
   const { review: r, progress: p } = input;
+  if (input.testPilot) return "Test Pilot client: no client email is ever sent.";
   if (r.clientEmailSentAt) return `Sent ${r.clientEmailVariant === "live" ? "(Live at full pace)" : "(continuing at 15 a day)"}.`;
-  const when = p.completed >= p.days ? "now" : p.lastDay ? `after the sending of ${dayText(p.lastDay)} (day ${p.days}) is done` : "after the last Soft Launch day";
-  const off = !input.enabled ? " The email is off (Forms → Emails, Soft Launch Summary): nothing is sent while it is off; once on, Undo and Approve again to send it." : "";
-  const paused = input.paused ? " The client's automatic emails are paused: it won't go until they are resumed." : "";
-  return r.summaryApprovedAt ? `Approved: the client is emailed ${when === "now" ? "at approval" : when}.${off}${paused}` : `Approving emails the client ${when}.${off}${paused}`;
+  const blockers = [!input.enabled ? "the email is off (Forms → Emails, Soft Launch Summary)" : "", input.paused ? "the client's automatic emails are paused" : ""].filter(Boolean);
+  const blocked = blockers.length ? blockers.join(" and ") : "";
+  const until = p.clientEmailUntil ? dayText(p.clientEmailUntil) : "";
+  const over = p.completed >= p.days;
+  if (!r.summaryApprovedAt) {
+    if (!over) return `Approving emails the client after the sending of ${p.lastDay ? `${dayText(p.lastDay)} (day ${p.days})` : `day ${p.days}`} is done.${blocked ? ` Not while ${blocked}.` : ""}`;
+    return blocked ? `Approving sends nothing now: ${blocked}.` : "Approving emails the client now.";
+  }
+  if (!over) return `Approved: the client is emailed after the sending of ${p.lastDay ? `${dayText(p.lastDay)} (day ${p.days})` : `day ${p.days}`} is done.${blocked ? ` Not while ${blocked}.` : ""}`;
+  if (p.today > p.days + CLIENT_EMAIL_GRACE) return "Approved, not sent. Too late to send automatically. Undo and Approve again to send it now.";
+  if (blocked) return `Approved, not sent: ${blocked}. It goes at the next 5 pm run once that changes, until ${until}; after that, Undo and Approve again to send it.`;
+  return `Approved, not sent yet: it goes at the next 5 pm run (until ${until}).`;
 }
 
 // ---------------------------------------------------------------------------

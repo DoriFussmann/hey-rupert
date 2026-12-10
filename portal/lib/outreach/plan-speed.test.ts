@@ -77,7 +77,12 @@ function slowSendingPlan(input: { total: number; settings: LiveSettings; launchD
   return weeks;
 }
 
-const strip = (weeks: PlanWeek[]) => weeks.map(({ assumed: _assumed, ...w }) => w);
+const strip = (weeks: PlanWeek[]) =>
+  weeks.map((w) => {
+    const copy = { ...w };
+    delete copy.assumed;
+    return copy;
+  });
 const S = DEFAULT_LIVE_SETTINGS;
 const tiers = [{ label: "Core", count: 120 }, { label: "Sphere", count: 600 }, { label: "Tier 3", count: 400 }];
 

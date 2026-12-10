@@ -28,7 +28,7 @@ export async function GET(request: NextRequest) {
     // Cheap check first: most sends happen mid-day.
     if (!(await dayLooksFinished(supabase, client))) return NextResponse.json({ sent: false, reason: "not finished" });
     await new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
-    const one = await cronLogged("day-summary", (s) => sendClientDaySummary(s, client));
+    const one = await cronLogged("day-summary", (s) => sendClientDaySummary(s, client, { softLaunch: true }));
     return NextResponse.json(one);
   }
   const result = await cronLogged("daily-summary", (supabase) => sendDailySummary(supabase));

@@ -148,19 +148,27 @@ export async function dayLooksFinished(supabase: ServiceClient, clientId: string
  * Rupert's "Day done" email for one client: once a day, when the day's sending is finished (from the
  * webhook, after a short wait so a last bounce is in), or at the end of the window (the 5pm run) for a
  * day that didn't finish. `force`: send whatever the state (the 5pm run). Claimed on
- * outreach_campaigns.day_summary_on, so it goes once. Once the day's Day done email has gone (now or
- * earlier today), the Soft Launch emails due after that day's sending follow (soft-launch-server.ts:
- * Rupert's day-5 check and day-9 gate, the client's day-10 summary), each claimed so it goes once.
+ * outreach_campaigns.day_summary_on, so it goes once. `softLaunch` (the webhook's kick and the 5pm
+ * run only, never Rupert's "send now"): once the day's sending is really over (a finished day's Day
+ * done email went now, or the 5pm run after the window closed), the Soft Launch emails due after that
+ * day follow (soft-launch-server.ts: Rupert's day-5 check and day-9 gate, the client's summary), each
+ * claimed so it goes once. Nothing there can stop or fail the Day done email: errors are logged.
  */
 export async function sendClientDaySummary(
   supabase: ServiceClient,
   clientId: string,
-  options: { force?: boolean; resend?: boolean } = {},
+  options: { force?: boolean; resend?: boolean; softLaunch?: boolean } = {},
 ): Promise<{ sent: boolean; reason?: string }> {
   const result = await sendDaySummaryOnly(supabase, clientId, options);
-  if (result.sent || result.reason === "already sent today") {
-    const soft = await afterDayDone(supabase, clientId).catch((err) => ({ sent: [], errors: [err instanceof Error ? err.message : String(err)] }));
-    if (soft.errors.length) console.error(`Soft Launch emails for ${clientId}: ${soft.errors.join("; ")}`);
+  // A Day done email sent without `force` went because the day finished; with `force` (the 5pm run) the window has closed.
+  const dayOver = result.sent || (options.force === true && result.reason === "already sent today");
+  if (options.softLaunch && !options.resend && dayOver) {
+    try {
+      const soft = await afterDayDone(supabase, clientId);
+      if (soft.errors.length) console.error(`Soft Launch emails for ${clientId}: ${soft.errors.join("; ")}`);
+    } catch (err) {
+      console.error(`Soft Launch emails for ${clientId}: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
   return result;
 }
@@ -228,7 +236,7 @@ export async function sendDailySummary(
   let sent = 0;
   for (const row of rows) {
     const id = String(row.client_id);
-    const result = await sendClientDaySummary(supabase, id, { force: true }).catch((err) => ({ sent: false, reason: err instanceof Error ? err.message : String(err) }));
+    const result = await sendClientDaySummary(supabase, id, { force: true, softLaunch: true }).catch((err) => ({ sent: false, reason: err instanceof Error ? err.message : String(err) }));
     if (result.sent) sent += 1;
     else if (result.reason && result.reason !== "already sent today" && result.reason !== "not live") errors.push(`${id}: ${result.reason}`);
   }

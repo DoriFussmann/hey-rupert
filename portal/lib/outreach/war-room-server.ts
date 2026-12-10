@@ -310,7 +310,14 @@ export type WarRoomClientData = { messages: OutreachMessageView[]; data: Campaig
  * `keep`: filled with each live client's loaded data (by client id), so a caller doesn't load it twice.
  * `only`: one client's checks (the Soft Launch emails), without loading every other client.
  */
-export async function loadWarRoom(supabase: ServiceClient, now: number = Date.now(), keep?: Map<string, WarRoomClientData>, only?: string): Promise<WarRoom> {
+export async function loadWarRoom(
+  supabase: ServiceClient,
+  now: number = Date.now(),
+  keep?: Map<string, WarRoomClientData>,
+  only?: string,
+  /** `testPilots`: include Test Pilot clients (the Soft Launch tab); the War Room itself leaves them out. */
+  options: { testPilots?: boolean } = {},
+): Promise<WarRoom> {
   const errors: string[] = [];
   const [clientsRes, campaignsRes, stepsRes, cronRes, eventRes] = await Promise.all([
     supabase.from("clients").select("id, company_name, stage, archived_at, is_test_pilot").is("archived_at", null),
@@ -321,7 +328,7 @@ export async function loadWarRoom(supabase: ServiceClient, now: number = Date.no
   ]);
   for (const res of [clientsRes, campaignsRes, stepsRes, cronRes, eventRes]) if (res.error) errors.push(res.error.message);
 
-  const clients = ((clientsRes.data ?? []) as Row[]).filter((c) => !c.is_test_pilot && (!only || String(c.id) === only));
+  const clients = ((clientsRes.data ?? []) as Row[]).filter((c) => (options.testPilots || !c.is_test_pilot) && (!only || String(c.id) === only));
   const campaigns = new Map(((campaignsRes.data ?? []) as Row[]).map((row) => [String(row.client_id), row]));
   const copyStatus = new Map(((stepsRes.data ?? []) as Row[]).map((row) => [String(row.client_id), s(row.status)]));
 

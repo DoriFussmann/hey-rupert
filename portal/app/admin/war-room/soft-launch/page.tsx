@@ -11,7 +11,8 @@ import { createServiceClient } from "@/lib/supabase/admin";
 
 // The Soft Launch gate (CEO, 2026-12-10): every live client in its first 10 sending days, or past them
 // and awaiting a decision. The day, the gate's checks, the results, a recommendation, and Rupert's two
-// independent approvals: the client's summary email, and Go Live at 30 a day. Without Go Live the
+// independent approvals: the client's summary email, and Go Live at 30 a day. Test Pilot clients are
+// listed (marked) so Go Live can be approved for them; they never get a Soft Launch email. Without Go Live the
 // campaign stays at 15. Rules in lib/outreach/soft-launch.ts; loading and approvals in soft-launch-server.ts.
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -36,6 +37,7 @@ function Client({ r, emailEnabled, tableReady }: { r: SoftLaunchRow; emailEnable
           <Link prefetch={false} href={r.href} className="hover:underline">
             {r.company}
           </Link>
+          {r.testPilot ? <span className="ml-xs rounded-full border border-border px-[8px] py-[1px] text-[11px] font-normal text-secondary">Test Pilot</span> : null}
           <span className={COUNT}>{dayLine(r)}</span>
         </h2>
         <span className="inline-flex items-center gap-xs text-[13px] font-medium text-heading" title={r.recommendation.text}>
@@ -80,16 +82,18 @@ function Client({ r, emailEnabled, tableReady }: { r: SoftLaunchRow; emailEnable
           clientId={r.clientId}
           company={r.company}
           tableReady={tableReady}
+          testPilot={r.testPilot}
           goLive={{
             approved: Boolean(r.fullPaceFrom),
             effect: goLiveEffect({ approvedFrom: r.fullPaceFrom, wouldStart: r.wouldStart, settings: r.settings, today: r.today }),
             undo: r.goLiveUndo.ok ? null : r.goLiveUndo.why,
             by: r.review.goLiveApprovedBy,
+            continuingSent: Boolean(r.review.clientEmailSentAt) && r.review.clientEmailVariant === "continuing",
           }}
           summary={{
             approved: Boolean(r.review.summaryApprovedAt),
             sent: Boolean(r.review.clientEmailSentAt),
-            effect: summaryEffect({ review: r.review, progress: r.progress, enabled: emailEnabled, paused: r.paused }),
+            effect: summaryEffect({ review: r.review, progress: r.progress, enabled: emailEnabled, paused: r.paused, testPilot: r.testPilot }),
             undoable: r.summaryUndo,
             by: r.review.summaryApprovedBy,
             note: r.review.note,

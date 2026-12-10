@@ -20,12 +20,14 @@ type Props = {
   clientId: string;
   company: string;
   tableReady: boolean;
-  goLive: { approved: boolean; effect: string; undo: string | null; by: string | null };
+  testPilot: boolean;
+  /** `continuingSent`: the client was already emailed that they continue at 15. */
+  goLive: { approved: boolean; effect: string; undo: string | null; by: string | null; continuingSent: boolean };
   summary: { approved: boolean; sent: boolean; effect: string; undoable: boolean; by: string | null; note: string };
 };
 
 /** Rupert's two independent approvals for one client, each with its undo while it still can be undone. */
-export function SoftLaunchControls({ clientId, company, tableReady, goLive, summary }: Props) {
+export function SoftLaunchControls({ clientId, company, tableReady, testPilot, goLive, summary }: Props) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ error: boolean; text: string } | null>(null);
@@ -50,7 +52,8 @@ export function SoftLaunchControls({ clientId, company, tableReady, goLive, summ
   }
 
   async function approveGoLive() {
-    if (!(await askConfirm(`Approve Go Live for ${company}? ${goLive.effect.replace(/^Approving now: /, "")}`))) return;
+    const told = goLive.continuingSent ? " The client was already emailed that they continue at 15 a day: tell them about the full pace yourself, separately." : "";
+    if (!(await askConfirm(`Approve Go Live for ${company}? ${goLive.effect.replace(/^Approving now: /, "")}${told}`))) return;
     await run(() => approveGoLiveAction(clientId), () => "Go Live approved.");
   }
 
@@ -120,7 +123,7 @@ export function SoftLaunchControls({ clientId, company, tableReady, goLive, summ
             rows={3}
             maxLength={NOTE_MAX}
             value={note}
-            disabled={busy || summary.sent || !tableReady}
+            disabled={busy || summary.sent || !tableReady || testPilot}
             onChange={(e) => setNote(e.target.value)}
           />
         </label>
@@ -130,7 +133,7 @@ export function SoftLaunchControls({ clientId, company, tableReady, goLive, summ
               Undo Client Summary
             </button>
           ) : (
-            <button type="button" className={PRIMARY} disabled={busy || !tableReady} onClick={approveSummary}>
+            <button type="button" className={PRIMARY} disabled={busy || !tableReady || testPilot} onClick={approveSummary}>
               Approve Client Summary
             </button>
           )}
