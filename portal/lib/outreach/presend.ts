@@ -30,6 +30,7 @@ import {
   isWeekendDay,
   localDate,
   newInvestorRoom,
+  sentSincePush,
   type LiveSettings,
   type PacedContact,
   type QueueMessage,
@@ -317,7 +318,8 @@ export function upcomingDays<T extends QueueMessage & PacedContact>(
       if (c.slot !== "active" || !c.pushed_at) continue;
       // The day it was added, as before, or the weekly push's planned day when that is later (as live.ts firstDayOf).
       const added = localDate(c.pushed_at, settings.timezone);
-      const first = c.planned_send_day && c.planned_send_day > added ? c.planned_send_day : added;
+      const sent = sentSincePush(c);
+      const first = sent ? localDate(sent, settings.timezone) : c.planned_send_day && c.planned_send_day > added ? c.planned_send_day : added;
       if (first === day) {
         firsts += 1;
         fundsToday.push(c.fund_name);

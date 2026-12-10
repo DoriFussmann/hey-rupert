@@ -115,3 +115,24 @@ test("dayVerdict: stopped follow-ups are named, not counted as missing", () => {
   assert.equal(v.label, "Needs a look: 2 follow-ups stopped by Instantly");
   assert.equal(dayFinished({ planned: 13, sent: 13, bounced: 0 }), true);
 });
+
+import { deliveryPatch, firstDayOf, sentSincePush } from "./live.ts";
+
+test("firstDayOf: the real first send beats the weekly push's planned day", () => {
+  const settings = { timezone: "America/New_York", to: "17:00" };
+  // Argentl, Born Capital: pushed Sat Dec 6, planned for Wed Dec 10, Instantly sent it Mon Dec 7.
+  const born = { pushed_at: "2026-12-06T18:18:32Z", planned_send_day: "2026-12-10" };
+  assert.equal(firstDayOf(born, settings), "2026-12-10", "before it goes: the plan");
+  assert.equal(firstDayOf({ ...born, first_sent_at: "2026-12-07T14:51:31Z" }, settings), "2026-12-07");
+  // Late: BonAngels, planned Dec 9, sent Dec 10.
+  assert.equal(firstDayOf({ pushed_at: "2026-12-06T19:14:52Z", planned_send_day: "2026-12-09", first_sent_at: "2026-12-10T17:04:24Z" }, settings), "2026-12-10");
+  // Re-pushed after a bounce: the old send is the old sequence's.
+  const repushed = { pushed_at: "2026-12-08T22:00:00Z", planned_send_day: null, first_sent_at: "2026-12-03T15:00:00Z" };
+  assert.equal(sentSincePush(repushed), null);
+  assert.equal(firstDayOf(repushed, settings), "2026-12-09");
+});
+
+test("deliveryPatch: a step-1 send records the first send", () => {
+  assert.deepEqual(deliveryPatch("email_sent", "t", 1), { sent_at: "t", last_step: 1, first_sent_at: "t" });
+  assert.deepEqual(deliveryPatch("email_sent", "t", 2), { sent_at: "t", last_step: 2 });
+});

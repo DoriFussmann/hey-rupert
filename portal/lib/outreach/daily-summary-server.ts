@@ -61,7 +61,7 @@ function summarize(data: CampaignData, company: string, test: boolean, inbox: st
   const pending = data.replies.filter((r) => r.visibility === "pending" && !r.auto);
   const bouncedToday = data.messages.filter((m) => sameDay(m.bounced_at));
   // Investors whose first email went out today: added the evening before (or earlier, held for the campaign's start day).
-  const startedOn = (m: { pushed_at: string | null; planned_send_day?: string | null }) => {
+  const startedOn = (m: { pushed_at: string | null; planned_send_day?: string | null; first_sent_at?: string | null }) => {
     const added = firstDayOf(m, data.settings)!;
     return data.sendStartDay && data.sendStartDay > added ? data.sendStartDay : added;
   };

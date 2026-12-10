@@ -57,6 +57,7 @@ export type DailyContact = {
   slot: string;
   pushed_at?: string | null;
   planned_send_day?: string | null;
+  first_sent_at?: string | null;
   sent_at?: string | null;
   replied_at?: string | null;
   bounced_at?: string | null;

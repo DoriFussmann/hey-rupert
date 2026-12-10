@@ -70,6 +70,7 @@ export type SummaryMessage = {
   pushed_at?: string | null;
   /** The weekly push's planned first-email day; null: worked out from pushed_at. */
   planned_send_day?: string | null;
+  first_sent_at?: string | null;
   bounced_at?: string | null;
   meeting_at?: string | null;
   bounce?: { action: string; at: string; replaced_by?: string } | null;
@@ -210,6 +211,7 @@ export function stoppedFollowups<
     slot: string;
     pushed_at: string | null;
     planned_send_day?: string | null;
+    first_sent_at?: string | null;
     replied_at?: string | null;
     bounced_at?: string | null;
     unsubscribed_at?: string | null;
