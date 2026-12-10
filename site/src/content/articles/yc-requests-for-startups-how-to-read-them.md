@@ -82,7 +82,7 @@ I would not try to give YC what it wants. I would test whether the theme helps y
 
 YC calls fit with a theme extra validation. Treat that as a framing aid. If your business sits inside a theme, a sentence that connects your demand to the same constraint can make your case easier to follow for an investor who has read the list. It is not a reason to pivot.
 
-If you are in robotics, infrastructure or deeptech, it helps to know how many funds are in your lane. Of the 1,196 funds in Rupert's database that are headquartered in the United States and invest in at least one of robotics, infrastructure, deeptech, spacetech or AI/ML at pre-seed through Series B (October 2026), the counts by vertical and stage are:
+If you are in robotics, infrastructure or deeptech, it helps to know how many funds are in your lane. Of the 1,196 funds in [Rupert](/book-call/)'s database that are headquartered in the United States and invest in at least one of robotics, infrastructure, deeptech, spacetech or AI/ML at pre-seed through Series B (October 2026), the counts by vertical and stage are:
 
 | Vertical | Pre-Seed | Seed | Series A | Series B | All Funds |
 | --- | ---: | ---: | ---: | ---: | ---: |
