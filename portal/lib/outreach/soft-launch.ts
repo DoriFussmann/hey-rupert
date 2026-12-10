@@ -25,7 +25,6 @@ import {
 import { dayTooLate } from "./readiness-flow.ts";
 import { bounceCell, type Cell, type CellState } from "./war-room.ts";
 
-type GateSettings = Pick<LiveSettings, "ramp" | "daily_limit" | "full_pace_from" | "timezone" | "to">;
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 export const dayText = (day: string) => new Intl.DateTimeFormat("en-US", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`));
