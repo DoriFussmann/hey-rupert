@@ -7,12 +7,11 @@ import { loadCampaignData, type CampaignData } from "@/lib/outreach/analytics-se
 import { dayFinished, dayVerdict } from "@/lib/outreach/day-summary";
 import {
   addDays,
-  paceWeek,
+  paceCap,
   inboxHealthy,
   firstDayOf,
   SAME_DAY_SWAP_OVER_CAP,
   sameDaySwapOpen,
-  capForWeek,
   inboxStatusText,
   isWeekendDay,
   localDate,
@@ -72,7 +71,7 @@ function summarize(data: CampaignData, company: string, test: boolean, inbox: st
   const started = data.messages.filter((m) => m.pushed_at).length;
 
   const tomorrow = nextWeekday(addDays(today, 1));
-  const tomorrowCap = capForWeek(data.settings, paceWeek(data.paceStart, tomorrow));
+  const tomorrowCap = paceCap(data.settings, data.paceStart, tomorrow);
   const remaining = Math.max(0, data.activeTotal - started);
   const tomorrowRoom = newInvestorRoom(data.messages, tomorrow, data.settings, tomorrowCap, data.followups);
   const tomorrowNew = Math.min(tomorrowRoom, remaining);
@@ -109,7 +108,7 @@ function summarize(data: CampaignData, company: string, test: boolean, inbox: st
       : `Tomorrow (${weekLabel(tomorrow, tomorrow)}): up to ${tomorrowCap} emails: ${tomorrowCap - tomorrowRoom} follow-ups and ${tomorrowNew} new investor${tomorrowNew === 1 ? "" : "s"}, ${data.settings.from}–${data.settings.to} Eastern.`,
     `Analytics: ${PORTAL_URL}/admin/clients/${data.clientId}/analytics`,
   ];
-  const todayCap = capForWeek(data.settings, paceWeek(data.paceStart, today));
+  const todayCap = paceCap(data.settings, data.paceStart, today);
   // What the day was set to deliver: its scheduled emails (a bounced one included), less the places a
   // same-day Swap took over (the Swap fills the bounce's place, it doesn't add one).
   const bouncedIds = new Set(bouncedToday.map((m) => m.id));

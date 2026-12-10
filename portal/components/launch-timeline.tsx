@@ -88,7 +88,7 @@ export function LaunchTimeline({
             </div>
             <p className="mt-sm text-body text-heading">
               Up to <span className="font-mono">{week.cap}</span> emails sent a day
-              {week.phase === "Starting pace" ? ", the starting pace for the first 10 sending days" : week.phase === "Ramp-up" ? ", building up" : ""}.
+              {week.phase === "Soft Launch" ? ", the Soft Launch: the first 10 sending days, until Rupert approves the full pace" : week.phase === "Ramp-up" ? ", building up" : ""}.
             </p>
             <p className="mt-xs text-body-sm text-secondary">
               About <span className="text-heading">{week.newInvestors}</span> investors get their first email

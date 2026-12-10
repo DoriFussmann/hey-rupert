@@ -118,7 +118,8 @@ test("leads: a watch under 5 sending days left", () => {
 });
 
 test("week ahead: first emails on the day they go out, follow-ups 7 days on, free places filled from the line", () => {
-  const settings = { ...DEFAULT_LIVE_SETTINGS, to: "17:00" };
+  // Go Live approved long ago: full pace from sending day 11 (the Soft Launch gate, 2026-12-10).
+  const settings = { ...DEFAULT_LIVE_SETTINGS, to: "17:00", full_pace_from: "2000-01-01" };
   const pushed = (at: string, n: number, over: object = {}) => Array.from({ length: n }, () => ({ slot: "active", pushed_at: at, ...over }));
   const contacts = [
     // Added Thu Nov 26 in the evening push (8pm Eastern): first emails Fri Nov 27, follow-ups Fri Dec 4.

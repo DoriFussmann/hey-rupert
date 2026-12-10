@@ -8,18 +8,25 @@ import {
   paceWeek,
   paceWeekOf,
   sendingDayNumber,
+  fullPaceStart,
+  paceCap,
   sendingPlan,
-  startingPaceHint,
+  softLaunchHint,
   type LiveSettings,
 } from "./live.ts";
 import { weekAhead } from "./war-room.ts";
 
-// CEO rule (2026-12-06): every client's first 10 SENDING days are at 15 a day, then 30 a day.
+// CEO rule (2026-12-06): every client's first 10 SENDING days are at 15 a day (the Soft Launch).
 // A sending day is a weekday that is not a federal holiday, on or after the client's first sending day.
 // Holidays and weekends do not count toward the ten. Not connected to Instantly's warm-up.
+// The gate (CEO, 2026-12-10): after the ten days the cap stays at 15 until Rupert approves Go Live;
+// then 30 from the later of sending day 11 and the next sending day after the approval.
 
-const S = DEFAULT_LIVE_SETTINGS;
-const capOn = (start: string, day: string, settings: LiveSettings = S) => capForWeek(settings, paceWeek(start, day));
+/** Go Live approved long ago: full pace from sending day 11, the rule before the gate. */
+const S: LiveSettings = { ...DEFAULT_LIVE_SETTINGS, full_pace_from: "2000-01-01" };
+/** Go Live not approved. */
+const HELD: LiveSettings = { ...DEFAULT_LIVE_SETTINGS };
+const capOn = (start: string, day: string, settings: LiveSettings = S) => capForWeek(settings, paceWeek(start, day, settings));
 
 /** The caps on each weekday from `from` to `to` (inclusive), as { day: cap }. */
 function caps(start: string, from: string, to: string, settings: LiveSettings = S) {
@@ -67,7 +74,7 @@ test("a Thanksgiving inside the ten days pushes the switch one sending day later
   // Sending days: 23, 24, 25, 27, 30 Nov, 1, 2, 3, 4, 7 Dec. Without the holiday, day 10 would be Fri 4 Dec.
   assert.equal(sendingDayNumber(start, "2026-12-04"), 9);
   assert.equal(sendingDayNumber(start, "2026-12-07"), 10);
-  assert.equal(capOn(start, "2026-12-07"), 15, "day 10: still the starting pace (it would be 30 without Thanksgiving)");
+  assert.equal(capOn(start, "2026-12-07"), 15, "day 10: still the Soft Launch (it would be 30 without Thanksgiving)");
   assert.equal(capOn(start, "2026-12-08"), 30);
 });
 
@@ -100,7 +107,7 @@ test("ramps other than [15, 15]: one block of 5 sending days per entry", () => {
     // 25 Dec is a holiday, so day 15 is Mon 28 Dec.
     [10, 10, 15, 15, 20, 20, 20, 30],
   );
-  assert.equal(startingPaceHint(three, "2026-12-07", "2026-12-28"), "Starting pace · day 15 of 15");
+  assert.equal(softLaunchHint(three, "2026-12-07", "2026-12-28"), "Soft Launch · day 15 of 15");
   const one: LiveSettings = { ...S, ramp: [12] };
   assert.equal(capOn("2026-12-07", "2026-12-11", one), 12);
   assert.equal(capOn("2026-12-07", "2026-12-14", one), 30);
@@ -110,24 +117,112 @@ test("ramps other than [15, 15]: one block of 5 sending days per entry", () => {
   assert.equal(capOn("2026-12-07", "2026-12-21", { ...S, daily_limit: 25 }), 25);
 });
 
-test("a client past its tenth sending day is unchanged: 30 a day, no starting-pace hint", () => {
+test("a client past its tenth sending day with Go Live approved: 30 a day, no Soft Launch hint", () => {
   assert.equal(capOn("2026-11-02", "2026-12-07"), 30);
-  assert.equal(startingPaceHint(S, "2026-11-02", "2026-12-07"), null);
+  assert.equal(softLaunchHint(S, "2026-11-02", "2026-12-07"), null);
 });
 
-test("the step 3 hint: 'Starting pace · day 7 of 10', only during the starting pace", () => {
-  assert.equal(startingPaceHint(S, "2026-11-30", "2026-12-08"), "Starting pace · day 7 of 10");
-  assert.equal(startingPaceHint(S, "2026-11-30", "2026-12-11"), "Starting pace · day 10 of 10");
-  assert.equal(startingPaceHint(S, "2026-11-30", "2026-12-14"), null);
-  assert.equal(startingPaceHint(S, "2026-12-09", "2026-12-08"), null, "before the first sending day");
-  assert.equal(startingPaceHint({ ...S, daily_limit: 15 }, "2026-11-30", "2026-12-08"), null, "15 is already the full pace");
+test("the step 3 hint: 'Soft Launch · day 7 of 10' during the Soft Launch; after it, until Go Live", () => {
+  assert.equal(softLaunchHint(S, "2026-11-30", "2026-12-08"), "Soft Launch · day 7 of 10");
+  assert.equal(softLaunchHint(S, "2026-11-30", "2026-12-11"), "Soft Launch · day 10 of 10");
+  assert.equal(softLaunchHint(S, "2026-11-30", "2026-12-14"), null);
+  assert.equal(softLaunchHint(S, "2026-12-09", "2026-12-08"), null, "before the first sending day");
+  assert.equal(softLaunchHint({ ...S, daily_limit: 15 }, "2026-11-30", "2026-12-08"), null, "15 is already the full pace");
+  // Not approved: day 11 is still at the Soft Launch pace, and says why.
+  assert.equal(softLaunchHint(HELD, "2026-11-30", "2026-12-14"), "Soft Launch · until Go Live is approved");
+  // Approved for a later day: the days before it say when full pace starts.
+  assert.equal(softLaunchHint({ ...HELD, full_pace_from: "2026-12-16" }, "2026-11-30", "2026-12-15"), "Soft Launch · full pace from Dec 16");
+  assert.equal(softLaunchHint({ ...HELD, full_pace_from: "2026-12-16" }, "2026-11-30", "2026-12-16"), null);
+});
+
+// ---------------------------------------------------------------------------
+// The Soft Launch gate (CEO, 2026-12-10)
+
+test("gate: without approval the cap stays at 15 after day 10, indefinitely", () => {
+  // Dayroom: first sending day Mon 30 Nov; day 10 is Fri 11 Dec.
+  assert.deepEqual(caps("2026-11-30", "2026-12-10", "2026-12-16", HELD), {
+    "2026-12-10": 15, "2026-12-11": 15, "2026-12-14": 15, "2026-12-15": 15, "2026-12-16": 15,
+  });
+  assert.equal(capOn("2026-11-30", "2027-06-01", HELD), 15, "no deadline: still 15 months later");
+  // Every cap site reads the gate through the same helpers.
+  assert.equal(paceWeek("2026-11-30", "2026-12-14", HELD), 2, "held at the last Soft Launch block");
+  assert.equal(paceWeekOf({ live_at: "2026-11-27T19:54:00Z", send_start_day: null }, HELD, "2026-12-14"), 2);
+  assert.equal(paceCap(HELD, "2026-11-30", "2026-12-14"), 15);
+});
+
+test("gate: approved on sending day 9: full pace from day 11 (the day-10/11 boundary)", () => {
+  // Approved Thu 10 Dec (Dayroom's day 9): the next sending day after it is Fri 11 Dec (day 10), so day 11 wins: Mon 14 Dec.
+  const from = fullPaceStart("2026-11-30", HELD, "2026-12-10");
+  assert.equal(from, "2026-12-14");
+  const approved = { ...HELD, full_pace_from: from };
+  assert.deepEqual(caps("2026-11-30", "2026-12-10", "2026-12-16", approved), {
+    "2026-12-10": 15, "2026-12-11": 15, "2026-12-14": 30, "2026-12-15": 30, "2026-12-16": 30,
+  });
+  assert.equal(paceWeekOf({ live_at: "2026-11-27T19:54:00Z", send_start_day: null }, approved, "2026-12-11"), 2, "day 10: still the Soft Launch");
+  assert.equal(paceWeekOf({ live_at: "2026-11-27T19:54:00Z", send_start_day: null }, approved, "2026-12-14"), 3, "day 11: full pace");
+});
+
+test("gate: approved early never brings full pace before day 11", () => {
+  // Approved on day 2 (Tue 1 Dec): still day 11.
+  assert.equal(fullPaceStart("2026-11-30", HELD, "2026-12-01"), "2026-12-14");
+  // Even a full_pace_from stored earlier than day 11 can't open the Soft Launch's own days.
+  assert.equal(capOn("2026-11-30", "2026-12-08", { ...HELD, full_pace_from: "2026-12-01" }), 15);
+});
+
+test("gate: approved on a later day: full pace from the next sending day after the approval", () => {
+  // Approved Wed 16 Dec (day 13): Thu 17 Dec.
+  const from = fullPaceStart("2026-11-30", HELD, "2026-12-16");
+  assert.equal(from, "2026-12-17");
+  assert.deepEqual(caps("2026-11-30", "2026-12-14", "2026-12-18", { ...HELD, full_pace_from: from }), {
+    "2026-12-14": 15, "2026-12-15": 15, "2026-12-16": 15, "2026-12-17": 30, "2026-12-18": 30,
+  });
+  // Approved on a Friday: the next Monday. Approved the day before a holiday: the day after it.
+  assert.equal(fullPaceStart("2026-11-30", HELD, "2026-12-18"), "2026-12-21");
+  assert.equal(fullPaceStart("2026-11-30", HELD, "2026-12-24"), "2026-12-28", "Christmas is not a sending day");
+  // Approved on a Saturday: Monday.
+  assert.equal(fullPaceStart("2026-11-30", HELD, "2026-12-19"), "2026-12-21");
+});
+
+test("gate: undo (full_pace_from cleared) puts every day back at 15", () => {
+  const approved = { ...HELD, full_pace_from: "2026-12-14" };
+  assert.equal(capOn("2026-11-30", "2026-12-14", approved), 30);
+  const undone = { ...approved, full_pace_from: null };
+  assert.equal(capOn("2026-11-30", "2026-12-14", undone), 15);
+});
+
+test("gate: no Soft Launch (an empty ramp) is full pace from the start, approval or not", () => {
+  assert.equal(capOn("2026-12-07", "2026-12-07", { ...HELD, ramp: [] }), 30);
+  assert.equal(capOn("2026-12-07", "2026-12-21", { ...HELD, ramp: [] }), 30);
+});
+
+test("gate: the week ahead (War Room, Weekly Readiness, Daily Check, Next 5 Sending Days) agrees", () => {
+  const args = { today: "2026-12-09", launchDay: "2026-11-27", sendStartDay: null, paceStart: "2026-11-30", followups: 1, contacts: [], queued: 0, nextPushDay: "2026-12-10" };
+  const held = weekAhead({ ...args, settings: HELD });
+  assert.deepEqual(held.filter((d) => d.sending).map((d) => d.cap), [15, 15, 15, 15, 15]);
+  const approved = weekAhead({ ...args, settings: { ...HELD, full_pace_from: "2026-12-15" } });
+  assert.deepEqual(approved.filter((d) => d.sending).map((d) => [d.day, d.cap]), [["2026-12-09", 15], ["2026-12-10", 15], ["2026-12-11", 15], ["2026-12-14", 15], ["2026-12-15", 30]]);
+});
+
+test("gate: the client's plan forecasts Go Live from today when not approved, and follows an approval", () => {
+  // Before launch (no today): full pace assumed from day 11, as before the gate.
+  const before = sendingPlan({ total: 400, settings: HELD, launchDay: "2026-12-02", today: null });
+  assert.deepEqual(before.slice(0, 3).map((w) => [w.phase, w.cap]), [["Soft Launch", 15], ["Follow-ups only", 15], ["Full pace", 30]]);
+  // Live, day 13 (Fri 18 Dec), not approved: the forecast is full pace from the next sending day (Mon 21 Dec).
+  const held = sendingPlan({ total: 400, settings: HELD, launchDay: "2026-12-02", today: "2026-12-18" });
+  // Week 3 (Wed 16 Dec on): three days held at 15, then 30.
+  assert.deepEqual(held.slice(0, 3).map((w) => [w.phase, w.cap, w.start]), [["Soft Launch", 15, "2026-12-02"], ["Follow-ups only", 15, "2026-12-09"], ["Full pace", 30, "2026-12-16"]]);
+  assert.ok(held[2].emails < 30 * 5, "three of its days are at 15");
+  // Approved for Fri 18 Dec: week 3 (Wed 16 Dec on) holds two days at 15, then 30.
+  const approved = sendingPlan({ total: 400, settings: { ...HELD, full_pace_from: "2026-12-18" }, launchDay: "2026-12-02", today: "2026-12-17" });
+  assert.equal(approved[2].cap, 30);
+  assert.ok(approved[2].emails < 30 * 5, "two of its days are at 15");
 });
 
 test("the client-facing plan agrees: week 1 and 2 are the first 10 sending days, then full pace", () => {
   // Argentl-style: first sending day Wed 2 Dec.
   const plan = sendingPlan({ total: 400, settings: S, launchDay: "2026-12-02", today: "2026-12-15" });
   assert.deepEqual(plan.slice(0, 3).map((w) => [w.phase, w.cap, w.start, w.end, w.status]), [
-    ["Starting pace", 15, "2026-12-02", "2026-12-08", "done"],
+    ["Soft Launch", 15, "2026-12-02", "2026-12-08", "done"],
     ["Follow-ups only", 15, "2026-12-09", "2026-12-15", "current"],
     ["Full pace", 30, "2026-12-16", "2026-12-22", "planned"],
   ]);

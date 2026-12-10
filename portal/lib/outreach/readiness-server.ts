@@ -5,7 +5,7 @@ import { getAccount, getCampaign, getWarmupAnalytics, isInstantlyConfigured, lis
 import { loadCampaignData, type CampaignData } from "@/lib/outreach/analytics-server";
 import { isApproved } from "@/lib/outreach/core";
 import { loadOutreachMessages, type OutreachMessageView } from "@/lib/outreach/core-server";
-import { addDays, asLiveSettings, dripQueue, startingPaceHint } from "@/lib/outreach/live";
+import { addDays, asLiveSettings, dripQueue, softLaunchHint } from "@/lib/outreach/live";
 import { activeCampaignIdsOf, campaignIdsOf, expectedGroupSequences, pushWeek } from "@/lib/outreach/live-server";
 import { heldPassFailure, spareFor, targetSendDay, type DeliveryProof } from "@/lib/outreach/presend";
 import { loadDecisions } from "@/lib/match/corrections-server";
@@ -710,7 +710,7 @@ async function leadListStep(supabase: ServiceClient, ctx: Context, stored: Recor
 }
 
 /**
- * Step 3: the week's days for one client, each with the pace it has if it sends (15 / 30, starting pace
+ * Step 3: the week's days for one client, each with the pace it has if it sends (15 / 30, Soft Launch
  * or not), whether it sends by default (a holiday doesn't), and whether it can send at all (a day
  * before the campaign's start can't: Instantly's start date holds it).
  */
@@ -734,9 +734,9 @@ async function paceStep(ctx: Context): Promise<StepResult> {
     return {
       day: day.day,
       cap,
-      // The starting pace (the client's first 10 sending days), with its day number: not Instantly's warm-up.
-      warmup: Boolean(startingPaceHint(d.settings, d.paceStart, day.day)),
-      paceHint: startingPaceHint(d.settings, d.paceStart, day.day),
+      // The Soft Launch (the client's first 10 sending days, and after them until Go Live is approved), with its day number: not Instantly's warm-up.
+      warmup: Boolean(softLaunchHint(d.settings, d.paceStart, day.day)),
+      paceHint: softLaunchHint(d.settings, d.paceStart, day.day),
       defaultSending: day.sending,
       offReason: day.sending ? null : day.before ? "Before the campaign starts" : day.holiday ?? "Off",
       locked: Boolean(every.days[i].before),

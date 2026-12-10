@@ -28,7 +28,8 @@ import {
 // The guided page after the CEO's walk-through (2026-12-05 evening): auto-computed steps, the
 // weeks offered, the step 2 and 3 tables, day choices in the plan and in sending, and step 5's math.
 
-const settings = { ...DEFAULT_LIVE_SETTINGS };
+// Go Live approved long ago (the Soft Launch gate, 2026-12-10): full pace from sending day 11, as these tests were written for.
+const settings = { ...DEFAULT_LIVE_SETTINGS, full_pace_from: "2000-01-01" };
 
 test("only the steps that spend money or write have a start button; the rest compute by themselves, once", () => {
   // Replacements (20, 2026-12-06) spends money on checks too: its own "Replace all".

@@ -7,7 +7,7 @@
 
 import { CLAIM_NOTE } from "./bounce.ts";
 import { federalHolidayOn } from "./holidays.ts";
-import { addDays, capForWeek, firstDayOf, followupDaysFor, isWeekendDay, localDate, paceWeek, type LiveSettings } from "./live.ts";
+import { addDays, firstDayOf, followupDaysFor, isWeekendDay, localDate, paceCap, type LiveSettings } from "./live.ts";
 import { displayNo, stepTitle } from "./readiness-flow.ts";
 import type { Cell, CellState } from "./war-room.ts";
 
@@ -81,13 +81,13 @@ export type DayPlan = {
   /** Follow-ups due that day (the forecast the week's plan uses: followupDaysFor from each first email). */
   followupsDue: number;
   total: number;
-  /** The day's cap (the pace rule: 15 for the first 10 sending days, then 30). */
+  /** The day's cap (the pace rule: 15 for the Soft Launch's 10 sending days and until Go Live is approved, then 30). */
   cap: number;
   /** First emails actually loaded in Instantly for the day (pushed, first day = the day). */
   loaded: number;
 };
 
-type PlanSettings = Pick<LiveSettings, "ramp" | "daily_limit" | "followup_days" | "timezone" | "to">;
+type PlanSettings = Pick<LiveSettings, "ramp" | "daily_limit" | "full_pace_from" | "followup_days" | "timezone" | "to">;
 
 /**
  * Whether a pushed contact holds a first-email place on its day: still in the campaign, or it went
@@ -118,7 +118,7 @@ export function dayPlan(input: { contacts: DailyContact[]; day: string; settings
   }
   const weekly = typeof input.weeklyPlan === "number" && Number.isFinite(input.weeklyPlan);
   const plannedNew = weekly ? (input.weeklyPlan as number) : loaded;
-  const cap = capForWeek(settings, paceWeek(input.paceStart, day));
+  const cap = paceCap(settings, input.paceStart, day);
   return { day, plannedNew, plannedBy: weekly ? "weekly" : "loaded", followupsDue, total: plannedNew + followupsDue, cap, loaded };
 }
 
