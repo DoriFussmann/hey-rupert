@@ -73,3 +73,45 @@ test("daySummary: a pass counts on the day its first email goes out once pushed,
   const fail = [{ id: "c", email: "c@z.vc", fund_name: "Z", send_check: "fail" as const, send_check_at: "2026-12-02T01:00:00Z", send_check_note: "Left the fund." }];
   assert.equal(daySummary({ messages: fail, events: [], replies: [], timeZone: tz, period: wed }).checks.caught, 1);
 });
+
+import { stoppedFollowups } from "./day-summary.ts";
+
+test("stoppedFollowups: a follow-up due today that Instantly stopped on a reply Rupert didn't count", () => {
+  // Dex, Dec 10, 2026: 15 first emails on Thu Dec 3, follow-up 7 days later; two leads got a "reply"
+  // in Instantly on Dec 5 (Rupert's own report in a connected inbox), so their follow-ups never went.
+  const settings = { timezone: "America/New_York", to: "17:00", followup_days: [7, 7] as [number, number] };
+  const lead = (email: string, extra: Record<string, unknown> = {}) => ({
+    email,
+    slot: "active",
+    pushed_at: "2026-12-03T12:00:00Z",
+    planned_send_day: null,
+    replied_at: null,
+    bounced_at: null,
+    unsubscribed_at: null,
+    ...extra,
+  });
+  const messages = [
+    lead("florian@468cap.com"),
+    lead("Steven@25madison.com"),
+    lead("sent@fund.com"),
+    lead("quiet@fund.com"),
+    lead("real@fund.com", { replied_at: "2026-12-05T18:00:00Z" }),
+    lead("later@fund.com", { pushed_at: "2026-12-04T12:00:00Z" }),
+  ];
+  const stopped = stoppedFollowups({
+    messages,
+    day: "2026-12-10",
+    settings,
+    followups: 1,
+    instantlyReplied: ["florian@468cap.com", "steven@25madison.com", "real@fund.com", "later@fund.com", "sent@fund.com"],
+    sentOnDay: ["sent@fund.com"],
+  });
+  assert.deepEqual(stopped.map((m) => m.email), ["florian@468cap.com", "Steven@25madison.com"]);
+  assert.deepEqual(stoppedFollowups({ messages, day: "2026-12-10", settings, followups: 1, instantlyReplied: [], sentOnDay: [] }), []);
+});
+
+test("dayVerdict: stopped follow-ups are named, not counted as missing", () => {
+  const v = dayVerdict({ planned: 13, sent: 13, bounced: 0, unhandledBounces: 0, pendingReplies: 0, inboxOk: true, paused: false, stopped: 2 });
+  assert.equal(v.label, "Needs a look: 2 follow-ups stopped by Instantly");
+  assert.equal(dayFinished({ planned: 13, sent: 13, bounced: 0 }), true);
+});

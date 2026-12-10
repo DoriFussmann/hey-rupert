@@ -1,5 +1,6 @@
 import "server-only";
 import { withSenderName } from "./email-from.ts";
+import { maskAddresses } from "@/lib/admin-email-text";
 
 // Sends plain-text email through Resend's HTTP API. Email is best effort:
 // a missing configuration or a delivery failure never blocks the caller,
@@ -125,8 +126,12 @@ export async function sendEmail({
   }
 }
 
+/**
+ * An email to Rupert. Addresses in it are masked ("name at fund.com"): an inbox connected to
+ * Instantly would otherwise match it to a lead as a reply and stop that lead's sequence.
+ */
 export async function sendAdminEmail(subject: string, text: string) {
-  return sendEmail({ to: adminAddresses(), subject, text });
+  return sendEmail({ to: adminAddresses(), subject: maskAddresses(subject), text: maskAddresses(text) });
 }
 
 /** Cancels an email scheduled with `scheduledAt`. Already sent or unknown: says so. */
