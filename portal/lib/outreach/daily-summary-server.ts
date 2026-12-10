@@ -4,7 +4,7 @@ import { sendAdminEmail } from "@/lib/email";
 import { getAccount, isInstantlyConfigured } from "@/lib/instantly";
 import { computeAnalytics, percent, TIER_LABEL } from "@/lib/outreach/analytics";
 import { loadCampaignData, type CampaignData } from "@/lib/outreach/analytics-server";
-import { dayFinished, dayVerdict } from "@/lib/outreach/day-summary";
+import { dayFinished, dayVerdict, stoppedFollowups } from "@/lib/outreach/day-summary";
 import {
   addDays,
   paceCap,
@@ -32,7 +32,9 @@ type ServiceClient = ReturnType<typeof createServiceClient>;
 
 const plural = (n: number, word: string) => `${n} ${n === 1 ? word : word.endsWith("y") ? `${word.slice(0, -1)}ies` : `${word}s`}`;
 
-type ClientSummary = { text: string; sent: number; pending: number; bounces: number; planned: number; bounced: number; unhandled: number; pendingSwaps: number };
+type ClientSummary = { text: string; sent: number; pending: number; bounces: number; planned: number; bounced: number; unhandled: number; pendingSwaps: number; stopped: number; needs: number };
+
+const NOTHING_NEEDED = "Needs you: nothing.";
 
 function summarize(data: CampaignData, company: string, test: boolean, inbox: string): ClientSummary {
   const tz = data.settings.timezone;
@@ -78,7 +80,26 @@ function summarize(data: CampaignData, company: string, test: boolean, inbox: st
   const tomorrowNew = Math.min(tomorrowRoom, remaining);
   const lastFirst = [...data.plan].reverse().find((w) => w.newInvestors > 0);
 
+  // Follow-ups due today that Instantly stopped on a "reply" Rupert didn't count as the investor's.
+  const stopped = isWeekendDay(today)
+    ? []
+    : stoppedFollowups({
+        messages: data.messages,
+        day: today,
+        settings: data.settings,
+        followups: data.followups,
+        startDay: data.sendStartDay,
+        instantlyReplied: data.instantlyReplied,
+        sentOnDay: data.events.filter((e) => e.event_type === "email_sent" && e.lead_email && sameDay(e.at)).map((e) => String(e.lead_email)),
+      });
+
   const needs: string[] = [];
+  if (stopped.length > 0) {
+    const names = stopped.map((m) => `${m.person_name || "Contact"} (${m.fund_name})`).join(", ");
+    needs.push(
+      `- ${plural(stopped.length, "follow-up")} not sent: Instantly logged a reply and stopped the sequence, but Rupert found no reply from the investor: ${names}. Check the lead in Instantly. ${PORTAL_URL}/admin/clients/${data.clientId}/analytics#who-we-sent-to`,
+    );
+  }
   if (pending.length > 0) {
     const names = pending.slice(0, 5).map((r) => `${r.fund_name || r.lead_email}${r.label ? ` (${replyLabelText(r.label).toLowerCase()})` : ""}`);
     needs.push(`- ${plural(pending.length, "reply")} to review: ${names.join(", ")}${pending.length > 5 ? "…" : ""}. ${PORTAL_URL}/admin/replies`);
@@ -99,7 +120,7 @@ function summarize(data: CampaignData, company: string, test: boolean, inbox: st
   const lines = [
     `${company}${test ? " (Test Pilot)" : ""} · Week ${data.currentWeek}${data.pausedAt ? " · PAUSED" : ""}`,
     `Today: ${todayStats.sent} sent · ${todayStats.opened} opened · ${plural(todayStats.replies, "reply")} · ${plural(todayStats.bounced, "bounce")}`,
-    needs.length ? `Needs you:\n${needs.join("\n")}` : "Needs you: nothing.",
+    needs.length ? `Needs you:\n${needs.join("\n")}` : NOTHING_NEEDED,
     ...(bounceLines.length ? [`Bounces, handled:\n${bounceLines.join("\n")}`] : []),
     `Started today: ${startedToday.length} new investor${startedToday.length === 1 ? "" : "s"}${byTier ? ` (${byTier})` : ""}.`,
     `Inbox: ${inbox}.`,
@@ -116,14 +137,17 @@ function summarize(data: CampaignData, company: string, test: boolean, inbox: st
   const swapsAddedToday = data.messages.filter(
     (m) => m.replaces_message_id && bouncedIds.has(m.replaces_message_id) && m.pushed_at && firstDayOf(m, data.settings) === today,
   ).length;
-  const planned = isWeekendDay(today) ? 0 : todayCap - newInvestorRoom(data.messages, today, data.settings, todayCap, data.followups, data.sendStartDay) - swapsAddedToday;
+  // Follow-ups Instantly stopped can't go out: they're named under "Needs you", not counted as missing.
+  const planned = isWeekendDay(today)
+    ? 0
+    : Math.max(0, todayCap - newInvestorRoom(data.messages, today, data.settings, todayCap, data.followups, data.sendStartDay) - swapsAddedToday - stopped.length);
   // Swaps for today's bounces not added yet, while they can still go out today.
   const pendingSwaps =
     SAME_DAY_SWAP_OVER_CAP && sameDaySwapOpen(Date.now(), data.settings)
       ? data.messages.filter((m) => m.slot === "active" && !m.pushed_at && m.replaces_message_id && bouncedIds.has(m.replaces_message_id) && m.send_check !== "fail").length
       : 0;
   const unhandled = bouncedToday.filter((m) => !m.bounce || m.bounce.note === CLAIM_NOTE).length;
-  return { text: lines.join("\n\n"), sent: todayStats.sent, pending: pending.length, bounces: bouncedToday.length, planned, bounced: todayStats.bounced, unhandled, pendingSwaps };
+  return { text: lines.join("\n\n"), sent: todayStats.sent, pending: pending.length, bounces: bouncedToday.length, planned, bounced: todayStats.bounced, unhandled, pendingSwaps, stopped: stopped.length, needs: needs.length };
 }
 
 async function inboxOf(row: { inbox_email?: unknown }) {
@@ -209,10 +233,14 @@ async function sendDaySummaryOnly(
     pendingReplies: summary.pending,
     inboxOk: inbox.ok,
     paused: Boolean(data.pausedAt),
+    stopped: summary.stopped,
   });
   const company = String(client?.company_name ?? "Client");
-  const subject = `Day done · ${company} · ${verdict.delivered} of ${summary.planned} delivered · ${verdict.allWell ? "All well" : "Needs a look"}`;
-  const body = [`${verdict.label}.`, summary.text].join("\n\n");
+  const stoppedText = summary.stopped ? ` · ${summary.stopped} stopped by Instantly` : "";
+  const subject = `Day done · ${company} · ${summary.sent} of ${summary.planned} sent${stoppedText} · ${verdict.allWell ? "All well" : "Needs a look"}`;
+  // "Needs you: nothing." under a "Needs a look" verdict reads as a contradiction: point back to the verdict.
+  const text = !verdict.allWell && summary.needs === 0 ? summary.text.replace(NOTHING_NEEDED, "Needs you: the line above.") : summary.text;
+  const body = [`${verdict.label}.`, text].join("\n\n");
   const email = await sendAdminEmail(subject, body);
   if (!email.ok) await supabase.from("outreach_campaigns").update({ day_summary_on: row.day_summary_on ?? null }).eq("client_id", clientId);
   return { sent: email.ok, reason: email.ok ? undefined : "email failed" };

@@ -59,6 +59,8 @@ export type CampaignData = {
     replaces_message_id: string | null;
   })[];
   events: AnalyticsEvent[];
+  /** Lead addresses Instantly logged a reply for (investor or not): their sequences stopped. */
+  instantlyReplied: string[];
   /** Every reply, with its visibility. */
   replies: (AnalyticsReply & { visibility: string; fund_name: string; label: string | null })[];
   plan: PlanWeek[];
@@ -81,7 +83,7 @@ export async function loadCampaignData(supabase: ServiceClient, clientId: string
   const settings = asLiveSettings(live.settings);
   const tz = settings.timezone;
 
-  const [messages, events, replies] = await Promise.all([
+  const [messages, events, replies, instantlyReplies] = await Promise.all([
     preloaded ? Promise.resolve({ ok: true as const, value: preloaded }) : loadOutreachMessages(supabase, clientId),
     selectAll<Record<string, unknown>>((from, to) =>
       supabase
@@ -103,10 +105,21 @@ export async function loadCampaignData(supabase: ServiceClient, clientId: string
         .order("received_at")
         .range(from, to),
     ),
+    // Every lead Instantly logged a reply for, whoever wrote it: stop_on_reply ends its sequence.
+    selectAll<Record<string, unknown>>((from, to) =>
+      supabase
+        .from("outreach_events")
+        .select("lead_email")
+        .eq("client_id", clientId)
+        .eq("event_type", "reply_received")
+        .order("id")
+        .range(from, to),
+    ),
   ]);
   if (!messages.ok) return messages;
   if (!events.ok) return events;
   if (!replies.ok) return replies;
+  if (!instantlyReplies.ok) return instantlyReplies;
 
   const active = messages.value.filter((m) => m.slot === "active");
   const launchDay = localDate(String(live.live_at), tz);
@@ -154,6 +167,7 @@ export async function loadCampaignData(supabase: ServiceClient, clientId: string
         step: e.step == null ? null : Number(e.step),
         at: String(e.received_at),
       })),
+      instantlyReplied: Array.from(new Set(instantlyReplies.rows.map((r) => String(r.lead_email ?? "").trim().toLowerCase()).filter(Boolean))),
       replies: replies.rows.map((r) => ({
         message_id: r.message_id ? String(r.message_id) : null,
         lead_email: String(r.lead_email ?? ""),

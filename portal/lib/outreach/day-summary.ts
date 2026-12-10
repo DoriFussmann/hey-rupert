@@ -5,7 +5,7 @@
 // Hunter Check at work: addresses checked, caught before sending (and Swapped), and the few that
 // bounced anyway, each one handled.
 
-import { addDays, firstDayOf, firstEmailDay, isWeekendDay, localDate } from "./live.ts";
+import { addDays, firstDayOf, firstEmailDay, followupDaysFor, isWeekendDay, localDate } from "./live.ts";
 import { inPeriod, type AnalyticsEvent, type AnalyticsReply, type Period } from "./analytics.ts";
 
 export type RangePreset = "day" | "7d" | "30d" | "wtd" | "mtd";
@@ -197,6 +197,50 @@ export function bounceShort(b: DaySummary["bounces"]) {
   return `${b.total} bounced (${b.funds.join(", ")})${what ? `: ${what}` : ""}`;
 }
 
+/**
+ * Follow-ups due on `day` that Instantly stopped on its own: it logged a reply for the lead
+ * (reply_received) that Rupert didn't count as the investor's (no replied_at), so stop_on_reply
+ * ended the sequence and the follow-up never went out. Rupert still counts them as due, so the
+ * day's plan has to leave them out and the Day done email names them.
+ */
+export function stoppedFollowups<
+  M extends {
+    email: string;
+    old_emails?: string[];
+    slot: string;
+    pushed_at: string | null;
+    planned_send_day?: string | null;
+    replied_at?: string | null;
+    bounced_at?: string | null;
+    unsubscribed_at?: string | null;
+  },
+>(input: {
+  messages: M[];
+  day: string;
+  settings: { timezone: string; to?: string; followup_days: [number, number] };
+  followups: number;
+  startDay?: string | null;
+  /** Lead addresses Instantly logged a reply for (any time). */
+  instantlyReplied: Iterable<string>;
+  /** Lead addresses that got an email on `day`. */
+  sentOnDay: Iterable<string>;
+}): M[] {
+  const lower = (list: Iterable<string>) => new Set(Array.from(list, (e) => e.trim().toLowerCase()).filter(Boolean));
+  const replied = lower(input.instantlyReplied);
+  const sent = lower(input.sentOnDay);
+  const addresses = (m: M) => [m.email, ...(m.old_emails ?? [])].map((e) => String(e ?? "").trim().toLowerCase()).filter(Boolean);
+  return input.messages.filter((m) => {
+    if (m.slot !== "active" || !m.pushed_at) return false;
+    if (m.replied_at || m.bounced_at || m.unsubscribed_at) return false;
+    const added = firstDayOf(m, input.settings);
+    if (!added) return false;
+    const first = input.startDay && input.startDay > added ? input.startDay : added;
+    if (first === input.day || !followupDaysFor(first, input.settings.followup_days, input.followups).includes(input.day)) return false;
+    const mine = addresses(m);
+    return mine.some((e) => replied.has(e)) && !mine.some((e) => sent.has(e));
+  });
+}
+
 /** Rupert's "Day done" verdict for one client: all well, or what needs a look. */
 export function dayVerdict(input: {
   /** Emails the day was set to send (first emails added for it plus follow-ups due). */
@@ -208,11 +252,14 @@ export function dayVerdict(input: {
   pendingReplies: number;
   inboxOk: boolean;
   paused: boolean;
+  /** Follow-ups due today that Instantly stopped (stoppedFollowups); already left out of `planned`. */
+  stopped?: number;
 }) {
   const delivered = Math.max(0, input.sent - input.bounced);
   const issues: string[] = [];
   if (input.paused) issues.push("campaign paused");
   if (!input.inboxOk) issues.push("inbox needs a look");
+  if (input.stopped) issues.push(`${input.stopped} follow-up${input.stopped === 1 ? "" : "s"} stopped by Instantly`);
   if (input.planned > 0 && delivered < input.planned) issues.push(`${delivered} of ${input.planned} delivered`);
   if (input.unhandledBounces > 0) issues.push(`${input.unhandledBounces} bounce${input.unhandledBounces === 1 ? "" : "s"} not handled`);
   if (input.pendingReplies > 0) issues.push(`${input.pendingReplies} repl${input.pendingReplies === 1 ? "y" : "ies"} to review`);
