@@ -1,0 +1,468 @@
+import "server-only";
+import type { createServiceClient } from "@/lib/supabase/admin";
+import { sendAdminEmail } from "@/lib/email";
+import { plainEmailHtml } from "@/lib/email-html";
+import { sendClientEmail } from "@/lib/email-log";
+import { loadEmailSettings } from "@/lib/email-settings";
+import { renderEmail, SOFT_LAUNCH_SUMMARY_KEY } from "@/lib/email-templates";
+import { clientAddress, firstNameOf, greetingFor, loadClientRow, PAUSED_REASON } from "@/lib/notify";
+import { PORTAL_URL } from "@/lib/portal-url";
+import { asLiveSettings, goLiveReached, localDate, MAX_DAILY_EMAILS, nthSendingDay, paceCap, paceStartOf, type LiveSettings } from "@/lib/outreach/live";
+import { dayText } from "@/lib/outreach/soft-launch";
+import {
+  adminEmail,
+  clientEmailDueAtApproval,
+  clientEmailValues,
+  commitment,
+  daysAtPace,
+  EMPTY_REVIEW,
+  emailsDue,
+  gateChecks,
+  goLiveFrom,
+  goLiveUndo,
+  NOTE_MAX,
+  recommend,
+  sendsCell,
+  softLaunchBounceCell,
+  softLaunchProgress,
+  softLaunchResults,
+  summaryUndoable,
+  type GateCheck,
+  type Recommendation,
+  type SoftLaunchProgress,
+  type SoftLaunchResults,
+  type SoftLaunchReview,
+} from "@/lib/outreach/soft-launch";
+import { loadWarRoom, type WarRoomClientData } from "@/lib/outreach/war-room-server";
+import type { Cells } from "@/lib/outreach/war-room";
+
+// The Soft Launch gate's loading, approvals and emails (rules in soft-launch.ts). The pace itself is
+// live.ts: Go Live writes outreach_campaigns.settings.full_pace_from, which every cap reads, and its
+// undo clears it. The record of both approvals, Rupert's note and the email claims are in
+// soft_launch_reviews (supabase/soft_launch.sql). Without that table nothing can be approved and no
+// email is sent: the pace stays at 15 after day 10.
+
+type ServiceClient = ReturnType<typeof createServiceClient>;
+type Result<T> = { ok: true; value: T } | { ok: false; error: string };
+type Row = Record<string, unknown>;
+
+export const SOFT_LAUNCH_TABLE_MISSING = "The Soft Launch table is missing. Run portal/supabase/soft_launch.sql in the Supabase SQL editor.";
+export const SOFT_LAUNCH_PATH = "/admin/war-room/soft-launch";
+
+const s = (value: unknown) => (value == null || value === "" ? null : String(value));
+
+function tableMissing(error: { message: string; code?: string }) {
+  return error.code === "42P01" || error.code === "PGRST205" || /soft_launch_reviews/.test(error.message) || error.message.toLowerCase().includes("schema cache");
+}
+const tableError = (error: { message: string; code?: string }) => (tableMissing(error) ? SOFT_LAUNCH_TABLE_MISSING : error.message);
+
+function asReview(row: Row | null | undefined): SoftLaunchReview {
+  if (!row) return EMPTY_REVIEW;
+  const variant = row.client_email_variant === "live" || row.client_email_variant === "continuing" ? row.client_email_variant : null;
+  return {
+    goLiveApprovedAt: s(row.go_live_approved_at),
+    goLiveApprovedBy: s(row.go_live_approved_by),
+    summaryApprovedAt: s(row.summary_approved_at),
+    summaryApprovedBy: s(row.summary_approved_by),
+    note: String(row.client_note ?? ""),
+    checkSentAt: s(row.check_sent_at),
+    gateSentAt: s(row.gate_sent_at),
+    clientEmailSentAt: s(row.client_email_sent_at),
+    clientEmailVariant: variant,
+  };
+}
+
+/** Every review (or one client's). A missing table is said as such: the caller treats it as "nothing approved". */
+async function loadReviews(supabase: ServiceClient, clientId?: string): Promise<Result<Map<string, SoftLaunchReview>>> {
+  let query = supabase.from("soft_launch_reviews").select("*");
+  if (clientId) query = query.eq("client_id", clientId);
+  const { data, error } = await query;
+  if (error) return { ok: false, error: tableError(error) };
+  return { ok: true, value: new Map(((data ?? []) as Row[]).map((row) => [String(row.client_id), asReview(row)])) };
+}
+
+// ---------------------------------------------------------------------------
+// One client's gate
+
+export type SoftLaunchRow = {
+  clientId: string;
+  company: string;
+  href: string;
+  today: string;
+  start: string;
+  settings: LiveSettings;
+  progress: SoftLaunchProgress;
+  checks: GateCheck[];
+  recommendation: Recommendation;
+  results: SoftLaunchResults;
+  committed: number;
+  softPace: number;
+  fullPace: number;
+  review: SoftLaunchReview;
+  /** The approved first full-pace day (settings.full_pace_from), or null. */
+  fullPaceFrom: string | null;
+  /** The first full-pace day if Go Live were approved now. */
+  wouldStart: string;
+  /** Go Live in force today. */
+  live: boolean;
+  goLiveUndo: { ok: true } | { ok: false; why: string };
+  summaryUndo: boolean;
+  /** The client's automatic emails are paused. */
+  paused: boolean;
+  /** For the client's email. */
+  data: WarRoomClientData;
+  cells: Cells;
+};
+
+/** Leads the weekly push already planned on or after `from` (a Go Live undo would leave them at 30). Unreadable: counted as some (fail closed). */
+async function plannedFrom(supabase: ServiceClient, clientId: string, from: string | null) {
+  if (!from) return 0;
+  const { count, error } = await supabase
+    .from("outreach_messages")
+    .select("id", { count: "exact", head: true })
+    .eq("client_id", clientId)
+    .not("pushed_at", "is", null)
+    .gte("planned_send_day", from);
+  return error ? 1 : (count ?? 0);
+}
+
+function rowFor(input: { id: string; company: string; data: WarRoomClientData; cells: Cells; review: SoftLaunchReview; planned: number; paused: boolean; now: number }): SoftLaunchRow | null {
+  const { data: d, cells, review, now } = input;
+  const settings = d.data.settings;
+  const start = d.data.paceStart;
+  const today = d.data.today;
+  const progress = softLaunchProgress({ start, today, daySummaryOn: s(d.campaign.day_summary_on), settings });
+  if (progress.days === 0) return null;
+  const doneDays = Array.from({ length: progress.completed }, (_, i) => nthSendingDay(start, i + 1));
+  const results = softLaunchResults({ messages: d.data.messages, events: d.data.events, replies: d.data.replies, timeZone: settings.timezone, windowTo: settings.to, from: start, to: today, days: doneDays });
+  const committed = commitment(settings, start, progress.completed);
+  const sentDone = results.daily.reduce((n, x) => n + x.sent, 0);
+  const checks = gateChecks({
+    sends: sendsCell({ sent: sentDone, committed, completed: progress.completed }),
+    bounce: softLaunchBounceCell({ sent: results.sent, bounced: results.bounced }),
+    inbox: cells.inbox,
+    running: cells.running,
+    copy: cells.copy,
+    replies: cells.replies,
+  });
+  const softPace = settings.ramp[settings.ramp.length - 1] ?? Math.min(MAX_DAILY_EMAILS, settings.daily_limit);
+  return {
+    clientId: input.id,
+    company: input.company,
+    href: `/admin/clients/${input.id}/analytics`,
+    today,
+    start,
+    settings,
+    progress,
+    checks,
+    recommendation: recommend(checks, softPace),
+    results,
+    committed,
+    softPace,
+    fullPace: Math.min(MAX_DAILY_EMAILS, settings.daily_limit),
+    review,
+    fullPaceFrom: settings.full_pace_from,
+    wouldStart: goLiveFrom(start, settings, now),
+    live: goLiveReached(settings, today),
+    goLiveUndo: goLiveUndo({ fullPaceFrom: settings.full_pace_from, now, settings, plannedFrom: input.planned }),
+    summaryUndo: summaryUndoable(review),
+    paused: input.paused,
+    data: d,
+    cells,
+  };
+}
+
+/** Listed: in the Soft Launch, or Go Live not in force yet, or the summary undecided within 5 sending days after it. */
+const listed = (r: SoftLaunchRow) => r.progress.inSoftLaunch || !r.live || (!r.review.summaryApprovedAt && r.progress.today <= r.progress.days + 5);
+
+export type SoftLaunchPage = { rows: SoftLaunchRow[]; tableError: string | null; emailEnabled: boolean; errors: string[] };
+
+/** The War Room's Soft Launch tab: every live client (no Test Pilot) in its Soft Launch or awaiting a decision. */
+export async function loadSoftLaunch(supabase: ServiceClient, now = Date.now(), only?: string): Promise<SoftLaunchPage> {
+  const keep = new Map<string, WarRoomClientData>();
+  const [room, reviews, emailSettings] = await Promise.all([loadWarRoom(supabase, now, keep, only), loadReviews(supabase, only), loadEmailSettings(supabase)]);
+  const ids = room.clients.map((c) => c.id);
+  const { data: clientRows } = ids.length ? await supabase.from("clients").select("id, emails_paused").in("id", ids) : { data: [] };
+  const paused = new Set(((clientRows ?? []) as Row[]).filter((c) => c.emails_paused === true).map((c) => String(c.id)));
+  const rows: SoftLaunchRow[] = [];
+  for (const c of room.clients) {
+    const d = keep.get(c.id);
+    if (!d) continue;
+    const planned = await plannedFrom(supabase, c.id, d.data.settings.full_pace_from);
+    const row = rowFor({ id: c.id, company: c.company, data: d, cells: c.cells, review: reviews.ok ? (reviews.value.get(c.id) ?? EMPTY_REVIEW) : EMPTY_REVIEW, planned, paused: paused.has(c.id), now });
+    if (row && (only || listed(row))) rows.push(row);
+  }
+  rows.sort((a, b) => b.progress.completed - a.progress.completed || a.company.localeCompare(b.company));
+  return { rows, tableError: reviews.ok ? null : reviews.error, emailEnabled: emailSettings.templates[SOFT_LAUNCH_SUMMARY_KEY].enabled, errors: room.errors };
+}
+
+async function oneRow(supabase: ServiceClient, clientId: string, now = Date.now()): Promise<Result<{ row: SoftLaunchRow; page: SoftLaunchPage }>> {
+  const page = await loadSoftLaunch(supabase, now, clientId);
+  if (page.tableError) return { ok: false, error: page.tableError };
+  const row = page.rows[0];
+  if (!row) return { ok: false, error: page.errors[0] ?? "This client isn't live (or is a Test Pilot client)." };
+  return { ok: true, value: { row, page } };
+}
+
+// ---------------------------------------------------------------------------
+// Approvals
+
+async function upsertReview(supabase: ServiceClient, clientId: string, patch: Row) {
+  const { error } = await supabase.from("soft_launch_reviews").upsert({ client_id: clientId, ...patch, updated_at: new Date().toISOString() }, { onConflict: "client_id" });
+  return error ? { ok: false as const, error: tableError(error) } : { ok: true as const };
+}
+
+/** Writes settings.full_pace_from only while it still holds `expected` (null: not approved), so two clicks can't both win. */
+async function setFullPaceFrom(supabase: ServiceClient, clientId: string, expected: string | null, next: string | null): Promise<Result<null>> {
+  const { data, error } = await supabase.from("outreach_campaigns").select("settings").eq("client_id", clientId).maybeSingle();
+  if (error) return { ok: false, error: error.message };
+  const raw = (data?.settings && typeof data.settings === "object" ? data.settings : {}) as Row;
+  if ((s(raw.full_pace_from) ?? null) !== expected) return { ok: false, error: "Someone else changed Go Live meanwhile. Refresh the page." };
+  const settings = { ...raw };
+  if (next) settings.full_pace_from = next;
+  else delete settings.full_pace_from;
+  let update = supabase.from("outreach_campaigns").update({ settings, updated_at: new Date().toISOString() }).eq("client_id", clientId);
+  update = expected ? update.eq("settings->>full_pace_from", expected) : update.is("settings->>full_pace_from", null);
+  const { data: changed, error: writeError } = await update.select("client_id");
+  if (writeError) return { ok: false, error: writeError.message };
+  if (!changed?.length) return { ok: false, error: "Someone else changed Go Live meanwhile. Refresh the page." };
+  return { ok: true, value: null };
+}
+
+/** Approve Go Live: full pace from the later of day 11 and the next sending day not loaded yet. */
+export async function approveGoLive(supabase: ServiceClient, clientId: string, by: string | null, now = Date.now()): Promise<Result<{ from: string }>> {
+  const loaded = await oneRow(supabase, clientId, now);
+  if (!loaded.ok) return loaded;
+  const { row } = loaded.value;
+  if (row.fullPaceFrom) return { ok: false, error: "Go Live is already approved." };
+  const from = row.wouldStart;
+  const set = await setFullPaceFrom(supabase, clientId, null, from);
+  if (!set.ok) return set;
+  const saved = await upsertReview(supabase, clientId, { go_live_approved_at: new Date(now).toISOString(), go_live_approved_by: by, full_pace_from: from });
+  if (!saved.ok) {
+    // The record failed: take the approval back, so the pace never changes without its record.
+    await setFullPaceFrom(supabase, clientId, from, null);
+    return saved;
+  }
+  return { ok: true, value: { from } };
+}
+
+/** Undo Go Live: only until its first full-pace day is loaded, and while no weekly push planned leads at full pace. */
+export async function undoGoLive(supabase: ServiceClient, clientId: string, now = Date.now()): Promise<Result<null>> {
+  const loaded = await oneRow(supabase, clientId, now);
+  if (!loaded.ok) return loaded;
+  const { row } = loaded.value;
+  if (!row.goLiveUndo.ok) return { ok: false, error: row.goLiveUndo.why };
+  const set = await setFullPaceFrom(supabase, clientId, row.fullPaceFrom, null);
+  if (!set.ok) return set;
+  const saved = await upsertReview(supabase, clientId, { go_live_approved_at: null, go_live_approved_by: null, full_pace_from: null });
+  if (!saved.ok) return { ok: false, error: `Go Live is undone (the pace stays at ${row.softPace}), but its record wasn't cleared: ${saved.error}` };
+  return { ok: true, value: null };
+}
+
+const cleanNote = (note: unknown) => (typeof note === "string" ? note.replace(/\r\n/g, "\n").trim().slice(0, NOTE_MAX) : "");
+
+/** Approve the client summary (with the note as it stands). Past day 10's sending, the email goes now. */
+export async function approveSummary(supabase: ServiceClient, clientId: string, by: string | null, note: unknown, now = Date.now()): Promise<Result<{ sent: boolean; reason?: string }>> {
+  const loaded = await oneRow(supabase, clientId, now);
+  if (!loaded.ok) return loaded;
+  const { row } = loaded.value;
+  if (row.review.clientEmailSentAt) return { ok: false, error: "The client summary was already sent." };
+  if (row.review.summaryApprovedAt) return { ok: false, error: "The client summary is already approved." };
+  const saved = await upsertReview(supabase, clientId, { summary_approved_at: new Date(now).toISOString(), summary_approved_by: by, client_note: cleanNote(note) });
+  if (!saved.ok) return saved;
+  if (!clientEmailDueAtApproval(row.progress, row.review)) return { ok: true, value: { sent: false, reason: "It goes after the last Soft Launch day's sending." } };
+  const sent = await sendClientSummary(supabase, clientId, "approval", now);
+  return sent.ok ? { ok: true, value: sent.value } : { ok: true, value: { sent: false, reason: sent.error } };
+}
+
+/** Undo the client summary: only while its email hasn't gone (the claim is the sent time). */
+export async function undoSummary(supabase: ServiceClient, clientId: string): Promise<Result<null>> {
+  const { data, error } = await supabase
+    .from("soft_launch_reviews")
+    .update({ summary_approved_at: null, summary_approved_by: null, updated_at: new Date().toISOString() })
+    .eq("client_id", clientId)
+    .is("client_email_sent_at", null)
+    .select("client_id");
+  if (error) return { ok: false, error: tableError(error) };
+  if (!data?.length) return { ok: false, error: "The client summary was already sent: it can't be undone." };
+  return { ok: true, value: null };
+}
+
+/** Saves the note to the client (shown when continuing at 15), until the email has gone. */
+export async function saveNote(supabase: ServiceClient, clientId: string, note: unknown): Promise<Result<null>> {
+  const reviews = await loadReviews(supabase, clientId);
+  if (!reviews.ok) return reviews;
+  if (reviews.value.get(clientId)?.clientEmailSentAt) return { ok: false, error: "The client summary was already sent." };
+  const saved = await upsertReview(supabase, clientId, { client_note: cleanNote(note) });
+  return saved.ok ? { ok: true, value: null } : saved;
+}
+
+// ---------------------------------------------------------------------------
+// The client's email
+
+type Rendered = { to: string; subject: string; body: string; paused: boolean; variant: "live" | "continuing" };
+
+function renderFrom(row: SoftLaunchRow, client: Row, template: { subject: string; body: string }, signature: string, note: string): Result<Rendered> {
+  const to = clientAddress(client);
+  if (!to) return { ok: false, error: "This client has no email address." };
+  const { settings, start, progress } = row;
+  const last = progress.lastDay ?? row.today;
+  const end = last < row.today ? last : row.today;
+  const days = Array.from({ length: Math.min(progress.completed, progress.days) }, (_, i) => nthSendingDay(start, i + 1));
+  const d = row.data.data;
+  // What the client may count: only the replies Rupert passed to their Investor Inbox, as their Campaign Analytics.
+  const results = softLaunchResults({ messages: d.messages, events: d.events, replies: d.replies.filter((r) => r.visibility === "released"), timeZone: settings.timezone, windowTo: settings.to, from: start, to: end, days });
+  const variant = row.fullPaceFrom ? "live" : "continuing";
+  const values = clientEmailValues({
+    variant,
+    days: progress.days,
+    softPace: row.softPace,
+    fullPace: row.fullPace,
+    results,
+    committed: commitment(settings, start, Math.min(progress.completed, progress.days)),
+    inboxOk: row.cells.inbox.state === "ok",
+    copyOk: row.cells.copy.state === "ok",
+    fullDays: daysAtPace(results.daily, (day) => paceCap(settings, start, day)),
+    liveFrom: row.fullPaceFrom,
+    note,
+  });
+  const rendered = renderEmail(template, {
+    greeting: greetingFor(client),
+    first_name: firstNameOf(client),
+    company: String(client.company_name ?? "").slice(0, 200),
+    portal_link: `${PORTAL_URL}/portal/live-campaign`,
+    signature,
+    ...values,
+  });
+  return { ok: true, value: { to, subject: rendered.subject, body: rendered.body, paused: client.emails_paused === true, variant } };
+}
+
+/** The client's email as it would go now (variant by today's Go Live state), without sending it. */
+export async function previewClientSummary(supabase: ServiceClient, clientId: string, note?: unknown): Promise<Result<Rendered>> {
+  const loaded = await oneRow(supabase, clientId);
+  if (!loaded.ok) return loaded;
+  const { row } = loaded.value;
+  const [client, settings] = await Promise.all([loadClientRow(supabase, clientId), loadEmailSettings(supabase)]);
+  return renderFrom(row, client, settings.templates[SOFT_LAUNCH_SUMMARY_KEY], settings.signature, note === undefined ? row.review.note : cleanNote(note));
+}
+
+/**
+ * Sends the client's summary once: only when approved, switched on (Forms → Emails), the client's
+ * emails not paused, and day 10's sending done. Claimed on soft_launch_reviews.client_email_sent_at
+ * before sending (given back if the send fails), so the cron and an approval at the same moment never
+ * send it twice. `approval`: Rupert's click (logged as manual); `scheduled`: after day 10's Day done.
+ */
+export async function sendClientSummary(supabase: ServiceClient, clientId: string, mode: "scheduled" | "approval", now = Date.now()): Promise<Result<{ sent: boolean; reason?: string }>> {
+  const settings = await loadEmailSettings(supabase);
+  const template = settings.templates[SOFT_LAUNCH_SUMMARY_KEY];
+  if (!template.enabled) return { ok: true, value: { sent: false, reason: "The Soft Launch Summary email is switched off (Forms → Emails)." } };
+  const loaded = await oneRow(supabase, clientId, now);
+  if (!loaded.ok) return loaded;
+  const { row } = loaded.value;
+  if (!row.review.summaryApprovedAt) return { ok: true, value: { sent: false, reason: "The client summary isn't approved." } };
+  if (row.review.clientEmailSentAt) return { ok: true, value: { sent: false, reason: "Already sent." } };
+  if (row.progress.completed < row.progress.days) return { ok: true, value: { sent: false, reason: "The Soft Launch's last day isn't done yet." } };
+  const client = await loadClientRow(supabase, clientId);
+  if (client.emails_paused === true) return { ok: true, value: { sent: false, reason: PAUSED_REASON } };
+
+  const at = new Date(now).toISOString();
+  const { data: claimed, error } = await supabase
+    .from("soft_launch_reviews")
+    .update({ client_email_sent_at: at, updated_at: at })
+    .eq("client_id", clientId)
+    .is("client_email_sent_at", null)
+    .not("summary_approved_at", "is", null)
+    .select("client_note");
+  if (error) return { ok: false, error: tableError(error) };
+  if (!claimed?.length) return { ok: true, value: { sent: false, reason: "Already sent, or no longer approved." } };
+  const release = () => supabase.from("soft_launch_reviews").update({ client_email_sent_at: null }).eq("client_id", clientId).eq("client_email_sent_at", at);
+
+  const rendered = renderFrom(row, client, template, settings.signature, String((claimed[0] as Row).client_note ?? ""));
+  if (!rendered.ok) {
+    await release();
+    return { ok: true, value: { sent: false, reason: rendered.error } };
+  }
+  let sent: Awaited<ReturnType<typeof sendClientEmail>>;
+  try {
+    sent = await sendClientEmail(supabase, {
+      clientId,
+      kind: mode === "approval" ? "manual" : "automatic",
+      templateKey: SOFT_LAUNCH_SUMMARY_KEY,
+      to: [rendered.value.to],
+      subject: rendered.value.subject,
+      text: rendered.value.body,
+      html: plainEmailHtml(rendered.value.body),
+    });
+  } catch (err) {
+    sent = { ok: false, reason: err instanceof Error ? err.message : String(err) };
+  }
+  if (!sent.ok) {
+    await release();
+    return { ok: false, error: sent.reason };
+  }
+  await supabase.from("soft_launch_reviews").update({ client_email_variant: rendered.value.variant }).eq("client_id", clientId);
+  return { ok: true, value: { sent: true } };
+}
+
+// ---------------------------------------------------------------------------
+// After a day's sending (the Day done path): Rupert's day-5 and day-9 emails, the client's day-10 email
+
+async function sendAdminOnce(supabase: ServiceClient, row: SoftLaunchRow, kind: "check" | "gate", now: number) {
+  const column = kind === "check" ? "check_sent_at" : "gate_sent_at";
+  const at = new Date(now).toISOString();
+  // A row for the client first (the claim is an update), then the claim itself.
+  await supabase.from("soft_launch_reviews").upsert({ client_id: row.clientId }, { onConflict: "client_id", ignoreDuplicates: true });
+  const { data: claimed, error } = await supabase.from("soft_launch_reviews").update({ [column]: at, updated_at: at }).eq("client_id", row.clientId).is(column, null).select("client_id");
+  if (error || !claimed?.length) return { sent: false, reason: error ? tableError(error) : "already sent" };
+  const email = adminEmail({
+    kind,
+    company: row.company,
+    day: Math.min(row.progress.completed, row.progress.days),
+    days: row.progress.days,
+    checks: row.checks,
+    results: row.results,
+    link: `${PORTAL_URL}${SOFT_LAUNCH_PATH}`,
+    softPace: row.softPace,
+    goLive: row.fullPaceFrom ? `approved: ${row.fullPace} a day from ${dayText(row.fullPaceFrom)}` : `${row.fullPace} a day from ${dayText(row.wouldStart)} if approved now`,
+  });
+  const sent = await sendAdminEmail(email.subject, email.body);
+  if (!sent.ok) await supabase.from("soft_launch_reviews").update({ [column]: null }).eq("client_id", row.clientId).eq(column, at);
+  return { sent: sent.ok, reason: sent.ok ? undefined : sent.reason };
+}
+
+/**
+ * Called once a client's Day done email has gone (or had already gone) for today: sends whichever
+ * Soft Launch email is due. Every email is claimed first, so the webhook's kick and the 5pm run never
+ * send one twice. Test Pilot clients, a missing table, a client outside its Soft Launch: nothing.
+ */
+export async function afterDayDone(supabase: ServiceClient, clientId: string, now = Date.now()): Promise<{ sent: string[]; errors: string[] }> {
+  const out = { sent: [] as string[], errors: [] as string[] };
+  // Cheap first: most days nothing is due, and the full gate reads Instantly.
+  const [{ data: campaign }, reviews] = await Promise.all([
+    supabase.from("outreach_campaigns").select("settings, live_at, send_start_day, day_summary_on").eq("client_id", clientId).maybeSingle(),
+    loadReviews(supabase, clientId),
+  ]);
+  if (!campaign?.live_at || !reviews.ok) return out;
+  const settings = asLiveSettings(campaign.settings);
+  const start = paceStartOf({ liveAt: String(campaign.live_at), sendStartDay: s(campaign.send_start_day), settings });
+  const progress = softLaunchProgress({ start, today: localDate(now, settings.timezone), daySummaryOn: s(campaign.day_summary_on), settings });
+  const early = emailsDue({ progress, review: reviews.value.get(clientId) ?? EMPTY_REVIEW, goLiveApproved: Boolean(settings.full_pace_from) });
+  if (!early.check && !early.gate && !early.client) return out;
+  const loaded = await oneRow(supabase, clientId, now);
+  if (!loaded.ok) return out;
+  const { row } = loaded.value;
+  const due = emailsDue({ progress: row.progress, review: row.review, goLiveApproved: Boolean(row.fullPaceFrom) });
+  for (const kind of ["check", "gate"] as const) {
+    if (!due[kind]) continue;
+    const result = await sendAdminOnce(supabase, row, kind, now);
+    if (result.sent) out.sent.push(kind);
+    else if (result.reason !== "already sent") out.errors.push(`${kind}: ${result.reason}`);
+  }
+  if (due.client) {
+    const result = await sendClientSummary(supabase, clientId, "scheduled", now);
+    if (!result.ok) out.errors.push(`client: ${result.error}`);
+    else if (result.value.sent) out.sent.push("client");
+  }
+  return out;
+}

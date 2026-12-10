@@ -22,6 +22,7 @@ import {
 } from "@/lib/outreach/live";
 import { PORTAL_URL } from "@/lib/portal-url";
 import { CLAIM_NOTE } from "@/lib/outreach/bounce";
+import { afterDayDone } from "@/lib/outreach/soft-launch-server";
 
 // Rupert's daily summary, weekdays at 5pm Eastern: per live client, what was
 // sent today, what needs him (replies to review, bounces to replace), the
@@ -147,12 +148,27 @@ export async function dayLooksFinished(supabase: ServiceClient, clientId: string
  * Rupert's "Day done" email for one client: once a day, when the day's sending is finished (from the
  * webhook, after a short wait so a last bounce is in), or at the end of the window (the 5pm run) for a
  * day that didn't finish. `force`: send whatever the state (the 5pm run). Claimed on
- * outreach_campaigns.day_summary_on, so it goes once.
+ * outreach_campaigns.day_summary_on, so it goes once. Once the day's Day done email has gone (now or
+ * earlier today), the Soft Launch emails due after that day's sending follow (soft-launch-server.ts:
+ * Rupert's day-5 check and day-9 gate, the client's day-10 summary), each claimed so it goes once.
  */
 export async function sendClientDaySummary(
   supabase: ServiceClient,
   clientId: string,
   options: { force?: boolean; resend?: boolean } = {},
+): Promise<{ sent: boolean; reason?: string }> {
+  const result = await sendDaySummaryOnly(supabase, clientId, options);
+  if (result.sent || result.reason === "already sent today") {
+    const soft = await afterDayDone(supabase, clientId).catch((err) => ({ sent: [], errors: [err instanceof Error ? err.message : String(err)] }));
+    if (soft.errors.length) console.error(`Soft Launch emails for ${clientId}: ${soft.errors.join("; ")}`);
+  }
+  return result;
+}
+
+async function sendDaySummaryOnly(
+  supabase: ServiceClient,
+  clientId: string,
+  options: { force?: boolean; resend?: boolean },
 ): Promise<{ sent: boolean; reason?: string }> {
   const { data: row } = await supabase
     .from("outreach_campaigns")

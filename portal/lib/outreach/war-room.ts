@@ -183,11 +183,16 @@ export function deliveryCell(input: { sent: number; bounced: number }): Cell {
   return cell("ok", pct(rate), `${pct(rate)} delivered: ${count}.`);
 }
 
-/** Bounce rate over the last BOUNCE_WINDOW_DAYS days: whether it is happening now. */
-export function bounceCell(input: { sent: number; bounced: number }): Cell {
-  if (input.sent === 0) return cell("na", "No sends", `Nothing sent in the last ${BOUNCE_WINDOW_DAYS} days.`);
+/**
+ * Bounce rate over the last BOUNCE_WINDOW_DAYS days: whether it is happening now. `window`: the
+ * period the counts cover, in words ("since the first sending day" for the Soft Launch gate); the
+ * lines are the same.
+ */
+export function bounceCell(input: { sent: number; bounced: number; window?: string }): Cell {
+  const window = input.window ?? `in the last ${BOUNCE_WINDOW_DAYS} days`;
+  if (input.sent === 0) return cell("na", "No sends", `Nothing sent ${window}.`);
   const rate = input.bounced / input.sent;
-  const count = `${input.bounced} of ${input.sent} in the last ${BOUNCE_WINDOW_DAYS} days`;
+  const count = `${input.bounced} of ${input.sent} ${window}`;
   if (input.sent < MIN_SENDS_FOR_RATES) return cell("na", pct(rate), `Too early to judge: ${count} bounced (the line applies from ${MIN_SENDS_FOR_RATES} sent).`);
   if (rate >= BOUNCE_PROBLEM) return cell("problem", pct(rate), `Bounce rate ${pct(rate)}, over the ${pct(BOUNCE_PROBLEM)} line: ${count}.`);
   if (rate >= BOUNCE_WATCH) return cell("watch", pct(rate), `Bounce rate ${pct(rate)}, over the ${pct(BOUNCE_WATCH)} line: ${count}.`);
