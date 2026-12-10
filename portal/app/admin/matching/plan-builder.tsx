@@ -44,7 +44,7 @@ const HINT: Partial<Record<keyof CapacityInputs, string>> = {
   followUps: "2 = the Email Copy sequence (first email and two follow-ups).",
   followUpDelayDays: "Calendar days from one email to the next.",
   sendingDaysPerWeek: "5 = Monday to Friday.",
-  warmupPercent: "Each later starting-pace week steps up evenly to full. 2 weeks at 33% of 30 = 10, then 20, then 30 a day.",
+  warmupPercent: "Each later Soft Launch week steps up evenly to full. 2 weeks at 33% of 30 = 10, then 20, then 30 a day.",
   emailsPerInboxPerDay: "Follow-ups included. Never more than 30 per inbox.",
 };
 

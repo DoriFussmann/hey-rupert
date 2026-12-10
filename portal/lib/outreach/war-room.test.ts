@@ -150,7 +150,7 @@ test("week ahead: first emails on the day they go out, follow-ups 7 days on, fre
   const xmas = weekAhead({ today: "2026-12-24", launchDay: "2026-11-27", sendStartDay: null, settings, followups: 1, contacts: [], queued: 0, nextPushDay: "2026-12-28" });
   assert.equal(xmas[1].sending, false);
   assert.ok(xmas[1].holiday);
-  // The starting pace is 10 sending days of 15, then 30 (here counted from the launch day, Fri 27 Nov, as no paceStart is given).
+  // The Soft Launch is 10 sending days of 15, then 30 (here counted from the launch day, Fri 27 Nov, as no paceStart is given).
   const ramp = weekAhead({ today: "2026-12-09", launchDay: "2026-11-27", sendStartDay: null, settings, followups: 1, contacts: [], queued: 0, nextPushDay: "2026-12-10" });
   assert.deepEqual(ramp.filter((d) => d.sending).map((d) => d.cap), [15, 15, 30, 30, 30]);
 });

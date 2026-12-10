@@ -697,9 +697,9 @@ export function scopeDays(weekStart: string, sendStartDay: string | null) {
 export type PaceCell = {
   day: string;
   cap: number;
-  /** At the starting pace (the client's first 10 sending days; not Instantly's warm-up). Kept under its old name for stored weeks. */
+  /** At the Soft Launch pace (the client's first 10 sending days; not Instantly's warm-up). Kept under its old name for stored weeks. */
   warmup: boolean;
-  /** "Starting pace · day 7 of 10". */
+  /** "Soft Launch · day 7 of 10". */
   paceHint?: string | null;
   defaultSending: boolean;
   offReason: string | null;

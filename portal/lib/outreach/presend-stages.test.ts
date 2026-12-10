@@ -65,7 +65,7 @@ test("the nightly run's functions are unchanged (the staged check only adds code
     settle: "3bae436d8e9b3b7a636b0a7a039c28ea116d1d8228bf2c4956d797a6e07272fe",
     lookupInFirmFormat: "5df2e69879e7dae455363a1a43e70a0006eb74e86e6c8e96217e83957002087e",
     replace: "debf17808a9746c2c287d7f869e25edaf71ab3528806e0fb08c6ee714a402a13",
-    // Changed on purpose 2026-12-06 (pace-first-10-days): its week is now the client's starting-pace block
+    // Changed on purpose 2026-12-06 (pace-first-10-days): its week is now the client's Soft Launch block
     // (paceWeekOf: first 10 sending days at 15), one line; nothing else in the body moved.
     checkCampaign: "b943b4e43a9e1f6a26f4c2f2a4346e34232902a1f8150e1d198ad0e13acf835d",
     checkPresend: "7373b9c737b1c8f31de749eff0663a0e0ea62fdb4911a4f0777e00a97ff005f0",
