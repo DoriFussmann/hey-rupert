@@ -4,6 +4,7 @@ import { getAccount, getCampaignsAnalytics, getWarmupAnalytics, isInstantlyConfi
 import { computeAnalytics } from "@/lib/outreach/analytics";
 import { loadCampaignData, type CampaignData } from "@/lib/outreach/analytics-server";
 import { CLAIM_NOTE } from "@/lib/outreach/bounce";
+import { stoppedFollowups } from "@/lib/outreach/day-summary";
 import { loadOutreachMessages, type OutreachMessageView } from "@/lib/outreach/core-server";
 import { isApproved } from "@/lib/outreach/core";
 import { federalHolidayOn } from "@/lib/outreach/holidays";
@@ -198,7 +199,19 @@ function liveClient(input: {
   const swapsToday = messages.filter((m) => m.replaces_message_id && bouncedIds.has(m.replaces_message_id) && m.pushed_at && firstDayOf(m, settings) === today).length;
   // The same sum as the Day done email (daily-summary-server.ts), so the two never disagree.
   const todayCap = paceCap(settings, data.paceStart, today);
-  const planned = todayDay.sending ? Math.max(0, todayCap - newInvestorRoom(messages, today, settings, todayCap, data.followups, data.sendStartDay) - swapsToday) : 0;
+  // Follow-ups Instantly stopped on a "reply" Rupert didn't count can't go out: not planned (as the Day done email).
+  const stopped = todayDay.sending
+    ? stoppedFollowups({
+        messages: data.messages,
+        day: today,
+        settings,
+        followups: data.followups,
+        startDay: data.sendStartDay,
+        instantlyReplied: data.instantlyReplied,
+        sentOnDay: data.events.filter((e) => e.event_type === "email_sent" && e.lead_email && sameDay(e.at)).map((e) => String(e.lead_email)),
+      }).length
+    : 0;
+  const planned = todayDay.sending ? Math.max(0, todayCap - newInvestorRoom(messages, today, settings, todayCap, data.followups, data.sendStartDay) - swapsToday - stopped) : 0;
   const unhandled = bouncedToday.filter((m) => !m.bounce || m.bounce.note === CLAIM_NOTE).length;
 
   const pending = data.replies.filter((r) => r.visibility === "pending" && !r.auto);
