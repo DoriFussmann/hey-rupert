@@ -24,6 +24,7 @@ import {
   replyInAnotherInbox,
   clientTotals,
   deliveryPatch,
+  sentSincePush,
   fundStage,
   replyLabelText,
   replyText,
@@ -122,7 +123,11 @@ export async function handleInstantlyEvent(supabase: ServiceClient, payload: Rec
     // First time only for opened/replied/bounced/meeting; sent keeps the latest step.
     const current = message as unknown as Record<string, unknown>;
     const update = Object.fromEntries(
-      Object.entries(patch).filter(([key]) => key === "sent_at" || key === "last_step" || !current[key]),
+      Object.entries(patch).filter(([key]) =>
+        key === "first_sent_at"
+          ? !sentSincePush({ pushed_at: message.pushed_at, first_sent_at: (current.first_sent_at as string | null) ?? null })
+          : key === "sent_at" || key === "last_step" || !current[key],
+      ),
     );
     if (Object.keys(update).length > 0) {
       const { error } = await supabase.from("outreach_messages").update(update).eq("id", message.id);

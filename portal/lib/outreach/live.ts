@@ -554,6 +554,8 @@ export type PacedContact = {
   bounce?: { action: string; at: string } | null;
   /** The weekly push's planned first-email day (Weekly Readiness step 17). Null: worked out from pushed_at. */
   planned_send_day?: string | null;
+  /** When Instantly actually sent the first email (webhook, step 1): beats the planned day once known. */
+  first_sent_at?: string | null;
 };
 
 /** HH:MM on the clock of `timeZone`. */
@@ -586,10 +588,24 @@ export function firstEmailDay(pushedAt: string, settings: { timezone: string; to
  * not the stale plan. Pushed without one (every nightly push and Swap): exactly firstEmailDay.
  * Every pacing rule reads a contact's first day through this.
  */
-export function firstDayOf(c: { pushed_at?: string | null; planned_send_day?: string | null }, settings: { timezone: string; to?: string }): string | null {
+export function firstDayOf(
+  c: { pushed_at?: string | null; planned_send_day?: string | null; first_sent_at?: string | null },
+  settings: { timezone: string; to?: string },
+): string | null {
   if (!c.pushed_at) return null;
+  // Once the first email has gone, its real day wins: Instantly picks which loaded lead goes when,
+  // so a weekly push's planned day is only an estimate. A send from before the latest push (an
+  // address re-pushed after a bounce) is the old sequence's, not this one's.
+  const sent = sentSincePush(c);
+  if (sent) return localDate(sent, settings.timezone);
   const added = firstEmailDay(c.pushed_at, settings);
   return c.planned_send_day && c.planned_send_day > added ? c.planned_send_day : added;
+}
+
+/** The first email's real send time for the contact's current push (first_sent_at), else null. */
+export function sentSincePush(c: { pushed_at?: string | null; first_sent_at?: string | null }): string | null {
+  if (!c.first_sent_at || !c.pushed_at) return null;
+  return Date.parse(c.first_sent_at) >= Date.parse(c.pushed_at) ? c.first_sent_at : null;
 }
 
 /**
@@ -851,6 +867,7 @@ export function inboxStatusText(status: number | null | undefined) {
 
 export type DeliveryPatch = Partial<{
   sent_at: string;
+  first_sent_at: string;
   last_step: number;
   opened_at: string;
   replied_at: string;
@@ -863,7 +880,7 @@ export type DeliveryPatch = Partial<{
 export function deliveryPatch(eventType: string, at: string, step: number | null): DeliveryPatch | null {
   switch (eventType) {
     case "email_sent":
-      return step ? { sent_at: at, last_step: step } : { sent_at: at };
+      return step === 1 ? { sent_at: at, last_step: step, first_sent_at: at } : step ? { sent_at: at, last_step: step } : { sent_at: at };
     case "email_opened":
       return { opened_at: at };
     case "reply_received":

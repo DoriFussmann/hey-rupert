@@ -128,12 +128,12 @@ async function loadedSinceApproval(supabase: ServiceClient, clientId: string, fr
   const since = approvedAt ?? `${addDays(from, -14)}T00:00:00Z`;
   const { data, error } = await supabase
     .from("outreach_messages")
-    .select("pushed_at, planned_send_day")
+    .select("pushed_at, planned_send_day, first_sent_at")
     .eq("client_id", clientId)
     .gt("pushed_at", since)
     .limit(5000);
   if (error) return 1;
-  return ((data ?? []) as Row[]).filter((m) => (firstDayOf({ pushed_at: s(m.pushed_at), planned_send_day: s(m.planned_send_day) }, settings) ?? "") >= from).length;
+  return ((data ?? []) as Row[]).filter((m) => (firstDayOf({ pushed_at: s(m.pushed_at), planned_send_day: s(m.planned_send_day), first_sent_at: s(m.first_sent_at) }, settings) ?? "") >= from).length;
 }
 
 function rowFor(input: { id: string; company: string; data: WarRoomClientData; cells: Cells; review: SoftLaunchReview; loaded: number; paused: boolean; testPilot: boolean; now: number }): SoftLaunchRow | null {
