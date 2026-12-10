@@ -139,7 +139,7 @@ test("the step 3 hint: 'Soft Launch · day 7 of 10' during the Soft Launch; afte
 // The Soft Launch gate (CEO, 2026-12-10)
 
 test("gate: without approval the cap stays at 15 after day 10, indefinitely", () => {
-  // Dayroom: first sending day Mon 30 Nov; day 10 is Fri 11 Dec.
+  // A client whose first sending day is Mon 30 Nov; day 10 is Fri 11 Dec.
   assert.deepEqual(caps("2026-11-30", "2026-12-10", "2026-12-16", HELD), {
     "2026-12-10": 15, "2026-12-11": 15, "2026-12-14": 15, "2026-12-15": 15, "2026-12-16": 15,
   });
@@ -151,7 +151,7 @@ test("gate: without approval the cap stays at 15 after day 10, indefinitely", ()
 });
 
 test("gate: approved on sending day 9: full pace from day 11 (the day-10/11 boundary)", () => {
-  // Approved Thu 10 Dec (Dayroom's day 9): the next sending day after it is Fri 11 Dec (day 10), so day 11 wins: Mon 14 Dec.
+  // Approved Thu 10 Dec (its day 9): the next sending day after it is Fri 11 Dec (day 10), so day 11 wins: Mon 14 Dec.
   const from = fullPaceStart("2026-11-30", HELD, "2026-12-10");
   assert.equal(from, "2026-12-14");
   const approved = { ...HELD, full_pace_from: from };

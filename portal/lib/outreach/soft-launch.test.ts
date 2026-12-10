@@ -29,7 +29,7 @@ import {
 import { emailTemplate, renderEmail, SOFT_LAUNCH_SUMMARY_KEY } from "../email-templates.ts";
 import type { Cell } from "./war-room.ts";
 
-// The Soft Launch gate (CEO, 2026-12-10). Dayroom-like client: first sending day Mon 30 Nov 2026, so
+// The Soft Launch gate (CEO, 2026-12-10). A client whose first sending day is Mon 30 Nov 2026, so
 // day 5 is Fri 4 Dec, day 9 Thu 10 Dec, day 10 Fri 11 Dec, day 11 Mon 14 Dec.
 
 const S: LiveSettings = { ...DEFAULT_LIVE_SETTINGS };
@@ -200,15 +200,15 @@ test("results: counted as Campaign Analytics counts them; automatic replies neve
 const RESULTS: SoftLaunchResults = { sent: 148, delivered: 146, bounced: 2, firsts: 112, followups: 36, replies: 4, interested: 1, questions: 1, notNow: 0, passes: 2, meetings: 1, swapped: 2, corrected: 0, caught: 3, daily: [] };
 
 test("Rupert's emails: the gate's subject carries the recommendation; the day-5 check asks for nothing", () => {
-  const gate = adminEmail({ kind: "gate", company: "Dayroom", day: 9, days: 10, checks: checks({ replies: watch("1 waiting") }), results: RESULTS, link: "https://x/admin/war-room/soft-launch", softPace: 15, goLive: "30 a day from Mon, Dec 14 if approved now" });
-  assert.equal(gate.subject, "Soft Launch gate · Dayroom · Day 9 of 10 · Go Live, with a note");
+  const gate = adminEmail({ kind: "gate", company: "Acme", day: 9, days: 10, checks: checks({ replies: watch("1 waiting") }), results: RESULTS, link: "https://x/admin/war-room/soft-launch", softPace: 15, goLive: "30 a day from Mon, Dec 14 if approved now" });
+  assert.equal(gate.subject, "Soft Launch gate · Acme · Day 9 of 10 · Go Live, with a note");
   assert.match(gate.body, /^Recommendation: Go Live, with a note: Replies to review \(1 waiting\)\./);
   assert.match(gate.body, /Replies: 4 \(1 interested, 1 question, 0 not now, 2 passes\)/);
   assert.match(gate.body, /Meetings booked: 1/);
   assert.match(gate.body, /Approve Client Summary/);
   assert.doesNotMatch(gate.body, /open/i, "no open rates");
-  const check = adminEmail({ kind: "check", company: "Dayroom", day: 5, days: 10, checks: checks(), results: RESULTS, link: "https://x", softPace: 15, goLive: "" });
-  assert.equal(check.subject, "Soft Launch check · Dayroom · Day 5 of 10 · All well");
+  const check = adminEmail({ kind: "check", company: "Acme", day: 5, days: 10, checks: checks(), results: RESULTS, link: "https://x", softPace: 15, goLive: "" });
+  assert.equal(check.subject, "Soft Launch check · Acme · Day 5 of 10 · All well");
   assert.match(check.body, /Nothing to decide yet/);
   assert.equal(adminEmail({ kind: "check", company: "D", day: 5, days: 10, checks: checks({ inbox: problem("Paused") }), results: RESULTS, link: "", softPace: 15, goLive: "" }).subject, "Soft Launch check · D · Day 5 of 10 · Needs a look");
   assert.equal(adminEmail({ kind: "gate", company: "D", day: 9, days: 10, checks: checks({ bounce: problem("6.1%") }), results: RESULTS, link: "", softPace: 15, goLive: "" }).subject, "Soft Launch gate · D · Day 9 of 10 · Hold at 15");
