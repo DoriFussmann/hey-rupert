@@ -90,7 +90,7 @@ export function SoftLaunchControls({ clientId, company, tableReady, goLive, summ
       <div>
         <p className="font-medium text-heading">Go Live</p>
         <p className="text-secondary">
-          {goLive.approved ? `Approved${goLive.by ? ` by ${goLive.by}` : ""}: ` : ""}
+          {goLive.approved ? `Approved${goLive.by ? ` by ${goLive.by}` : ""}. ` : ""}
           {goLive.effect}
         </p>
         <div className="mt-xs flex flex-wrap gap-sm">

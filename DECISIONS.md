@@ -318,3 +318,21 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
 - **Accepted cost:** a session ended elsewhere stays valid until its token expires (an hour at most).
 - **Alternatives rejected:** keeping the call only on admin routes (admin pages are the ones that felt slow).
 
+
+## 2026-12-10 · The Soft Launch: the first 10 sending days end in a gate
+- **Decided (CEO):**
+  - "Soft Launch" replaces "Starting pace" everywhere in the product (admin and client UI, emails, hover text). Legal documents (Service Order, SOW, NDA and their tests) keep "the warm-up"; Instantly's inbox warm-up keeps its name.
+  - After the 10 Soft Launch sending days the cap stays at 15 until the admin approves Go Live; then full pace (30) from the later of sending day 11 and the next sending day after the approval. No approval = 15 indefinitely; no deadline, nothing automatic. Approval can be undone until its day arrives.
+  - Rupert gets a gate email on sending day 9 after that day's sending ("Soft Launch gate · <client> · Day 9 of 10 · <recommendation>": checks, results, a recommendation, a link) and a lighter check on day 5 ("Soft Launch check · … · All well / Needs a look"), no decisions asked.
+  - Two independent approvals on a War Room tab: Approve Client Summary and Approve Go Live, each with undo, a note to the client, Preview Client Email.
+  - The client's email `client:soft_launch_summary`, off by default: after day 10's sending if approved by then, else at approval; never without approval; once; two variants (Live at 30 from its date; continuing at 15 with the note). No open rates, no investor names.
+  - Existing clients inside their first 10 days simply continue at 15 and wait for approval.
+- **Decided (Claude):**
+  - The approved day lives in `outreach_campaigns.settings.full_pace_from`, read by the one pace rule (`paceWeek`), rather than a new column: every pace caller already reads `settings` (the pinned nightly `checkPresend` select included, so no pinned function changed), a column that isn't there yet can't crash a select, and settings are frozen once live, so nothing else writes them. The record (who, when, the note, the email claims) is a new table, `soft_launch_reviews`; without it nothing can be approved.
+  - "The next sending day after the approval" is read as the next sending day whose leads aren't loaded yet: after 5 pm ET (and at the weekend) the evening push has loaded, or is about to load, the next day at 15 (the `dayTooLate` rule of Weekly Readiness), so full pace starts the day after it. The same rule bounds the undo: until the first full-pace day is loaded, and never once a weekly push planned leads on or after it.
+  - The emails hang off the Day done path (after that day's Day done email, webhook kick or 5pm cron), each claimed on its own column; no new cron.
+  - The gate reuses the War Room's cells (inbox, running, copy, replies) and its bounce lines (counted since the first sending day), and the Daily Check's dot rule for sends against the 15-a-day commitment. Results are counted as Campaign Analytics counts them; the client's email counts only replies passed to their Investor Inbox.
+  - The client's plan forecasts Go Live as if approved today when it isn't yet; the caps actually sent never assume it.
+  - A client summary approved while its email is switched off is not sent later by itself (a stale "your Soft Launch is complete" weeks on); Undo and Approve again sends it.
+- **Alternatives rejected:** a `full_pace_from` column on `outreach_campaigns` (needs the pinned select changed, and crashes explicit selects until applied); a separate pace function next to `capForWeek(paceWeek)` (two rules to keep in step); a new cron for the gate emails (the Day done path already runs after each day's sending).
+- **Declined (CEO):** filtering machine opens on the client's Campaign Analytics; Focus Investors (repeat opens) left out for now.
