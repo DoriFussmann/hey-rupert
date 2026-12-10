@@ -193,9 +193,11 @@ export async function loadSoftLaunch(supabase: ServiceClient, now = Date.now(), 
   const keep = new Map<string, WarRoomClientData>();
   const [room, reviews, emailSettings] = await Promise.all([loadWarRoom(supabase, now, keep, only, { testPilots: true }), loadReviews(supabase, only), loadEmailSettings(supabase)]);
   const ids = room.clients.map((c) => c.id);
-  const { data: clientRows } = ids.length ? await supabase.from("clients").select("id, emails_paused, is_test_pilot").in("id", ids) : { data: [] };
-  const paused = new Set(((clientRows ?? []) as Row[]).filter((c) => c.emails_paused === true).map((c) => String(c.id)));
-  const pilots = new Set(((clientRows ?? []) as Row[]).filter((c) => c.is_test_pilot === true).map((c) => String(c.id)));
+  const { data: clientRows, error: clientRowsError } = ids.length ? await supabase.from("clients").select("id, emails_paused, is_test_pilot").in("id", ids) : { data: [], error: null };
+  // Unreadable: treat every client as paused and as a Test Pilot, so no client email can go on a guess.
+  const unread = Boolean(clientRowsError);
+  const paused = new Set(unread ? ids : ((clientRows ?? []) as Row[]).filter((c) => c.emails_paused === true).map((c) => String(c.id)));
+  const pilots = new Set(unread ? ids : ((clientRows ?? []) as Row[]).filter((c) => c.is_test_pilot === true).map((c) => String(c.id)));
   const rows: SoftLaunchRow[] = [];
   for (const c of room.clients) {
     const d = keep.get(c.id);
@@ -393,6 +395,7 @@ export async function sendClientSummary(
   if (row.review.clientEmailSentAt) return { ok: true, value: { sent: false, reason: "Already sent." } };
   if (row.progress.completed < row.progress.days) return { ok: true, value: { sent: false, reason: "The Soft Launch's last day isn't done yet." } };
   const client = await loadClientRow(supabase, clientId);
+  if (client.is_test_pilot === true) return { ok: true, value: { sent: false, reason: "Test Pilot clients never get the client summary." } };
   if (client.emails_paused === true) return { ok: true, value: { sent: false, reason: PAUSED_REASON } };
 
   const at = new Date(now).toISOString();
