@@ -1,29 +1,64 @@
 import Link from "next/link";
+import { AttentionHeadline, AttentionProvider, NeedsYou, Watching, type Waiting } from "@/app/admin/war-room/attention";
+import { readiness } from "@/app/admin/war-room/next-day";
+import { PlanNote } from "@/app/admin/war-room/plan-note";
 import { StateIcon } from "@/app/admin/war-room/state-icon";
+import { CARD, CARD_HEAD, COUNT, H2, NOTE, ROW, TABLE, TD, THEAD_ROW, TH } from "@/app/admin/war-room/ui";
 import { WarRoomGrid } from "@/app/admin/war-room/war-room-grid";
-import { requireAdmin } from "@/lib/auth";
-import { isServiceRoleConfigured } from "@/lib/env";
-import { CARD, CARD_HEAD, COUNT, H2, NOTE, ROW, TABLE, THEAD_ROW } from "@/app/admin/war-room/ui";
 import { countUnreadNotifications } from "@/app/admin/actions";
+import { requireAdmin } from "@/lib/auth";
 import { listClients } from "@/lib/data";
 import { countWaitingOnUs } from "@/lib/desk-server";
-import { nextTurn } from "@/lib/progress";
-import { AttentionHeadline, AttentionList, AttentionProvider } from "@/app/admin/war-room/attention";
+import { isServiceRoleConfigured } from "@/lib/env";
+import { addDays } from "@/lib/outreach/live";
+import type { WeekDay } from "@/lib/outreach/war-room";
 import { currentClearedKeys } from "@/lib/outreach/war-room-cleared-server";
-import { loadWarRoom } from "@/lib/outreach/war-room-server";
+import { loadWarRoom, type WarRoomClient } from "@/lib/outreach/war-room-server";
+import { nextTurn } from "@/lib/progress";
 import { createServiceClient } from "@/lib/supabase/admin";
 
-// The War Room: every live campaign on one page. A row of checks per client
-// (today, and the next 7 days), what needs attention, and the week ahead. It
-// changes nothing in a campaign; the only thing it saves is which "Needs
-// attention" lines Rupert cleared. The rules are in lib/outreach/war-room.ts.
+// The War Room: where every live campaign stands, in three questions (Dec 10, 2026 redesign).
+// 1. Does anything need Rupert? (Needs you; trends under Watching.)
+// 2. What happens on the next sending day, and the days after?
+// 3. How is each client doing?
+// Every check is still behind "Show all checks". It changes nothing in a campaign; it saves only
+// which lines Rupert dismissed and a client's plan note. The rules are in lib/outreach/war-room.ts.
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 export const metadata = { title: "War Room" };
 
 const eastern = (at: string, options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", ...options }).format(new Date(at));
-const dayHead = (day: string) => new Intl.DateTimeFormat("en-US", { weekday: "short", day: "numeric", timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`));
+const dayText = (day: string, options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", ...options }).format(new Date(`${day}T12:00:00Z`));
+const weekday = (day: string) => dayText(day, { weekday: "short" });
+const plural = (n: number, word: string, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
+const pct = (n: number | null) => (n == null ? "–" : `${(Math.round(n * 1000) / 10).toFixed(1)}%`);
+
+/** What a sending day holds, in words. */
+function daySummary(d: Pick<WeekDay, "firsts" | "followups">) {
+  const parts = [d.firsts ? `${d.firsts} new` : "", d.followups ? plural(d.followups, "follow-up") : ""].filter(Boolean);
+  return parts.length ? parts.join(", ") : "nothing to send";
+}
+
+/** The sending days after the next one (up to `n`), quiet days run together: "Tue–Wed: nothing to send". */
+function laterDays(c: WarRoomClient, n = 4): string {
+  const after = c.week.filter((d) => d.sending && (!c.nextDay || d.day > c.nextDay.day)).slice(0, n);
+  const out: { from: string; to: string; text: string }[] = [];
+  for (const d of after) {
+    const text = daySummary(d);
+    const last = out[out.length - 1];
+    if (last && last.text === text && text === "nothing to send") last.to = d.day;
+    else out.push({ from: d.day, to: d.day, text });
+  }
+  return out.map((g) => `${g.from === g.to ? weekday(g.from) : `${weekday(g.from)}–${weekday(g.to)}`}: ${g.text}`).join(" · ");
+}
+
+function bounceText(c: WarRoomClient) {
+  const h = c.health;
+  if (h.bounced === 0) return "None";
+  const since = h.lastBounceDay ? `, none since ${dayText(h.lastBounceDay, { month: "short", day: "numeric" })}` : "";
+  return `${h.bounced} · ${pct(h.sent ? h.bounced / h.sent : null)}${since}`;
+}
 
 export default async function WarRoomPage() {
   if (!isServiceRoleConfigured()) {
@@ -39,18 +74,22 @@ export default async function WarRoomPage() {
     supabase.from("outreach_replies").select("id", { count: "exact", head: true }).eq("visibility", "pending"),
   ]);
   // Everything that waits on Rupert across the admin, each with its page.
-  const waiting = [
-    { label: "Replies to Review", count: pendingReplies.error ? 0 : (pendingReplies.count ?? 0), href: "/admin/war-room/replies" },
-    { label: "Desk Items on You", count: deskCount, href: "/admin/desk" },
-    { label: "Clients on Your Turn", count: allClients.filter((c) => !c.archived_at && nextTurn(c).owner === "admin").length, href: "/admin" },
-    { label: "Unread Notifications", count: unread, href: "/admin/notifications" },
+  const waiting: Waiting[] = [
+    { label: "Replies to review", count: pendingReplies.error ? 0 : (pendingReplies.count ?? 0), href: "/admin/war-room/replies" },
+    { label: "Desk items on you", count: deskCount, href: "/admin/desk" },
+    { label: "Clients on your turn", count: allClients.filter((c) => !c.archived_at && nextTurn(c).owner === "admin").length, href: "/admin" },
+    { label: "Unread notifications", count: unread, href: "/admin/notifications" },
   ];
-  // Lines Rupert cleared. Ones whose condition is over are forgotten, unless something didn't load.
+  // Lines Rupert dismissed. Ones whose condition is over are forgotten, unless something didn't load.
   const clearedKeys = await currentClearedKeys(supabase, room.attention, room.errors.length === 0 && !room.instantlyNote);
-  const days = room.clients[0]?.week.map((d) => d.day) ?? [];
-  const totals = days.map((_, i) => room.clients.reduce((sum, c) => sum + (c.week[i].sending ? c.week[i].firsts + c.week[i].followups : 0), 0));
-  const weekTotal = totals.reduce((a, b) => a + b, 0);
-  const weekNew = room.clients.reduce((sum, c) => sum + c.week.reduce((n, d) => n + d.firsts, 0), 0);
+
+  // The next sending day, across clients (they share the calendar; the earliest one if not).
+  const nextDays = room.clients.map((c) => c.nextDay?.day).filter((d): d is string => Boolean(d)).sort();
+  const next = nextDays[0] ?? null;
+  const onNext = room.clients.filter((c) => c.nextDay?.day === next);
+  const nextTotal = onNext.reduce((sum, c) => sum + (c.nextDay ? c.nextDay.firsts + c.nextDay.followups : 0), 0);
+  const nextLabel = next ? (next === addDays(room.today, 1) ? "Tomorrow" : dayText(next, { weekday: "long" })) : null;
+  const nextHeadline = next && nextTotal > 0 ? `${nextLabel}, ${plural(nextTotal, "email")} go out across ${plural(onNext.length, "client")}.` : "";
 
   return (
     <AttentionProvider key={room.generatedAt} items={room.attention} clearedKeys={clearedKeys} live={room.clients.length}>
@@ -59,26 +98,12 @@ export default async function WarRoomPage() {
           <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-secondary">
             {eastern(room.generatedAt, { weekday: "long", month: "short", day: "numeric" })} · {eastern(room.generatedAt, { hour: "numeric", minute: "2-digit" })} ET
           </p>
-          <AttentionHeadline />
+          <AttentionHeadline waiting={waiting} tomorrow={nextHeadline} />
         </div>
         <Link href="/admin/war-room" prefetch={false} className="text-[12px] text-primary hover:text-primary-hover">
           Refresh
         </Link>
       </header>
-
-      <section aria-label="Waiting on you" className="mb-md grid grid-cols-2 gap-sm md:grid-cols-4">
-        {waiting.map((w) => (
-          <Link
-            key={w.label}
-            href={w.href}
-            prefetch={false}
-            className={`flex items-baseline gap-sm rounded-card border px-md py-[9px] transition-colors duration-hover hover:border-primary/40 ${w.count > 0 ? "border-border bg-surface" : "border-border bg-background/60"}`}
-          >
-            <span className={`font-mono text-[18px] leading-none tabular-nums ${w.count > 0 ? "text-heading" : "text-secondary"}`}>{w.count}</span>
-            <span className={`text-[12px] leading-tight ${w.count > 0 ? "text-[#2D2D2D]" : "text-secondary"}`}>{w.label}</span>
-          </Link>
-        ))}
-      </section>
 
       {room.instantlyNote ? (
         <p role="status" className="mb-md rounded-card border border-warning/40 bg-surface px-md py-sm text-[13px] text-[#7A4E10]">
@@ -86,122 +111,174 @@ export default async function WarRoomPage() {
         </p>
       ) : null}
 
-      <WarRoomGrid clients={room.clients} />
+      <div className="flex flex-wrap items-start gap-md">
+        <NeedsYou waiting={waiting} />
+        <Watching />
+      </div>
 
-      <section aria-label="Launching next" className={`mt-md ${CARD}`}>
-        <div className={CARD_HEAD}>
-          <h2 className={H2}>
-            Launching Next<span className={COUNT}>{room.launching.length}</span>
-          </h2>
-        </div>
-        {room.launching.length === 0 ? (
-          <p className={`px-md py-sm ${NOTE}`}>No client is at the Go Live step. A client appears here once they confirm their email copy, and moves up to the live table at Go Live.</p>
-        ) : (
-          <div className="overflow-x-auto">
-          <table className={`${TABLE} min-w-[860px]`}>
-            <thead>
-              <tr className={THEAD_ROW}>
-                <th scope="col" className="px-md py-[6px] font-medium">Client</th>
-                {room.launching[0].gates.map((g) => (
-                  <th key={g.label} scope="col" className="px-xs py-[6px] text-center font-medium">{g.label}</th>
-                ))}
-                <th scope="col" className="px-md py-[6px] font-medium">What Is Holding It</th>
-              </tr>
-            </thead>
-            <tbody>
-              {room.launching.map((c) => (
-                <tr key={c.id} className={ROW}>
-                  <td className="whitespace-nowrap px-md py-[6px]">
-                    <Link prefetch={false} href={c.href} className="font-medium text-heading hover:text-primary">{c.company}</Link>
-                  </td>
-                  {c.gates.map((g) => (
-                    <td key={g.label} className="px-xs py-[6px] text-center" title={g.cell.detail}>
-                      <span className="inline-flex"><StateIcon state={g.cell.state} size={16} /></span>
-                    </td>
-                  ))}
-                  <td className="px-md py-[6px] text-[12px] text-[#2D2D2D]">{c.holding}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          </div>
-        )}
-      </section>
-
-      <div className="mt-md flex flex-wrap items-start gap-md">
-        <AttentionList />
-
-        <section aria-label="Week ahead" className={`min-w-0 flex-[2_1_600px] ${CARD}`}>
-          <div className={CARD_HEAD}>
-            <h2 className={H2}>Week Ahead</h2>
-            <p className="text-[11px] text-secondary">
-              {weekTotal} emails planned: {weekNew} new investors, {weekTotal - weekNew} follow-ups. An estimate: replies stop follow-ups.
-            </p>
-          </div>
-          {room.clients.length === 0 ? (
-            <p className={`px-md py-sm ${NOTE}`}>No campaign is live.</p>
-          ) : (
-            <div className="overflow-x-auto px-md py-sm">
-              <table className="w-full min-w-[580px] border-collapse text-left text-[13px]">
+      {room.clients.length === 0 ? (
+        <p className={`mt-lg ${NOTE}`}>No campaign is live.</p>
+      ) : (
+        <>
+          <section aria-labelledby="next-day" className="mt-lg">
+            <div className="mb-sm flex flex-wrap items-baseline justify-between gap-sm">
+              <h2 id="next-day" className="text-[17px] text-heading">
+                {nextLabel ?? "Next Sending Day"}
+                {next ? ` · ${dayText(next, { weekday: "short", month: "short", day: "numeric" })}` : ""}
+              </h2>
+              <Link prefetch={false} href="/admin/war-room/daily" className="text-[12px] text-primary hover:text-primary-hover">
+                Open Daily Check
+              </Link>
+            </div>
+            <div className={`${CARD} overflow-x-auto`}>
+              <table className={`${TABLE} min-w-[760px]`}>
                 <thead>
-                  <tr className="whitespace-nowrap text-[11px] font-medium uppercase tracking-[0.06em] text-secondary">
-                    <th scope="col" className="py-xs pr-sm font-medium">Client</th>
-                    {days.map((day, i) => (
-                      <th key={day} scope="col" className="px-[3px] py-xs text-center font-medium">
-                        {dayHead(day)}
-                        {i === 0 ? " · today" : ""}
-                      </th>
-                    ))}
+                  <tr className={THEAD_ROW}>
+                    <th scope="col" className={TH}>Client</th>
+                    <th scope="col" className={TH}>Emails</th>
+                    <th scope="col" className={TH}>New Investors</th>
+                    <th scope="col" className={TH}>Follow-Ups</th>
+                    <th scope="col" className={TH}>Ready?</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {room.clients.map((c) => (
-                    <tr key={c.id}>
-                      <th scope="row" className="whitespace-nowrap py-[3px] pr-sm text-left font-medium text-heading">{c.company}</th>
-                      {c.week.map((d) => {
-                        const total = d.firsts + d.followups;
-                        const tone = !d.sending ? "bg-background text-secondary" : d.followups > d.firsts ? "bg-[#DFE5F0] text-[#34466B]" : total === 0 ? "bg-warning/15 text-[#7A4E10]" : "bg-primary-tint text-[#2F5A3F]";
-                        return (
-                          <td key={d.day} className="p-[2px]">
-                            <div className={`min-h-[40px] rounded-md px-sm py-[3px] ${tone}`}>
-                              {d.sending ? (
-                                <>
-                                  <div className="font-mono text-[13px] leading-tight">
-                                    {total}
-                                    <span className="text-[10px]"> / {d.cap}</span>
-                                  </div>
-                                  <div className="text-[10px] leading-tight">
-                                    {d.firsts} new · {d.followups} f/u
-                                  </div>
-                                </>
-                              ) : (
-                                <div className="text-[11px] leading-tight">{d.holiday ?? (d.before ? "Not started" : "Weekend")}</div>
-                              )}
-                            </div>
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  ))}
-                  <tr>
-                    <th scope="row" className="border-t border-border py-[6px] pr-sm text-left text-[11px] font-medium uppercase tracking-[0.06em] text-secondary">All Clients</th>
-                    {totals.map((t, i) => (
-                      <td key={days[i]} className="border-t border-border px-sm py-[6px] font-mono text-[12px] text-heading">{room.clients[0].week[i].sending ? t : "–"}</td>
-                    ))}
-                  </tr>
+                  {room.clients.map((c) => {
+                    const n = c.nextDay;
+                    const r = readiness(c.nextDay, c.cells.running);
+                    return (
+                      <tr key={c.id} className={ROW}>
+                        <th scope="row" className={`${TD} text-left font-medium`}>
+                          <Link prefetch={false} href={c.href} className="text-heading hover:text-primary">{c.company}</Link>
+                          {n && n.day !== next ? <span className={`block ${NOTE}`}>{dayText(n.day, { weekday: "short", month: "short", day: "numeric" })}</span> : null}
+                        </th>
+                        <td className={TD}>{n ? `${n.firsts + n.followups} of ${n.cap}` : "–"}</td>
+                        <td className={TD}>{n ? n.firsts : "–"}</td>
+                        <td className={TD}>{n ? n.followups : "–"}</td>
+                        <td className={TD}>
+                          <span className={r.ok ? "text-[#2F5A3F]" : "text-[#7A4E10]"}>{r.text}</span>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
-              <p className="mt-xs flex flex-wrap gap-md text-[11px] text-secondary">
-                <span className="inline-flex items-center gap-xs"><span className="inline-block h-[10px] w-[10px] rounded-sm bg-primary-tint" />Mostly new investors</span>
-                <span className="inline-flex items-center gap-xs"><span className="inline-block h-[10px] w-[10px] rounded-sm bg-[#DFE5F0]" />Mostly follow-ups</span>
-                <span>Each cell: emails planned / the day&apos;s cap.</span>
-              </p>
             </div>
-          )}
-        </section>
-      </div>
 
-      <section aria-label="Machinery" className="mt-md flex flex-wrap gap-x-lg gap-y-xs text-[11px] text-secondary">
+            <h3 className="mb-xs mt-md text-[13px] font-medium text-heading">The Sending Days After</h3>
+            <ul className="flex flex-col gap-xs">
+              {room.clients.map((c) => (
+                <li key={c.id} className={`${CARD} flex flex-wrap gap-x-lg gap-y-[2px] px-md py-sm text-[13px]`}>
+                  <span className="w-[140px] flex-none font-medium text-heading">{c.company}</span>
+                  <span className="min-w-0 flex-[1_1_480px]">
+                    <span className="text-[#2D2D2D]">{laterDays(c) || "No sending days in the rest of the week."}</span>
+                    <span className="block">
+                      <PlanNote clientId={c.id} company={c.company} note={c.planNote} />
+                    </span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </section>
+
+          <section aria-labelledby="health" className="mt-lg">
+            <div className="mb-sm flex flex-wrap items-baseline justify-between gap-sm">
+              <h2 id="health" className="text-[17px] text-heading">How Each Client Is Doing</h2>
+              <span className={NOTE}>Since each client&apos;s first sending day</span>
+            </div>
+            <div className={`${CARD} overflow-x-auto`}>
+              <table className={`${TABLE} min-w-[900px]`}>
+                <thead>
+                  <tr className={THEAD_ROW}>
+                    <th scope="col" className={TH}>Client</th>
+                    <th scope="col" className={TH}>Where</th>
+                    <th scope="col" className={TH}>Delivered</th>
+                    <th scope="col" className={TH}>Bounces</th>
+                    <th scope="col" className={TH}>Opened</th>
+                    <th scope="col" className={TH}>Replies</th>
+                    <th scope="col" className={TH}>Meetings</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {room.clients.map((c) => {
+                    const h = c.health;
+                    const bounceWatch = c.cells.bounce.state === "watch" || c.cells.bounce.state === "problem";
+                    return (
+                      <tr key={c.id} className={ROW}>
+                        <th scope="row" className={`${TD} text-left font-medium`}>
+                          <Link prefetch={false} href={c.href} className="text-heading hover:text-primary">{c.company}</Link>
+                        </th>
+                        <td className={TD}>
+                          {h.phase === "Soft Launch" ? (
+                            <Link prefetch={false} href="/admin/war-room/soft-launch" className="text-primary hover:text-primary-hover">
+                              Soft Launch, day {h.sendingDay}
+                            </Link>
+                          ) : h.phase === "Full pace" ? (
+                            `Full pace, day ${h.sendingDay}`
+                          ) : (
+                            "Not started"
+                          )}
+                        </td>
+                        <td className={TD}>{h.sent ? `${h.delivered} of ${h.sent} · ${pct(h.delivered / h.sent)}` : "–"}</td>
+                        <td className={`${TD} ${bounceWatch ? "text-[#7A4E10]" : ""}`}>{bounceText(c)}</td>
+                        <td className={TD}>{h.delivered ? `${h.opened} · ${pct(h.openRate)}` : "–"}</td>
+                        <td className={TD}>{h.replies ? `${h.replies} · ${h.replyKinds}` : "None yet"}</td>
+                        <td className={TD}>{h.meetings}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <details className="mt-md">
+            <summary className="cursor-pointer text-[13px] text-secondary hover:text-heading">Show all checks (running, inbox, sending, copy, schedule)</summary>
+            <div className="mt-sm">
+              <WarRoomGrid clients={room.clients} />
+            </div>
+          </details>
+        </>
+      )}
+
+      {room.launching.length > 0 ? (
+        <section aria-label="Launching next" className={`mt-lg ${CARD}`}>
+          <div className={CARD_HEAD}>
+            <h2 className={H2}>
+              Launching Next<span className={COUNT}>{room.launching.length}</span>
+            </h2>
+          </div>
+          <div className="overflow-x-auto">
+            <table className={`${TABLE} min-w-[860px]`}>
+              <thead>
+                <tr className={THEAD_ROW}>
+                  <th scope="col" className="px-md py-[6px] font-medium">Client</th>
+                  {room.launching[0].gates.map((g) => (
+                    <th key={g.label} scope="col" className="px-xs py-[6px] text-center font-medium">{g.label}</th>
+                  ))}
+                  <th scope="col" className="px-md py-[6px] font-medium">What Is Holding It</th>
+                </tr>
+              </thead>
+              <tbody>
+                {room.launching.map((c) => (
+                  <tr key={c.id} className={ROW}>
+                    <td className="whitespace-nowrap px-md py-[6px]">
+                      <Link prefetch={false} href={c.href} className="font-medium text-heading hover:text-primary">{c.company}</Link>
+                    </td>
+                    {c.gates.map((g) => (
+                      <td key={g.label} className="px-xs py-[6px] text-center" title={g.cell.detail}>
+                        <span className="inline-flex"><StateIcon state={g.cell.state} size={16} /></span>
+                      </td>
+                    ))}
+                    <td className="px-md py-[6px] text-[12px] text-[#2D2D2D]">{c.holding}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      ) : null}
+
+      <section aria-label="Machinery" className="mt-lg flex flex-wrap gap-x-lg gap-y-xs text-[11px] text-secondary">
         {room.jobs.map((j) => (
           <span key={j.label} className="inline-flex items-center gap-xs" title={j.cell.detail}>
             <StateIcon state={j.cell.state} size={12} />
@@ -210,6 +287,8 @@ export default async function WarRoomPage() {
         ))}
         <span>Last Instantly event: {room.lastEventAt ? eastern(room.lastEventAt, { weekday: "short", hour: "numeric", minute: "2-digit" }) : "none"}</span>
         <span>Times are Eastern.</span>
+        <Link prefetch={false} href="/admin/war-room/soft-launch" className="hover:text-heading">Soft Launch</Link>
+        <Link prefetch={false} href="/admin/war-room/timeline" className="hover:text-heading">Timeline</Link>
       </section>
     </AttentionProvider>
   );

@@ -230,3 +230,19 @@ test("the plan step 17 stores per day: loaded before + the slots the push fills"
   const pushDays = [...Array(12).fill("2026-12-14"), ...Array(5).fill("2026-12-15")];
   assert.deepEqual(plannedByDayOf({ days } as unknown as Parameters<typeof plannedByDayOf>[0], pushDays), { "2026-12-14": 15, "2026-12-15": 5 });
 });
+
+import { daySplit } from "./daily-check.ts";
+
+test("daySplit: first emails, follow-ups, opens and bounces of one day", () => {
+  const tz = "America/New_York";
+  const events = [
+    { event_type: "email_sent", step: 1, at: "2026-12-10T14:33:00Z" },
+    { event_type: "email_sent", step: 2, at: "2026-12-10T15:00:00Z" },
+    { event_type: "email_sent", step: 2, at: "2026-12-10T16:00:00Z" },
+    { event_type: "email_opened", step: 2, at: "2026-12-10T17:00:00Z" },
+    { event_type: "email_bounced", step: 1, at: "2026-12-10T18:00:00Z" },
+    { event_type: "email_sent", step: 1, at: "2026-12-11T04:59:00Z" },
+    { event_type: "email_sent", step: 1, at: "2026-12-11T05:01:00Z" },
+  ];
+  assert.deepEqual(daySplit(events, "2026-12-10", tz), { firsts: 2, followups: 2, opened: 1, bounced: 1 });
+});

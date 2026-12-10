@@ -6,6 +6,7 @@ import {
   bounceSwaps,
   checkDay,
   dailyVerdict,
+  daySplit,
   dayPlan,
   lastSendingDays,
   lessonsByClient,
@@ -18,11 +19,11 @@ import {
   type Verdict,
 } from "@/lib/outreach/daily-check";
 import { offDayFor } from "@/lib/outreach/holidays";
-import { EASTERN, addDays, dripQueue, localDate } from "@/lib/outreach/live";
+import { EASTERN, addDays, clockIn, dripQueue, localDate } from "@/lib/outreach/live";
 import { activeCampaignIdsOf } from "@/lib/outreach/live-server";
 import { readCampaign } from "@/lib/outreach/readiness";
 import { loadDayChoices } from "@/lib/outreach/sending-days-server";
-import { loadWarRoom, type WarRoomClientData } from "@/lib/outreach/war-room-server";
+import { loadWarRoom, type WarRoomClient, type WarRoomClientData } from "@/lib/outreach/war-room-server";
 
 // The Daily Check's data (rules in daily-check.ts): the War Room's clients and cells, each client's
 // day from what is stored (the weekly push's planned days, follow-ups, Rupert's send events, bounces
@@ -45,6 +46,14 @@ export type DailyRow = {
   result: DailyResult;
   off: string | null;
   strip: StripDay[];
+  /** The day's sends split, with that day's opens and bounces (zero when the day isn't today). */
+  split: { firsts: number; followups: number; opened: number; bounced: number };
+  /** The client's sending window ("09:00"–"17:00", its time zone) and whether it has closed for the day. */
+  window: { from: string; to: string; closed: boolean };
+  /** The next sending day after `day` (the War Room's week). */
+  next: WarRoomClient["nextDay"];
+  planNote: string | null;
+  remaining: number;
 };
 
 export type DailyCheck = {
@@ -179,7 +188,10 @@ export async function loadDailyCheck(supabase: ServiceClient, now: number = Date
         const mine = d === today ? result.verdict : stored?.verdict ?? null;
         return { day: d, planned: p.total, sent: s, checkedAt: stored?.checkedAt ?? null, verdict: stripVerdict({ planned: Math.min(p.total, p.cap || p.total), sent: s, saved: mine, inProgress: d === today }) };
       });
-      rows.push({ id: c.id, company: c.company, href: c.href, plan, limit, sent, bounces, inbox: c.cells.inbox, running: c.cells.running, result, off, strip });
+      const split = isToday ? daySplit(data.events, day, settings.timezone) : { firsts: 0, followups: 0, opened: 0, bounced: 0 };
+      const window = { from: settings.from, to: settings.to, closed: isToday && clockIn(now, settings.timezone) >= settings.to };
+      const next = c.nextDay;
+      rows.push({ id: c.id, company: c.company, href: c.href, plan, limit, sent, bounces, inbox: c.cells.inbox, running: c.cells.running, result, off, strip, split, window, next, planNote: c.planNote, remaining: c.remaining });
     } catch (err) {
       errors.push(`${c.company}: ${err instanceof Error ? err.message : String(err)}`);
     }
