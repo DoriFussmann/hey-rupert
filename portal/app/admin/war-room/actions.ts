@@ -98,3 +98,16 @@ export async function previewSoftLaunchEmailAction(clientId: string, note: strin
   const { to, subject, body, variant } = rendered.value;
   return { ok: true as const, value: { to, subject, body, variant } };
 }
+
+/** Saves Rupert's note on a client's plan (a wave, a pause); empty clears it. */
+export async function savePlanNoteAction(clientId: string, note: string): Promise<ActionResult> {
+  await requireAdmin();
+  if (!isServiceRoleConfigured()) return { ok: false, error: "The War Room needs the service role key." };
+  const id = text(clientId, 64);
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return { ok: false, error: "Unknown client." };
+  const value = text(note, 300).trim();
+  const { error } = await createServiceClient().from("outreach_campaigns").update({ plan_note: value || null }).eq("client_id", id);
+  if (error) return { ok: false, error: /plan_note/.test(error.message) ? "Run portal/supabase/plan_note.sql in Supabase first." : error.message };
+  revalidatePath("/admin/war-room");
+  return { ok: true };
+}

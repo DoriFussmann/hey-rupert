@@ -7,7 +7,7 @@ import { CLAIM_NOTE } from "@/lib/outreach/bounce";
 import { loadOutreachMessages, type OutreachMessageView } from "@/lib/outreach/core-server";
 import { isApproved } from "@/lib/outreach/core";
 import { federalHolidayOn } from "@/lib/outreach/holidays";
-import { EASTERN, addDays, clockIn, firstDayOf, isWeekendDay, localDate, newInvestorRoom, paceCap, weekdaysBetween } from "@/lib/outreach/live";
+import { EASTERN, addDays, clockIn, firstDayOf, goLiveReached, isWeekendDay, localDate, newInvestorRoom, paceCap, replyLabelText, weekdaysBetween } from "@/lib/outreach/live";
 import { activeCampaignIdsOf } from "@/lib/outreach/live-server";
 import { targetSendDay } from "@/lib/outreach/presend";
 import {
@@ -55,6 +55,29 @@ export type WarRoomClient = {
   /** Approved investors not in Instantly yet. */
   remaining: number;
   numbers: { label: string; value: string; sub: string }[];
+  /** The next sending day after today, with how many of its new investors have passed the pre-send check. */
+  nextDay: { day: string; firsts: number; loaded: number; followups: number; cap: number; ready: number } | null;
+  /** Rupert's note on the client's plan ("December wave of 39 funds, pause from Dec 18"): planned gaps aren't alarms. */
+  planNote: string | null;
+  health: ClientHealth;
+};
+
+/** How a client's campaign is doing since its first sending day, in plain numbers (the Overview's table). */
+export type ClientHealth = {
+  phase: "Soft Launch" | "Full pace" | "Not started";
+  sendingDay: number;
+  sent: number;
+  delivered: number;
+  bounced: number;
+  /** The day of the latest bounce, or null. */
+  lastBounceDay: string | null;
+  opened: number;
+  openRate: number | null;
+  replies: number;
+  pending: number;
+  /** "3 passes", "1 interested, 2 passes". */
+  replyKinds: string;
+  meetings: number;
 };
 
 export type LaunchingClient = {
@@ -131,6 +154,8 @@ async function loadInstantly(inboxes: string[], campaignIds: string[]): Promise<
 }
 
 type Row = Record<string, unknown>;
+
+const KIND_PLURAL: Record<string, string> = { pass: "passes", question: "questions", bounce: "bounces", "opt-out": "opt-outs", "out of office": "out of office", "not labelled": "not labelled" };
 
 function liveClient(input: {
   id: string;
@@ -234,6 +259,14 @@ function liveClient(input: {
     copy: copyCell({ status: input.copyStatus, version: campaign.copy_version == null ? null : Number(campaign.copy_version), unwritten }),
   };
 
+  // A plan note says the gaps are planned (a wave, a pause): the list running out and empty days aren't alarms.
+  const planNote = s(campaign.plan_note)?.trim() || null;
+  if (planNote) {
+    for (const id of ["leads", "schedule"] as const) {
+      if (cells[id].state === "watch") cells[id] = { state: "ok", value: cells[id].value, detail: `${cells[id].detail} Planned: ${planNote}` };
+    }
+  }
+
   const startDay = data.sendStartDay && data.sendStartDay > data.launchDay ? data.sendStartDay : data.launchDay;
   const sendingDay = today < startDay ? 0 : weekdaysBetween(startDay, today) + (isWeekendDay(startDay) ? 0 : 1);
   const cap = todayDay.cap || next?.cap || settings.daily_limit;
@@ -241,6 +274,27 @@ function liveClient(input: {
   const score = warm?.health_score ?? fresh?.score ?? null;
   const landed = warm && typeof warm.landed_inbox === "number" && typeof warm.landed_spam === "number" && warm.landed_inbox + warm.landed_spam > 0 ? warm.landed_inbox / (warm.landed_inbox + warm.landed_spam) : null;
   const { state, note } = overall(cells);
+
+  const bounceDays = messages.map((m) => m.bounce?.at ?? m.bounced_at).filter((at): at is string => Boolean(at)).map((at) => localDate(at, tz)).sort();
+  const kinds = new Map<string, number>();
+  for (const r of data.replies.filter((x) => !x.auto)) {
+    const label = r.visibility === "pending" ? "waiting for you" : replyLabelText(r.label).toLowerCase();
+    kinds.set(label, (kinds.get(label) ?? 0) + 1);
+  }
+  const health: ClientHealth = {
+    phase: sendingDay === 0 ? "Not started" : goLiveReached(settings, today) ? "Full pace" : "Soft Launch",
+    sendingDay,
+    sent: allTime.sent,
+    delivered: allTime.delivered,
+    bounced: allTime.bounced,
+    lastBounceDay: bounceDays.length ? bounceDays[bounceDays.length - 1] : null,
+    opened: allTime.opened,
+    openRate: allTime.openRate,
+    replies: totalReplies,
+    pending: pending.length,
+    replyKinds: Array.from(kinds.entries()).map(([k, n]) => `${n} ${n === 1 ? k : (KIND_PLURAL[k] ?? k)}`).join(", "),
+    meetings: allTime.meetings,
+  };
 
   return {
     id: input.id,
@@ -251,6 +305,9 @@ function liveClient(input: {
     cells,
     week,
     remaining,
+    nextDay: next ? { day: next.day, firsts: next.firsts, loaded: next.loaded, followups: next.followups, cap: next.cap, ready: waiting.filter((m) => m.send_check === "pass").length } : null,
+    planNote,
+    health,
     line: `Live ${shortDay(data.launchDay)} · ${sendingDay > 0 ? `sending day ${sendingDay}` : `starts ${shortDay(startDay)}`} · ${cap} a day`,
     numbers: [
       { label: "Today", value: `${Math.max(0, todayStats.sent - todayStats.bounced)} / ${planned}`, sub: `delivered of planned · window ${settings.from}–${settings.to} ET` },
@@ -384,7 +441,8 @@ export async function loadWarRoom(
     ...jobRows
       .filter((j) => j.cell.state === "problem" || j.cell.state === "watch")
       .map((j) => ({ key: `job:${j.job}:${j.cell.state}`, group: `job:${j.job}`, level: j.cell.state === "problem" ? ("now" as const) : ("watch" as const), who: "Machinery", what: `${j.cell.detail} Last run: ${when(j.at)}.` })),
-    ...sorted.flatMap((c) => attentionFor({ id: c.id, company: c.company, cells: c.cells, href: c.href })),
+    // One bounce line per client: the recent bounce rate. "Delivered since launch" stays in the checks.
+    ...sorted.flatMap((c) => attentionFor({ id: c.id, company: c.company, cells: c.cells, href: c.href }).filter((i) => !i.key.startsWith(`${c.id}:delivery:`))),
     ...sorted.flatMap((c) => comingUp({ id: c.id, company: c.company, week: c.week, remaining: c.remaining, href: c.href })),
   ];
   const order = { now: 0, watch: 1, soon: 2 };

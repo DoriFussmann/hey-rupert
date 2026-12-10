@@ -135,6 +135,20 @@ export function sentOn(events: { event_type: string; at: string }[], day: string
   return { sent, last };
 }
 
+/** One day's sends split into first emails and follow-ups, with the opens and bounces logged that day. */
+export function daySplit(events: { event_type: string; step: number | null; at: string }[], day: string, timeZone: string) {
+  const out = { firsts: 0, followups: 0, opened: 0, bounced: 0 };
+  for (const e of events) {
+    if (localDate(e.at, timeZone) !== day) continue;
+    if (e.event_type === "email_sent") {
+      if (e.step != null && e.step > 1) out.followups += 1;
+      else out.firsts += 1;
+    } else if (e.event_type === "email_opened") out.opened += 1;
+    else if (e.event_type === "email_bounced") out.bounced += 1;
+  }
+  return out;
+}
+
 export type BounceSwap = {
   id: string;
   fund: string;
