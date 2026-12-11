@@ -7,14 +7,15 @@ import { INVESTOR_REPLIES_KEY, renderEmail } from "@/lib/email-templates";
 import { clientAddress, firstNameOf, greetingFor, loadClientRow, PAUSED_REASON } from "@/lib/notify";
 import { PORTAL_URL } from "@/lib/portal-url";
 import { replyLabelText } from "@/lib/outreach/live";
-import { digestStatus, digestValues, easternDay, type DigestStatus } from "@/lib/outreach/reply-notify";
+import { DESK_INBOX_PATH, DESK_NOTICE_TITLE, deskNoticeBody, deskNoticeRef, digestStatus, digestValues, type DigestStatus } from "@/lib/outreach/reply-notify";
+import { recordInvestorReplies } from "@/lib/desk-hooks";
 import { selectAll } from "@/lib/match/db-server";
 
 // The client's "new in your Investor Inbox" email (reply gate, part 3). It is triggered by Rupert's
-// gate, never by a reply: only replies he passed to the Investor Inbox are in it. One a day at 5pm
-// Eastern per client, held while any of that client's replies still waits for him, and sent the moment
-// he passes the last one. "Pass and Notify Now" sends it at once. Switched off until Rupert turns it on
-// (Forms → Emails, "New in Your Investor Inbox").
+// gate, never by a reply: only replies he passed to the Investor Inbox are in it. One run a day
+// (01:00 UTC, 5pm Pacific in winter) takes what he has passed since the last email, whatever still
+// waits for him, emails the client and leaves a note on their Desk. Nothing passed: nothing goes.
+// Switched off until Rupert turns it on (Forms → Emails, "New in Your Investor Inbox").
 
 type ServiceClient = ReturnType<typeof createServiceClient>;
 type Result<T> = { ok: true; value: T } | { ok: false; error: string };
@@ -92,7 +93,7 @@ export async function digestOverview(supabase: ServiceClient): Promise<Result<{ 
       const pending = list.filter((r) => r.visibility === "pending").length;
       const toSend = list.filter((r) => r.visibility === "released").length;
       const otherNew = list.filter((r) => r.visibility === "other").length;
-      return { clientId, clientName: names.get(clientId) ?? "", pending, toSend, otherNew, status: digestStatus({ enabled, toSend, pending }), lastSentAt: lastSent.get(clientId) ?? null };
+      return { clientId, clientName: names.get(clientId) ?? "", pending, toSend, otherNew, status: digestStatus({ enabled, toSend }), lastSentAt: lastSent.get(clientId) ?? null };
     })
     .filter((c) => c.pending > 0 || c.toSend > 0)
     .sort((a, b) => a.clientName.localeCompare(b.clientName));
@@ -137,22 +138,15 @@ export async function renderDigest(supabase: ServiceClient, clientId: string): P
 }
 
 /**
- * Sends a client's email now, if there is something to tell. `scheduled`: the 5pm run or the pass of
- * the last waiting reply (respects the switch, the hold and the client's paused emails). `manual`:
- * Send Now or Pass and Notify Now (respects the switch only; Rupert sends it himself).
+ * Sends a client's email now, if Rupert has passed something since the last one (respects the switch
+ * and the client's paused emails; replies still waiting for him don't hold it).
  * The replies are claimed first and the email is written from the claimed ones only, so two runs at
  * the same moment never put a reply in two emails.
  */
-export async function sendDigest(supabase: ServiceClient, clientId: string, mode: "scheduled" | "manual"): Promise<Result<{ sent: boolean; reason?: string }>> {
+export async function sendDigest(supabase: ServiceClient, clientId: string): Promise<Result<{ sent: boolean; reason?: string }>> {
   if (!(await isDigestEnabled(supabase))) return { ok: true, value: { sent: false, reason: "The client email is switched off (Forms → Emails, New in Your Investor Inbox)." } };
-  if (mode === "scheduled") {
-    const [{ data: client }, { count }] = await Promise.all([
-      supabase.from("clients").select("emails_paused").eq("id", clientId).maybeSingle(),
-      supabase.from("outreach_replies").select("id", { count: "exact", head: true }).eq("client_id", clientId).eq("visibility", "pending"),
-    ]);
-    if (client?.emails_paused === true) return { ok: true, value: { sent: false, reason: PAUSED_REASON } };
-    if ((count ?? 0) > 0) return { ok: true, value: { sent: false, reason: "Held: replies still wait for Rupert." } };
-  }
+  const { data: client } = await supabase.from("clients").select("emails_paused").eq("id", clientId).maybeSingle();
+  if (client?.emails_paused === true) return { ok: true, value: { sent: false, reason: PAUSED_REASON } };
   const now = new Date().toISOString();
   const { data: claimed, error } = await supabase
     .from("outreach_replies")
@@ -178,7 +172,7 @@ export async function sendDigest(supabase: ServiceClient, clientId: string, mode
   try {
     sent = await sendClientEmail(supabase, {
       clientId,
-      kind: mode === "manual" ? "manual" : "automatic",
+      kind: "automatic",
       templateKey: INVESTOR_REPLIES_KEY,
       to: [rendered.value.to],
       subject: rendered.value.subject,
@@ -192,68 +186,41 @@ export async function sendDigest(supabase: ServiceClient, clientId: string, mode
     await release();
     return { ok: false, error: sent.reason };
   }
+  // The note on the client's Desk goes with the email; its failure never undoes the email.
+  const released = rows.filter((r) => r.visibility === "released").length;
+  await recordInvestorReplies(supabase, clientId, {
+    ref: deskNoticeRef(clientId, now),
+    title: DESK_NOTICE_TITLE,
+    body: deskNoticeBody(released),
+    href: DESK_INBOX_PATH,
+  });
   return { ok: true, value: { sent: true } };
 }
 
-/** The 5pm run: every client whose email is due. */
+/** The daily run: every client with replies passed since their last email. */
 export async function sendDueDigests(supabase: ServiceClient) {
   const overview = await digestOverview(supabase);
   if (!overview.ok) return overview;
-  if (!overview.value.enabled) return { ok: true as const, value: { off: true, sent: [] as string[], held: [] as string[] } };
+  if (!overview.value.enabled) return { ok: true as const, value: { off: true, sent: [] as string[], failed: [] as string[] } };
   const sent: string[] = [];
-  const held: string[] = [];
   const failed: string[] = [];
   for (const client of overview.value.clients) {
     if (client.toSend === 0) continue;
-    if (client.pending > 0) {
-      held.push(client.clientName);
-      continue;
-    }
-    const result = await sendDigest(supabase, client.clientId, "scheduled");
+    const result = await sendDigest(supabase, client.clientId);
     if (!result.ok) failed.push(`${client.clientName}: ${result.error}`);
     else if (result.value.sent) sent.push(client.clientName);
   }
-  return { ok: true as const, value: { off: false, sent, held, failed } };
+  return { ok: true as const, value: { off: false, sent, failed } };
 }
 
-/**
- * After Rupert passes a reply: past 5pm Eastern, the client's held email goes once nothing waits, if
- * no scheduled one went today (one a day; Send Now and Pass and Notify Now don't count).
- */
-export async function sendIfDueAfterPass(supabase: ServiceClient, clientId: string) {
-  const enabled = await isDigestEnabled(supabase);
-  if (!enabled) return;
-  const rows = await loadRows(supabase, clientId);
-  if (!rows.ok) return;
-  const status = digestStatus({
-    enabled,
-    toSend: rows.value.filter((r) => r.visibility === "released").length,
-    pending: rows.value.filter((r) => r.visibility === "pending").length,
-  });
-  if (status !== "due") return;
-  // One a day: when today's 5pm email (or an earlier held one) already went, the rest wait for tomorrow's.
-  const { data: last } = await supabase
-    .from("email_log")
-    .select("created_at")
-    .eq("client_id", clientId)
-    .eq("template_key", INVESTOR_REPLIES_KEY)
-    .eq("kind", "automatic")
-    .eq("status", "sent")
-    .order("created_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  if (last?.created_at && easternDay(String(last.created_at)) === easternDay(new Date())) return;
-  await sendDigest(supabase, clientId, "scheduled");
-}
-
-/** Rupert's mid-afternoon reminder: replies still waiting for him, by client. Nothing waiting: no email. */
+/** Rupert's afternoon reminder (3pm Pacific, 23:00 UTC): replies still waiting for him, by client. Nothing waiting: no email. */
 export async function sendPendingReminder(supabase: ServiceClient) {
   const overview = await digestOverview(supabase);
   if (!overview.ok) return overview;
   const waiting = overview.value.clients.filter((c) => c.pending > 0);
   if (waiting.length === 0) return { ok: true as const, value: { sent: false } };
   const total = waiting.reduce((sum, c) => sum + c.pending, 0);
-  const lines = waiting.map((c) => `- ${c.clientName || "Unnamed client"}: ${c.pending} waiting${c.toSend ? `, ${c.toSend} already passed and held` : ""}`);
+  const lines = waiting.map((c) => `- ${c.clientName || "Unnamed client"}: ${c.pending} waiting${c.toSend ? `, ${c.toSend} already passed` : ""}`);
   await sendAdminEmail(
     `${total} ${total === 1 ? "reply" : "replies"} waiting · ${waiting.length} ${waiting.length === 1 ? "client" : "clients"}`,
     [
@@ -261,7 +228,7 @@ export async function sendPendingReminder(supabase: ServiceClient) {
       ...lines,
       "",
       overview.value.enabled
-        ? "Clients' emails go at 5pm Eastern, and each is held until that client's replies are all passed."
+        ? "Clients' emails go at 5pm Pacific with what you have passed by then; replies still waiting go in the next day's."
         : "Client emails are switched off: passing a reply puts it in the client's portal without emailing them.",
       `Review them: ${PORTAL_URL}/admin/replies`,
     ].join("\n"),

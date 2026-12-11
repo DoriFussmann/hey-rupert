@@ -126,7 +126,6 @@ Not needed for sending: Go Live pushes everything to Instantly through the API (
 | Instantly API calls | `lib/instantly.ts` |
 | Inbox, invoice, Go Live, test send, waves, pause | `live-server.ts` |
 | Webhook intake, triage decisions, client data | `replies-server.ts` (AI labelling in `reply-label-server.ts`) |
-| Routes | `/api/instantly/webhook`, `/api/cron/outreach` (daily, wave 2) |
 | Admin | Setup → Go Live panel; War Room → Replies (`/admin/war-room/replies`; `/admin/replies` redirects) |
 | Client | `/portal/setup/go-live`; Investor Inbox, Engagement Tracker, Campaign Analytics on real data |
 

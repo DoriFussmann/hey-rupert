@@ -6,7 +6,6 @@ import { test } from "node:test";
 import { PROMPTS } from "../prompts.ts";
 import { calSignatureValid } from "./signature.ts";
 import {
-  checkinSendAt,
   cleanBrief,
   clientPrefill,
   describeLeadSource,
@@ -157,8 +156,6 @@ test("the prep email goes 30 minutes before, now when that has passed, never aft
   assert.equal(prepSendAt(start, end, at("2026-11-12T20:05:00Z")).at, null);
   assert.equal(prepSendAt(start, end, at("2026-10-01T00:00:00Z")).at, null);
   assert.equal(prepSendAt(null, null, 0).at, null);
-  assert.deepEqual(checkinSendAt(start, end, at("2026-11-12T09:00:00Z")), { at: "2026-11-12T20:15:00.000Z", now: false });
-  assert.equal(checkinSendAt(start, end, at("2026-11-12T21:00:00Z")).at, null);
 });
 
 const estimate: MatchEstimate = {

@@ -3,7 +3,7 @@ import { isServiceRoleConfigured } from "@/lib/env";
 import { sendPendingReminder } from "@/lib/outreach/reply-notify-server";
 import { cronLogged } from "@/lib/cron-log";
 
-// Vercel Cron, daily at 19:00 UTC (2pm Eastern in winter, 3pm in summer): Rupert's reminder of
+// Vercel Cron, daily at 23:00 UTC (3pm Pacific in winter, 4pm in summer): Rupert's reminder of
 // replies still waiting for him, by client. Nothing waiting: no email. Same CRON_SECRET check as the other crons.
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;

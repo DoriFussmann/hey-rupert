@@ -3,10 +3,10 @@ import { isServiceRoleConfigured } from "@/lib/env";
 import { runInboxCheck } from "@/lib/outreach/inbox-health-server";
 import { cronLogged } from "@/lib/cron-log";
 
-// Vercel Cron, daily before the sending window: asks Instantly whether every
-// client's sending inbox is still connected. One that dropped: the client is
-// emailed how to reconnect it and Rupert is told, once per outage.
-// Same CRON_SECRET check as the other crons.
+// Vercel Cron, daily at 12:30 UTC, before the sending window: asks Instantly whether every client's
+// sending inbox is still connected. One that dropped: the client is emailed how to reconnect it
+// (once per outage). Rupert gets one summary email a day: "all N inboxes connected", or which are
+// down. Same CRON_SECRET check as the other crons.
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 

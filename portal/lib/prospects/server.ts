@@ -5,8 +5,6 @@ import { buildBriefAndEstimate } from "@/lib/prospects/ai-server";
 import {
   REMINDER_AFTER_MS,
   answerText,
-  checkinEmail,
-  checkinSendAt,
   isProspectStatus,
   prepEmail,
   prepSendAt,
@@ -193,8 +191,9 @@ export async function cancelCallEmails(supabase: ServiceClient, call: CallRow) {
 }
 
 /**
- * Schedules the prep email (30 minutes before) and the check-in (15 minutes
- * after) for every upcoming call of the prospect that doesn't have them yet.
+ * Schedules the prep email (30 minutes before) for every upcoming call of the
+ * prospect that doesn't have one yet. There is no check-in after the call any
+ * more (CEO, 2026-12-11); ones already scheduled stay and can still be cancelled.
  * The prep email carries the brief as it is when it is scheduled.
  */
 export async function scheduleCallEmails(supabase: ServiceClient, prospectId: string, { resend = false } = {}): Promise<Result<{ scheduled: number; notes: string[] }>> {
@@ -244,25 +243,6 @@ export async function scheduleCallEmails(supabase: ServiceClient, prospectId: st
         if (sent.ok) scheduled += 1;
         else notes.push(sent.reason);
       } else if ("reason" in when) notes.push(when.reason);
-    }
-    // Check-in after the call.
-    if (!call.checkin_email_status || call.checkin_email_status === "failed") {
-      const when = checkinSendAt(call.start_time, call.end_time, t);
-      if (when.at) {
-        const email = checkinEmail({ name: prospect.name ?? "", companyName: prospect.company_name }, url);
-        const sent = await sendEmail({ to, ...email, scheduledAt: when.at });
-        await supabase
-          .from("prospect_calls")
-          .update({
-            checkin_email_id: sent.ok ? sent.id ?? null : null,
-            checkin_email_at: when.at,
-            checkin_email_status: sent.ok ? "scheduled" : "failed",
-            updated_at: now(),
-          })
-          .eq("id", call.id);
-        if (sent.ok) scheduled += 1;
-        else notes.push(sent.reason);
-      }
     }
   }
   return { ok: true, scheduled, notes };
@@ -327,7 +307,7 @@ export type ProspectEdit = {
 
 /**
  * Edits the prospect and, when given, moves the call's time here (not on
- * Cal.com). A moved call gets its prep email and check-in rescheduled.
+ * Cal.com). A moved call gets its prep email rescheduled (a check-in already scheduled is cancelled).
  */
 export async function updateProspect(supabase: ServiceClient, prospectId: string, edit: ProspectEdit): Promise<Result<{ notes: string[] }>> {
   const email = edit.email.trim().toLowerCase();
@@ -432,12 +412,12 @@ export async function dailyProspectSweep(supabase: ServiceClient) {
   const t = Date.now();
   const { data: upcoming, error } = await supabase
     .from("prospect_calls")
-    .select("prospect_id, prep_email_status, checkin_email_status, end_time")
+    .select("prospect_id, prep_email_status, end_time")
     .in("status", ["ACCEPTED", "PENDING"])
     .gt("end_time", new Date(t).toISOString());
   if (error) return { ...out, errors: [tableError(error.message, error.code)] };
   const ids = Array.from(
-    new Set((upcoming ?? []).filter((c) => !c.prep_email_status || c.prep_email_status === "failed" || !c.checkin_email_status || c.checkin_email_status === "failed").map((c) => String(c.prospect_id))),
+    new Set((upcoming ?? []).filter((c) => !c.prep_email_status || c.prep_email_status === "failed").map((c) => String(c.prospect_id))),
   );
   for (const id of ids) {
     const p = await getProspectRow(supabase, id);

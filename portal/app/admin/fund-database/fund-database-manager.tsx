@@ -371,9 +371,8 @@ export function FundDatabaseManager({
         <div className="mt-sm flex flex-wrap items-start justify-between gap-md">
           <div>
             <p className="mt-xs max-w-prose text-body-sm text-muted">
-              Every day the {n(DAILY_SITE_BATCH)} fund websites checked longest ago are re-checked, so the whole
-              database refreshes about once a month. Dead, parked and not-investing funds drop out
-              of a client&apos;s tiers.
+              The {n(DAILY_SITE_BATCH)} fund websites checked longest ago are re-checked each time you run it
+              here (no schedule). Dead, parked and not-investing funds drop out of a client&apos;s tiers.
             </p>
           </div>
           <button

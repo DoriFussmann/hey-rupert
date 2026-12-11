@@ -32,7 +32,6 @@ export default async function RepliesPage({ searchParams }: { searchParams: { sh
     const supabase = createServiceClient();
     [queue, bounced, emails] = await Promise.all([listAdminReplies(supabase, { filter, clientId, replyId }), bouncedContacts(supabase), digestOverview(supabase)]);
   }
-  const notifyReady = emails.ok && emails.value.enabled;
   const path = (show: ReplyFilter, client: string | null) => {
     const params = new URLSearchParams();
     if (show !== "pending") params.set("show", show);
@@ -83,7 +82,7 @@ export default async function RepliesPage({ searchParams }: { searchParams: { sh
         </>
       )}
       {queue.ok ? (
-        <ReplyTriage key={`${filter}-${clientId}-${replyId}`} replies={queue.value.replies} claudeReady={isClaudeConfigured()} autoPrepare={Boolean(replyId)} notifyReady={notifyReady} />
+        <ReplyTriage key={`${filter}-${clientId}-${replyId}`} replies={queue.value.replies} claudeReady={isClaudeConfigured()} autoPrepare={Boolean(replyId)} />
       ) : (
         <p role="alert" className="rounded-card border border-error/30 bg-surface px-lg py-md text-body-sm text-error">
           {queue.error}

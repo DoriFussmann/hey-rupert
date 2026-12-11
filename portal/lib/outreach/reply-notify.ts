@@ -1,33 +1,39 @@
 // The client's "new in your Investor Inbox" email: when it goes, and its wording. Pure module (tests
 // in reply-notify.test.ts); the sending is in reply-notify-server.ts.
 
-/** The email goes at 5pm Eastern (the cron runs at 22:00 UTC: 5pm in winter, 6pm in summer). */
-export const DIGEST_TIME_ZONE = "America/New_York";
-export const DIGEST_HOUR = 17;
+/** The email goes once a day: the cron runs at 01:00 UTC, 5pm Pacific in winter (6pm in summer; Vercel has no time zones). */
+export const DIGEST_LABEL = "5pm PT";
 
-/** Whether it is 5pm Eastern or later, so a client's held email may go as soon as their queue is clear. */
-export function isAfterDigestTime(now: Date = new Date()) {
-  const hour = Number(new Intl.DateTimeFormat("en-US", { timeZone: DIGEST_TIME_ZONE, hour: "numeric", hourCycle: "h23" }).format(now));
-  return hour >= DIGEST_HOUR;
-}
-
-/** The calendar day in Eastern time, e.g. "2026-12-07". */
-export function easternDay(at: Date | string) {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: DIGEST_TIME_ZONE, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(at));
-}
-
-export type DigestStatus = "nothing" | "held" | "scheduled" | "due" | "off";
+export type DigestStatus = "nothing" | "scheduled" | "off";
 
 /**
  * Where a client's email stands. `nothing`: no reply passed to their Investor Inbox since the last
- * email. `held`: there is, but replies still wait for Rupert. `scheduled`: it goes at 5pm Eastern.
- * `due`: past 5pm with nothing waiting, so it goes now. `off`: the email is switched off.
+ * email. `scheduled`: there is, and it goes at the next daily run. `off`: the email is switched off.
+ * Replies still waiting for Rupert don't hold it: the run takes what he has passed by then.
  */
-export function digestStatus(input: { enabled: boolean; toSend: number; pending: number; now?: Date }): DigestStatus {
+export function digestStatus(input: { enabled: boolean; toSend: number }): DigestStatus {
   if (input.toSend === 0) return "nothing";
-  if (!input.enabled) return "off";
-  if (input.pending > 0) return "held";
-  return isAfterDigestTime(input.now) ? "due" : "scheduled";
+  return input.enabled ? "scheduled" : "off";
+}
+
+/** The panel's one line for a client: "goes at 5pm PT · 2 released", "nothing new" or "off". */
+export function digestStatusText(status: DigestStatus, toSend: number) {
+  if (status === "nothing") return "Nothing new";
+  if (status === "off") return `Off · ${toSend} released, not emailed`;
+  return `Goes at ${DIGEST_LABEL} · ${toSend} released`;
+}
+
+/** The note on the client's Desk that goes with the email. */
+export const DESK_NOTICE_TITLE = "New replies in your Investor Inbox";
+export const DESK_INBOX_PATH = "/portal/live-campaign?view=inbox";
+
+export function deskNoticeBody(count: number) {
+  return `${count === 1 ? "One new reply was" : `${count} new replies were`} passed to your Investor Inbox. Each has Rupert's recommendation and a suggested answer.`;
+}
+
+/** Stable key of one day's notice (the claim time of the run that sent it), so it is never recorded twice. */
+export function deskNoticeRef(clientId: string, claimedAt: string) {
+  return `investor-replies:${clientId}:${claimedAt}`;
 }
 
 export type DigestReply = { investor: string; fund: string; label: string };

@@ -1,7 +1,8 @@
 import "server-only";
 import type { createServiceClient } from "@/lib/supabase/admin";
+import { sendAdminEmail } from "@/lib/email";
 import { notifyAdmin, notifyClient } from "@/lib/notify";
-import { inboxDown, shouldEmailClient } from "@/lib/outreach/inbox-health";
+import { inboxDown, inboxState, inboxSummary, shouldEmailClient, type InboxLine } from "@/lib/outreach/inbox-health";
 import { checkInbox } from "@/lib/outreach/live-server";
 
 type ServiceClient = ReturnType<typeof createServiceClient>;
@@ -14,7 +15,11 @@ const CLIENT_KEY = "client:inbox_disconnected";
  * it and Rupert is told, once per outage. Call it after any check that found
  * the inbox down. Returns whether the client was emailed now.
  */
-export async function alertInboxDown(supabase: ServiceClient, clientId: string): Promise<{ emailed: boolean; reason?: string }> {
+export async function alertInboxDown(
+  supabase: ServiceClient,
+  clientId: string,
+  { adminEmail = true }: { adminEmail?: boolean } = {},
+): Promise<{ emailed: boolean; reason?: string }> {
   const { data: row } = await supabase
     .from("outreach_campaigns")
     .select("inbox_email, inbox_status, inbox_connected_at, live_at")
@@ -36,8 +41,9 @@ export async function alertInboxDown(supabase: ServiceClient, clientId: string):
   }
 
   const emailed = await notifyClient(supabase, clientId, "inbox_disconnected");
+  // The daily check puts every outage in its one summary email (`adminEmail: false`); the list still gets the line.
   await notifyAdmin(supabase, clientId, "inbox_disconnected", {
-    email: true,
+    email: adminEmail,
     details: [
       `Instantly reports ${row.inbox_email} as disconnected (error ${row.inbox_status}). ${row.live_at ? "The campaign is live: nothing is going out from it." : "Nothing can be sent from it, so leads can't be added and the campaign can't be activated."}`,
       emailed.ok
@@ -48,31 +54,62 @@ export async function alertInboxDown(supabase: ServiceClient, clientId: string):
   return emailed.ok ? { emailed: true } : { emailed: false, reason: emailed.reason };
 }
 
+/** Whether today's (UTC) summary already went: one admin email per day, however often the check runs. */
+async function summaryWentToday(supabase: ServiceClient) {
+  const dayStart = new Date();
+  dayStart.setUTCHours(0, 0, 0, 0);
+  const { count, error } = await supabase
+    .from("cron_runs")
+    .select("id", { count: "exact", head: true })
+    .eq("job", "inbox-check")
+    .gte("started_at", dayStart.toISOString())
+    .contains("detail", { adminEmailed: true });
+  return !error && (count ?? 0) > 0;
+}
+
 /**
- * The daily check (cron): asks Instantly about every connected inbox, and
- * alerts for each one found disconnected. Test Pilot clients are skipped.
+ * The daily check (cron, 12:30 UTC): asks Instantly about every connected inbox, tells each client
+ * whose inbox is disconnected how to reconnect it, and emails Rupert one summary: "all N inboxes
+ * connected", or which are down. Test Pilot clients are skipped. The outage alert to the admin is
+ * part of that summary, not a second email.
  */
 export async function runInboxCheck(supabase: ServiceClient) {
   const { data, error } = await supabase.from("outreach_campaigns").select("client_id, inbox_email").not("inbox_email", "is", null);
-  if (error) return { checked: 0, down: [] as string[], emailed: [] as string[], errors: [error.message] };
+  if (error) return { checked: 0, down: [] as string[], emailed: [] as string[], errors: [error.message], adminEmailed: false };
   const down: string[] = [];
   const emailed: string[] = [];
   const errors: string[] = [];
+  const lines: InboxLine[] = [];
   let checked = 0;
   for (const row of data ?? []) {
     const clientId = String(row.client_id);
-    const { data: client } = await supabase.from("clients").select("is_test_pilot, archived_at").eq("id", clientId).maybeSingle();
+    const inbox = String(row.inbox_email);
+    const { data: client } = await supabase.from("clients").select("is_test_pilot, archived_at, company_name").eq("id", clientId).maybeSingle();
     if (!client || client.is_test_pilot || client.archived_at) continue;
+    const name = String(client.company_name ?? "").trim();
     const result = await checkInbox(supabase, clientId);
     if (!result.ok) {
-      errors.push(`${row.inbox_email}: ${result.error}`);
+      errors.push(`${inbox}: ${result.error}`);
+      lines.push({ client: name, inbox, state: "unchecked", detail: result.error.slice(0, 200) });
       continue;
     }
     checked += 1;
-    if (!inboxDown(result.value.status)) continue;
-    down.push(String(row.inbox_email));
-    const alerted = await alertInboxDown(supabase, clientId);
-    if (alerted.emailed) emailed.push(String(row.inbox_email));
+    const state = inboxState(result.value.status);
+    if (state !== "down") {
+      lines.push({ client: name, inbox, state, detail: state === "not_active" ? `status ${result.value.status ?? "unknown"}` : undefined });
+      continue;
+    }
+    down.push(inbox);
+    const alerted = await alertInboxDown(supabase, clientId, { adminEmail: false });
+    if (alerted.emailed) emailed.push(inbox);
+    lines.push({ client: name, inbox, state, clientEmailed: alerted.emailed });
   }
-  return { checked, down, emailed, errors };
+  let adminEmailed = false;
+  const summary = inboxSummary(lines);
+  if (summary && !(await summaryWentToday(supabase))) {
+    const sent = await sendAdminEmail(summary.subject, summary.body);
+    adminEmailed = sent.ok;
+    if (!sent.ok) errors.push(`Summary email not sent: ${sent.reason}`);
+  }
+  return { checked, down, emailed, errors, adminEmailed };
 }
