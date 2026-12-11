@@ -923,8 +923,9 @@ async function readClientLeads(ctx: Context, messages: OutreachMessageView[]) {
     const read = await readCampaignLeads(id);
     const record = rupertRecord(messages, ctx, id);
     const retired = !ctx.campaignIds.includes(id);
-    // Fewer leads than Rupert pushed there (none, or short by more than 20%): a read that can't be trusted.
-    const short = read.items && record.pushed > 0 && (read.items.length === 0 || read.items.length < record.pushed * 0.8);
+    // Fewer leads than Rupert pushed there (none, or short by more than 20% and by at least 5): a read that
+    // can't be trusted. A handful missing is a real desync to show and Sync, not a bad read.
+    const short = read.items && record.pushed > 0 && (read.items.length === 0 || (read.items.length < record.pushed * 0.8 && record.pushed - read.items.length >= 5));
     if (short) readError = readError ?? "Instantly returned fewer leads than expected";
     if (!read.items) readError = readError ?? read.error;
     else {
