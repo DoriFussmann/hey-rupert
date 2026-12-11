@@ -1190,7 +1190,7 @@ export function verifyCell(rows: LeadRow[], target: number): Cell {
   if (rows.length === 0) return cell("na", "None", "No lead to verify: nothing to add this week.");
   const sum = verifySummary(rows, target);
   const line = `${verifyLine(sum)}.`;
-  if (!sum.done) return cell("pending", `${rows.filter((r) => !pendingIn(r)).length} / ${rows.length}`, `Verifying: ${line}`);
+  if (!sum.done) return cell("pending", `${rows.filter((r) => r.verifiedBefore || !pendingIn(r)).length} / ${rows.length}`, `Verifying: ${line}`);
   if (sum.errors) return cell("watch", `Ready ${sum.ready} / ${target}`, `${line} ${sum.errors} couldn't be checked: Retry failed.`);
   return cell("ok", `Ready ${sum.ready} / ${target}`, sum.toReplace ? `${line} Next: Replacements.` : line);
 }

@@ -121,7 +121,7 @@ const SLOT_LABEL: Partial<Record<SlotEnd, LeadProgress>> = {
  * One listed lead, and under it, in the same cell, every investor that replaced it (a replacement
  * that failed is struck through and replaced in turn), labelled "Replaced by".
  */
-function LeadCell({ l, chain, progress, end }: { l: LeadRow; chain: LeadRow[]; progress: ((l: LeadRow) => LeadProgress) | null; end?: SlotEnd }) {
+function LeadCell({ l, chain, progress, end, sep = "" }: { l: LeadRow; chain: LeadRow[]; progress: ((l: LeadRow) => LeadProgress) | null; end?: SlotEnd; sep?: string }) {
   const all = [l, ...chain];
   const last = all[all.length - 1];
   const statusOf = (row: LeadRow) => {
@@ -131,7 +131,7 @@ function LeadCell({ l, chain, progress, end }: { l: LeadRow; chain: LeadRow[]; p
     return p;
   };
   return (
-    <li className="border-t border-border px-sm py-xs text-[13px]">
+    <li className={`border-t border-border px-sm py-xs text-[13px] ${sep}`}>
       <LeadLine l={l} p={statusOf(l)} />
       {chain.map((r) => (
         <div key={r.messageId} className="mt-xs border-l-2 border-primary/40 pl-xs">
@@ -155,24 +155,64 @@ function chainOf(l: LeadRow, rows: LeadRow[]) {
   return out;
 }
 
-/**
- * The leads, two to a row on wide screens (1 | 2, then 3 | 4: left to right, then down) and one
- * column on narrow ones. The header repeats over each column. Replacements sit inside their lead's cell.
- */
-function Rows({ rows, progress, only, slots }: { rows: LeadRow[]; progress: ((l: LeadRow) => LeadProgress) | null; only?: (l: LeadRow) => boolean; slots?: Record<string, SlotEnd> }) {
-  const listed = rows.filter((r) => !isReplacementRow(r)).filter((r) => !only || only(r));
+// Three leads to a row from ~1280px, two from ~900px, one below; a subtle left border + padding on columns 2 and 3.
+const COLS = "grid grid-cols-1 gap-x-lg min-[900px]:grid-cols-2 min-[1280px]:grid-cols-3";
+const SEP =
+  "min-[900px]:max-[1279px]:[&:nth-child(2n)]:border-l min-[900px]:max-[1279px]:[&:nth-child(2n)]:border-l-border min-[900px]:max-[1279px]:[&:nth-child(2n)]:pl-md " +
+  "min-[1280px]:[&:nth-child(3n+2)]:border-l min-[1280px]:[&:nth-child(3n+2)]:border-l-border min-[1280px]:[&:nth-child(3n+2)]:pl-md " +
+  "min-[1280px]:[&:nth-child(3n)]:border-l min-[1280px]:[&:nth-child(3n)]:border-l-border min-[1280px]:[&:nth-child(3n)]:pl-md";
+
+/** The leads in a table: header repeated over each column, leads left to right then down. Replacements sit inside their lead's cell. */
+function Table({ listed, rows, progress, slots }: { listed: LeadRow[]; rows: LeadRow[]; progress: ((l: LeadRow) => LeadProgress) | null; slots?: Record<string, SlotEnd> }) {
   return (
     <div className="mt-xs">
-      <div className="grid grid-cols-1 gap-x-lg xl:grid-cols-2">
-        <Header />
-        {listed.length > 1 ? <Header className="hidden xl:grid" /> : null}
+      <div className={COLS}>
+        <div className={SEP}>
+          <Header />
+        </div>
+        {listed.length > 1 ? (
+          <div className={`hidden min-[900px]:block ${SEP}`}>
+            <Header />
+          </div>
+        ) : null}
+        {listed.length > 2 ? (
+          <div className={`hidden min-[1280px]:block ${SEP}`}>
+            <Header />
+          </div>
+        ) : null}
       </div>
-      <ul aria-label="Leads" className="grid grid-cols-1 gap-x-lg xl:grid-cols-2">
+      <ul aria-label="Leads" className={COLS}>
         {listed.map((l) => (
-          <LeadCell key={l.messageId} l={l} chain={chainOf(l, rows)} progress={progress} end={slots?.[l.messageId]} />
+          <LeadCell key={l.messageId} l={l} chain={chainOf(l, rows)} progress={progress} end={slots?.[l.messageId]} sep={SEP} />
         ))}
       </ul>
     </div>
+  );
+}
+
+/**
+ * The leads. `split` (steps 7 and 8): two bordered sub-tables, "Already verified" (verified in the last
+ * 180 days, never re-checked) then "To verify" (what the check runs on; a lead stays there with its result).
+ */
+function Rows({ rows, progress, only, slots, split }: { rows: LeadRow[]; progress: ((l: LeadRow) => LeadProgress) | null; only?: (l: LeadRow) => boolean; slots?: Record<string, SlotEnd>; split?: boolean }) {
+  const listed = rows.filter((r) => !isReplacementRow(r)).filter((r) => !only || only(r));
+  if (!split) return <Table listed={listed} rows={rows} progress={progress} slots={slots} />;
+  const already = listed.filter((l) => l.verifiedBefore);
+  const toVerify = listed.filter((l) => !l.verifiedBefore);
+  const section = (title: string, list: LeadRow[]) =>
+    list.length ? (
+      <section className="mt-xs rounded-md border border-border px-sm pb-xs pt-xs">
+        <h4 className="text-[12px] font-medium uppercase tracking-label text-secondary">
+          {title} ({list.length})
+        </h4>
+        <Table listed={list} rows={rows} progress={progress} slots={slots} />
+      </section>
+    ) : null;
+  return (
+    <>
+      {section("Already verified", already)}
+      {section("To verify", toVerify)}
+    </>
   );
 }
 
@@ -233,7 +273,7 @@ export function LeadList({ view }: { view: GuidedView }) {
               </>
             }
           >
-            <Rows rows={mine} progress={null} />
+            <Rows rows={mine} progress={null} split />
           </ClientPanel>
         );
       })}
@@ -272,7 +312,7 @@ export function VerifyTables({ view }: { view: GuidedView }) {
             </div>
           );
         }
-        const checked = rows.filter((r) => !isReplacementRow(r) && r.webState !== "pending" && r.hunterState !== "pending" && r.swapState !== "pending").length;
+        const checked = rows.filter((r) => !isReplacementRow(r) && (r.verifiedBefore || (r.webState !== "pending" && r.hunterState !== "pending" && r.swapState !== "pending"))).length;
         return (
           <ClientPanel
             key={c.id}
@@ -282,13 +322,13 @@ export function VerifyTables({ view }: { view: GuidedView }) {
             onToggle={() => toggle(c.id)}
             summary={
               <>
-                {sum.done ? null : <span className="font-mono text-heading">{`${checked} / ${sum.total} checked · `}</span>}
+                {sum.done ? null : <span className="font-mono text-heading">{`${checked} of ${sum.total} verified · ${sum.total - checked} to check · `}</span>}
                 {verifyLine(sum)}
                 {sum.errors ? <span className="text-error"> · {sum.errors} to retry</span> : null}
               </>
             }
           >
-            <Rows rows={rows} progress={progress} slots={leadPrep(rows, { target: targetOf(view, c.id) }).slots} />
+            <Rows rows={rows} progress={progress} slots={leadPrep(rows, { target: targetOf(view, c.id) }).slots} split />
           </ClientPanel>
         );
       })}
