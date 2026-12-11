@@ -387,28 +387,3 @@ export async function cancelContactSchedules(db: Db, contactId: string, cancel: 
   }
   return out;
 }
-
-/** The settings key that records the day the Wednesday reminder went out. */
-export const REMINDER_KEY = "reminder_sent_on";
-
-/**
- * Claims today's reminder, so two runs at once (or a retry) send one email.
- * One conditional update: it changes the saved day only if it is not
- * already today. `release` gives the day back when the email then fails.
- */
-export async function claimReminderDay(db: Db, day: string): Promise<{ claimed: boolean; error?: string }> {
-  const created = await db.from("newsletter_settings").insert({ key: REMINDER_KEY, value: { text: "" } });
-  if (created?.error && created.error.code !== "23505") return { claimed: false, error: sendErrorMessage(created.error) };
-  const { data, error } = await db
-    .from("newsletter_settings")
-    .update({ value: { text: day }, updated_at: new Date().toISOString() })
-    .eq("key", REMINDER_KEY)
-    .neq("value->>text", day)
-    .select("key");
-  if (error) return { claimed: false, error: sendErrorMessage(error) };
-  return { claimed: (data ?? []).length > 0 };
-}
-
-export async function releaseReminderDay(db: Db, day: string): Promise<void> {
-  await db.from("newsletter_settings").update({ value: { text: "" }, updated_at: new Date().toISOString() }).eq("key", REMINDER_KEY).eq("value->>text", day);
-}

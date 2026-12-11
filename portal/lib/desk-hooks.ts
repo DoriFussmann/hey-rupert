@@ -498,3 +498,42 @@ export function recordMaterialsReopened(supabase: ServiceClient, clientId: strin
     return recorded(clientId, opened.id);
   });
 }
+
+// ---------------------------------------------------------------------------
+// Investor Inbox
+
+/**
+ * A note on the client's Desk that replies were passed to their Investor Inbox (the daily client
+ * email, lib/outreach/reply-notify-server.ts). An Update: a record that starts closed, with a link
+ * to the inbox. Recorded once per run (`ref`).
+ */
+export function recordInvestorReplies(
+  supabase: ServiceClient,
+  clientId: string,
+  note: { ref: string; title: string; body: string; href: string },
+) {
+  return quietly("investor replies", async () => {
+    const already = await isRecorded(supabase, clientId, note.ref);
+    if (already) return recorded(clientId, already);
+    const adminName = await deskAdminName(supabase);
+    const opened = must(
+      await openDeskItem(supabase, {
+        clientId,
+        type: "update",
+        step: "campaign",
+        source: "step",
+        sourceHref: note.href,
+        sourceRef: note.ref,
+        openedBy: "admin",
+        title: note.title,
+        message: {
+          author: "admin",
+          authorName: adminName,
+          body: note.body,
+          attachments: [{ kind: "link", url: note.href, label: "Open your Investor Inbox" }],
+        },
+      }),
+    );
+    return recorded(clientId, opened.id);
+  });
+}

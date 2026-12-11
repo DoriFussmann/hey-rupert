@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { REMINDER_KEY, cancelContactSchedules, claimReminderDay, failureNote, releaseReminderDay, runCancelSchedule, runSendIssue, uncertainNote, type SendMessage, type SendResult } from "./send-run.ts";
+import { cancelContactSchedules, failureNote, runCancelSchedule, runSendIssue, uncertainNote, type SendMessage, type SendResult } from "./send-run.ts";
 
 import { FakeDb } from "./fake-db.ts";
 
@@ -304,15 +304,4 @@ test("a contact with send records cannot be deleted (on delete restrict)", async
   assert.equal(removed.error?.code, "23503");
   assert.equal(db.tables.newsletter_contacts.length, 1);
   assert.equal(db.tables.newsletter_sends[0].contact_id, ids[0]);
-});
-
-test("the reminder day is claimed once, even by two runs at once, and can be given back", async () => {
-  const db = new FakeDb();
-  const [a, b] = await Promise.all([claimReminderDay(db, "2026-12-02"), claimReminderDay(db, "2026-12-02")]);
-  assert.equal([a.claimed, b.claimed].filter(Boolean).length, 1);
-  assert.equal((await claimReminderDay(db, "2026-12-02")).claimed, false);
-  assert.equal(db.tables.newsletter_settings.find((r) => r.key === REMINDER_KEY)?.value && (db.tables.newsletter_settings.find((r) => r.key === REMINDER_KEY)!.value as { text: string }).text, "2026-12-02");
-  await releaseReminderDay(db, "2026-12-02");
-  assert.equal((await claimReminderDay(db, "2026-12-02")).claimed, true, "after a failed email, a retry can send");
-  assert.equal((await claimReminderDay(db, "2026-12-09")).claimed, true, "next week is a new day");
 });

@@ -101,7 +101,7 @@ export default async function ProspectPage({ params }: { params: { id: string } 
                     </a>
                   ) : null}
                   <p className="mt-xs text-muted">{emailLine("Prep email (30 min before)", call.prep_email_status, call.prep_email_at, call.prep_email_error)}</p>
-                  <p className="text-muted">{emailLine("Check-in (after the call)", call.checkin_email_status, call.checkin_email_at)}</p>
+                  {call.checkin_email_status ? <p className="text-muted">{emailLine("Check-in (after the call)", call.checkin_email_status, call.checkin_email_at)}</p> : null}
                   {call.cancellation_reason ? <p className="text-muted">Cancelled: {call.cancellation_reason}</p> : null}
                 </li>
               ))}

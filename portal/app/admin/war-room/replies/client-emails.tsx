@@ -2,9 +2,9 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { previewDigestAction, sendDigestNowAction } from "@/app/admin/outreach-live-actions";
+import { previewDigestAction } from "@/app/admin/outreach-live-actions";
 import { formatDateTime } from "@/lib/format";
-import type { DigestStatus } from "@/lib/outreach/reply-notify";
+import { digestStatusText, type DigestStatus } from "@/lib/outreach/reply-notify";
 
 const button =
   "rounded-md border border-border bg-surface px-sm py-xs text-body-sm text-secondary transition-colors duration-hover hover:text-heading disabled:opacity-40";
@@ -19,19 +19,10 @@ export type ClientEmailRow = {
   lastSentAt: string | null;
 };
 
-const STATUS_TEXT: Record<DigestStatus, (row: ClientEmailRow) => string> = {
-  nothing: (row) => (row.pending ? `${row.pending} waiting for you · nothing passed yet` : "Nothing to send"),
-  off: (row) => `Off · ${row.toSend} passed, not emailed`,
-  held: (row) => `Held · ${row.pending} still waiting for you`,
-  scheduled: (row) => `Goes at 5pm Eastern · ${row.toSend} ${row.toSend === 1 ? "reply" : "replies"}`,
-  due: (row) => `Going now · ${row.toSend} ${row.toSend === 1 ? "reply" : "replies"}`,
-};
-
-function Row({ row, enabled }: { row: ClientEmailRow; enabled: boolean }) {
+function Row({ row }: { row: ClientEmailRow }) {
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState<{ to: string; subject: string; body: string } | null>(null);
   const [message, setMessage] = useState<{ error: boolean; text: string } | null>(null);
-  const [sent, setSent] = useState(false);
 
   async function showPreview() {
     if (preview) return setPreview(null);
@@ -46,40 +37,19 @@ function Row({ row, enabled }: { row: ClientEmailRow; enabled: boolean }) {
     }
   }
 
-  async function sendNow() {
-    if (!window.confirm(`Email ${row.clientName || "this client"} now about the ${row.toSend} ${row.toSend === 1 ? "reply" : "replies"} in their Investor Inbox?`)) return;
-    setBusy(true);
-    setMessage(null);
-    try {
-      const result = await sendDigestNowAction(row.clientId);
-      if (!result.ok) setMessage({ error: true, text: result.error });
-      else {
-        setSent(true);
-        setMessage({ error: false, text: "Sent." });
-      }
-    } finally {
-      setBusy(false);
-    }
-  }
-
   return (
     <li className="px-lg py-sm text-body-sm">
       <div className="flex flex-wrap items-center gap-sm">
         <Link prefetch={false} href={`/admin/war-room/replies?client=${row.clientId}`} className="text-heading hover:text-primary">
           {row.clientName || "Unnamed client"}
         </Link>
-        <span className="text-secondary">{sent ? "Sent just now" : STATUS_TEXT[row.status](row)}</span>
+        <span className="text-secondary">{digestStatusText(row.status, row.toSend)}</span>
         {row.otherNew > 0 ? <span className="text-muted">· {row.otherNew} other to count in it</span> : null}
         {row.lastSentAt ? <span className="text-muted">· last email {formatDateTime(row.lastSentAt)}</span> : null}
         <span className="ml-auto flex gap-sm">
           {row.toSend > 0 ? (
             <button type="button" className={button} disabled={busy} onClick={showPreview}>
               {preview ? "Hide Email" : "Preview Email"}
-            </button>
-          ) : null}
-          {row.toSend > 0 && enabled && !sent ? (
-            <button type="button" className={button} disabled={busy} onClick={sendNow}>
-              Send Now
             </button>
           ) : null}
         </span>
@@ -103,7 +73,7 @@ export function ClientEmails({ enabled, rows }: { enabled: boolean; rows: Client
         <h2 className="text-h4">Client Emails</h2>
         <span className={`text-body-sm ${enabled ? "text-secondary" : "text-error"}`}>{enabled ? "On" : "Off"}</span>
         <p className="w-full text-body-sm text-muted">
-          One email per client at 5pm Eastern about what you passed to their Investor Inbox that day, held until none of their replies waits for you.
+          One email a day per client at 5pm Pacific about what you passed to their Investor Inbox since the last one, with a note on their Desk. Replies still waiting for you don&apos;t hold it.
           {enabled ? " " : " Off: passing a reply puts it in the client's portal without emailing them. "}
           <Link prefetch={false} href="/admin/forms/emails" className="text-primary hover:text-primary-hover">
             Edit the wording or switch it {enabled ? "off" : "on"} in Forms → Emails (New in Your Investor Inbox)
@@ -116,7 +86,7 @@ export function ClientEmails({ enabled, rows }: { enabled: boolean; rows: Client
       ) : (
         <ul className="divide-y divide-border">
           {rows.map((row) => (
-            <Row key={row.clientId} row={row} enabled={enabled} />
+            <Row key={row.clientId} row={row} />
           ))}
         </ul>
       )}

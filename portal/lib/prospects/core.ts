@@ -487,7 +487,6 @@ const MINUTE = 60_000;
 /** Resend schedules up to 30 days ahead; keep a margin. */
 export const SCHEDULE_HORIZON_MS = 29 * 24 * 60 * MINUTE;
 export const PREP_LEAD_MS = 30 * MINUTE;
-export const CHECKIN_AFTER_MS = 15 * MINUTE;
 /** Follow-up reminder: this long after the outcome, when they haven't become a client. */
 export const REMINDER_AFTER_MS = 3 * 24 * 60 * MINUTE;
 
@@ -502,16 +501,6 @@ export function prepSendAt(start: string | null, end: string | null, nowMs: numb
   const sendMs = startMs - PREP_LEAD_MS;
   if (sendMs - nowMs > SCHEDULE_HORIZON_MS) return { at: null, reason: "More than 29 days ahead; the daily check schedules it later." };
   if (sendMs <= nowMs + MINUTE) return { at: new Date(nowMs).toISOString(), now: true };
-  return { at: new Date(sendMs).toISOString(), now: false };
-}
-
-/** The check-in to log the outcome: 15 minutes after the call ends. */
-export function checkinSendAt(start: string | null, end: string | null, nowMs: number): SendAt {
-  const endMs = end ? Date.parse(end) : start ? Date.parse(start) + 30 * MINUTE : NaN;
-  if (Number.isNaN(endMs)) return { at: null, reason: "The booking has no time." };
-  const sendMs = endMs + CHECKIN_AFTER_MS;
-  if (sendMs - nowMs > SCHEDULE_HORIZON_MS) return { at: null, reason: "More than 29 days ahead; the daily check schedules it later." };
-  if (sendMs <= nowMs + MINUTE) return { at: null, reason: "The call ended a while ago." };
   return { at: new Date(sendMs).toISOString(), now: false };
 }
 
@@ -627,23 +616,6 @@ export function prepEmail(prospect: ProspectForEmail, call: CallForEmail, pageUr
       section("The company", companyHtml) +
       section("Ask", ask) +
       section("Watch out", list((b?.watchOuts ?? []).map(esc))),
-  );
-  return { subject, text, html };
-}
-
-/** The check-in after the call: log how it went. */
-export function checkinEmail(prospect: { name: string; companyName: string | null }, pageUrl: string): EmailParts {
-  const who = prospect.name || "the founder";
-  const subject = `How did the call with ${who}${prospect.companyName ? ` (${prospect.companyName})` : ""} go?`;
-  const text = [
-    `Log the outcome while it's fresh: good fit, undecided, not a fit, or no-show, with a few notes.`,
-    `Then draft the follow-up email from your notes, or convert them to a client.`,
-    "",
-    pageUrl,
-  ].join("\n");
-  const html = shell(
-    subject,
-    `<tr><td style="padding:24px 28px 0"><h1 style="margin:0 0 8px;font-size:20px;font-weight:600;color:${INK}">${esc(subject)}</h1>${para("Log the outcome while it's fresh, with a few notes. Then draft the follow-up email from them, or convert them to a client.")}${button(pageUrl, "Log the outcome")}</td></tr>`,
   );
   return { subject, text, html };
 }

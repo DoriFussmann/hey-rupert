@@ -308,7 +308,7 @@ const INVESTOR_REPLIES_TEMPLATE: EmailTemplateDefinition = {
   group: "client",
   title: "New in Your Investor Inbox",
   trigger:
-    "Once a day at 5pm Eastern, to each client with replies you passed to their Investor Inbox that day, and only when none of their replies is still waiting for you (otherwise it goes the moment you pass the last one). Pass and Notify Now sends it at once. Nothing is sent for a day with only Other Replies. Off until you switch it on.",
+    "Once a day at 5pm Pacific, to each client with replies you passed to their Investor Inbox since the last one, with a note on their Desk. Replies still waiting for you don't hold it; they go in the next day's. Nothing is sent for a day with only Other Replies. Off until you switch it on.",
   subject: "Investor replies in your portal",
   body: [
     "{greeting}",

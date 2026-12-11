@@ -3,7 +3,7 @@ import { isServiceRoleConfigured } from "@/lib/env";
 import { dailyProspectSweep } from "@/lib/prospects/server";
 import { cronLogged } from "@/lib/cron-log";
 
-// Vercel Cron, daily: schedules the prep and check-in emails for calls that
+// Vercel Cron, daily: schedules the prep email for calls that
 // were too far ahead when booked, retries failed briefs, and sends one
 // reminder about good-fit prospects who aren't clients 3 days after the call.
 // Same CRON_SECRET check as the other crons.
