@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { confirmStepAction, continueStageAction, holdClientAction, runStepAction, setDayChoiceAction, startOverAction } from "@/app/admin/readiness-actions";
+import { confirmStepAction, continueStageAction, runStepAction, setDayChoiceAction, startOverAction } from "@/app/admin/readiness-actions";
 import { StepView } from "@/app/admin/readiness/step-views";
 import { StateIcon } from "@/app/admin/war-room/state-icon";
 import { monthDay } from "@/lib/outreach/readiness";
@@ -60,7 +60,7 @@ export function GuidedFlow({ view, choices, initialStep }: { view: GuidedView; c
   const [selected, setSelected] = useState(initialStep);
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<{ kind: "ok" | "note" | "error"; text: string } | null>(null);
-  const [warning, setWarning] = useState<{ kind: "redo"; n: number; loses: number[] } | { kind: "unhold"; clientId: string; company: string } | { kind: "startOver" } | null>(null);
+  const [warning, setWarning] = useState<{ kind: "redo"; n: number; loses: number[] } | { kind: "startOver" } | null>(null);
   // Auto steps computed since the page opened them (so an error shows a Retry instead of looping).
   const tried = useRef(new Set<string>());
   const lastKick = useRef(0);
@@ -173,8 +173,6 @@ export function GuidedFlow({ view, choices, initialStep }: { view: GuidedView; c
     tried.current.delete(autoKey);
     void run(selected);
   };
-  const onHold = (clientId: string, company: string, hold: boolean) =>
-    hold ? act(`hold-${clientId}`, () => holdClientAction(weekStart, clientId, true)) : setWarning({ kind: "unhold", clientId, company });
   const onDayChoice = (clientId: string, day: string, sending: boolean) => act(`day-${clientId}-${day}`, () => setDayChoiceAction(weekStart, clientId, day, sending));
   const weekIndex = choices.findIndex((c) => c.weekStart === weekStart);
   const gate = canConfirm(flow, selected, { states: view.clientStates[selected] ?? {}, complete: complete(selected), names: Object.fromEntries(view.clients.map((c) => [c.id, c.company])) });
@@ -283,7 +281,7 @@ export function GuidedFlow({ view, choices, initialStep }: { view: GuidedView; c
             <div role="alertdialog" aria-label="Re-do this step" className="mt-sm rounded-md border border-warning/40 bg-background p-sm text-[13px]">
               <p className="text-heading">
                 {warning.n === 17 && !flow.ran[17]
-                  ? "This pushes the week's verified leads to Instantly, for every client not held out. A push can't be undone."
+                  ? "This pushes the week's verified leads to Instantly, for every client sending this week. A day whose full pace waits for Go Live is loaded at today's cap; the rest wait for the evening push after approval. A push can't be undone."
                   : `${isAutoStep(warning.n) ? "Computing" : "Re-doing"} step ${displayNo(warning.n)} again clears ${warning.loses.filter((k) => k !== warning.n && isAvailable(k)).length ? `steps ${warning.loses.filter((k) => k !== warning.n && isAvailable(k)).map(displayNo).join(", ")}` : "its confirmation"}: they need to be confirmed again.`}
                 {warning.n === VERIFY_STEP ? " Only leads that errored are checked again; a lead that passed never is." : ""}
                 {warning.n === REPLACE_STEP ? " Replacements that errored are checked again and the pipeline is read afresh; a lead that passed is never touched." : ""}
@@ -302,23 +300,10 @@ export function GuidedFlow({ view, choices, initialStep }: { view: GuidedView; c
           ) : null}
           {warning?.kind === "startOver" ? (
             <div role="alertdialog" aria-label="Start over" className="mt-sm rounded-md border border-warning/40 bg-background p-sm text-[13px]">
-              <p className="text-heading">Start this week over? Every step is un-confirmed and computed again. Held clients and the day choices stay.</p>
+              <p className="text-heading">Start this week over? Every step is un-confirmed and computed again. The day choices stay.</p>
               <div className="mt-sm flex gap-sm">
                 <button type="button" className={primary} onClick={() => act("startOver", () => startOverAction(weekStart), undefined, () => setSelected(1))}>
                   Start over
-                </button>
-                <button type="button" className={button} onClick={() => setWarning(null)}>
-                  Cancel
-                </button>
-              </div>
-            </div>
-          ) : null}
-          {warning?.kind === "unhold" ? (
-            <div role="alertdialog" aria-label="Bring the client back" className="mt-sm rounded-md border border-warning/40 bg-background p-sm text-[13px]">
-              <p className="text-heading">Bringing {warning.company} back clears steps 3 onward for everyone: none of them covered it.</p>
-              <div className="mt-sm flex gap-sm">
-                <button type="button" className={primary} onClick={() => act(`hold-${warning.clientId}`, () => holdClientAction(weekStart, warning.clientId, false))}>
-                  Bring back
                 </button>
                 <button type="button" className={button} onClick={() => setWarning(null)}>
                   Cancel
@@ -372,7 +357,6 @@ export function GuidedFlow({ view, choices, initialStep }: { view: GuidedView; c
           n={selected}
           view={view}
           busy={Boolean(busy) || view.lock != null}
-          onHold={onHold}
           onDayChoice={onDayChoice}
           weekNav={{ prev: weekIndex > 0 ? choices[weekIndex - 1] : null, next: weekIndex >= 0 && weekIndex < choices.length - 1 ? choices[weekIndex + 1] : null }}
         />

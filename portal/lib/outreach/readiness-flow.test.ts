@@ -254,14 +254,14 @@ test("summary email preview: per client, held clients named, watches listed, and
       { company: "Dex World", held: true, sendingDays: "5", prep: null, watches: [] },
     ],
   });
-  assert.equal(email.subject, "Weekly Readiness · week of Dec 7 · 1 client ready, 1 held out");
+  assert.equal(email.subject, "Weekly Readiness · week of Dec 7 · 1 client ready, 1 not sending");
   assert.ok(email.text.startsWith(email.subject));
   // The lead-prep words (CEO, 2026-12-06): swapped and replaced are not inside "verified"; then the funds not reached.
   assert.match(
     email.text,
     /Argentl\n- Sending days: 5\n- Last lead-prep run: ready 33 of 33 \(to add 25 \+ 8 spares\): verified as listed 28 · swapped 2 · replaced 3\n- Funds not reached this week:\n  · Acme Ventures \(Ann Lee\): Bounced before\. No one else at this fund to Swap in\.\n- Watch: Copy: words differ/,
   );
-  assert.match(email.text, /Held out of this week: Dex World\./);
+  assert.match(email.text, /Not sending this week: Dex World\./);
   assert.match(email.text, /The push to Instantly \(steps 17 and 18\) isn't available yet/);
   assert.ok(email.text.trimEnd().endsWith("Open: https://portal.example/admin/readiness?week=2026-12-07"));
   assert.doesNotMatch(summaryEmail({ weekStart: "2026-12-07", portalUrl: "p", pushAvailable: true, clients: [] }).text, /isn't available yet/);

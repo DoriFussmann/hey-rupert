@@ -14,7 +14,6 @@ import { loadDecisions } from "@/lib/match/corrections-server";
 import { emailKey } from "@/lib/match/verify";
 import { classifyLeadsDetailed, runCheckStage, type StageLead, type StageResult } from "@/lib/outreach/presend-server";
 import { PORTAL_URL } from "@/lib/portal-url";
-import { loadLastWeekLessons } from "@/lib/outreach/daily-check-server";
 import { compareCampaignCopy, isWarning, warningEmails, type EmailCompare } from "@/lib/outreach/copy-diff";
 import { asSourceBucket, BUCKET_LABEL, SOURCE_BUCKETS, type SourceBucket } from "@/lib/outreach/source-copy";
 import { loadWarRoom, type WarRoom } from "@/lib/outreach/war-room-server";
@@ -108,6 +107,12 @@ import {
   landedCell,
   plannedDays,
   plannedByDayOf,
+  forecastSettings,
+  goLiveForecastFrom,
+  goLiveForecastHint,
+  goLivePushSplit,
+  weekScope,
+  type ScopeStatus,
   pushCell,
   type LandedCampaign,
   type PushNumbers,
@@ -151,6 +156,55 @@ export async function readinessScope(supabase: ServiceClient): Promise<{ clients
   return { clients, error };
 }
 
+
+/** One row of step 2: every non-archived client, whether it sends this week and why not. */
+export type ScopeRow = { id: string; company: string; testPilot: boolean; status: ScopeStatus };
+
+/**
+ * The week's scope (CEO, 2026-12-11; replaces Hold out): `rows` lists every non-archived client for
+ * step 2; `out` holds the ids of readinessScope's clients that don't send any day of the week (by
+ * live state and the merged day choices the plan reads, `planChoices`), plus any held out in a week
+ * stored before. Every later step covers only the others. Read only: nothing here is written.
+ */
+async function weekScopeOf(supabase: ServiceClient, weekStart: string, week: Pick<WeekRecord, "results" | "flow">) {
+  const [clientsRes, campaignsRes, scope, thisWeek] = await Promise.all([
+    supabase.from("clients").select("id, company_name, is_test_pilot").is("archived_at", null),
+    supabase.from("outreach_campaigns").select("client_id, live_at, send_start_day, paused_at, stopped_by"),
+    readinessScope(supabase),
+    thisWeekChoices(supabase, weekStart),
+  ]);
+  // The choices the plan reads (step 3's once confirmed, This Week's on top), as planChoices merges them.
+  const confirmed = confirmedChoices(week);
+  const campaigns = new Map(((campaignsRes.data ?? []) as Row[]).map((row) => [String(row.client_id), row]));
+  const statusFor = (id: string, testPilot: boolean, choices: Record<string, boolean> | undefined) => {
+    const campaign = campaigns.get(id);
+    return weekScope({
+      weekStart,
+      live: Boolean(campaign?.live_at),
+      testPilot,
+      sendStartDay: s(campaign?.send_start_day),
+      paused: Boolean(campaign?.paused_at),
+      stoppedBy: s(campaign?.stopped_by),
+      held: week.flow.held.includes(id),
+      choices,
+    });
+  };
+  const rows: ScopeRow[] = ((clientsRes.data ?? []) as Row[])
+    .map((c) => {
+      const id = String(c.id);
+      const testPilot = c.is_test_pilot === true;
+      return { id, company: String(c.company_name ?? "Client"), testPilot, status: statusFor(id, testPilot, mergeClientChoices(confirmed[id], thisWeek[id]) ?? undefined) };
+    })
+    .sort((a, b) => Number(b.status.sending) - Number(a.status.sending) || a.company.localeCompare(b.company));
+  const sending = new Set(rows.filter((r) => r.status.sending).map((r) => r.id));
+  const out = scope.clients.filter((c) => !sending.has(c.id)).map((c) => c.id);
+  // Steps 2 and 3 (and their re-do) judge the scope without step 3's own choices: a client whose every
+  // day step 3 turned off is still in step 3's table, so it can be recomputed and turned back on.
+  const outBeforeStep3 = scope.clients.filter((c) => !statusFor(c.id, false, thisWeek[c.id]).sending).map((c) => c.id);
+  const error = clientsRes.error?.message ?? campaignsRes.error?.message ?? scope.error;
+  const heldWith = (ids: string[]) => ({ ...week.flow, held: Array.from(new Set([...week.flow.held, ...ids])) }) as FlowState;
+  return { rows, scope: { clients: scope.clients, error }, out, outBeforeStep3, flow: heldWith(out), flowBeforeStep3: heldWith(outBeforeStep3) };
+}
 
 // ---------------------------------------------------------------------------
 // Stored state
@@ -384,7 +438,12 @@ type Context = {
   now: number;
   messages: () => Promise<OutreachMessageView[]>;
   data: () => Promise<CampaignData>;
-  plan: () => Promise<{ plan: WeekPlan; paused: boolean; sendStartDay: string | null; launchDay: string }>;
+  /**
+   * The week's plan, at step 3's numbers: a client whose Send Day 11 falls in the week and whose Go
+   * Live isn't approved is planned at full pace from day 11 (`forecastFrom`). `real`: the same week at
+   * the caps sending has now (equal to `plan` when there is no forecast): step 17 loads only those.
+   */
+  plan: () => Promise<{ plan: WeekPlan; real: WeekPlan; forecastFrom: string | null; paused: boolean; sendStartDay: string | null; launchDay: string }>;
   campaignIds: string[];
   /** Campaign id → its label (the copy group, or "Campaign" for a single one). */
   labels: Map<string, string>;
@@ -428,12 +487,14 @@ function contextFor(supabase: ServiceClient, client: ScopeClient, weekStart: str
     const available = dripQueue(m, { delayDays: d.settings.wave2_delay_days, releasedEarly: Boolean(client.campaign.wave2_pushed_at), limit: 0 }).filter(
       (x) => x.send_check !== "fail",
     ).length;
-    const result = weekPlan({
+    const holds = withChoices(d.holds, choices);
+    const forecastFrom = goLiveForecastFrom({ start: d.paceStart, settings: d.settings, weekStart, holds, today: d.holds.today });
+    const planWith = (settings: typeof d.settings) => weekPlan({
       weekStart,
       launchDay: d.launchDay,
       paceStart: d.paceStart,
       sendStartDay: d.sendStartDay,
-      settings: d.settings,
+      settings,
       followups: d.followups,
       contacts: m,
       waiting,
@@ -443,9 +504,11 @@ function contextFor(supabase: ServiceClient, client: ScopeClient, weekStart: str
       // Step 3's confirmed day choices: an unchecked day sends nothing, a checked holiday sends.
       sendingOn: sendingOnFrom(choices),
       // The Soft Launch counts Send Days: the client's holds, with this week's choices on top.
-      holds: withChoices(d.holds, choices),
+      holds,
     });
-    return { plan: result, paused, sendStartDay: d.sendStartDay, launchDay: d.launchDay };
+    const real = planWith(d.settings);
+    const result = forecastFrom ? planWith(forecastSettings(d.settings, forecastFrom)) : real;
+    return { plan: result, real, forecastFrom, paused, sendStartDay: d.sendStartDay, launchDay: d.launchDay };
   });
   const reads = new Map<string, Promise<{ read: CampaignRead | null; raw: unknown; error: string | null }>>();
   const campaign = (id: string) => {
@@ -510,7 +573,9 @@ function rupertRecord(messages: OutreachMessageView[], ctx: Context, id: string)
 
 
 async function campaignStep(ctx: Context, shared: Shared): Promise<StepResult> {
-  const [cells, { plan }, d] = await Promise.all([warRoomCells(shared, ctx.client.id), ctx.plan(), ctx.data()]);
+  // Instantly's limits follow the real caps (the evening push sets them): a day planned at full pace
+  // before Go Live is approved is still at 15 there, so it is checked against the real plan.
+  const [cells, { real: plan }, d] = await Promise.all([warRoomCells(shared, ctx.client.id), ctx.plan(), ctx.data()]);
   const sending = plan.days.filter((x) => x.sending);
   const firstCap = sending[0]?.cap ?? 0;
   const maxCap = Math.max(0, ...sending.map((x) => x.cap));
@@ -619,6 +684,12 @@ async function requiredFor(ctx: Context): Promise<Required> {
   return requiredOf({ slots: capacityOf(plan).slots, unsent: unsentOf(messages), waiting: plan.waiting, available: plan.available });
 }
 
+/** Step 2 for one live client: sending this week or not, and why (weekScope). Never a problem: a client not sending is simply out of the week. */
+function scopeStep(status: ScopeStatus | undefined): StepResult {
+  if (!status) return stamp({ state: "na", value: "Not sending", detail: "Not in this week." });
+  return stamp({ state: status.sending ? "ok" : "na", value: status.sending ? "Sending" : "Not sending", detail: status.reason }, status);
+}
+
 async function clientStep(supabase: ServiceClient, n: number, ctx: Context, shared: Shared, stored: Record<string, StepResult>): Promise<StepResult> {
   const startLine = () => {
     const start = s(ctx.client.campaign.send_start_day);
@@ -644,7 +715,7 @@ async function clientStep(supabase: ServiceClient, n: number, ctx: Context, shar
       return leadListStep(supabase, ctx, stored);
     case 11: {
       // No step-6 result: the client came into scope after the week was planned. Not "none needed".
-      if (!stored[stepKey(6)]) return stamp({ state: "problem", value: "Not planned", detail: "This client joined after the week was planned: hold it out of this week, or re-do from step 3." });
+      if (!stored[stepKey(6)]) return stamp({ state: "problem", value: "Not planned", detail: "This client joined after the week was planned: re-do from step 3 (or turn its days off there)." });
       // The lead-prep summary (CEO, 2026-12-06): To add + spares, all verified; Swaps and Replacements counted apart.
       const { toAdd, target } = targetFor(stored);
       const [messages, { leads }] = await Promise.all([ctx.messages(), loadLeads(supabase, ctx.weekStart)]);
@@ -720,13 +791,16 @@ async function leadListStep(supabase: ServiceClient, ctx: Context, stored: Recor
  */
 async function paceStep(ctx: Context): Promise<StepResult> {
   const [{ plan, paused }, d, messages] = await Promise.all([ctx.plan(), ctx.data(), ctx.messages()]);
+  // Go Live not approved and Send Day 11 in the week: planned at full pace from day 11 (marked).
+  const forecastFrom = goLiveForecastFrom({ start: d.paceStart, settings: d.settings, weekStart: ctx.weekStart, holds: d.holds, today: d.holds.today });
+  const settings = forecastSettings(d.settings, forecastFrom);
   // The same week with every weekday sending: the pace a day would have if the admin checks it.
   const every = weekPlan({
     weekStart: ctx.weekStart,
     launchDay: d.launchDay,
     paceStart: d.paceStart,
     sendStartDay: d.sendStartDay,
-    settings: d.settings,
+    settings,
     followups: d.followups,
     contacts: messages,
     waiting: 0,
@@ -736,12 +810,15 @@ async function paceStep(ctx: Context): Promise<StepResult> {
   });
   const cells: PaceCell[] = plan.days.map((day, i) => {
     const cap = every.days[i].cap;
+    const forecast = Boolean(forecastFrom && day.day >= forecastFrom);
+    const hint = softLaunchHint(settings, d.paceStart, day.day, d.holds);
     return {
       day: day.day,
       cap,
       // The Soft Launch (the client's first 10 sending days, and after them until Go Live is approved), with its day number: not Instantly's warm-up.
-      warmup: Boolean(softLaunchHint(d.settings, d.paceStart, day.day, d.holds)),
-      paceHint: softLaunchHint(d.settings, d.paceStart, day.day, d.holds),
+      warmup: !forecast && Boolean(hint),
+      paceHint: forecast ? goLiveForecastHint(cap) : hint,
+      ...(forecast ? { forecast: true } : {}),
       defaultSending: day.sending,
       offReason: day.sending ? null : day.before ? "Before the campaign starts" : day.holiday ?? "Off",
       locked: Boolean(every.days[i].before),
@@ -902,10 +979,14 @@ export async function startOver(supabase: ServiceClient, input: { weekStart: str
   return saved.ok ? savedResult(saved.value) : saved;
 }
 
-/** The clients a later step covers: in scope and not held out. */
-async function activeClients(supabase: ServiceClient, flow: FlowState) {
-  const scope = await readinessScope(supabase);
-  return { scope, active: scope.clients.filter((c) => !flow.held.includes(c.id)) };
+/**
+ * The clients a later step covers: those sending this week (weekScopeOf). `flow` is the week's flow
+ * with every client out of the week counted as held, for the gates and progress: never written back.
+ */
+async function activeClients(supabase: ServiceClient, weekStart: string, week: Pick<WeekRecord, "results" | "flow">, opts: { beforeStep3?: boolean } = {}) {
+  const w = await weekScopeOf(supabase, weekStart, week);
+  const flow = opts.beforeStep3 ? w.flowBeforeStep3 : w.flow;
+  return { scope: w.scope, rows: w.rows, flow, active: w.scope.clients.filter((c) => !flow.held.includes(c.id)) };
 }
 
 /** How long a step's run claim holds before it is treated as abandoned. */
@@ -936,7 +1017,9 @@ export async function runGuidedStep(supabase: ServiceClient, input: { weekStart:
     if (night) return { ok: false, error: night.reason };
   }
   const mark: Mark = { at: new Date().toISOString(), by: input.by };
-  const { scope, active } = await activeClients(supabase, week.value.flow);
+  // Steps 1 to 3 (a re-do un-confirms step 3): the scope without step 3's own choices, so a client it
+  // turned off for the whole week is computed again.
+  const { scope, active, rows: scopeRows, flow: effective } = await activeClients(supabase, input.weekStart, week.value, { beforeStep3: input.n <= 3 });
   if (scope.error) return { ok: false, error: scope.error };
 
   if (input.n === VERIFY_STEP) {
@@ -1009,9 +1092,9 @@ export async function runGuidedStep(supabase: ServiceClient, input: { weekStart:
   const results: Record<string, unknown> = {};
   const errors: string[] = [];
   if (input.n === 1) results["1"] = { calendar: weekCalendar(input.weekStart), ranAt: mark.at };
-  if (input.n === 2) results["2"] = { clients: scope.clients.map((c) => ({ id: c.id, company: c.company, startDay: s(c.campaign.send_start_day) })), ranAt: mark.at };
+  if (input.n === 2) results["2"] = { clients: scopeRows.map((r) => ({ id: r.id, company: r.company, testPilot: r.testPilot, sending: r.status.sending, reason: r.status.reason })), ranAt: mark.at };
   if (input.n === 19) {
-    const preview = await buildSummary(supabase, input.weekStart, week.value.flow, scope.clients, week.value.summarySends > 0);
+    const preview = await buildSummary(supabase, input.weekStart, effective, scope.clients, week.value.summarySends > 0, scopeRows);
     results["19"] = { ...preview, builtAt: mark.at };
   }
   if (input.n !== 1 && input.n !== 19) {
@@ -1019,13 +1102,19 @@ export async function runGuidedStep(supabase: ServiceClient, input: { weekStart:
     const shared: Shared = { warRoom: memo(() => loadWarRoom(supabase)) };
     // Step 3's confirmed choices with War Room → This Week's on top (steps 4 on).
     const choices = input.n > 3 ? await planChoices(supabase, input.weekStart, week.value) : {};
-    // Step 2 lists every client in scope (the Hold toggles are there); later steps cover the active ones.
+    // Step 2 stores each live client's place in the week; later steps cover the clients sending.
+    const statusOf = new Map(scopeRows.map((r) => [r.id, r.status]));
     for (const client of input.n === 2 ? scope.clients : active) {
       const ctx = contextFor(supabase, client, input.weekStart, Date.now(), input.n > 3 ? choices[client.id] : undefined);
       let res: StepResult;
       try {
         // Step 17 is the only step that writes to Instantly.
-        res = input.n === 17 ? await pushStep(supabase, ctx, stored.get(client.id) ?? {}, input.by) : await clientStep(supabase, input.n, ctx, shared, stored.get(client.id) ?? {});
+        res =
+          input.n === 2
+            ? scopeStep(statusOf.get(client.id))
+            : input.n === 17
+              ? await pushStep(supabase, ctx, stored.get(client.id) ?? {}, input.by)
+              : await clientStep(supabase, input.n, ctx, shared, stored.get(client.id) ?? {});
       } catch (err) {
         res = stamp({ state: "watch", value: "Failed", detail: `This step failed: ${err instanceof Error ? err.message : String(err)}` });
       }
@@ -1067,16 +1156,18 @@ async function prepClients(supabase: ServiceClient, weekStart: string, ids: stri
 export async function confirmGuidedStep(supabase: ServiceClient, input: { weekStart: string; n: number; by: string | null }): Promise<ActionResult> {
   const week = await loadWeek(supabase, input.weekStart);
   if (!week.ok) return week;
-  const scope = await readinessScope(supabase);
+  // The clients sending this week (step 3's choices count only once confirmed, so a client whose
+  // every day step 3 turns off is still here while step 3 is confirmed: its choices are saved).
+  const { scope, active, flow: effective } = await activeClients(supabase, input.weekStart, week.value, { beforeStep3: input.n <= 3 });
   // Email verification's cells are worked out again first, so Confirm judges the leads as they are now
   // (a week carried over from the old three steps may hold an older Web check cell).
-  if (input.n === VERIFY_STEP) await refreshVerifyCells(supabase, input.weekStart, scope.clients.filter((c) => !week.value.flow.held.includes(c.id)).map((c) => c.id));
-  if (input.n === REPLACE_STEP) await refreshReplaceCells(supabase, input.weekStart, scope.clients.filter((c) => !week.value.flow.held.includes(c.id)).map((c) => c.id), exhaustedOf(week.value));
+  if (input.n === VERIFY_STEP) await refreshVerifyCells(supabase, input.weekStart, active.map((c) => c.id));
+  if (input.n === REPLACE_STEP) await refreshReplaceCells(supabase, input.weekStart, active.map((c) => c.id), exhaustedOf(week.value));
   const results = await loadClientResults(supabase, input.weekStart);
   const scopeIds = scope.clients.map((c) => c.id);
-  const gate = canConfirm(week.value.flow, input.n, {
+  const gate = canConfirm(effective, input.n, {
     states: input.n === 1 || input.n === 19 ? {} : statesFor(results, scope.clients, input.n),
-    complete: await isComplete(supabase, input.weekStart, input.n, week.value.flow.held, scopeIds, week.value),
+    complete: await isComplete(supabase, input.weekStart, input.n, effective.held, scopeIds, week.value),
     names: Object.fromEntries(scope.clients.map((c) => [c.id, c.company])),
   });
   if (!gate.ok) return { ok: false, error: gate.reason };
@@ -1112,7 +1203,7 @@ export async function confirmGuidedStep(supabase: ServiceClient, input: { weekSt
     // is dropped and named to the admin. Every row of the week is replaced, so any row present now
     // is a leftover (a day already set can't be un-confirmed away: daysReopenBlock).
     const now = Date.now();
-    const rows = scope.clients
+    const rows = active
       .filter((c) => !saved.value.flow.held.includes(c.id))
       .map((c) => {
         const data = results.get(c.id)?.[stepKey(3)]?.data as { cells?: PaceCell[]; settings?: { timezone: string; to: string } } | undefined;
@@ -1157,6 +1248,9 @@ export async function confirmGuidedStep(supabase: ServiceClient, input: { weekSt
 
 /** Hold a client out of this week, or bring it back (which un-confirms every step after 2). Not once its week is pushed. */
 export async function holdClient(supabase: ServiceClient, input: { weekStart: string; clientId: string; hold: boolean }): Promise<ActionResult> {
+  // Hold out was removed (CEO, 2026-12-11): a client is in the week when it sends a day of it. Only
+  // bringing back a client held in a week stored before is still accepted.
+  if (input.hold) return { ok: false, error: "Hold out was removed: a client is in the week when it sends at least one day. Turn its days off in step 3 instead." };
   const scope = await readinessScope(supabase);
   if (!scope.clients.some((c) => c.id === input.clientId)) return { ok: false, error: "That client isn't in scope for this week." };
   const { data: pushed, error: pushedError } = await supabase.from("readiness_pushes").select("pushed_count").eq("week_start", input.weekStart).eq("client_id", input.clientId).maybeSingle();
@@ -1330,9 +1424,8 @@ export async function runStageChunk(supabase: ServiceClient, input: { weekStart:
   if (night) return { ok: false as const, error: night.reason };
   const week = await loadWeek(supabase, input.weekStart);
   if (!week.ok) return week;
-  const flow = week.value.flow;
-  if (!canRun(flow, n).ok || !flow.ran[n] || flow.confirmed[n]) return { ok: false as const, error: `${stepTitle(n)} isn't running.` };
-  const { scope, active } = await activeClients(supabase, flow);
+  if (!canRun(week.value.flow, n).ok || !week.value.flow.ran[n] || week.value.flow.confirmed[n]) return { ok: false as const, error: `${stepTitle(n)} isn't running.` };
+  const { scope, active, flow } = await activeClients(supabase, input.weekStart, week.value);
   if (scope.error) return { ok: false as const, error: scope.error };
   let outOfTime = false;
   let changed = 0;
@@ -1455,10 +1548,14 @@ export type PushPreviewLead = { id: string; person: string; fund: string; campai
  * each with its planned day. The same selection feeds the preview and the push.
  */
 async function weekSelection(supabase: ServiceClient, ctx: Context, stored: Record<string, StepResult>) {
-  const [{ plan }, messages, d] = await Promise.all([ctx.plan(), ctx.messages(), ctx.data()]);
+  const [{ plan, real, forecastFrom }, messages, d] = await Promise.all([ctx.plan(), ctx.messages(), ctx.data()]);
   const days = plannedDays(plan);
   const required = (stored[stepKey(6)]?.data as Required | undefined)?.required;
-  const limit = Math.min(days.length, typeof required === "number" ? required : days.length);
+  const planned = Math.min(days.length, typeof required === "number" ? required : days.length);
+  // A day whose full pace waits for Go Live is loaded only up to its real cap now; the rest of its
+  // verified leads wait, and the evening push adds them once Go Live is approved.
+  const split = goLivePushSplit({ days: days.slice(0, planned), realRoom: Object.fromEntries(real.days.filter((x) => x.sending).map((x) => [x.day, x.needed])), forecastFrom });
+  const limit = split.push.length;
   const { leads } = await loadLeads(supabase, ctx.weekStart);
   const listed = new Set(leads.filter((l) => l.clientId === ctx.client.id).map((l) => l.messageId));
   const already = messages.filter((m) => m.pushed_at && (listed.has(m.id) || (m.replaces_message_id && listed.has(m.replaces_message_id)))).length;
@@ -1470,19 +1567,21 @@ async function weekSelection(supabase: ServiceClient, ctx: Context, stored: Reco
   const pick = selectWeekLeads({
     queue,
     listed,
-    limit,
+    limit: planned,
     recheck: (m) => heldPassFailure({ delivery: proof.get(emailKey(m.person.email)) ?? null, decision: decisionMap.get(m.person_key)?.decision ?? null, now }),
   });
   const label = (m: OutreachMessageView) => {
     const bucket = asSourceBucket(m.bucket);
     return bucket && ctx.buckets.size ? BUCKET_LABEL[bucket] : "Campaign";
   };
-  const preview: PushPreviewLead[] = pick.push.map((m, i) => ({ id: m.id, person: m.person.name, fund: m.fund_name, campaign: label(m), plannedDay: days[i] ?? days[days.length - 1] ?? ctx.weekStart }));
+  const preview: PushPreviewLead[] = pick.push.slice(0, limit).map((m, i) => ({ id: m.id, person: m.person.name, fund: m.fund_name, campaign: label(m), plannedDay: split.push[i] ?? split.push[split.push.length - 1] ?? ctx.weekStart }));
+  // Verified and listed, planned for a day whose full pace waits for Go Live: not pushed now.
+  const waiting: PushPreviewLead[] = pick.push.slice(limit).map((m, i) => ({ id: m.id, person: m.person.name, fund: m.fund_name, campaign: label(m), plannedDay: split.wait[i] ?? split.wait[split.wait.length - 1] ?? ctx.weekStart }));
   const failedRecheck = pick.failed.map((f) => `${f.lead.person.name} (${f.lead.fund_name}): ${f.reason}`);
   // The week's plan for new leads per day, stored with the push for the Daily Check: what each day
-  // already had loaded plus the slots this push fills (up to To add).
-  const plannedByDay = plannedByDayOf(plan, days.slice(0, limit));
-  return { limit, days: days.slice(0, limit), ready: pick.push, already, preview, label, failedRecheck, plannedByDay };
+  // already had loaded plus what this push loads (up to To add; a day waiting for Go Live at its real cap).
+  const plannedByDay = plannedByDayOf(real, split.push);
+  return { limit, days: split.push, ready: pick.push.slice(0, limit), already, preview, waiting, forecastFrom, label, failedRecheck, plannedByDay };
 }
 
 /** Shared delivery proof per address (contact_delivery: the table the nightly check reads), for the re-check. */
@@ -1540,17 +1639,28 @@ async function pushStep(supabase: ServiceClient, ctx: Context, stored: Record<st
       already: pick.already,
       held: (outcome as { held?: string[] }).held ?? [],
       failedRecheck: pick.failedRecheck,
+      waitGoLive: pick.waiting.length,
       error: outcome.ok ? null : outcome.error,
     };
+    // Leads that wait for Go Live (verified, not pushed), for the page and the summary.
+    const waitGoLive = pick.waiting.length ? { byDay: byDayText(pick.waiting.map((w) => w.plannedDay)), leads: pick.waiting.map((w) => `${w.person} (${w.fund})`) } : null;
     const first = claim[0]?.first_pushed_at ?? (planned.length ? now : null);
     await release({
       pushed_count: planned.length,
       first_pushed_at: first,
       last_pushed_at: pushedNow > 0 ? new Date().toISOString() : undefined,
       pushed_by: by,
-      result: { ...numbers, perCampaign, byDay: byDayText(planned.map((m) => m.planned_send_day!)), plannedByDay: pick.plannedByDay },
+      result: { ...numbers, perCampaign, byDay: byDayText(planned.map((m) => m.planned_send_day!)), plannedByDay: pick.plannedByDay, waitGoLiveByDay: waitGoLive?.byDay ?? null },
     });
-    return stamp(pushCell(numbers), { ...numbers, perCampaign, weekPushed: planned.length, byDay: byDayText(planned.map((m) => m.planned_send_day!)), plannedByDay: pick.plannedByDay });
+    return stamp(pushCell(numbers), {
+      ...numbers,
+      perCampaign,
+      weekPushed: planned.length,
+      byDay: byDayText(planned.map((m) => m.planned_send_day!)),
+      plannedByDay: pick.plannedByDay,
+      waitGoLiveByDay: waitGoLive?.byDay ?? null,
+      waitGoLiveLeads: waitGoLive?.leads ?? [],
+    });
   } catch (err) {
     await release({});
     throw err;
@@ -1580,7 +1690,8 @@ async function landedStep(ctx: Context, stored: Record<string, StepResult>): Pro
 // ---------------------------------------------------------------------------
 // Step 19: the summary
 
-async function buildSummary(supabase: ServiceClient, weekStart: string, flow: FlowState, clients: ScopeClient[], updated: boolean) {
+async function buildSummary(supabase: ServiceClient, weekStart: string, flow: FlowState, clients: ScopeClient[], updated: boolean, scopeRows: ScopeRow[] = []) {
+  const reasons = new Map(scopeRows.map((r) => [r.id, r.status.reason]));
   const results = await loadClientResults(supabase, weekStart);
   const rows: SummaryClient[] = clients.map((c) => {
     const r = results.get(c.id) ?? {};
@@ -1590,12 +1701,15 @@ async function buildSummary(supabase: ServiceClient, weekStart: string, flow: Fl
       if (isAvailable(n) && flow.confirmed[n] && (res?.state === "watch" || (res?.state === "problem" && ALERT_ONLY_STEPS.has(n)))) watches.push(`${stepTitle(n)}: ${res.detail}`);
     }
     const final = r[stepKey(11)]?.data as (FinalRow & { notReached?: FundNotReached[] }) | undefined;
-    const push = r[stepKey(17)]?.data as { weekPushed?: number; byDay?: string } | undefined;
+    const push = r[stepKey(17)]?.data as { weekPushed?: number; byDay?: string; waitGoLive?: number; waitGoLiveByDay?: string | null } | undefined;
     return {
       pushed: flow.confirmed[17] || push ? (push?.weekPushed ?? null) : null,
       pushedByDay: push?.byDay ?? null,
       company: c.company,
       held: flow.held.includes(c.id),
+      outReason: flow.held.includes(c.id) ? (reasons.get(c.id) ?? null) : null,
+      waitGoLive: push?.waitGoLive ?? null,
+      waitGoLiveByDay: push?.waitGoLiveByDay ?? null,
       sendingDays: String((r[stepKey(3)]?.data as { label?: string } | undefined)?.label ?? "–"),
       prep: final && typeof final.ready === "number" ? final : null,
       notReached: final?.notReached ?? [],
@@ -1609,20 +1723,20 @@ async function buildSummary(supabase: ServiceClient, weekStart: string, flow: Fl
 // The page's view
 
 export async function loadGuidedView(supabase: ServiceClient, weekStart: string) {
-  const [week, scope, results, leads, busy, night, lessons, thisWeek] = await Promise.all([
+  const [week, results, leads, busy, night, thisWeek] = await Promise.all([
     loadWeek(supabase, weekStart),
-    readinessScope(supabase),
     loadClientResults(supabase, weekStart),
     loadLeads(supabase, weekStart),
     readinessRunInProgress(supabase),
     nightlyGate(supabase),
-    // The Daily Check's lessons from the week before (empty until daily_checks.sql is applied).
-    loadLastWeekLessons(supabase, weekStart),
     // War Room → This Week's choices for these days: step 3 shows them, set and locked (they win over step 3's).
     thisWeekChoices(supabase, weekStart),
   ]);
+  // The week's scope: every client sending at least one day; the flow counts the others as held (read only).
+  const scoped = await weekScopeOf(supabase, weekStart, week.ok ? week.value : { results: {}, flow: asFlow(null) });
+  const scope = scoped.scope;
   const errors = [week.ok ? null : week.error, scope.error, leads.error].filter((e): e is string => Boolean(e));
-  const flow = week.ok ? week.value.flow : asFlow(null);
+  const flow = scoped.flow;
   const states: Record<number, CellState> = {};
   const clientStates: Record<number, ClientStates> = {};
   for (const { n } of GUIDED_STEPS) {
@@ -1630,13 +1744,13 @@ export async function loadGuidedView(supabase: ServiceClient, weekStart: string)
     states[n] = worstState(clientStates[n], flow.held);
   }
   // Step 17's preview (what would be pushed, per client), while it can run and hasn't.
-  const pushPreview: Record<string, { limit: number; already: number; leads: PushPreviewLead[]; failedRecheck?: string[]; error?: string }> = {};
+  const pushPreview: Record<string, { limit: number; already: number; leads: PushPreviewLead[]; waiting?: PushPreviewLead[]; failedRecheck?: string[]; error?: string }> = {};
   if (canRun(flow, 17).ok && !flow.ran[17]) {
     const choices = week.ok ? await planChoices(supabase, weekStart, week.value) : thisWeek;
     for (const client of scope.clients.filter((c) => !flow.held.includes(c.id))) {
       try {
         const pick = await weekSelection(supabase, contextFor(supabase, client, weekStart, Date.now(), choices[client.id]), results.get(client.id) ?? {});
-        pushPreview[client.id] = { limit: pick.limit, already: pick.already, leads: pick.preview, failedRecheck: pick.failedRecheck };
+        pushPreview[client.id] = { limit: pick.limit, already: pick.already, leads: pick.preview, waiting: pick.waiting, failedRecheck: pick.failedRecheck };
       } catch (err) {
         pushPreview[client.id] = { limit: 0, already: 0, leads: [], error: err instanceof Error ? err.message : String(err) };
       }
@@ -1649,7 +1763,12 @@ export async function loadGuidedView(supabase: ServiceClient, weekStart: string)
     weekResults: week.ok ? week.value.results : {},
     /** War Room → This Week's choices for the week (client id → day → sending): they win over step 3's. */
     thisWeek,
+    /** Live clients; `held`: not in this week (not sending, or held out in a week stored before). */
     clients: scope.clients.map((c) => ({ id: c.id, company: c.company, startDay: s(c.campaign.send_start_day), held: flow.held.includes(c.id) })),
+    /** Step 2: every non-archived client, sending this week or not and why. */
+    scopeRows: scoped.rows,
+    /** Step 3's clients: those sending by everything but step 3's own choices (one it turned off for the week stays, so it can be turned back on). */
+    step3Clients: scoped.scope.clients.filter((c) => !scoped.flowBeforeStep3.held.includes(c.id)).map((c) => c.id),
     results: Object.fromEntries(scope.clients.map((c) => [c.id, results.get(c.id) ?? {}])) as Record<string, Record<string, StepResult>>,
     // The page doesn't need the held web steps.
     leads: leads.leads.map((l): LeadRow => ({ clientId: l.clientId, messageId: l.messageId, position: l.position, person: l.person, fund: l.fund, email: l.email, verifiedBefore: l.verifiedBefore, verifiedAt: l.verifiedAt, webState: l.webState, hunterState: l.hunterState, swapState: l.swapState, reason: l.reason, how: l.how, replacement: l.replacement, cost: l.cost, updatedAt: l.updatedAt, kind: l.kind, replacesMessageId: l.replacesMessageId })),
@@ -1662,8 +1781,6 @@ export async function loadGuidedView(supabase: ServiceClient, weekStart: string)
     ) as Record<string, { toAdd: number; spares: number; target: number; exhausted: boolean }>,
     clientStates,
     states,
-    /** "Lessons from last week": the Daily Check's lessons per client, each once (step 1). */
-    lessons,
     lock: busy ? { job: busy.job, startedAt: busy.started_at } : null,
     /** The nightly check's window: lead steps and chunks wait until `retryAt`. */
     nightly: night,
