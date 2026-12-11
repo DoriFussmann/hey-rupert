@@ -64,6 +64,7 @@ import {
   localDate,
   MAX_DAILY_EMAILS,
   newInvestorRoom,
+  roomCarry,
   nextWeekday,
   firstEmailDay,
   pushChunking,
@@ -285,7 +286,7 @@ function nextBatchOf(messages: OutreachMessageView[], r: LiveRow, holds: SendDay
   const day = targetSendDay(now, tz);
   const week = paceWeekOf(r, settings, day, holds);
   const cap = capForWeek(settings, week);
-  const room = newInvestorRoom(messages, day, settings, cap, emailsPerContact(messages) - 1, r.send_start_day);
+  const room = newInvestorRoom(messages, day, settings, cap, emailsPerContact(messages) - 1, r.send_start_day, false, roomCarry(holds, day));
   const queue = dripQueue(messages, { delayDays: settings.wave2_delay_days, releasedEarly: Boolean(r.wave2_pushed_at), limit: 0, now: pushInstant(day) });
   const start = paceStartOf({ liveAt: r.live_at, sendStartDay: r.send_start_day, settings });
   return {
@@ -941,7 +942,8 @@ async function pushBatchDetailed(
   const holds = options.holds !== undefined ? options.holds : await loadSendDays(supabase, clientId, row.value);
   const week = paceWeekOf(row.value, settings, today, holds);
   const followups = emailsPerContact(messages.value) - 1;
-  const room = newInvestorRoom(messages.value, today, settings, capForWeek(settings, week), followups, row.value.send_start_day, options.freeBouncedFirsts);
+  // Leads loaded for a day that was then turned off still wait in Instantly: they take places on this day first.
+  const room = newInvestorRoom(messages.value, today, settings, capForWeek(settings, week), followups, row.value.send_start_day, options.freeBouncedFirsts, roomCarry(holds, today));
   // A test run's contact limit (test runs only): never more than that many contacts in Instantly.
   const redirect = testMode || settings.redirect_to_test_inbox;
   const pushedSoFar = messages.value.filter((m) => m.pushed_at).length;

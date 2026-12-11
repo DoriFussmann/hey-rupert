@@ -8,7 +8,7 @@ import { addDays, isWeekendDay } from "./live.ts";
 //   - Weekly Readiness step 3 (readiness_day_overrides): honoured only while that week's step 3 is
 //     confirmed and the client isn't held out; fixed once the day is too late or the week is pushed.
 //   - War Room → This Week (send_day_choices): honoured as soon as it is saved, whatever the week's
-//     Weekly Readiness state; changeable until the guard runs on that day (10:00 UTC), even after the
+//     Weekly Readiness state; changeable until 09:55 UTC that day (five minutes before the guard runs), even after the
 //     day's leads were loaded. A This Week choice wins over step 3's for the same day.
 // Pure rules here (tested in send-day-guard.test.ts); the reads and writes are in send-day-guard-server.ts.
 
@@ -20,9 +20,17 @@ export function guardRunsAt(day: string) {
   return Date.parse(`${day}T${String(GUARD_HOUR_UTC).padStart(2, "0")}:00:00Z`);
 }
 
-/** Whether This Week may still change `day`: until the guard has run on it. */
+/** Minutes before the guard's run that This Week stops taking changes for the day (a margin for a Submit in flight). */
+export const EDIT_MARGIN_MIN = 5;
+
+/** When This Week stops taking changes for `day`: 09:55 UTC that day. */
+export function editClosesAt(day: string) {
+  return guardRunsAt(day) - EDIT_MARGIN_MIN * 60_000;
+}
+
+/** Whether This Week may still change `day`: until 09:55 UTC that day, five minutes before the guard runs on it. */
 export function dayOpen(day: string, now: number) {
-  return now < guardRunsAt(day);
+  return now < editClosesAt(day);
 }
 
 /** client id → day → sending. */
@@ -60,13 +68,19 @@ export function sendsOn(day: string, choice: boolean | undefined, startDay: stri
 }
 
 /** One cell's rule: can it be changed now, and if not, why (plain words for the tooltip). */
-export function cellLock(input: { day: string; now: number; startDay: string | null; today: string; pausedToday: boolean }): string | null {
+/**
+ * `offToday`: today is an off day for the client as saved. Then the guard paused its campaigns this
+ * morning, or kept them paused from an off day before (it pauses on the first off day and leaves
+ * `holiday_paused_at` as it was on the next), so today can't be turned back on.
+ */
+export function cellLock(input: { day: string; now: number; startDay: string | null; today: string; offToday: boolean }): string | null {
   const { day } = input;
   if (input.startDay && day < input.startDay) return "Before the campaign starts: Instantly won't send, so it can't be turned on.";
   if (dayOpen(day, input.now)) return null;
   if (day < input.today) return "This day has passed.";
-  if (input.pausedToday) return "The Send Day Guard paused today at 10:00 UTC and only acts then: today can't be turned back on. Tomorrow is still open.";
-  return "The Send Day Guard has run for today (10:00 UTC): today is set. To stop sending now, use Stop Campaign on the client's page.";
+  if (day > input.today) return "Changes for this day closed at 09:55 UTC.";
+  if (input.offToday) return "Today is off: the Send Day Guard keeps the campaign paused today (it acts once a day, at 10:00 UTC), so today can't be turned back on. Tomorrow is still open.";
+  return "Changes for today closed at 09:55 UTC, before the Send Day Guard's 10:00 UTC run: today is set. To stop sending now, use Stop Campaign on the client's page.";
 }
 
 const weekday = (day: string) => new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`));
@@ -131,7 +145,7 @@ export function checkEdits(input: {
   edits: SendDayEdit[];
   now: number;
   today: (clientId: string) => string;
-  clients: Map<string, { startDay: string | null; current: (day: string) => boolean; pausedToday: (day: string) => boolean }>;
+  clients: Map<string, { startDay: string | null; current: (day: string) => boolean }>;
   days: string[];
 }): { save: (SendDayEdit & { was: boolean })[]; refused: (SendDayEdit & { reason: string })[] } {
   const save: (SendDayEdit & { was: boolean })[] = [];
@@ -150,7 +164,8 @@ export function checkEdits(input: {
       refused.push({ ...e, reason: "Not a weekday of this week or next." });
       continue;
     }
-    const lock = cellLock({ day: e.day, now: input.now, startDay: client.startDay, today: input.today(e.clientId), pausedToday: client.pausedToday(e.day) });
+    const today = input.today(e.clientId);
+    const lock = cellLock({ day: e.day, now: input.now, startDay: client.startDay, today, offToday: !client.current(today) });
     if (lock) {
       refused.push({ ...e, reason: lock });
       continue;

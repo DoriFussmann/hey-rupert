@@ -53,7 +53,7 @@ export function WeekGrid({ week }: { week: ThisWeek }) {
   async function submit() {
     if (!changes.length) return;
     const list = changes.map((c) => changeLine(c.company, c));
-    if (!(await askConfirm(`Save these send days? ${list.join("; ")}. The Send Day Guard acts on each at 10:00 UTC that day, and you'll get an email with the list.`))) return;
+    if (!(await askConfirm(`Save these send days? ${list.join("; ")}. The Send Day Guard acts on each at 10:00 UTC that day (changes close at 09:55 UTC), and you'll get an email with the list.`))) return;
     setBusy(true);
     setError(null);
     try {

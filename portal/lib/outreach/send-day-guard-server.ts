@@ -163,7 +163,7 @@ export async function loadThisWeek(supabase: ServiceClient, which: "this" | "nex
       // Every weekday sending: what is loaded and due on a day that is off (what pausing it moves on).
       const every = weekPlan({ ...base, waiting: 0, sendingOn: () => true });
       const clientToday = localDate(now, settings.timezone);
-      const pausedToday = Boolean(c.campaign.holiday_paused_at) && localDate(String(c.campaign.holiday_paused_at), settings.timezone) === clientToday;
+      const offToday = !sendsOn(clientToday, merged?.[clientToday], startDay);
       const cells: WeekCell[] = days.map((day, i) => {
         const p = plan.days[i];
         const e = every.days[i];
@@ -174,7 +174,7 @@ export async function loadThisWeek(supabase: ServiceClient, which: "this" | "nex
           sending,
           source,
           reason: dayReason({ day, sending, source, startDay }),
-          lock: cellLock({ day, now, startDay, today: clientToday, pausedToday: pausedToday && day === clientToday }),
+          lock: cellLock({ day, now, startDay, today: clientToday, offToday }),
           planned: sending && p.sending ? { fresh: p.loaded + p.fits, followups: p.followups, total: p.loaded + p.fits + p.followups, cap: p.cap } : null,
           loaded: e.loaded,
           followupsDue: e.followups,
@@ -219,15 +219,12 @@ export async function saveSendDays(supabase: ServiceClient, input: { weekStart: 
       const startDay = s(c.campaign.send_start_day);
       const merged = mergeClientChoices(record(stepThree.get(c.id)), record(thisWeek.get(c.id)));
       const clientToday = localDate(now, settings.timezone);
-      const paused = s(c.campaign.holiday_paused_at);
-      const pausedToday = Boolean(paused) && localDate(paused as string, settings.timezone) === clientToday;
       return [
         c.id,
         {
           startDay,
           today: clientToday,
           current: (day: string) => sendsOn(day, merged?.[day], startDay),
-          pausedToday: (day: string) => pausedToday && day === clientToday,
         },
       ] as const;
     }),

@@ -307,9 +307,11 @@ export function upcomingDays<T extends QueueMessage & PacedContact>(
     return next;
   };
   let day = sends(options.today) ? options.today : after(options.today);
+  // Leads loaded for an earlier day that was turned off take places from the first day shown (live.ts RoomCarry).
+  const carry = sendingOn ? { sends, from: day } : null;
   for (let i = 0; i < (options.count ?? 5); i += 1) {
     const cap = paceCap(settings, options.paceStart ?? paceStartFromDay(options.liveDay), day, options.holds);
-    const room = newInvestorRoom(sim, day, settings, cap, options.followupsPerContact);
+    const room = newInvestorRoom(sim, day, settings, cap, options.followupsPerContact, undefined, false, carry);
     // Only days after today get new investors here: today's were added by this morning's push.
     const taken = day === options.today ? [] : dripQueue(sim, { delayDays: settings.wave2_delay_days, releasedEarly: options.wave2Released, limit: room, now: pushInstant(day) });
     const stamp = `${day}T17:00:00.000Z`;

@@ -29,9 +29,10 @@ const MON = "2026-12-14";
 const THU = "2026-12-17";
 const FRI = "2026-12-18";
 
-test("a day is open until the guard runs on it at 10:00 UTC (2 am PT, 5 am ET in winter)", () => {
+test("a day is open until 09:55 UTC, five minutes before the guard runs on it at 10:00 UTC", () => {
   assert.equal(guardRunsAt(THU), at("2026-12-17T10:00:00Z"));
-  assert.equal(dayOpen(THU, at("2026-12-17T09:59:59Z")), true);
+  assert.equal(dayOpen(THU, at("2026-12-17T09:54:59Z")), true);
+  assert.equal(dayOpen(THU, at("2026-12-17T09:55:00Z")), false);
   assert.equal(dayOpen(THU, at("2026-12-17T10:00:00Z")), false);
   // The evening before, after its push loaded the day: still open (the old "too late" lock is lifted here).
   assert.equal(dayOpen(THU, at("2026-12-17T01:30:00Z")), true);
@@ -39,17 +40,19 @@ test("a day is open until the guard runs on it at 10:00 UTC (2 am PT, 5 am ET in
 });
 
 test("what can be changed when", () => {
-  const base = { startDay: "2026-12-01", pausedToday: false };
+  const base = { startDay: "2026-12-01", offToday: false };
   // Monday morning before the guard: Monday and the rest of the week are open.
   const monEarly = at("2026-12-14T09:00:00Z");
   assert.equal(cellLock({ ...base, day: MON, now: monEarly, today: MON }), null);
   assert.equal(cellLock({ ...base, day: THU, now: monEarly, today: MON }), null);
   // Monday after the guard: today is set; a past day has passed.
   const monLate = at("2026-12-14T15:00:00Z");
-  assert.match(cellLock({ ...base, day: MON, now: monLate, today: MON }) ?? "", /has run for today/);
+  assert.match(cellLock({ ...base, day: MON, now: monLate, today: MON }) ?? "", /today is set/);
   assert.match(cellLock({ ...base, day: "2026-12-11", now: monLate, today: MON }) ?? "", /passed/);
-  // Paused today by the guard: can't be turned back on today (it only acts at 10:00 UTC).
-  assert.match(cellLock({ ...base, day: MON, now: monLate, today: MON, pausedToday: true }) ?? "", /can't be turned back on/);
+  // Today off (paused this morning, or kept paused from an off day before): can't be turned back on today.
+  assert.match(cellLock({ ...base, day: MON, now: monLate, today: MON, offToday: true }) ?? "", /keeps the campaign paused today/);
+  // The margin: 09:56 UTC is already closed.
+  assert.match(cellLock({ ...base, day: MON, now: at("2026-12-14T09:56:00Z"), today: MON }) ?? "", /closed at 09:55 UTC/);
   // Before the client's start: can't be turned on, whatever the time.
   assert.match(cellLock({ ...base, startDay: FRI, day: THU, now: monEarly, today: MON }) ?? "", /Before the campaign starts/);
   assert.equal(cellLock({ ...base, startDay: FRI, day: FRI, now: monEarly, today: MON }), null);
@@ -117,8 +120,8 @@ test("the cell's reason", () => {
 test("Submit: only open, real changes are saved; a locked day refuses", () => {
   const days = weekdaysOf(MON);
   const clients = new Map([
-    ["a", { startDay: null, current: (d: string) => d !== FRI, pausedToday: () => false }],
-    ["b", { startDay: THU, current: () => true, pausedToday: () => false }],
+    ["a", { startDay: null, current: (d: string) => d !== FRI }],
+    ["b", { startDay: THU, current: () => true }],
   ]);
   const now = at("2026-12-15T12:00:00Z"); // Tuesday after the guard
   const today = () => "2026-12-15";
@@ -186,4 +189,31 @@ test("Weekly Readiness step 3's totals show This Week's choices", () => {
   assert.equal(paceTotals(rows, {}, false, { a: { [THU]: false, [FRI]: true } }).total, 15);
   // It wins over step 3's choice.
   assert.equal(paceTotals(rows, { a: { [THU]: false } }, true, { a: { [THU]: true } }).total, 30);
+});
+
+test("a day turned off after its leads were loaded: they take the next Send Day's places (no backlog)", async () => {
+  const { DEFAULT_LIVE_SETTINGS, newInvestorRoom, roomCarry, sendDayHolds } = await import("./live.ts");
+  const settings = { ...DEFAULT_LIVE_SETTINGS }; // Eastern, window to 17:00
+  // Wednesday Dec 16's evening push (8 pm ET) loads 30 for Thursday.
+  const loaded = Array.from({ length: 30 }, () => ({ slot: "active", pushed_at: "2026-12-17T01:00:00Z" }));
+  const thuEvening = at("2026-12-18T01:00:00Z"); // Thu 8 pm ET: the push for Friday
+  const holds = (choices: Map<string, boolean>) => sendDayHolds({ now: thuEvening, settings, pausedAt: null, choices, sentAt: [], complete: true });
+  const off = holds(new Map([[THU, false]]));
+  // Thursday unticked after the load: its 30 still wait in Instantly, so Friday's push adds nothing at cap 30.
+  assert.equal(newInvestorRoom(loaded, FRI, settings, 30, 2, null, false, roomCarry(off, FRI)), 0);
+  // Without the carry (as before): a full day on top.
+  assert.equal(newInvestorRoom(loaded, FRI, settings, 30, 2, null, false), 30);
+  // Still waiting on Friday evening: they count against Monday instead (carried until they send).
+  assert.equal(newInvestorRoom(loaded, "2026-12-21", settings, 30, 2, null, false, roomCarry(off, "2026-12-21")), 0);
+  // Some went on Friday: only the rest carry.
+  const half = loaded.map((c, i) => (i < 20 ? { ...c, first_sent_at: "2026-12-18T15:00:00Z" } : c));
+  assert.equal(newInvestorRoom(half, "2026-12-21", settings, 30, 2, null, false, roomCarry(off, "2026-12-21")), 20);
+  // No day turned off: identical to no carry, for every day of the fortnight.
+  const none = holds(new Map());
+  const mixed = [...loaded, { slot: "active", pushed_at: "2026-12-10T01:00:00Z", first_sent_at: "2026-12-10T15:00:00Z" }, { slot: "active", pushed_at: "2026-12-11T15:00:00Z" }];
+  for (let i = 0; i < 14; i += 1) {
+    const d = new Date(Date.parse("2026-12-14T12:00:00Z") + i * 86_400_000).toISOString().slice(0, 10);
+    assert.equal(newInvestorRoom(mixed, d, settings, 30, 2, null, false, roomCarry(none, d)), newInvestorRoom(mixed, d, settings, 30, 2, null, false), d);
+    assert.equal(newInvestorRoom(mixed, d, settings, 30, 2, null, false, roomCarry(null, d)), newInvestorRoom(mixed, d, settings, 30, 2, null, false), `${d} no holds`);
+  }
 });

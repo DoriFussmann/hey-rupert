@@ -44,7 +44,7 @@ export default async function ThisWeekPage({ searchParams }: { searchParams: { w
       </header>
       <p className="mb-sm max-w-[860px] text-[13px] text-secondary">
         Untick a day to send nothing for that client that day; tick a holiday to send anyway. Nothing changes until Submit. The Send Day Guard pauses the client&apos;s campaigns on an off day at 10:00 UTC
-        (5 am ET, 2 am PT) and starts them again the next sending day, so a day can be changed until then, even after its leads were loaded. Leads already in Instantly stay there: Instantly sends them on the
+        (5 am ET, 2 am PT) and starts them again the next sending day, so a day can be changed until 09:55 UTC that day, even after its leads were loaded. Leads already in Instantly stay there: Instantly sends them on the
         following days within each day&apos;s limit. A day set here wins over Weekly Readiness step 3.
       </p>
       {week.tableNote ? (
