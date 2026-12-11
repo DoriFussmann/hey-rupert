@@ -877,14 +877,19 @@ async function loadedStep(supabase: ServiceClient, ctx: Context, sync?: { at: st
   let reconcile: ReturnType<typeof reconcileLeads> | null = null;
   let notInInstantlyIds: string[] = [];
   let syncable: SyncedContact[] = [];
+  let syncNote: string | null = null;
   if (present) {
     const rupertSet = new Set(rupertEmails.map((e) => e.trim().toLowerCase()));
     const extra = Array.from(present).filter((e) => !rupertSet.has(e));
     reconcile = reconcileLeads({ instantly: instantlyEmails, rupert: rupertEmails, oldAddresses: await oldAddressesOf(supabase, messages, extra) });
     const missing = messages.filter((m) => pushedUnstopped(m) && !present.has(m.person.email.trim().toLowerCase()));
     notInInstantlyIds = missing.map((m) => m.id);
-    const sent = await sentEmailsOf(supabase, ctx.client.id, missing.map((m) => m.person.email));
-    syncable = syncCandidates(missing, present, sent).map(syncedOf);
+    try {
+      const sent = await sentEmailsOf(supabase, ctx.client.id, missing.map((m) => m.person.email));
+      syncable = syncCandidates(missing, present, sent).map(syncedOf);
+    } catch (err) {
+      syncNote = `Sync isn't offered: ${err instanceof Error ? err.message : String(err)}.`;
+    }
   } else if (!readError) {
     // Test mode: the match isn't judged (loadedCell), but the cell still needs a value.
     reconcile = reconcileLeads({ instantly: instantlyEmails, rupert: rupertEmails });
@@ -899,6 +904,7 @@ async function loadedStep(supabase: ServiceClient, ctx: Context, sync?: { at: st
     testMode,
     notInInstantlyIds,
     syncable,
+    ...(syncNote ? { syncNote } : {}),
     ...syncLog,
   });
 }
@@ -917,6 +923,9 @@ async function readClientLeads(ctx: Context, messages: OutreachMessageView[]) {
     const read = await readCampaignLeads(id);
     const record = rupertRecord(messages, ctx, id);
     const retired = !ctx.campaignIds.includes(id);
+    // Fewer leads than Rupert pushed there (none, or short by more than 20%): a read that can't be trusted.
+    const short = read.items && record.pushed > 0 && (read.items.length === 0 || read.items.length < record.pushed * 0.8);
+    if (short) readError = readError ?? "Instantly returned fewer leads than expected";
     if (!read.items) readError = readError ?? read.error;
     else {
       instantlyEmails.push(...read.items.map((l) => l.email));
@@ -968,11 +977,15 @@ async function oldAddressesOf(supabase: ServiceClient, messages: OutreachMessage
 
 /** The addresses among `emails` with any email_sent event logged for the client (lower-cased). */
 async function sentEmailsOf(supabase: ServiceClient, clientId: string, emails: string[]): Promise<Set<string>> {
-  const variants = Array.from(new Set(emails.flatMap((e) => [e.trim(), e.trim().toLowerCase()]).filter(Boolean)));
-  if (!variants.length) return new Set();
-  const { data, error } = await supabase.from("outreach_events").select("lead_email").eq("client_id", clientId).eq("event_type", "email_sent").in("lead_email", variants);
-  if (error) throw new Error(`Couldn't read the sent emails: ${error.message}`);
-  return new Set(((data ?? []) as Row[]).map((r) => String(r.lead_email ?? "").trim().toLowerCase()));
+  const out = new Set<string>();
+  // Case-insensitive (ilike, with its wildcards escaped): a few addresses at most, one query each.
+  for (const email of Array.from(new Set(emails.map((e) => e.trim().toLowerCase()).filter(Boolean)))) {
+    const pattern = email.replace(/[\\%_]/g, (c) => `\\${c}`);
+    const { data, error } = await supabase.from("outreach_events").select("id").eq("client_id", clientId).eq("event_type", "email_sent").ilike("lead_email", pattern).limit(1);
+    if (error) throw new Error(`Couldn't read the sent emails: ${error.message}`);
+    if (data?.length) out.add(email);
+  }
+  return out;
 }
 
 type SyncEntry = { at: string; by: string | null; contacts: SyncedContact[] };
@@ -1021,6 +1034,11 @@ export async function syncLoaded(supabase: ServiceClient, input: { weekStart: st
         .eq("client_id", client.id)
         .not("pushed_at", "is", null)
         .is("sent_at", null)
+        .is("bounced_at", null)
+        .is("replied_at", null)
+        .is("sequence_stopped_at", null)
+        .is("fund_stopped_at", null)
+        .is("unsubscribed_at", null)
         .select("id");
       if (error) return { ok: false, error: `${m.person.name}: ${error.message}` };
       if (data?.length) changed.push(syncedOf(m));

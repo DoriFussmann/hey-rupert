@@ -287,6 +287,7 @@ type Step5Data = {
   } | null;
   /** Pushed in Rupert's record, unsent, not stopped, not in Instantly, no email_sent event: Sync may put them back in the queue. */
   syncable?: SyncContact[];
+  syncNote?: string;
   syncLog?: { at: string; by: string | null; contacts: SyncContact[] }[];
   campaigns?: { id: string; label: string; inInstantly: number | null; notEmailed: number | null; rupert: number; rupertNotEmailed: number; error: string | null }[];
 };
@@ -416,6 +417,7 @@ export function Step5({ view, busy, onSync }: { view: GuidedView; busy: boolean;
                       </button>
                     </div>
                   ) : null}
+                  {d.syncNote ? <p className="mt-sm text-[11px] text-secondary">{d.syncNote}</p> : null}
                   {d.syncLog?.length ? (
                     <div className="mt-sm text-[11px] text-secondary">
                       {d.syncLog.map((e) => (
