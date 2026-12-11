@@ -351,3 +351,14 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
   - The pinned nightly `checkCampaign` changed on purpose (one read before its rounds, one argument); pin updated.
   - "Send Day(s)" replaces "sending day(s)" on admin Soft Launch text (the tab, the sends check, the email setting's description); the client's email keeps "sending days".
 - **Alternatives rejected:** a pace day counting unless recorded as held (misses past pauses, ends the Soft Launch early after a failure day); a pause history table (new SQL, and the sends already say it); counting Instantly's own log per day (an API call per client per request); loading the holds inside each pace function (a read per call, and no single answer per request).
+
+## 2026-12-11 · Recurring jobs review (CEO with Claude)
+- **Decided (CEO):** the holiday guard becomes the Send Day Guard, with a War Room → This Week grid to switch a client off any weekday (current or next week) with Submit and a notification; inbox check at 7:30am EST with an "all good" email every day; one evening email to the admin for all clients at 4:45pm PST with a Jobs section; Soft Launch gate on day 10 with one "Release summary + Go Live" action and a preview first (day-5 and day-9 emails dropped); reply reminder to Rupert at 3pm PST; client reply email automatic at 5pm PST, only when replies were released, with a Desk notification (no Notify/Send Now buttons); no post-call check-in email (prep email stays); site check, newsletter reminder and the Daily Check page removed; nudges stay one click by Rupert (nothing goes to a client automatically).
+- **Decided (Claude):**
+  - Schedules stay in UTC (Vercel has no time zones): exact in PST, an hour later in PDT. Inbox check 12:30 UTC is before the 9am ET window all year.
+  - This Week choices live in their own table (`send_day_choices`), merged over Weekly Readiness step 3, so re-doing step 3 never wipes them. Editable until 09:55 UTC on the day (5 min before the guard).
+  - Leads already loaded for a day turned off count against the next Send Day in the push room (`newInvestorRoom` carry), so no lasting backlog. Not applied to the pinned nightly check's sizing (extra spares checked, nothing pushed).
+  - Only the Live Soft Launch summary can be sent; Rupert's note goes into it.
+  - The client reply email no longer waits while a reply is pending; what's released goes at 5pm, the rest the next day.
+- **Rejected:** a `source` column on `readiness_day_overrides` (step 3's clean-up deletes by week and upserts by day); per-job "all good" emails (the evening email's Jobs section covers every job).
+- **Declined for now (CEO):** reviewing article publishing, IndexNow, SEO audit and the Night Ventures replies digest.
