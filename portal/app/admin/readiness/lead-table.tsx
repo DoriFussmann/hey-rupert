@@ -6,6 +6,7 @@ import {
   costOf,
   fundsNotReached,
   isReplacementRow,
+  acceptedOf,
   leadPrep,
   leadProgress,
   nextVerifyWork,
@@ -381,8 +382,54 @@ export function ReplaceTables({ view }: { view: GuidedView }) {
   const { isOpen, toggle } = usePanels(openId);
   if (!view.leads.length) return <p className="text-body-sm text-secondary">No lead list yet: confirm the lead list first.</p>;
   const cost = costOf(items.flatMap((x) => x.replacements));
+  const accepted = acceptedOf(view.weekResults);
+  const sumRows = items.map(({ c, prep }) => {
+    const toAdd = view.prep[c.id]?.toAdd ?? 0;
+    const failed = prep.swapped + prep.replaced + prep.toReplace + prep.notReplaced;
+    return { c, toAdd, target: prep.target, failed, swapped: prep.swapped, replaced: prep.replaced, notReplaced: prep.notReplaced, ready: prep.ready, short: Math.max(0, toAdd - prep.ready), accepted: Boolean(accepted[c.id]) };
+  });
+  const tot = (k: "toAdd" | "target" | "failed" | "swapped" | "replaced" | "notReplaced" | "ready" | "short") => sumRows.reduce((n, x) => n + x[k], 0);
+  const sth = "px-sm py-xs text-right text-label font-medium uppercase tracking-label text-secondary";
+  const std = "border-t border-border px-sm py-xs text-right font-mono text-[13px] text-heading";
+  const shortCell = (n: number, acc: boolean) => (n > 0 ? <span className={acc ? "text-[#7A4E10]" : "text-error"}>{n}{acc ? " accepted" : ""}</span> : n);
   return (
     <div className="grid gap-sm">
+      <table className="w-full border-collapse text-[13px]">
+        <thead>
+          <tr>
+            <th className="px-sm py-xs text-left text-label font-medium uppercase tracking-label text-secondary">Client</th>
+            {["To add", "Target", "Failed verification", "Swapped", "Replaced", "Not replaced", "Ready", "Short by"].map((h) => (
+              <th key={h} className={sth}>{h}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {sumRows.map((x) => (
+            <tr key={x.c.id}>
+              <td className="border-t border-border px-sm py-xs font-medium text-heading">{x.c.company}</td>
+              <td className={std}>{x.toAdd}</td>
+              <td className={std}>{x.target}</td>
+              <td className={std}>{x.failed}</td>
+              <td className={std}>{x.swapped}</td>
+              <td className={std}>{x.replaced}</td>
+              <td className={std}>{x.notReplaced}</td>
+              <td className={std}>{x.ready}</td>
+              <td className={std}>{shortCell(x.short, x.accepted)}</td>
+            </tr>
+          ))}
+          <tr>
+            <td className="border-t border-border px-sm py-xs text-label uppercase tracking-label text-secondary">All clients</td>
+            <td className={std}>{tot("toAdd")}</td>
+            <td className={std}>{tot("target")}</td>
+            <td className={std}>{tot("failed")}</td>
+            <td className={std}>{tot("swapped")}</td>
+            <td className={std}>{tot("replaced")}</td>
+            <td className={std}>{tot("notReplaced")}</td>
+            <td className={std}>{tot("ready")}</td>
+            <td className={std}>{tot("short")}</td>
+          </tr>
+        </tbody>
+      </table>
       {items.map(({ c, rows, prep, replacements }) => {
         const r = view.results[c.id]?.[stepKey(REPLACE_STEP)];
         const failedPlaces = (l: LeadRow) => ["replaced", "toReplace", "notReplaced"].includes(prep.slots[l.messageId]) || chainOf(l, rows).length > 0;
