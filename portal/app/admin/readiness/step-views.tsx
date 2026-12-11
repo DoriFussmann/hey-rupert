@@ -398,7 +398,7 @@ export function StepView({
     case 19: {
       const preview = view.weekResults["19"] as { subject?: string; text?: string; sentAt?: string | null } | undefined;
       return (
-        <Frame n={19} view={view} note="Confirm sends this to the admin address only. Nothing goes to clients.">
+        <Frame n={19} view={view} note={`Send Summary emails this to ${view.adminTo.length ? view.adminTo.join(", ") : "the admin address (not set)"} only. Nothing goes to clients.`}>
           {preview?.text ? (
             <>
               {preview.sentAt ? <p className="mb-sm text-[13px] text-[#2F5A3F]">Sent {new Date(preview.sentAt).toLocaleString("en-US", { timeZone: "America/New_York" })} ET.</p> : null}

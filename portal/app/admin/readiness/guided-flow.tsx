@@ -207,7 +207,7 @@ export function GuidedFlow({ view, choices, initialStep }: { view: GuidedView; c
     });
 
   const confirm = () =>
-    act(`confirm-${selected}`, () => confirmStepAction(weekStart, selected), selected === 19 ? "Sent to the admin address." : undefined, () => {
+    act(`confirm-${selected}`, () => confirmStepAction(weekStart, selected), selected === 19 ? `Sent to ${view.adminTo.join(", ") || "the admin address"}.` : undefined, () => {
       // Confirmed: on to the next step.
       const next = GUIDED_STEPS.find((st) => stepOrder(st.n) > stepOrder(selected) && isAvailable(st.n));
       if (next) setSelected(next.n);

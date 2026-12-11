@@ -1,4 +1,5 @@
 import "server-only";
+import { adminAddresses } from "@/lib/email";
 import type { createServiceClient } from "@/lib/supabase/admin";
 import { sendAdminEmail } from "@/lib/email";
 import { getAccount, getCampaign, getWarmupAnalytics, isInstantlyConfigured, listCampaignLeads } from "@/lib/instantly";
@@ -2049,6 +2050,8 @@ export async function loadGuidedView(supabase: ServiceClient, weekStart: string)
     lock: busy ? { job: busy.job, startedAt: busy.started_at } : null,
     /** The nightly check's window: lead steps and chunks wait until `retryAt`. */
     nightly: night,
+    /** Where step 19's summary goes (ADMIN_NOTIFY_EMAIL). */
+    adminTo: adminAddresses(),
     errors,
   };
 }
