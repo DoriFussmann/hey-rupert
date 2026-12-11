@@ -58,6 +58,11 @@ test("needs a look: counted per client and per job; worst first; the Daily Check
   assert.match(e.body, /Daily Check: Watch\n- 3 of 15 planned first emails not loaded\. Fix now: Push the missing 3 now from the client's Live Campaign page\./);
   assert.match(e.body, /Needs a look: 1 follow-up stopped by Instantly, 11 of 15 delivered, Daily Check: Watch\./);
   assert.match(e.body, /Jobs · 1 needs a look\n- Send Day Guard \(daily 10:00 UTC\): didn't run when expected/);
+  // A run whose result listed errors counts too.
+  const errs: JobStatus = { ...jobOk, state: "errors", text: "had errors, Sun, Dec 13, 5:00 PM PT" };
+  const withErrors = eveningEmail({ ...base, clients: [client()], jobs: [errs] });
+  assert.equal(withErrors.subject, "Day done · Mon, Dec 14 · Needs a look (1)");
+  assert.match(withErrors.body, /Jobs · 1 needs a look\n- Nightly Web & Hunter Check and push \(daily 01:00 UTC\): had errors/);
 });
 
 test("Test Pilots come last, marked, and never count in the subject", () => {

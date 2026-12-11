@@ -20,7 +20,7 @@ const DAILY = [0, 1, 2, 3, 4, 5, 6];
 export const SCHEDULED_JOBS: JobSchedule[] = [
   { job: "presend", label: "Nightly Web & Hunter Check and push", at: "01:00", days: DAILY, when: "daily 01:00 UTC" },
   { job: "daily-summary", label: "Evening email", at: "00:45", days: [2, 3, 4, 5, 6], when: "Tue–Sat 00:45 UTC" },
-  { job: "soft-launch", label: "Soft Launch run", at: "22:00", days: [1, 2, 3, 4, 5], when: "Mon–Fri 22:00 UTC" },
+  { job: "soft-launch", label: "Soft Launch run", at: "22:15", days: [1, 2, 3, 4, 5], when: "Mon–Fri 22:15 UTC" },
   { job: "holidays", label: "Send Day Guard", at: "10:00", days: DAILY, when: "daily 10:00 UTC" },
   { job: "inbox-check", label: "Inbox check", at: "12:30", days: DAILY, when: "daily 12:30 UTC" },
   { job: "prospects", label: "Prospects sweep", at: "17:00", days: DAILY, when: "daily 17:00 UTC" },
@@ -33,6 +33,8 @@ export const SCHEDULED_JOBS: JobSchedule[] = [
 export const JOB_GRACE_MS = 2 * 60 * 60 * 1000;
 /** A run started this long ago and never finished: failed. */
 export const JOB_UNFINISHED_MS = 60 * 60 * 1000;
+/** How far back an earlier run that never finished is still reported. */
+export const JOB_LOOKBACK_MS = 48 * 60 * 60 * 1000;
 
 /** The latest scheduled time at or before `at` (ms), or null if none in the past 8 days. */
 export function lastScheduled(schedule: Pick<JobSchedule, "at" | "days">, at: number): number | null {
@@ -45,20 +47,23 @@ export function lastScheduled(schedule: Pick<JobSchedule, "at" | "days">, at: nu
   return null;
 }
 
-export type JobRunRow = { startedAt: string; finishedAt?: string | null; ok: boolean | null };
-export type JobState = "ok" | "failed" | "missed" | "running";
+/** `hadErrors`: the run finished but its result listed errors (a non-empty `errors`). */
+export type JobRunRow = { startedAt: string; finishedAt?: string | null; ok: boolean | null; hadErrors?: boolean };
+export type JobState = "ok" | "failed" | "errors" | "missed" | "running";
 export type JobStatus = { job: string; label: string; when: string; state: JobState; lastRun: string | null; text: string };
 
 const PT = new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 export const ptText = (at: string | number) => `${PT.format(new Date(at))} PT`;
 
 /**
- * One job's state at `now` from its latest run (null: none recorded). The run that should have
- * happened by now is the latest schedule at or before now − JOB_GRACE_MS; no run started since then:
- * didn't run. Otherwise the latest run says it: failed (ok false, or started over an hour ago and never
- * finished), running, or ok.
+ * One job's state at `now` from its recent runs, newest first (empty: none recorded). The run that
+ * should have happened by now is the latest schedule at or before now − JOB_GRACE_MS; no run started
+ * since then: didn't run. An earlier run in the last 48 h that started over an hour ago and never
+ * finished: failed, whatever ran after it. Otherwise the latest run says it: failed (ok false, or
+ * never finished), had errors, running, or ok.
  */
-export function jobStatus(schedule: JobSchedule, latest: JobRunRow | null, now: number): JobStatus {
+export function jobStatus(schedule: JobSchedule, runs: JobRunRow[], now: number): JobStatus {
+  const latest = runs[0] ?? null;
   const base = { job: schedule.job, label: schedule.label, when: schedule.when, lastRun: latest?.startedAt ?? null };
   const due = lastScheduled(schedule, now - JOB_GRACE_MS);
   const started = latest ? Date.parse(latest.startedAt) : NaN;
@@ -67,18 +72,29 @@ export function jobStatus(schedule: JobSchedule, latest: JobRunRow | null, now: 
     return { ...base, state: "missed", text: `didn't run when expected (${ptText(due)}); ${last}` };
   }
   if (!latest) return { ...base, state: "ok", text: "not due yet" };
+  const stuck = runs.slice(1).find((r) => r.ok == null && !r.finishedAt && now - Date.parse(r.startedAt) > JOB_UNFINISHED_MS && now - Date.parse(r.startedAt) <= JOB_LOOKBACK_MS);
+  if (stuck) return { ...base, state: "failed", text: `a run started ${ptText(stuck.startedAt)} never finished; last ran ${ptText(latest.startedAt)}` };
   if (latest.ok === false) return { ...base, state: "failed", text: `failed, ${ptText(latest.startedAt)}` };
   if (latest.ok == null) {
     if (now - started > JOB_UNFINISHED_MS) return { ...base, state: "failed", text: `started ${ptText(latest.startedAt)} and never finished` };
     return { ...base, state: "running", text: `running since ${ptText(latest.startedAt)}` };
   }
+  if (latest.hadErrors) return { ...base, state: "errors", text: `had errors, ${ptText(latest.startedAt)}` };
   return { ...base, state: "ok", text: `ok, ${ptText(latest.startedAt)}` };
 }
 
-/** Every expected job's state, from the latest run per job (`latest`: by job name). */
-export function jobStatuses(latest: Map<string, JobRunRow>, now: number, jobs: JobSchedule[] = SCHEDULED_JOBS): JobStatus[] {
-  return jobs.map((j) => jobStatus(j, latest.get(j.job) ?? null, now));
+/** Whether a run's logged result (cron_runs.detail) lists errors: a non-empty `errors`, also in a clipped result. */
+export function resultHadErrors(detail: unknown): boolean {
+  if (!detail || typeof detail !== "object") return false;
+  const d = detail as { errors?: unknown; clipped?: unknown };
+  if (Array.isArray(d.errors)) return d.errors.length > 0;
+  return typeof d.clipped === "string" && /"errors":\[\s*[^\]\s]/.test(d.clipped);
 }
 
-/** Jobs that need a look: failed or didn't run. */
-export const jobProblems = (statuses: JobStatus[]) => statuses.filter((s) => s.state === "failed" || s.state === "missed");
+/** Every expected job's state, from its recent runs (`runs`: by job name, newest first). */
+export function jobStatuses(runs: Map<string, JobRunRow[]>, now: number, jobs: JobSchedule[] = SCHEDULED_JOBS): JobStatus[] {
+  return jobs.map((j) => jobStatus(j, runs.get(j.job) ?? [], now));
+}
+
+/** Jobs that need a look: failed, had errors, or didn't run. */
+export const jobProblems = (statuses: JobStatus[]) => statuses.filter((s) => s.state === "failed" || s.state === "errors" || s.state === "missed");

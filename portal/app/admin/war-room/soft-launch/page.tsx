@@ -90,6 +90,7 @@ function Client({ r, emailEnabled, tableReady }: { r: SoftLaunchRow; emailEnable
             undo: r.goLiveUndo.ok ? null : r.goLiveUndo.why,
             by: r.review.goLiveApprovedBy,
             continuingSent: Boolean(r.review.clientEmailSentAt) && r.review.clientEmailVariant === "continuing",
+            from: r.fullPaceFrom ?? r.wouldStart,
           }}
           summary={{
             approved: Boolean(r.review.summaryApprovedAt),

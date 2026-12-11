@@ -50,7 +50,7 @@ export type SoftLaunchProgress = {
   inSoftLaunch: boolean;
 };
 
-/** Sending days after day 10 during which an approved, unsent client summary still goes by itself (the Soft Launch run, 22:00 UTC). */
+/** Sending days after day 10 during which an approved, unsent client summary still goes by itself (the Soft Launch run, 22:15 UTC). */
 export const CLIENT_EMAIL_GRACE = 5;
 
 /**
@@ -269,7 +269,7 @@ export function goLiveFrom(start: string, settings: Pick<LiveSettings, "ramp" | 
  */
 export function goLiveUndo(input: { fullPaceFrom: string | null; now: number; loadedSinceApproval: number; liveEmailSent: boolean }): { ok: true } | { ok: false; why: string } {
   if (!input.fullPaceFrom) return { ok: false, why: "Go Live isn't approved." };
-  if (input.liveEmailSent) return { ok: false, why: "Can't undo: the client was already emailed that they are Live at full pace." };
+  if (input.liveEmailSent) return { ok: false, why: "Can't undo: the client was already emailed the Soft Launch summary (they are Live at full pace)." };
   if (pushRanFor(input.fullPaceFrom, input.now)) return { ok: false, why: `Too late to undo: ${dayText(input.fullPaceFrom)} is already loaded at full pace.` };
   if (input.loadedSinceApproval > 0) return { ok: false, why: `Too late to undo: ${plural(input.loadedSinceApproval, "lead")} ${input.loadedSinceApproval === 1 ? "was" : "were"} loaded since the approval for days at full pace (from ${dayText(input.fullPaceFrom)}).` };
   return { ok: true };
@@ -284,7 +284,7 @@ export const summaryUndoable = (review: SoftLaunchReview) => Boolean(review.summ
 export type EmailsDue = { gate: boolean; client: boolean };
 
 /**
- * Which emails are due at the Soft Launch run (22:00 UTC, after the day's sending window). Rupert's
+ * Which emails are due at the Soft Launch run (22:15 UTC, after the day's sending window). Rupert's
  * gate email once Send Day 10's sending is done (once; catching up a missed run while Go Live isn't
  * approved); the client's summary once day 10's sending is over and Rupert released it, at each run
  * up to CLIENT_EMAIL_GRACE sending days after day 10 (so one held by paused emails or the switch goes

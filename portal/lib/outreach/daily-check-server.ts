@@ -133,11 +133,16 @@ const HISTORY_NOTE = "History isn't kept yet (apply supabase/daily_checks.sql): 
  * The Daily Check for every live client (the evening email, since the page went on 2026-12-11).
  * `testPilots`: include Test Pilot clients (never saved). `keep`: filled with each client's loaded data.
  */
-export async function loadDailyCheck(supabase: ServiceClient, now: number = Date.now(), options: { testPilots?: boolean; keep?: Map<string, WarRoomClientData> } = {}): Promise<DailyCheck> {
+export async function loadDailyCheck(
+  supabase: ServiceClient,
+  now: number = Date.now(),
+  /** `forceToday`: check today even on a federal holiday (some client sends on it; the rest are off by offDayFor). */
+  options: { testPilots?: boolean; keep?: Map<string, WarRoomClientData>; forceToday?: boolean } = {},
+): Promise<DailyCheck> {
   const keep = options.keep ?? new Map<string, WarRoomClientData>();
   const room = await loadWarRoom(supabase, now, keep, undefined, { testPilots: options.testPilots });
   const today = localDate(now, EASTERN);
-  const { day, isToday, note } = checkDay(today);
+  const { day, isToday, note } = options.forceToday ? { day: today, isToday: true, note: null } : checkDay(today);
   const ids = room.clients.map((c) => c.id);
   const stripDays = lastSendingDays(isToday ? day : addDays(day, -1), 5);
   const weeks = Array.from(new Set([day, ...stripDays].map(mondayOf)));

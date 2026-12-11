@@ -371,6 +371,7 @@ const JOBS: { job: string; label: string; staleMs?: number }[] = [
   { job: "holidays", label: "The holiday guard" },
   // Weekdays only: the weekend is not a missed run.
   { job: "daily-summary", label: "The evening email", staleMs: 74 * 60 * 60 * 1000 },
+  // Weekdays at 22:15 UTC (scheduled-jobs.ts holds every job's schedule).
   { job: "soft-launch", label: "The Soft Launch run", staleMs: 74 * 60 * 60 * 1000 },
 ];
 

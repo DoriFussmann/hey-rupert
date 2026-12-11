@@ -8,8 +8,10 @@ import { loadDailyCheck } from "@/lib/outreach/daily-check-server";
 import { stoppedFollowups } from "@/lib/outreach/day-summary";
 import { eveningEmail, type EveningClient } from "@/lib/outreach/evening-email";
 import { EASTERN, firstDayOf, goLiveReached, isWeekendDay, localDate, newInvestorRoom, paceCap } from "@/lib/outreach/live";
-import { jobStatuses, SCHEDULED_JOBS, type JobRunRow } from "@/lib/outreach/scheduled-jobs";
-import { softLaunchProgress, todayDone } from "@/lib/outreach/soft-launch";
+import { jobStatuses, resultHadErrors, SCHEDULED_JOBS, type JobRunRow } from "@/lib/outreach/scheduled-jobs";
+import { loadDayChoices } from "@/lib/outreach/sending-days-server";
+import { federalHolidayOn } from "@/lib/outreach/holidays";
+import { dayText, softLaunchProgress, todayDone } from "@/lib/outreach/soft-launch";
 import type { WarRoomClientData } from "@/lib/outreach/war-room-server";
 import { PORTAL_URL } from "@/lib/portal-url";
 import { CLAIM_NOTE } from "@/lib/outreach/bounce";
@@ -18,7 +20,8 @@ import { CLAIM_NOTE } from "@/lib/outreach/bounce";
 // Pacific Mon–Fri) to ADMIN_NOTIFY_EMAIL for every live client, built by evening-email.ts. Each run
 // also saves the day's Daily Check row per client in daily_checks (loadDailyCheck's rules: sending
 // days only, no Test Pilot, not for a client Instantly couldn't be read for). Claimed once per Eastern
-// day in evening_emails (supabase/evening_email.sql); without that table it sends without the claim.
+// day in evening_emails (supabase/evening_email.sql), just before sending; without that table it sends
+// without the claim. A federal holiday is skipped unless some client sends on it (day choices).
 // Replaces the per-client Day done emails (and the webhook's kick that sent them).
 
 type ServiceClient = ReturnType<typeof createServiceClient>;
@@ -66,21 +69,48 @@ function softLaunchLine(d: WarRoomClientData, now: number): string | null {
   const data = d.data;
   const p = softLaunchProgress({ start: data.paceStart, today: data.today, todayDone: todayDone({ now, settings: data.settings }), settings: data.settings, holds: data.holds });
   if (p.days <= 0 || p.today <= 0) return null;
-  if (p.today <= p.days) return `Soft Launch day ${p.today} of ${p.days}`;
+  const from = data.settings.full_pace_from;
+  const pending = from && !goLiveReached(data.settings, data.today) ? ` · Go Live from ${dayText(from)}` : "";
+  if (p.today <= p.days) return `Soft Launch day ${p.today} of ${p.days}${pending}`;
+  if (pending) return `Soft Launch over${pending}`;
   if (!goLiveReached(data.settings, data.today)) return `Soft Launch over · ${data.settings.ramp[data.settings.ramp.length - 1] ?? 15} a day until Go Live`;
   return null;
 }
 
-/** The latest run of each expected job (cron_runs). */
-async function latestRuns(supabase: ServiceClient): Promise<{ map: Map<string, JobRunRow>; error: string | null }> {
+/** Each expected job's runs of the last 3 days, newest first (cron_runs). */
+async function recentRuns(supabase: ServiceClient, now: number): Promise<{ map: Map<string, JobRunRow[]>; error: string | null }> {
   const jobs = SCHEDULED_JOBS.map((j) => j.job);
-  const { data, error } = await supabase.from("cron_runs").select("job, started_at, finished_at, ok").in("job", jobs).order("started_at", { ascending: false }).limit(500);
-  const map = new Map<string, JobRunRow>();
-  for (const r of (data ?? []) as { job: unknown; started_at: unknown; finished_at: unknown; ok: unknown }[]) {
+  const since = new Date(now - 3 * 24 * 60 * 60 * 1000).toISOString();
+  const { data, error } = await supabase.from("cron_runs").select("job, started_at, finished_at, ok, detail").in("job", jobs).gte("started_at", since).order("started_at", { ascending: false }).limit(1000);
+  const map = new Map<string, JobRunRow[]>();
+  for (const r of (data ?? []) as { job: unknown; started_at: unknown; finished_at: unknown; ok: unknown; detail: unknown }[]) {
     const job = String(r.job);
-    if (!map.has(job)) map.set(job, { startedAt: String(r.started_at), finishedAt: r.finished_at ? String(r.finished_at) : null, ok: r.ok == null ? null : Boolean(r.ok) });
+    const list = map.get(job) ?? [];
+    list.push({ startedAt: String(r.started_at), finishedAt: r.finished_at ? String(r.finished_at) : null, ok: r.ok == null ? null : Boolean(r.ok), hadErrors: resultHadErrors(r.detail) });
+    map.set(job, list);
+  }
+  // A job with no run in 3 days: its latest run ever, so the email can say when it last ran.
+  for (const job of jobs.filter((j) => !map.has(j))) {
+    const { data: last } = await supabase.from("cron_runs").select("started_at, finished_at, ok, detail").eq("job", job).order("started_at", { ascending: false }).limit(1);
+    const r = (last ?? [])[0] as { started_at: unknown; finished_at: unknown; ok: unknown; detail: unknown } | undefined;
+    if (r) map.set(job, [{ startedAt: String(r.started_at), finishedAt: r.finished_at ? String(r.finished_at) : null, ok: r.ok == null ? null : Boolean(r.ok), hadErrors: resultHadErrors(r.detail) }]);
   }
   return { map, error: error?.message ?? null };
+}
+
+/**
+ * Whether the evening email goes for `day` (Eastern): a weekday that isn't a federal holiday; on a
+ * federal holiday only if some live client sends that day (Weekly Readiness turned it on).
+ */
+async function sendingDay(supabase: ServiceClient, day: string): Promise<{ go: boolean; holidaySending: boolean }> {
+  if (checkDay(day).isToday) return { go: true, holidaySending: false };
+  if (isWeekendDay(day) || !federalHolidayOn(day)) return { go: false, holidaySending: false };
+  const { data } = await supabase.from("outreach_campaigns").select("client_id").not("live_at", "is", null);
+  const ids = ((data ?? []) as { client_id: unknown }[]).map((r) => String(r.client_id));
+  if (!ids.length) return { go: false, holidaySending: false };
+  const choices = await loadDayChoices(supabase, [day], ids);
+  const any = Array.from(choices.values()).some((m) => m.get(day) === true);
+  return { go: any, holidaySending: any };
 }
 
 const tableMissing = (error: { message: string; code?: string }) => error.code === "42P01" || error.code === "PGRST205" || new RegExp(EVENING_TABLE).test(error.message);
@@ -95,26 +125,18 @@ export async function sendDailySummary(
   { force = false, resend = false, now = Date.now() }: { force?: boolean; resend?: boolean; now?: number } = {},
 ): Promise<{ sent: boolean; clients: number; reason?: string; errors: string[] }> {
   const day = localDate(now, EASTERN);
-  if (!force && !checkDay(day).isToday) return { sent: false, clients: 0, reason: "not a sending day", errors: [] };
-
-  // The claim: one evening email per Eastern day (the button resends).
-  let claimed = false;
-  let claimNote: string | null = null;
+  const when = await sendingDay(supabase, day);
+  if (!force && !when.go) return { sent: false, clients: 0, reason: "not a sending day", errors: [] };
+  // Cheap check first, so a second run doesn't build the email (the claim below is what holds).
   if (!resend) {
-    const { error } = await supabase.from(EVENING_TABLE).insert({ day, sent_at: new Date(now).toISOString() });
-    if (error) {
-      if (error.code === "23505") return { sent: false, clients: 0, reason: "already sent today", errors: [] };
-      if (!tableMissing(error)) return { sent: false, clients: 0, reason: error.message, errors: [error.message] };
-      claimNote = "Sent without its once-a-day claim: apply portal/supabase/evening_email.sql.";
-    } else claimed = true;
+    const { data: done, error } = await supabase.from(EVENING_TABLE).select("day").eq("day", day).maybeSingle();
+    if (!error && done) return { sent: false, clients: 0, reason: "already sent today", errors: [] };
   }
-  const release = async () => {
-    if (claimed) await supabase.from(EVENING_TABLE).delete().eq("day", day);
-  };
 
-  try {
+  {
     const keep = new Map<string, WarRoomClientData>();
-    const [check, runs] = await Promise.all([loadDailyCheck(supabase, now, { testPilots: true, keep }), latestRuns(supabase)]);
+    // A federal holiday some client sends on: the Daily Check is about today (the others show as off).
+    const [check, runs] = await Promise.all([loadDailyCheck(supabase, now, { testPilots: true, keep, forceToday: when.holidaySending }), recentRuns(supabase, now)]);
     const { data: clientRows } = await supabase.from("clients").select("id, is_test_pilot").in("id", check.rows.map((r) => r.id));
     const pilots = new Set(((clientRows ?? []) as { id: unknown; is_test_pilot: unknown }[]).filter((c) => c.is_test_pilot === true).map((c) => String(c.id)));
     const errors = [...check.errors];
@@ -150,16 +172,26 @@ export async function sendDailySummary(
     }
     const jobs = jobStatuses(runs.map, now);
     const email = eveningEmail({ day, clients, errors, jobs, warRoomLink: `${PORTAL_URL}/admin/war-room` });
+
+    // The claim, just before sending (a run that times out while building leaves none): one email per
+    // Eastern day; the button resends without it. Given back if the send fails.
+    let claimed = false;
+    let claimNote: string | null = null;
+    if (!resend) {
+      const { error } = await supabase.from(EVENING_TABLE).insert({ day, sent_at: new Date().toISOString() });
+      if (error) {
+        if (error.code === "23505") return { sent: false, clients: clients.length, reason: "already sent today", errors };
+        if (!tableMissing(error)) return { sent: false, clients: clients.length, reason: error.message, errors: [...errors, error.message] };
+        claimNote = "Sent without its once-a-day claim: apply portal/supabase/evening_email.sql.";
+      } else claimed = true;
+    }
     const notes = [claimNote, check.historyNote, runs.error ? `Jobs couldn't be read: ${runs.error}` : null].filter(Boolean);
     const body = notes.length ? `${email.body}\n\n${notes.join("\n")}` : email.body;
-    const sent = await sendAdminEmail(email.subject, body);
+    const sent = await sendAdminEmail(email.subject, body).catch((err) => ({ ok: false as const, reason: err instanceof Error ? err.message : String(err) }));
     if (!sent.ok) {
-      await release();
+      if (claimed) await supabase.from(EVENING_TABLE).delete().eq("day", day);
       return { sent: false, clients: clients.length, reason: "email failed", errors: [...errors, sent.reason] };
     }
     return { sent: true, clients: clients.length, errors };
-  } catch (err) {
-    await release();
-    throw err;
   }
 }

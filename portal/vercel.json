@@ -35,7 +35,7 @@
     },
     {
       "path": "/api/cron/soft-launch",
-      "schedule": "0 22 * * 1-5"
+      "schedule": "15 22 * * 1-5"
     }
   ]
 }

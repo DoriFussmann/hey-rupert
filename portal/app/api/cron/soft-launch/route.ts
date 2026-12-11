@@ -3,7 +3,7 @@ import { isServiceRoleConfigured } from "@/lib/env";
 import { cronLogged } from "@/lib/cron-log";
 import { runSoftLaunch } from "@/lib/outreach/soft-launch-server";
 
-// Vercel Cron, weekdays at 22:00 UTC (5pm Eastern in winter, 6pm in summer), after the day's sending
+// Vercel Cron, weekdays at 22:15 UTC (5:15pm Eastern in winter, 6:15pm in summer), after the day's sending
 // window: the Soft Launch run (soft-launch-server.ts runSoftLaunch). Rupert's gate email once a
 // client's Send Day 10 is done (catching up a missed run while Go Live isn't approved), and a released
 // client summary that is due. Every email is claimed, so a second run sends nothing twice. Same

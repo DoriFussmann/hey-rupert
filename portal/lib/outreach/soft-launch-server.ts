@@ -179,7 +179,7 @@ function rowFor(input: { id: string; company: string; data: WarRoomClientData; c
     fullPaceFrom: settings.full_pace_from,
     wouldStart: goLiveFrom(start, settings, now, holds),
     live: goLiveReached(settings, today),
-    goLiveUndo: goLiveUndo({ fullPaceFrom: settings.full_pace_from, now, loadedSinceApproval: input.loaded, liveEmailSent: Boolean(review.clientEmailSentAt) && review.clientEmailVariant === "live" }),
+    goLiveUndo: goLiveUndo({ fullPaceFrom: settings.full_pace_from, now, loadedSinceApproval: input.loaded, liveEmailSent: Boolean(review.clientEmailSentAt) }),
     summaryUndo: summaryUndoable(review),
     paused: input.paused,
     testPilot: input.testPilot,
@@ -250,23 +250,25 @@ async function setFullPaceFrom(supabase: ServiceClient, clientId: string, expect
 }
 
 /**
- * Undo Go Live: only until its first full-pace day is loaded, and while no push loaded leads at full
- * pace. A released summary not sent yet is withdrawn with it: the client was to be told it is Live, and
- * a "continuing at 15" email Rupert never previewed must not go instead.
+ * Undo Go Live: only until its first full-pace day is loaded, while no push loaded leads at full pace,
+ * and never once the client summary went (every summary sent is the Live variant). A released summary
+ * not sent yet is withdrawn FIRST (conditional on it not being sent), so the Soft Launch run can never
+ * send it in between; only then is Go Live cleared.
  */
 export async function undoGoLive(supabase: ServiceClient, clientId: string, now = Date.now()): Promise<Result<null>> {
   const loaded = await oneRow(supabase, clientId, now);
   if (!loaded.ok) return loaded;
   const { row } = loaded.value;
   if (!row.goLiveUndo.ok) return { ok: false, error: row.goLiveUndo.why };
+  if (row.review.summaryApprovedAt) {
+    // undoSummary only clears an approval whose email hasn't gone: sent meanwhile = refused, Go Live stays.
+    const withdrawn = await undoSummary(supabase, clientId);
+    if (!withdrawn.ok) return { ok: false, error: `Go Live not undone: ${withdrawn.error}` };
+  }
   const set = await setFullPaceFrom(supabase, clientId, row.fullPaceFrom, null);
-  if (!set.ok) return set;
+  if (!set.ok) return { ok: false, error: row.review.summaryApprovedAt ? `${set.error} (The client summary was withdrawn: Release again to restore it.)` : set.error };
   const saved = await upsertReview(supabase, clientId, { go_live_approved_at: null, go_live_approved_by: null, full_pace_from: null });
   if (!saved.ok) return { ok: false, error: `Go Live is undone (the pace stays at ${row.softPace}), but its record wasn't cleared: ${saved.error}` };
-  if (row.review.summaryApprovedAt && !row.review.clientEmailSentAt) {
-    const withdrawn = await undoSummary(supabase, clientId);
-    if (!withdrawn.ok) return { ok: false, error: `Go Live is undone, but the client summary couldn't be withdrawn: ${withdrawn.error}` };
-  }
   return { ok: true, value: null };
 }
 
@@ -279,12 +281,22 @@ const cleanNote = (note: unknown) => (typeof note === "string" ? note.replace(/\
  * summary email goes at once when day 10's sending is done, else after it (the Soft Launch run). A Test
  * Pilot client: Go Live only, never a client email. Whatever was already done is left as it is.
  */
-export async function releaseAndGoLive(supabase: ServiceClient, clientId: string, by: string | null, note: unknown, now = Date.now()): Promise<Result<{ from: string | null; sent: boolean; reason?: string }>> {
+export async function releaseAndGoLive(
+  supabase: ServiceClient,
+  clientId: string,
+  by: string | null,
+  note: unknown,
+  /** The first full-pace day Rupert saw (the preview's, or the page's): refused if it moved since. */
+  expectedFrom: unknown,
+  now = Date.now(),
+): Promise<Result<{ from: string | null; sent: boolean; reason?: string }>> {
   const loaded = await oneRow(supabase, clientId, now);
   if (!loaded.ok) return loaded;
   const { row } = loaded.value;
   const plan = releasePlan({ fullPaceFrom: row.fullPaceFrom, review: row.review, testPilot: row.testPilot });
   if (!plan.ok) return plan;
+  const shown = plan.goLive ? row.wouldStart : row.fullPaceFrom;
+  if (expectedFrom !== shown) return { ok: false, error: `The start day changed (now ${shown ? dayText(shown) : "none"}): preview again.` };
   const at = new Date(now).toISOString();
   const from = plan.goLive ? row.wouldStart : row.fullPaceFrom;
   if (plan.goLive) {
@@ -328,11 +340,13 @@ export async function undoSummary(supabase: ServiceClient, clientId: string): Pr
   return { ok: true, value: null };
 }
 
-/** Saves the note to the client (shown when continuing at 15), until the email has gone. */
+/** Saves the note to the client, until the summary is released (then: Undo Summary to change it). */
 export async function saveNote(supabase: ServiceClient, clientId: string, note: unknown): Promise<Result<null>> {
   const reviews = await loadReviews(supabase, clientId);
   if (!reviews.ok) return reviews;
-  if (reviews.value.get(clientId)?.clientEmailSentAt) return { ok: false, error: "The client summary was already sent." };
+  const review = reviews.value.get(clientId);
+  if (review?.clientEmailSentAt) return { ok: false, error: "The client summary was already sent." };
+  if (review?.summaryApprovedAt) return { ok: false, error: "The client summary is released: Undo Summary to change the note." };
   const saved = await upsertReview(supabase, clientId, { client_note: cleanNote(note) });
   return saved.ok ? { ok: true, value: null } : saved;
 }
@@ -384,7 +398,7 @@ function renderFrom(row: SoftLaunchRow, client: Row, template: { subject: string
  * Live would start, or its approved day), with the client's own numbers (released replies only) as
  * the summary counts them. Sends nothing.
  */
-export async function previewClientSummary(supabase: ServiceClient, clientId: string, note?: unknown): Promise<Result<Rendered & { summary: string[] }>> {
+export async function previewClientSummary(supabase: ServiceClient, clientId: string, note?: unknown): Promise<Result<Rendered & { summary: string[]; from: string | null; final: boolean }>> {
   const loaded = await oneRow(supabase, clientId);
   if (!loaded.ok) return loaded;
   const { row } = loaded.value;
@@ -392,7 +406,9 @@ export async function previewClientSummary(supabase: ServiceClient, clientId: st
   const rendered = renderFrom(row, client, settings.templates[SOFT_LAUNCH_SUMMARY_KEY], settings.signature, note === undefined ? row.review.note : cleanNote(note), true);
   if (!rendered.ok) return rendered;
   const { clientResults, ...email } = rendered.value;
-  return { ok: true, value: { ...email, summary: resultsLines(clientResults).map((l) => l.replace(/^- /, "")) } };
+  // `from`: the first full-pace day the email names (the release refuses if it moved). `final`: day 10's sending is done.
+  const from = row.fullPaceFrom ?? row.wouldStart;
+  return { ok: true, value: { ...email, summary: resultsLines(clientResults).map((l) => l.replace(/^- /, "")), from, final: row.progress.completed >= row.progress.days } };
 }
 
 /**
@@ -422,6 +438,8 @@ export async function sendClientSummary(
   if (!row.review.summaryApprovedAt) return { ok: true, value: { sent: false, reason: "The client summary isn't approved." } };
   if (row.review.clientEmailSentAt) return { ok: true, value: { sent: false, reason: "Already sent." } };
   if (row.progress.completed < row.progress.days) return { ok: true, value: { sent: false, reason: "The Soft Launch's last day isn't done yet." } };
+  // Only the Live variant is ever sent (CEO, 2026-12-11): without Go Live, no client email.
+  if (!row.fullPaceFrom) return { ok: true, value: { sent: false, reason: "Go Live isn't approved: no client email." } };
   const client = await loadClientRow(supabase, clientId);
   if (client.is_test_pilot === true) return { ok: true, value: { sent: false, reason: "Test Pilot clients never get the client summary." } };
   if (client.emails_paused === true) return { ok: true, value: { sent: false, reason: PAUSED_REASON } };
@@ -462,12 +480,16 @@ export async function sendClientSummary(
     await release();
     return { ok: false, error: sent.reason };
   }
-  await supabase.from("soft_launch_reviews").update({ client_email_variant: rendered.value.variant }).eq("client_id", clientId);
+  const { error: variantError } = await supabase.from("soft_launch_reviews").update({ client_email_variant: rendered.value.variant }).eq("client_id", clientId);
+  if (variantError) {
+    console.error(`Soft Launch summary for ${clientId}: sent, but its variant wasn't recorded: ${variantError.message}`);
+    return { ok: true, value: { sent: true, reason: `Sent, but its variant wasn't recorded: ${variantError.message}` } };
+  }
   return { ok: true, value: { sent: true } };
 }
 
 // ---------------------------------------------------------------------------
-// The Soft Launch run (/api/cron/soft-launch, 22:00 UTC weekdays, after the day's sending window):
+// The Soft Launch run (/api/cron/soft-launch, 22:15 UTC weekdays, after the day's sending window):
 // Rupert's day-10 gate email, the client's summary
 
 async function sendGateOnce(supabase: ServiceClient, row: SoftLaunchRow, now: number) {

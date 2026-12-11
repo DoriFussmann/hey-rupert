@@ -15,11 +15,11 @@ type Props = {
   tableReady: boolean;
   testPilot: boolean;
   /** `continuingSent`: the client was already emailed that they continue at 15 (before the one action). */
-  goLive: { approved: boolean; effect: string; undo: string | null; by: string | null; continuingSent: boolean };
+  goLive: { approved: boolean; effect: string; undo: string | null; by: string | null; continuingSent: boolean; /** The first full-pace day as the page shows it (approved, or if released now). */ from: string | null };
   summary: { approved: boolean; sent: boolean; effect: string; undoable: boolean; by: string | null; note: string };
 };
 
-type Preview = { to: string; subject: string; body: string; variant: string; summary: string[] };
+type Preview = { to: string; subject: string; body: string; variant: string; summary: string[]; from: string | null; final: boolean };
 
 /**
  * Rupert's one action for a client, "Release summary + Go Live": the preview of the client's email
@@ -74,7 +74,7 @@ export function SoftLaunchControls({ clientId, company, tableReady, testPilot, g
     ].filter(Boolean);
     if (!(await askConfirm(`Release summary + Go Live for ${company}? ${parts.join(" ")}`))) return;
     await run(
-      () => releaseAndGoLiveAction(clientId, note),
+      () => releaseAndGoLiveAction(clientId, note, preview?.from ?? goLive.from),
       (value) => {
         const v = value as { sent?: boolean; reason?: string } | undefined;
         return v?.sent ? "Released: Go Live approved and the client summary sent." : `Released.${v?.reason ? ` ${v.reason}` : ""}`;
@@ -115,7 +115,7 @@ export function SoftLaunchControls({ clientId, company, tableReady, testPilot, g
             rows={3}
             maxLength={NOTE_MAX}
             value={note}
-            disabled={busy || summary.sent || !tableReady}
+            disabled={busy || summary.sent || summary.approved || !tableReady}
             onChange={(e) => {
               setNote(e.target.value);
               setPreview(null);
@@ -149,7 +149,7 @@ export function SoftLaunchControls({ clientId, company, tableReady, testPilot, g
             Undo Summary
           </button>
         ) : null}
-        {!summary.sent && noteChanged && !testPilot && (summary.approved || released) ? (
+        {!summary.sent && !summary.approved && noteChanged && !testPilot && goLive.approved ? (
           <button type="button" className={BUTTON} disabled={busy || !tableReady} onClick={() => run(() => saveSoftLaunchNoteAction(clientId, note), () => "Note saved.")}>
             Save Note
           </button>
@@ -173,12 +173,16 @@ export function SoftLaunchControls({ clientId, company, tableReady, testPilot, g
           <div>
             <p className="text-[12px] text-secondary">
               Client email · to {preview.to} · {preview.variant === "live" ? "Live at full pace" : "continuing at 15 a day"}
+              {preview.final ? "" : " · numbers as of now; final numbers after day 10"}
             </p>
             <p className="mt-xs font-medium text-heading">{preview.subject}</p>
             <pre className="mt-xs whitespace-pre-wrap font-sans text-[13px] text-[#2D2D2D]">{preview.body}</pre>
           </div>
           <div>
-            <p className="text-[12px] text-secondary">Client summary · the client&apos;s numbers (replies passed to their Investor Inbox only)</p>
+            <p className="text-[12px] text-secondary">
+              Client summary · the client&apos;s numbers (replies passed to their Investor Inbox only)
+              {preview.final ? "" : " · numbers as of now; final numbers after day 10"}
+            </p>
             <ul className="mt-xs text-[13px] text-[#2D2D2D]">
               {preview.summary.map((line) => (
                 <li key={line}>{line}</li>

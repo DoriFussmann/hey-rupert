@@ -49,10 +49,10 @@ test("progress: today counts as done only once its sending window has closed", (
   assert.deepEqual([end.completed, end.inSoftLaunch], [10, false]);
   assert.equal(softLaunchProgress({ start: START, today: "2026-12-12", todayDone: false, settings: S }).completed, 10, "the weekend after");
   assert.equal(softLaunchProgress({ start: START, today: "2026-12-10", todayDone: false, settings: { ...S, ramp: [] } }).days, 0);
-  // The window's close ends the day (17:00 ET); the Soft Launch run at 22:00 UTC is 17:00 EST.
+  // The window's close ends the day (17:00 ET); the Soft Launch run at 22:15 UTC is 17:15 EST.
   assert.equal(todayDone({ now: et("2026-12-10", "13:00"), settings: S }), false);
   assert.equal(todayDone({ now: et("2026-12-10", "16:59"), settings: S }), false);
-  assert.equal(todayDone({ now: Date.parse("2026-12-10T22:00:00Z"), settings: S }), true);
+  assert.equal(todayDone({ now: Date.parse("2026-12-10T22:15:00Z"), settings: S }), true);
   assert.equal(todayDone({ now: et("2026-12-10", "17:05"), settings: S }), true);
 });
 
@@ -179,7 +179,7 @@ test("Go Live undo: until its first day's evening push, never once leads were lo
   assert.equal(pushed.ok, false);
   assert.equal((pushed as { why: string }).why, "Too late to undo: 40 leads were loaded since the approval for days at full pace (from Mon, Dec 14).");
   const told = goLiveUndo({ ...args, liveEmailSent: true, now: et("2026-12-10", "11:00") });
-  assert.equal((told as { why: string }).why, "Can't undo: the client was already emailed that they are Live at full pace.");
+  assert.equal((told as { why: string }).why, "Can't undo: the client was already emailed the Soft Launch summary (they are Live at full pace).");
   assert.equal(goLiveUndo({ ...args, fullPaceFrom: null, now: et("2026-12-10", "11:00") }).ok, false);
   // The summary: undo until its email went.
   assert.equal(summaryUndoable({ ...EMPTY_REVIEW, summaryApprovedAt: "x" }), true);
