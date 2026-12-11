@@ -135,7 +135,9 @@ export function Step3({ view, busy, onDayChoice }: { view: GuidedView; busy: boo
   if (rows.every((r) => r.cells.length === 0)) return <Computing />;
   const choices = ((view.weekResults["3"] as { choices?: DayChoices } | undefined)?.choices ?? {}) as DayChoices;
   const confirmed = Boolean(view.flow.confirmed[3]);
-  const totals = paceTotals(rows, choices, confirmed);
+  // War Room → This Week's choices win over step 3's: shown set and locked here.
+  const thisWeek = (view.thisWeek ?? {}) as DayChoices;
+  const totals = paceTotals(rows, choices, confirmed, thisWeek);
   const frozen = busy || confirmed;
   const days = weekCalendar(view.weekStart);
   return (
@@ -155,10 +157,13 @@ export function Step3({ view, busy, onDayChoice }: { view: GuidedView; busy: boo
               const cell = rows[i].cells.find((x) => x.day === d.day);
               if (!cell) return <td key={d.day} className={`${td} text-center text-muted`}>—</td>;
               const choice = choices[c.id]?.[d.day];
-              const checked = isChecked(cell, choice, confirmed ? choice : undefined);
+              const set = cell.locked ? undefined : thisWeek[c.id]?.[d.day];
+              const checked = set ?? isChecked(cell, choice, confirmed ? choice : undefined);
               const title = cell.locked
                 ? "Before the campaign starts: Instantly won't send"
-                : cell.tooLate
+                : set !== undefined
+                  ? `Set ${set ? "on" : "off"} on the War Room's This Week tab: change it there.`
+                  : cell.tooLate
                   ? TOO_LATE
                   : cell.offReason && !checked
                     ? `Off by default: ${cell.offReason}`
@@ -169,9 +174,9 @@ export function Step3({ view, busy, onDayChoice }: { view: GuidedView; busy: boo
                 <td key={d.day} className={`${td} whitespace-nowrap text-center`} title={title}>
                   {/* Fixed columns: [checkbox][number][icon slot], so boxes and numbers line up down the table. */}
                   <label className="inline-grid grid-cols-[16px_22px_14px] items-center gap-[4px]">
-                    <input type="checkbox" aria-label={`${c.company} sends on ${dayLabel(d.day)}`} checked={checked} disabled={frozen || cell.locked || cell.tooLate} onChange={(e) => onDayChoice(c.id, d.day, e.target.checked)} />
+                    <input type="checkbox" aria-label={`${c.company} sends on ${dayLabel(d.day)}`} checked={checked} disabled={frozen || cell.locked || cell.tooLate || set !== undefined} onChange={(e) => onDayChoice(c.id, d.day, e.target.checked)} />
                     <span className={`text-right font-mono ${checked ? "text-heading" : "text-muted line-through"}`}>{cell.cap}</span>
-                    <span className="flex justify-center">{cell.warmup ? <SoftLaunchIcon hint={cell.paceHint ?? "Soft Launch"} /> : null}</span>
+                    <span className="flex justify-center">{cell.warmup ? <SoftLaunchIcon hint={cell.paceHint ?? "Soft Launch"} /> : set !== undefined ? <span aria-label="Set on This Week" className="text-[10px] text-secondary">TW</span> : null}</span>
                   </label>
                 </td>
               );

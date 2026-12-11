@@ -28,6 +28,7 @@ export default async function WarRoomLayout({ children }: { children: React.Reac
       <WarRoomTabs
         tabs={[
           { href: "/admin/war-room", label: "Overview" },
+          { href: "/admin/war-room/week", label: "This Week" },
           { href: "/admin/war-room/replies", label: "Replies", count: waiting },
           { href: "/admin/war-room/analytics", label: "Analytics" },
           { href: "/admin/war-room/readiness", label: "Weekly Readiness" },

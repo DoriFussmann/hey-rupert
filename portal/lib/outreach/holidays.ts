@@ -59,15 +59,16 @@ export function federalHolidayOn(day: string): string | null {
 // Each year's holidays, worked out once: the pace asks for every day it counts.
 const byYear = new Map<number, Map<string, string>>();
 
-/** The reason shown when Weekly Readiness turned a client's day off. */
-export const OFF_BY_READINESS = "Off this week (Weekly Readiness)";
+/** The reason shown when a client's day was turned off (Weekly Readiness step 3 or the War Room's This Week tab). */
+export const OFF_BY_READINESS = "Off this week (day turned off)";
 
 /**
  * Whether a weekday sends nothing for a client, and why: the one rule the live jobs ask (the
- * holiday guard's pause, the evening push, the same-day Swap, the client's Next 5 Sending Days).
- * `sending` is the client's confirmed Weekly Readiness choice for that day (step 3): false makes
- * it an off day like a holiday; true makes a holiday a normal sending day for that client. With no
- * choice (undefined or null) it is exactly federalHolidayOn(day).
+ * Send Day Guard's pause, the evening push, the same-day Swap, the client's Next 5 Sending Days).
+ * `sending` is the client's day choice (Weekly Readiness step 3, or the War Room's This Week tab,
+ * which wins; sending-days-server.ts loadDayChoices): false makes it an off day like a holiday; true
+ * makes a holiday a normal sending day for that client. With no choice (undefined or null) it is
+ * exactly federalHolidayOn(day).
  */
 export function offDayFor(day: string, sending?: boolean | null): string | null {
   if (sending === false) return OFF_BY_READINESS;

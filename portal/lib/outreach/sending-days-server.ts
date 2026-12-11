@@ -3,12 +3,15 @@ import type { createServiceClient } from "@/lib/supabase/admin";
 import { asFlow, honouredChoices } from "@/lib/outreach/readiness-flow";
 import { addDays, localDate, paceStartOf, sendDayHolds, type LiveSettings, type SendDayHolds } from "@/lib/outreach/live";
 import { SOURCE_BUCKETS } from "@/lib/outreach/source-copy";
+import { mergeDayChoices, type ChoiceMap } from "@/lib/outreach/send-day-guard";
 
-// The clients' confirmed Weekly Readiness day choices (step 3), as the live jobs read them: a
-// weekday turned off, or a holiday turned on, for one client. A row counts only while its week has
-// step 3 confirmed and its client isn't held out (readiness-flow.ts honouredChoices), so a row left
-// behind by a failed clean-up never pauses anyone. Any read error means "no choices", so the jobs
-// behave exactly as before.
+// The clients' day choices, as the live jobs read them: a weekday turned off, or a holiday turned
+// on, for one client. Two sources, merged (send-day-guard.ts mergeDayChoices; This Week wins):
+//   - Weekly Readiness step 3 (readiness_day_overrides): a row counts only while its week has step 3
+//     confirmed and its client isn't held out (readiness-flow.ts honouredChoices), so a row left
+//     behind by a failed clean-up never pauses anyone.
+//   - War Room → This Week (send_day_choices): counts as soon as it is saved.
+// Any read error means "no choices" from that source, so the jobs behave exactly as before.
 //
 // And each client's Send Day holds (live.ts SendDayHolds, CEO 2026-12-10): its day choices, whether
 // its campaign is paused now, and the days it actually sent, read once per client per request and
@@ -36,8 +39,27 @@ async function honour(supabase: ServiceClient, data: OverrideRow[]): Promise<Map
   return honouredChoices(rows, state);
 }
 
-/** client id → day → sending. Only the given days (and clients, when given). */
-export async function loadDayChoices(supabase: ServiceClient, days: string[], clientIds?: string[]): Promise<Map<string, Map<string, boolean>>> {
+type ChoiceRow = { client_id: unknown; day: unknown; sending: unknown };
+
+/** War Room → This Week's choices (send_day_choices): honoured as soon as saved. A read error (or no table yet): none. */
+async function thisWeekRows(query: PromiseLike<{ data: unknown; error: unknown }>): Promise<ChoiceMap> {
+  try {
+    const { data, error } = await query;
+    if (error || !Array.isArray(data)) return new Map();
+    const out: ChoiceMap = new Map();
+    for (const r of data as ChoiceRow[]) {
+      const client = String(r.client_id);
+      if (!out.has(client)) out.set(client, new Map());
+      out.get(client)!.set(String(r.day).slice(0, 10), r.sending === true);
+    }
+    return out;
+  } catch {
+    return new Map();
+  }
+}
+
+/** Weekly Readiness step 3's honoured choices only (no This Week): client id → day → sending. */
+export async function loadStepThreeChoices(supabase: ServiceClient, days: string[], clientIds?: string[]): Promise<ChoiceMap> {
   if (days.length === 0) return new Map();
   try {
     let query = supabase.from("readiness_day_overrides").select("client_id, day, week_start, sending").in("day", days);
@@ -50,15 +72,38 @@ export async function loadDayChoices(supabase: ServiceClient, days: string[], cl
   }
 }
 
-/** One client's honoured choices from `from` to `to` (inclusive). A read error: none (the jobs behave as before). */
+/** This Week's choices only: client id → day → sending. */
+export async function loadThisWeekChoices(supabase: ServiceClient, days: string[], clientIds?: string[]): Promise<ChoiceMap> {
+  if (days.length === 0) return new Map();
+  let query = supabase.from("send_day_choices").select("client_id, day, sending").in("day", days);
+  if (clientIds?.length) query = query.in("client_id", clientIds);
+  return thisWeekRows(query);
+}
+
+/**
+ * client id → day → sending, as every live job honours them: step 3's honoured choices with This
+ * Week's on top (send-day-guard.ts mergeDayChoices). Only the given days (and clients, when given).
+ */
+export async function loadDayChoices(supabase: ServiceClient, days: string[], clientIds?: string[]): Promise<Map<string, Map<string, boolean>>> {
+  if (days.length === 0) return new Map();
+  const [stepThree, thisWeek] = await Promise.all([loadStepThreeChoices(supabase, days, clientIds), loadThisWeekChoices(supabase, days, clientIds)]);
+  return mergeDayChoices(stepThree, thisWeek);
+}
+
+/** One client's honoured choices (step 3 and This Week, merged) from `from` to `to` (inclusive). A read error: none from that source. */
 export async function loadDayChoicesBetween(supabase: ServiceClient, clientId: string, from: string, to: string): Promise<Map<string, boolean>> {
-  try {
-    const { data, error } = await supabase.from("readiness_day_overrides").select("client_id, day, week_start, sending").eq("client_id", clientId).gte("day", from).lte("day", to);
-    if (error || !data?.length) return new Map();
-    return (await honour(supabase, data as OverrideRow[])).get(clientId) ?? new Map();
-  } catch {
-    return new Map();
-  }
+  const stepThree = (async (): Promise<ChoiceMap> => {
+    try {
+      const { data, error } = await supabase.from("readiness_day_overrides").select("client_id, day, week_start, sending").eq("client_id", clientId).gte("day", from).lte("day", to);
+      if (error || !data?.length) return new Map();
+      return await honour(supabase, data as OverrideRow[]);
+    } catch {
+      return new Map();
+    }
+  })();
+  const thisWeek = thisWeekRows(supabase.from("send_day_choices").select("client_id, day, sending").eq("client_id", clientId).gte("day", from).lte("day", to));
+  const [a, b] = await Promise.all([stepThree, thisWeek]);
+  return mergeDayChoices(a, b).get(clientId) ?? new Map();
 }
 
 /** How far ahead the day choices are read: Weekly Readiness sets at most next week's. */

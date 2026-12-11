@@ -171,7 +171,7 @@ export async function loadDailyCheck(
       }));
       const planFor = (d: string) => dayPlan({ contacts, day: d, settings, followups: data.followups, sendStartDay: data.sendStartDay, paceStart: data.paceStart, holds: data.holds, weeklyPlan: plans.get(`${c.id}|${mondayOf(d)}`)?.[d] ?? null });
       const plan = planFor(day);
-      const off = data.sendStartDay && data.sendStartDay > day ? `Starts ${data.sendStartDay}` : offDayFor(day, choices.get(c.id)?.get(day)) ? "Off today (Weekly Readiness)" : null;
+      const off = data.sendStartDay && data.sendStartDay > day ? `Starts ${data.sendStartDay}` : offDayFor(day, choices.get(c.id)?.get(day)) ? "Off today (day turned off)" : null;
       const limit = limits.get(c.id) ?? null;
       // For a shortfall's cause: passed and not pushed; second contacts held by the delay.
       const waiting = messages.filter((m) => m.slot === "active" && !m.pushed_at && isApproved(m) && m.send_check !== "fail" && !m.fund_stopped_at);

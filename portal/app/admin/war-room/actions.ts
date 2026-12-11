@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/auth";
 import { isServiceRoleConfigured } from "@/lib/env";
 import { previewClientSummary, releaseAndGoLive, saveNote, undoGoLive, undoSummary } from "@/lib/outreach/soft-launch-server";
+import { saveSendDays } from "@/lib/outreach/send-day-guard-server";
 import { clearAttention, restoreAttention } from "@/lib/outreach/war-room-cleared-server";
 import { createServiceClient } from "@/lib/supabase/admin";
 
@@ -104,4 +105,21 @@ export async function savePlanNoteAction(clientId: string, note: string): Promis
   if (error) return { ok: false, error: /plan_note/.test(error.message) ? "Run portal/supabase/plan_note.sql in Supabase first." : error.message };
   revalidatePath("/admin/war-room");
   return { ok: true };
+}
+
+// ---------------------------------------------------------------------------
+// This Week (the Send Day Guard): switch live clients' days off or back on.
+
+/** Saves the This Week grid's changes; refused as a whole if any day can no longer be changed. */
+export async function saveSendDaysAction(weekStart: string, edits: { clientId: string; day: string; sending: boolean }[]) {
+  const { user } = await requireAdmin();
+  if (!isServiceRoleConfigured()) return { ok: false as const, error: "The War Room needs the service role key." };
+  if (typeof weekStart !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(weekStart)) return { ok: false as const, error: "Unknown week." };
+  const list = (Array.isArray(edits) ? edits : [])
+    .slice(0, MAX)
+    .filter((e) => isClientId(e?.clientId) && typeof e?.day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(e.day) && typeof e?.sending === "boolean")
+    .map((e) => ({ clientId: e.clientId, day: e.day, sending: e.sending }));
+  const result = await saveSendDays(createServiceClient(), { weekStart, edits: list, by: user?.email ?? null });
+  revalidatePath("/admin/war-room/week");
+  return result;
 }

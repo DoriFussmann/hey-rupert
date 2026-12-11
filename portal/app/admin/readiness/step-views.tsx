@@ -125,7 +125,7 @@ export function StepView({
       );
     case 3:
       return (
-        <Frame n={3} view={view} note={view.flow.confirmed[3] ? "Confirmed: these days apply to sending. Change them to edit." : "Uncheck a day to send nothing that day (as on a holiday); check a holiday to send anyway. Applies once confirmed."}>
+        <Frame n={3} view={view} note={`${view.flow.confirmed[3] ? "Confirmed: these days apply to sending. Change them to edit." : "Uncheck a day to send nothing that day (as on a holiday); check a holiday to send anyway. Applies once confirmed."} A day marked TW was set on the War Room's This Week tab: it applies already, whatever happens here, and is changed there.`}>
           <Step3 view={view} busy={busy} onDayChoice={onDayChoice} />
         </Frame>
       );

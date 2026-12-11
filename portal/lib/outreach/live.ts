@@ -781,9 +781,33 @@ export function pushChunking(input: { weekly: boolean; skipIfInCampaign?: boolea
 }
 
 /**
+ * Leads loaded for a day that then didn't send (turned off after the load: This Week, CEO
+ * 2026-12-11) stay in Instantly and go out on the client's next Send Days. `sends`: whether the
+ * client sends on a day (its merged day choices); `from`: the first day still open to send (the day
+ * the push fills, or the first day a forecast covers). Absent: no carry, exactly as before.
+ */
+export type RoomCarry = { sends: (day: string) => boolean; from: string };
+
+/** The carry from the client's holds (its merged day choices). No holds: no carry (as before). */
+export function roomCarry(holds: SendDayHolds | null | undefined, from: string): RoomCarry | null {
+  if (!holds) return null;
+  return { sends: (d) => !isWeekendDay(d) && !offDayFor(d, holds.choices.get(d)), from };
+}
+
+/** The day a carried lead takes a place on: the first Send Day on or after `from` (null: none within 60 days). */
+function carryTarget(carry: RoomCarry) {
+  let d = carry.from;
+  for (let i = 0; i < 60; i += 1, d = addDays(d, 1)) if (carry.sends(d)) return d;
+  return null;
+}
+
+/**
  * How many new investors fit on `day`: the cap, minus the follow-ups due that
  * day, minus first emails already added that day. Contacts who replied,
- * bounced or unsubscribed get no more follow-ups.
+ * bounced or unsubscribed get no more follow-ups. With `carry`: a lead loaded
+ * for an earlier day that didn't send (an off day) and whose first email
+ * hasn't gone yet takes a place on the first Send Day still open instead, so
+ * the next push doesn't load a full day on top of it.
  */
 export function newInvestorRoom(
   contacts: PacedContact[],
@@ -795,8 +819,11 @@ export function newInvestorRoom(
   startDay?: string | null,
   /** A first email that bounced the same day leaves its place free (same-day Swap over the cap; see SAME_DAY_SWAP_OVER_CAP). */
   freeBouncedFirsts = false,
+  /** Leads loaded for an off day, still waiting: they count on the first Send Day still open (RoomCarry). Absent: as before. */
+  carry?: RoomCarry | null,
 ) {
   let used = 0;
+  const target = carry ? carryTarget(carry) : null;
   for (const c of contacts) {
     // A bounced email whose contact went back in line with a new address: it still went out that day.
     if (!freeBouncedFirsts && !c.pushed_at && c.bounce?.action === "new_address" && c.bounce.at && localDate(c.bounce.at, settings.timezone) === day) {
@@ -806,6 +833,12 @@ export function newInvestorRoom(
     if (c.slot !== "active" || !c.pushed_at) continue;
     const added = firstDayOf(c, settings)!;
     const first = startDay && startDay > added ? startDay : added;
+    if (carry && first < carry.from && !carry.sends(first) && !sentSincePush(c) && !c.bounced_at) {
+      // Loaded for an off day and not gone yet: it waits in Instantly and goes on the first Send Day still open.
+      if (target === day) used += 1;
+      else if (target && !(c.replied_at || c.unsubscribed_at || c.sequence_stopped_at || c.fund_stopped_at) && followupDaysFor(target, settings.followup_days, followups).includes(day)) used += 1;
+      continue;
+    }
     if (first === day) {
       if (freeBouncedFirsts && c.bounced_at && localDate(c.bounced_at, settings.timezone) === day) continue;
       used += 1;

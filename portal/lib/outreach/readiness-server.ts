@@ -6,6 +6,8 @@ import { loadCampaignData, type CampaignData } from "@/lib/outreach/analytics-se
 import { isApproved } from "@/lib/outreach/core";
 import { loadOutreachMessages, type OutreachMessageView } from "@/lib/outreach/core-server";
 import { addDays, asLiveSettings, dripQueue, softLaunchHint, withChoices } from "@/lib/outreach/live";
+import { mergeClientChoices, weekdaysOf } from "@/lib/outreach/send-day-guard";
+import { loadThisWeekChoices } from "@/lib/outreach/sending-days-server";
 import { activeCampaignIdsOf, campaignIdsOf, expectedGroupSequences, pushWeek } from "@/lib/outreach/live-server";
 import { heldPassFailure, spareFor, targetSendDay, type DeliveryProof } from "@/lib/outreach/presend";
 import { loadDecisions } from "@/lib/match/corrections-server";
@@ -843,6 +845,23 @@ const choicesOf = (week: Pick<WeekRecord, "results">): DayChoices => ((week.resu
 /** The choices that apply: only while step 3 is confirmed. */
 const confirmedChoices = (week: Pick<WeekRecord, "results" | "flow">): DayChoices => (week.flow.confirmed["3"] ? choicesOf(week) : {});
 
+/** War Room → This Week's choices for the week's days (send_day_choices; none until that table exists): client id → day → sending. */
+async function thisWeekChoices(supabase: ServiceClient, weekStart: string): Promise<DayChoices> {
+  const map = await loadThisWeekChoices(supabase, weekdaysOf(weekStart));
+  return Object.fromEntries(Array.from(map, ([client, days]) => [client, Object.fromEntries(days)]));
+}
+
+/**
+ * The choices the week's plan reads (steps 4 on, the push): step 3's confirmed choices with This
+ * Week's on top, as the live jobs honour them (sending-days-server.ts loadDayChoices).
+ */
+async function planChoices(supabase: ServiceClient, weekStart: string, week: Pick<WeekRecord, "results" | "flow">): Promise<DayChoices> {
+  const confirmed = confirmedChoices(week);
+  const thisWeek = await thisWeekChoices(supabase, weekStart);
+  const ids = new Set([...Object.keys(confirmed), ...Object.keys(thisWeek)]);
+  return Object.fromEntries(Array.from(ids, (id) => [id, mergeClientChoices(confirmed[id], thisWeek[id]) ?? {}]));
+}
+
 /** Step 3: the admin checks or unchecks one client's day. Only while step 3 isn't confirmed. */
 export async function setDayChoice(supabase: ServiceClient, input: { weekStart: string; clientId: string; day: string; sending: boolean }): Promise<ActionResult> {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(input.day) || input.day < input.weekStart || input.day > addDays(input.weekStart, 4)) return { ok: false, error: "That day isn't in this week." };
@@ -852,6 +871,10 @@ export async function setDayChoice(supabase: ServiceClient, input: { weekStart: 
   const { data: campaign } = await supabase.from("outreach_campaigns").select("settings").eq("client_id", input.clientId).maybeSingle();
   const settings = asLiveSettings(campaign?.settings);
   if (dayTooLate(input.day, Date.now(), settings)) return { ok: false, error: TOO_LATE };
+  // A day set on the War Room's This Week tab wins over step 3: it is changed there.
+  if ((await loadThisWeekChoices(supabase, [input.day], [input.clientId])).get(input.clientId)?.has(input.day)) {
+    return { ok: false, error: "This day was set on the War Room's This Week tab: change it there." };
+  }
   const saved = await changeWeek(supabase, input.weekStart, (w) => {
     if (!canRun(w.flow, 3).ok) return { refused: "Confirm the steps before step 3 first." };
     if (w.flow.confirmed["3"]) return { refused: "Step 3 is confirmed: re-do it to change the days." };
@@ -994,9 +1017,11 @@ export async function runGuidedStep(supabase: ServiceClient, input: { weekStart:
   if (input.n !== 1 && input.n !== 19) {
     const stored = await loadClientResults(supabase, input.weekStart);
     const shared: Shared = { warRoom: memo(() => loadWarRoom(supabase)) };
+    // Step 3's confirmed choices with War Room → This Week's on top (steps 4 on).
+    const choices = input.n > 3 ? await planChoices(supabase, input.weekStart, week.value) : {};
     // Step 2 lists every client in scope (the Hold toggles are there); later steps cover the active ones.
     for (const client of input.n === 2 ? scope.clients : active) {
-      const ctx = contextFor(supabase, client, input.weekStart, Date.now(), input.n > 3 ? confirmedChoices(week.value)[client.id] : undefined);
+      const ctx = contextFor(supabase, client, input.weekStart, Date.now(), input.n > 3 ? choices[client.id] : undefined);
       let res: StepResult;
       try {
         // Step 17 is the only step that writes to Instantly.
@@ -1213,6 +1238,7 @@ async function topUpReplacements(
   const [{ leads, error }, stored] = await Promise.all([loadLeads(supabase, weekStart), loadClientResults(supabase, weekStart)]);
   if (error) return { added: 0, exhausted, error };
   const taken = new Set(leads.map((l) => l.messageId));
+  const choices = await planChoices(supabase, weekStart, week);
   let added = 0;
   for (const client of clients) {
     if (exhausted[client.id]) continue;
@@ -1220,7 +1246,7 @@ async function topUpReplacements(
     const { target } = targetFor(stored.get(client.id));
     const need = leadPrep(rows, { target }).need;
     if (!need.length) continue;
-    const ctx = contextFor(supabase, client, weekStart, Date.now(), confirmedChoices(week)[client.id]);
+    const ctx = contextFor(supabase, client, weekStart, Date.now(), choices[client.id]);
     let pairs: ReturnType<typeof pickReplacements<OutreachMessageView>>["pairs"];
     try {
       const [messages, d] = await Promise.all([ctx.messages(), ctx.data()]);
@@ -1583,7 +1609,7 @@ async function buildSummary(supabase: ServiceClient, weekStart: string, flow: Fl
 // The page's view
 
 export async function loadGuidedView(supabase: ServiceClient, weekStart: string) {
-  const [week, scope, results, leads, busy, night, lessons] = await Promise.all([
+  const [week, scope, results, leads, busy, night, lessons, thisWeek] = await Promise.all([
     loadWeek(supabase, weekStart),
     readinessScope(supabase),
     loadClientResults(supabase, weekStart),
@@ -1592,6 +1618,8 @@ export async function loadGuidedView(supabase: ServiceClient, weekStart: string)
     nightlyGate(supabase),
     // The Daily Check's lessons from the week before (empty until daily_checks.sql is applied).
     loadLastWeekLessons(supabase, weekStart),
+    // War Room → This Week's choices for these days: step 3 shows them, set and locked (they win over step 3's).
+    thisWeekChoices(supabase, weekStart),
   ]);
   const errors = [week.ok ? null : week.error, scope.error, leads.error].filter((e): e is string => Boolean(e));
   const flow = week.ok ? week.value.flow : asFlow(null);
@@ -1604,9 +1632,10 @@ export async function loadGuidedView(supabase: ServiceClient, weekStart: string)
   // Step 17's preview (what would be pushed, per client), while it can run and hasn't.
   const pushPreview: Record<string, { limit: number; already: number; leads: PushPreviewLead[]; failedRecheck?: string[]; error?: string }> = {};
   if (canRun(flow, 17).ok && !flow.ran[17]) {
+    const choices = week.ok ? await planChoices(supabase, weekStart, week.value) : thisWeek;
     for (const client of scope.clients.filter((c) => !flow.held.includes(c.id))) {
       try {
-        const pick = await weekSelection(supabase, contextFor(supabase, client, weekStart, Date.now(), week.ok ? confirmedChoices(week.value)[client.id] : undefined), results.get(client.id) ?? {});
+        const pick = await weekSelection(supabase, contextFor(supabase, client, weekStart, Date.now(), choices[client.id]), results.get(client.id) ?? {});
         pushPreview[client.id] = { limit: pick.limit, already: pick.already, leads: pick.preview, failedRecheck: pick.failedRecheck };
       } catch (err) {
         pushPreview[client.id] = { limit: 0, already: 0, leads: [], error: err instanceof Error ? err.message : String(err) };
@@ -1618,6 +1647,8 @@ export async function loadGuidedView(supabase: ServiceClient, weekStart: string)
     flow,
     pushPreview,
     weekResults: week.ok ? week.value.results : {},
+    /** War Room → This Week's choices for the week (client id → day → sending): they win over step 3's. */
+    thisWeek,
     clients: scope.clients.map((c) => ({ id: c.id, company: c.company, startDay: s(c.campaign.send_start_day), held: flow.held.includes(c.id) })),
     results: Object.fromEntries(scope.clients.map((c) => [c.id, results.get(c.id) ?? {}])) as Record<string, Record<string, StepResult>>,
     // The page doesn't need the held web steps.

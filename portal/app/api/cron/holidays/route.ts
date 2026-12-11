@@ -3,9 +3,10 @@ import { isServiceRoleConfigured } from "@/lib/env";
 import { runHolidayGuard } from "@/lib/outreach/live-server";
 import { cronLogged } from "@/lib/cron-log";
 
-// Vercel Cron, daily before the sending window: pauses live campaigns on a
-// US federal holiday and starts them again on the next Business Day.
-// Same CRON_SECRET check as the other crons.
+// Vercel Cron, daily at 10:00 UTC (before the sending window): the Send Day Guard. Pauses a live
+// client's campaigns on a day it doesn't send (a US federal holiday, or a day turned off in Weekly
+// Readiness step 3 or on the War Room's This Week tab) and starts them again on its next sending day.
+// The path and the cron_runs job name ("holidays") stay as they were. Same CRON_SECRET check as the other crons.
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
