@@ -197,7 +197,7 @@ function liveClient(input: {
   const bouncedToday = messages.filter((m) => sameDay(m.bounced_at));
   const bouncedIds = new Set(bouncedToday.map((m) => m.id));
   const swapsToday = messages.filter((m) => m.replaces_message_id && bouncedIds.has(m.replaces_message_id) && m.pushed_at && firstDayOf(m, settings) === today).length;
-  // The same sum as the Day done email (daily-summary-server.ts), so the two never disagree.
+  // The same sum as the evening email (daily-summary-server.ts), so the two never disagree.
   const todayCap = paceCap(settings, data.paceStart, today, data.holds);
   // Follow-ups Instantly stopped on a "reply" Rupert didn't count can't go out: not planned (as the Day done email).
   const stopped = todayDay.sending
@@ -370,7 +370,8 @@ const JOBS: { job: string; label: string; staleMs?: number }[] = [
   { job: "inbox-check", label: "The daily inbox check" },
   { job: "holidays", label: "The holiday guard" },
   // Weekdays only: the weekend is not a missed run.
-  { job: "daily-summary", label: "The Day done emails", staleMs: 74 * 60 * 60 * 1000 },
+  { job: "daily-summary", label: "The evening email", staleMs: 74 * 60 * 60 * 1000 },
+  { job: "soft-launch", label: "The Soft Launch run", staleMs: 74 * 60 * 60 * 1000 },
 ];
 
 /** One live client's loaded data, for a caller that needs more than the War Room's cells (the Daily Check). */

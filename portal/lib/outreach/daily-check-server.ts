@@ -28,7 +28,8 @@ import { loadWarRoom, type WarRoomClient, type WarRoomClientData } from "@/lib/o
 // The Daily Check's data (rules in daily-check.ts): the War Room's clients and cells, each client's
 // day from what is stored (the weekly push's planned days, follow-ups, Rupert's send events, bounces
 // and Swaps) and Instantly's daily limit (read-only). Saves one row per client and day in
-// daily_checks (when the table exists), so Weekly Readiness can show last week's lessons. Writes
+// daily_checks (when the table exists), so Weekly Readiness can show last week's lessons. Run by the
+// evening email (daily-summary-server.ts); the page it was made for is gone. Writes
 // nothing else and nothing to Instantly.
 
 type ServiceClient = ReturnType<typeof createServiceClient>;
@@ -128,9 +129,13 @@ async function testPilots(supabase: ServiceClient): Promise<Set<string>> {
 
 const HISTORY_NOTE = "History isn't kept yet (apply supabase/daily_checks.sql): the strip's dots come from the numbers only, and Weekly Readiness can't show last week's lessons.";
 
-export async function loadDailyCheck(supabase: ServiceClient, now: number = Date.now()): Promise<DailyCheck> {
-  const keep = new Map<string, WarRoomClientData>();
-  const room = await loadWarRoom(supabase, now, keep);
+/**
+ * The Daily Check for every live client (the evening email, since the page went on 2026-12-11).
+ * `testPilots`: include Test Pilot clients (never saved). `keep`: filled with each client's loaded data.
+ */
+export async function loadDailyCheck(supabase: ServiceClient, now: number = Date.now(), options: { testPilots?: boolean; keep?: Map<string, WarRoomClientData> } = {}): Promise<DailyCheck> {
+  const keep = options.keep ?? new Map<string, WarRoomClientData>();
+  const room = await loadWarRoom(supabase, now, keep, undefined, { testPilots: options.testPilots });
   const today = localDate(now, EASTERN);
   const { day, isToday, note } = checkDay(today);
   const ids = room.clients.map((c) => c.id);
@@ -199,7 +204,7 @@ export async function loadDailyCheck(supabase: ServiceClient, now: number = Date
   const order: Record<Verdict, number> = { problem: 0, watch: 1, ok: 2 };
   rows.sort((a, b) => order[a.result.verdict] - order[b.result.verdict] || a.company.localeCompare(b.company));
 
-  // The day's row per client, saved on open and on Refresh (only for today: a weekend's look at Monday isn't Monday's check).
+  // The day's row per client, saved at each run (the evening email; only for today: a weekend's look at Monday isn't Monday's check).
   let historyNote = saved.error ? HISTORY_NOTE : null;
   // Not saved: a Test Pilot client, an off day, or a client Instantly couldn't be read for (no false history or lesson).
   const toSave = rows.filter((r) => !pilots.has(r.id) && !r.off && !r.result.unreadable);

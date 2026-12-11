@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/auth";
 import { isServiceRoleConfigured } from "@/lib/env";
-import { approveGoLive, approveSummary, previewClientSummary, saveNote, undoGoLive, undoSummary } from "@/lib/outreach/soft-launch-server";
+import { previewClientSummary, releaseAndGoLive, saveNote, undoGoLive, undoSummary } from "@/lib/outreach/soft-launch-server";
 import { clearAttention, restoreAttention } from "@/lib/outreach/war-room-cleared-server";
 import { createServiceClient } from "@/lib/supabase/admin";
 
@@ -41,7 +41,8 @@ export async function restoreAttentionAction(keys: string[]): Promise<ActionResu
 }
 
 // ---------------------------------------------------------------------------
-// The Soft Launch gate (soft-launch-server.ts): two independent approvals, each undoable while it still can be.
+// The Soft Launch gate (soft-launch-server.ts): one action, "Release summary + Go Live"; Go Live and the
+// summary each keep their own undo while it still can be undone.
 
 const isClientId = (id: unknown): id is string => typeof id === "string" && /^[0-9a-f-]{36}$/i.test(id);
 
@@ -57,24 +58,17 @@ function done<T>(result: { ok: true; value: T } | { ok: false; error: string }) 
   return result.ok ? { ok: true as const, value: result.value } : { ok: false as const, error: result.error };
 }
 
-/** Approve Go Live: 30 a day from the later of day 11 and the next sending day not loaded yet. */
-export async function approveGoLiveAction(clientId: string) {
+/** Release summary + Go Live, with the note as typed: 30 a day from the later of day 11 and the next sending day not loaded yet, and the client's summary (sent now when day 10's sending is done). */
+export async function releaseAndGoLiveAction(clientId: string, note: string) {
   const access = await softLaunchAccess(clientId);
   if (!access.ok) return access;
-  return done(await approveGoLive(access.supabase, access.clientId, access.by));
+  return done(await releaseAndGoLive(access.supabase, access.clientId, access.by, note));
 }
 
 export async function undoGoLiveAction(clientId: string) {
   const access = await softLaunchAccess(clientId);
   if (!access.ok) return access;
   return done(await undoGoLive(access.supabase, access.clientId));
-}
-
-/** Approve Client Summary, with the note as typed. Past the last Soft Launch day, the email goes now (if switched on). */
-export async function approveSummaryAction(clientId: string, note: string) {
-  const access = await softLaunchAccess(clientId);
-  if (!access.ok) return access;
-  return done(await approveSummary(access.supabase, access.clientId, access.by, note));
 }
 
 export async function undoSummaryAction(clientId: string) {
@@ -89,14 +83,14 @@ export async function saveSoftLaunchNoteAction(clientId: string, note: string) {
   return done(await saveNote(access.supabase, access.clientId, note));
 }
 
-/** The client's email as it would go now (with the note as typed), without sending it. */
+/** The client's email as "Release summary + Go Live" would send it (Live variant, the note as typed), and the client's numbers; sends nothing. */
 export async function previewSoftLaunchEmailAction(clientId: string, note: string) {
   const access = await softLaunchAccess(clientId);
   if (!access.ok) return access;
   const rendered = await previewClientSummary(access.supabase, access.clientId, note);
   if (!rendered.ok) return { ok: false as const, error: rendered.error };
-  const { to, subject, body, variant } = rendered.value;
-  return { ok: true as const, value: { to, subject, body, variant } };
+  const { to, subject, body, variant, summary } = rendered.value;
+  return { ok: true as const, value: { to, subject, body, variant, summary } };
 }
 
 /** Saves Rupert's note on a client's plan (a wave, a pause); empty clears it. */

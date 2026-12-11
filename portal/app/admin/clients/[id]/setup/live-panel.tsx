@@ -556,7 +556,7 @@ export function LivePanel({ clientId }: { clientId: string }) {
                         Resume
                       </button>
                     ) : null}
-                    <button type="button" className={`${secondaryButton} w-full`} disabled={busy} onClick={() => run(() => sendSummaryNowAction(clientId), () => "Today's summary is on its way to your inbox.")}>
+                    <button type="button" className={`${secondaryButton} w-full`} disabled={busy} onClick={() => run(() => sendSummaryNowAction(clientId), () => "Today's evening email (every live client) is on its way to your inbox.")}>
                       Email Me Today&apos;s Summary
                     </button>
                   </div>

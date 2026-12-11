@@ -126,9 +126,6 @@ export default async function WarRoomPage() {
                 {nextLabel ?? "Next Sending Day"}
                 {next ? ` · ${dayText(next, { weekday: "short", month: "short", day: "numeric" })}` : ""}
               </h2>
-              <Link prefetch={false} href="/admin/war-room/daily" className="text-[12px] text-primary hover:text-primary-hover">
-                Open Daily Check
-              </Link>
             </div>
             <div className={`${CARD} overflow-x-auto`}>
               <table className={`${TABLE} min-w-[760px]`}>

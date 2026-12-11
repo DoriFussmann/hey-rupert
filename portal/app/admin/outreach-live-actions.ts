@@ -34,7 +34,7 @@ import {
 import { decideReply, loadAdminReply, type ReplyNoteField } from "@/lib/outreach/replies-server";
 import { runPresendChecks } from "@/lib/outreach/presend-report-server";
 import { notifyAdmin, notifyClient } from "@/lib/notify";
-import { sendClientDaySummary } from "@/lib/outreach/daily-summary-server";
+import { sendDailySummary } from "@/lib/outreach/daily-summary-server";
 import { confirmGoLiveStep, pushGoLive, renderGoLiveEmail, type GoLiveEmail } from "@/lib/outreach/go-live-step-server";
 import { briefReply, prepareReply } from "@/lib/outreach/reply-brief-server";
 import { renderDigest } from "@/lib/outreach/reply-notify-server";
@@ -349,11 +349,11 @@ export async function resolveStuckLaunchAction(clientId: string, choice: "added"
   return withState(clientId, access.supabase, {});
 }
 
-/** Emails Rupert this client's Day done summary now (it also goes out when the day finishes, or at 5pm Eastern). */
+/** Emails Rupert the evening email (every live client) now; it also goes by itself each weekday evening. */
 export async function sendSummaryNowAction(clientId: string) {
   const access = await requireAdmin(clientId);
   if (!access.ok) return access;
-  const result = await sendClientDaySummary(access.supabase, clientId, { force: true, resend: true });
+  const result = await sendDailySummary(access.supabase, { force: true, resend: true });
   if (!result.sent) return { ok: false as const, error: `Not sent: ${result.reason ?? "unknown"}.` };
   return withState(clientId, access.supabase, { clients: 1 });
 }
