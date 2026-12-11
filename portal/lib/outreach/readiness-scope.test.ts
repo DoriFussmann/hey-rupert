@@ -155,3 +155,10 @@ test("step 19's summary names the leads waiting for Go Live and why a client isn
   assert.match(email.text, /Not sending this week: Lucyd \(Not live yet\)\./);
   assert.match(email.subject, /1 client ready, 1 not sending$/);
 });
+
+test("step 3: no forecast once Send Day 10 is over without approval (planGate's rule)", () => {
+  // Argentl: day 10 is Tue Dec 15. Up to and on it, the forecast stands; from Wed it is held at 15.
+  assert.equal(goLiveForecastFrom({ start: "2026-12-02", settings, weekStart: WEEK, today: "2026-12-11" }), "2026-12-16");
+  assert.equal(goLiveForecastFrom({ start: "2026-12-02", settings, weekStart: WEEK, today: "2026-12-15" }), "2026-12-16");
+  assert.equal(goLiveForecastFrom({ start: "2026-12-02", settings, weekStart: WEEK, today: "2026-12-16" }), null);
+});

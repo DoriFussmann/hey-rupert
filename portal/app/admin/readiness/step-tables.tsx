@@ -143,7 +143,9 @@ const paceGrid = "inline-grid grid-cols-[16px_30px_14px] items-center gap-[4px]"
  * marked). Totals over checked days: per client, per day and in all.
  */
 export function Step3({ view, busy, onDayChoice }: { view: GuidedView; busy: boolean; onDayChoice: (clientId: string, day: string, sending: boolean) => void }) {
-  const active = view.clients.filter((c) => !c.held);
+  // Step 3's clients ignore step 3's own choices: one turned off for the whole week stays, to be turned back on.
+  const step3 = new Set(view.step3Clients ?? view.clients.filter((c) => !c.held).map((c) => c.id));
+  const active = view.clients.filter((c) => step3.has(c.id));
   const rows = active.map((c) => ({ clientId: c.id, cells: dataOf<{ cells?: PaceCell[] }>(view, c.id, 3)?.cells ?? [] }));
   if (rows.every((r) => r.cells.length === 0)) return <Computing />;
   const choices = ((view.weekResults["3"] as { choices?: DayChoices } | undefined)?.choices ?? {}) as DayChoices;

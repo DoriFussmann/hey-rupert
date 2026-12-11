@@ -191,7 +191,7 @@ export function StepView({
                       <span className="inline-flex items-center gap-xs">
                         <StateIcon state={r?.state ?? "pending"} size={16} />
                         {c.company}
-                                  </span>
+                      </span>
                     </td>
                     <td className={`${td} text-right`}>{r ? kpi(d.recent) : "—"}</td>
                     <td className={`${td} text-right`}>{!r ? "—" : old ? <span className="text-secondary">Loading…</span> : kpi(d.total)}</td>

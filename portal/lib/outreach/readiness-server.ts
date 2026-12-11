@@ -167,35 +167,43 @@ export type ScopeRow = { id: string; company: string; testPilot: boolean; status
  * stored before. Every later step covers only the others. Read only: nothing here is written.
  */
 async function weekScopeOf(supabase: ServiceClient, weekStart: string, week: Pick<WeekRecord, "results" | "flow">) {
-  const [clientsRes, campaignsRes, scope, choices] = await Promise.all([
+  const [clientsRes, campaignsRes, scope, thisWeek] = await Promise.all([
     supabase.from("clients").select("id, company_name, is_test_pilot").is("archived_at", null),
     supabase.from("outreach_campaigns").select("client_id, live_at, send_start_day, paused_at, stopped_by"),
     readinessScope(supabase),
-    planChoices(supabase, weekStart, week),
+    thisWeekChoices(supabase, weekStart),
   ]);
+  // The choices the plan reads (step 3's once confirmed, This Week's on top), as planChoices merges them.
+  const confirmed = confirmedChoices(week);
   const campaigns = new Map(((campaignsRes.data ?? []) as Row[]).map((row) => [String(row.client_id), row]));
+  const statusFor = (id: string, testPilot: boolean, choices: Record<string, boolean> | undefined) => {
+    const campaign = campaigns.get(id);
+    return weekScope({
+      weekStart,
+      live: Boolean(campaign?.live_at),
+      testPilot,
+      sendStartDay: s(campaign?.send_start_day),
+      paused: Boolean(campaign?.paused_at),
+      stoppedBy: s(campaign?.stopped_by),
+      held: week.flow.held.includes(id),
+      choices,
+    });
+  };
   const rows: ScopeRow[] = ((clientsRes.data ?? []) as Row[])
     .map((c) => {
       const id = String(c.id);
-      const campaign = campaigns.get(id);
       const testPilot = c.is_test_pilot === true;
-      const status = weekScope({
-        weekStart,
-        live: Boolean(campaign?.live_at),
-        testPilot,
-        sendStartDay: s(campaign?.send_start_day),
-        paused: Boolean(campaign?.paused_at),
-        stoppedBy: s(campaign?.stopped_by),
-        held: week.flow.held.includes(id),
-        choices: choices[id],
-      });
-      return { id, company: String(c.company_name ?? "Client"), testPilot, status };
+      return { id, company: String(c.company_name ?? "Client"), testPilot, status: statusFor(id, testPilot, mergeClientChoices(confirmed[id], thisWeek[id]) ?? undefined) };
     })
     .sort((a, b) => Number(b.status.sending) - Number(a.status.sending) || a.company.localeCompare(b.company));
   const sending = new Set(rows.filter((r) => r.status.sending).map((r) => r.id));
   const out = scope.clients.filter((c) => !sending.has(c.id)).map((c) => c.id);
+  // Steps 2 and 3 (and their re-do) judge the scope without step 3's own choices: a client whose every
+  // day step 3 turned off is still in step 3's table, so it can be recomputed and turned back on.
+  const outBeforeStep3 = scope.clients.filter((c) => !statusFor(c.id, false, thisWeek[c.id]).sending).map((c) => c.id);
   const error = clientsRes.error?.message ?? campaignsRes.error?.message ?? scope.error;
-  return { rows, scope: { clients: scope.clients, error }, out, flow: { ...week.flow, held: Array.from(new Set([...week.flow.held, ...out])) } as FlowState };
+  const heldWith = (ids: string[]) => ({ ...week.flow, held: Array.from(new Set([...week.flow.held, ...ids])) }) as FlowState;
+  return { rows, scope: { clients: scope.clients, error }, out, outBeforeStep3, flow: heldWith(out), flowBeforeStep3: heldWith(outBeforeStep3) };
 }
 
 // ---------------------------------------------------------------------------
@@ -480,7 +488,7 @@ function contextFor(supabase: ServiceClient, client: ScopeClient, weekStart: str
       (x) => x.send_check !== "fail",
     ).length;
     const holds = withChoices(d.holds, choices);
-    const forecastFrom = goLiveForecastFrom({ start: d.paceStart, settings: d.settings, weekStart, holds });
+    const forecastFrom = goLiveForecastFrom({ start: d.paceStart, settings: d.settings, weekStart, holds, today: d.holds.today });
     const planWith = (settings: typeof d.settings) => weekPlan({
       weekStart,
       launchDay: d.launchDay,
@@ -784,7 +792,7 @@ async function leadListStep(supabase: ServiceClient, ctx: Context, stored: Recor
 async function paceStep(ctx: Context): Promise<StepResult> {
   const [{ plan, paused }, d, messages] = await Promise.all([ctx.plan(), ctx.data(), ctx.messages()]);
   // Go Live not approved and Send Day 11 in the week: planned at full pace from day 11 (marked).
-  const forecastFrom = goLiveForecastFrom({ start: d.paceStart, settings: d.settings, weekStart: ctx.weekStart, holds: d.holds });
+  const forecastFrom = goLiveForecastFrom({ start: d.paceStart, settings: d.settings, weekStart: ctx.weekStart, holds: d.holds, today: d.holds.today });
   const settings = forecastSettings(d.settings, forecastFrom);
   // The same week with every weekday sending: the pace a day would have if the admin checks it.
   const every = weekPlan({
@@ -975,9 +983,10 @@ export async function startOver(supabase: ServiceClient, input: { weekStart: str
  * The clients a later step covers: those sending this week (weekScopeOf). `flow` is the week's flow
  * with every client out of the week counted as held, for the gates and progress: never written back.
  */
-async function activeClients(supabase: ServiceClient, weekStart: string, week: Pick<WeekRecord, "results" | "flow">) {
+async function activeClients(supabase: ServiceClient, weekStart: string, week: Pick<WeekRecord, "results" | "flow">, opts: { beforeStep3?: boolean } = {}) {
   const w = await weekScopeOf(supabase, weekStart, week);
-  return { scope: w.scope, rows: w.rows, flow: w.flow, active: w.scope.clients.filter((c) => !w.flow.held.includes(c.id)) };
+  const flow = opts.beforeStep3 ? w.flowBeforeStep3 : w.flow;
+  return { scope: w.scope, rows: w.rows, flow, active: w.scope.clients.filter((c) => !flow.held.includes(c.id)) };
 }
 
 /** How long a step's run claim holds before it is treated as abandoned. */
@@ -1008,7 +1017,9 @@ export async function runGuidedStep(supabase: ServiceClient, input: { weekStart:
     if (night) return { ok: false, error: night.reason };
   }
   const mark: Mark = { at: new Date().toISOString(), by: input.by };
-  const { scope, active, rows: scopeRows, flow: effective } = await activeClients(supabase, input.weekStart, week.value);
+  // Steps 1 to 3 (a re-do un-confirms step 3): the scope without step 3's own choices, so a client it
+  // turned off for the whole week is computed again.
+  const { scope, active, rows: scopeRows, flow: effective } = await activeClients(supabase, input.weekStart, week.value, { beforeStep3: input.n <= 3 });
   if (scope.error) return { ok: false, error: scope.error };
 
   if (input.n === VERIFY_STEP) {
@@ -1147,7 +1158,7 @@ export async function confirmGuidedStep(supabase: ServiceClient, input: { weekSt
   if (!week.ok) return week;
   // The clients sending this week (step 3's choices count only once confirmed, so a client whose
   // every day step 3 turns off is still here while step 3 is confirmed: its choices are saved).
-  const { scope, active, flow: effective } = await activeClients(supabase, input.weekStart, week.value);
+  const { scope, active, flow: effective } = await activeClients(supabase, input.weekStart, week.value, { beforeStep3: input.n <= 3 });
   // Email verification's cells are worked out again first, so Confirm judges the leads as they are now
   // (a week carried over from the old three steps may hold an older Web check cell).
   if (input.n === VERIFY_STEP) await refreshVerifyCells(supabase, input.weekStart, active.map((c) => c.id));
@@ -1756,6 +1767,8 @@ export async function loadGuidedView(supabase: ServiceClient, weekStart: string)
     clients: scope.clients.map((c) => ({ id: c.id, company: c.company, startDay: s(c.campaign.send_start_day), held: flow.held.includes(c.id) })),
     /** Step 2: every non-archived client, sending this week or not and why. */
     scopeRows: scoped.rows,
+    /** Step 3's clients: those sending by everything but step 3's own choices (one it turned off for the week stays, so it can be turned back on). */
+    step3Clients: scoped.scope.clients.filter((c) => !scoped.flowBeforeStep3.held.includes(c.id)).map((c) => c.id),
     results: Object.fromEntries(scope.clients.map((c) => [c.id, results.get(c.id) ?? {}])) as Record<string, Record<string, StepResult>>,
     // The page doesn't need the held web steps.
     leads: leads.leads.map((l): LeadRow => ({ clientId: l.clientId, messageId: l.messageId, position: l.position, person: l.person, fund: l.fund, email: l.email, verifiedBefore: l.verifiedBefore, verifiedAt: l.verifiedAt, webState: l.webState, hunterState: l.hunterState, swapState: l.swapState, reason: l.reason, how: l.how, replacement: l.replacement, cost: l.cost, updatedAt: l.updatedAt, kind: l.kind, replacesMessageId: l.replacesMessageId })),

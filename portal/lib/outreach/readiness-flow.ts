@@ -748,12 +748,20 @@ export function weekScope(input: {
  * Step 3's Soft Launch forecast (CEO, 2026-12-11): a client whose Send Day 11 falls in the week and
  * whose Go Live isn't approved yet is planned at full pace from day 11 (the CEO approves Go Live on
  * the day-10 email). Returns that day, or null (approved already, no Soft Launch, or day 11 not in
- * the week). The real caps stay at the Soft Launch pace until approval: step 17 loads only those.
+ * the week, or day 10 already over without approval: planGate's rule). The real caps stay at the Soft Launch pace until approval: step 17 loads only those.
  */
-export function goLiveForecastFrom(input: { start: string | null; settings: Pick<LiveSettings, "ramp"> & { full_pace_from?: string | null }; weekStart: string; holds?: SendDayHolds | null }): string | null {
+export function goLiveForecastFrom(input: {
+  start: string | null;
+  settings: Pick<LiveSettings, "ramp"> & { full_pace_from?: string | null };
+  weekStart: string;
+  holds?: SendDayHolds | null;
+  /** Today (the client's time zone). Past its Send Day 10 without approval: held at 15, no forecast (live.ts planGate's rule). */
+  today?: string | null;
+}): string | null {
   if (!input.start || input.settings.full_pace_from) return null;
   const days = softLaunchDays(input.settings);
   if (days === 0) return null;
+  if (input.today && input.today > nthSendingDay(input.start, days, input.holds)) return null;
   const first = nthSendingDay(input.start, days + 1, input.holds);
   return first >= input.weekStart && first <= addDays(input.weekStart, 4) ? first : null;
 }
