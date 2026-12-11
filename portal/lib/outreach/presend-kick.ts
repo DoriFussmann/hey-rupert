@@ -27,29 +27,6 @@ export async function kickPresend(clientId: string, options: { swap?: boolean } 
 }
 
 /**
- * After a send or a bounce: checks, in its own request, whether the client's day has finished, and
- * if so emails Rupert its Day done summary (after a short wait, so a last bounce is in). Best effort:
- * the 5pm run sends any that didn't go.
- */
-export async function kickDaySummary(clientId: string): Promise<void> {
-  const secret = process.env.CRON_SECRET;
-  if (!secret) return;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 3000);
-  try {
-    await fetch(`${PORTAL_URL}/api/cron/daily-summary?client=${encodeURIComponent(clientId)}`, {
-      headers: { authorization: `Bearer ${secret}` },
-      signal: controller.signal,
-      cache: "no-store",
-    });
-  } catch {
-    // Aborted after the request went out (it keeps running there), or it didn't start.
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-/**
  * After a real investor reply is saved: labels it and drafts its brief (fund, contact, recommendation,
  * suggested answer) in its own request, since the research takes a minute or more. Best effort:
  * opening Replies in the admin drafts any that didn't start.

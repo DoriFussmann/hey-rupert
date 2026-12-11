@@ -1,19 +1,14 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { isServiceRoleConfigured } from "@/lib/env";
-import { dayLooksFinished, sendClientDaySummary, sendDailySummary } from "@/lib/outreach/daily-summary-server";
+import { sendDailySummary } from "@/lib/outreach/daily-summary-server";
 import { cronLogged } from "@/lib/cron-log";
-import { createServiceClient } from "@/lib/supabase/admin";
 
-// Vercel Cron, weekdays at 22:00 UTC: Rupert's Day done email for every live
-// campaign that hasn't had one today (one email per client).
-// ?client=<id> (kicked by the Instantly webhook after a send or bounce): that
-// client's Day done email, once its day has finished. 22:00 UTC is 5pm Eastern in winter (EST) and 6pm in summer (EDT);
-// Vercel schedules in UTC only. Same CRON_SECRET check as the other crons.
+// Vercel Cron, 00:45 UTC Tue–Sat (4:45 pm Pacific, 7:45 pm Eastern, Mon–Fri; an hour later by the
+// clock in summer): Rupert's evening email, one for every live client (daily-summary-server.ts). Also
+// saves each client's Daily Check row for the day. Once per Eastern day (claimed). Vercel schedules in
+// UTC only. Same CRON_SECRET check as the other crons. (The per-client ?client= Day done email is gone.)
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
-
-/** After the day looks finished, wait this long so a last bounce (seconds after its send) is in. */
-const SETTLE_MS = 90_000;
 
 export async function GET(request: NextRequest) {
   const secret = process.env.CRON_SECRET;
@@ -22,15 +17,6 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
   }
   if (!isServiceRoleConfigured()) return NextResponse.json({ error: "Service role key is not configured." }, { status: 500 });
-  const client = request.nextUrl.searchParams.get("client");
-  if (client && /^[0-9a-f-]{36}$/i.test(client)) {
-    const supabase = createServiceClient();
-    // Cheap check first: most sends happen mid-day.
-    if (!(await dayLooksFinished(supabase, client))) return NextResponse.json({ sent: false, reason: "not finished" });
-    await new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
-    const one = await cronLogged("day-summary", (s) => sendClientDaySummary(s, client, { softLaunch: true }));
-    return NextResponse.json(one);
-  }
   const result = await cronLogged("daily-summary", (supabase) => sendDailySummary(supabase));
   return NextResponse.json(result);
 }

@@ -10,8 +10,9 @@ import type { CellState } from "@/lib/outreach/war-room";
 import { createServiceClient } from "@/lib/supabase/admin";
 
 // The Soft Launch gate (CEO, 2026-12-10): every live client in its first 10 sending days, or past them
-// and awaiting a decision. The day, the gate's checks, the results, a recommendation, and Rupert's two
-// independent approvals: the client's summary email, and Go Live at 30 a day. Test Pilot clients are
+// and awaiting a decision. The day, the gate's checks, the results, a recommendation, and Rupert's one
+// action, "Release summary + Go Live" (CEO, 2026-12-11): Go Live at 30 a day and the client's summary
+// email, previewed before confirming. Test Pilot clients are
 // listed (marked) so Go Live can be approved for them; they never get a Soft Launch email. Without Go Live the
 // campaign stays at 15. Rules in lib/outreach/soft-launch.ts; loading and approvals in soft-launch-server.ts.
 export const dynamic = "force-dynamic";
@@ -89,6 +90,7 @@ function Client({ r, emailEnabled, tableReady }: { r: SoftLaunchRow; emailEnable
             undo: r.goLiveUndo.ok ? null : r.goLiveUndo.why,
             by: r.review.goLiveApprovedBy,
             continuingSent: Boolean(r.review.clientEmailSentAt) && r.review.clientEmailVariant === "continuing",
+            from: r.fullPaceFrom ?? r.wouldStart,
           }}
           summary={{
             approved: Boolean(r.review.summaryApprovedAt),
@@ -132,7 +134,7 @@ export default async function SoftLaunchPage() {
         </p>
       ) : null}
       <p className={`mb-md ${NOTE}`}>
-        Rupert gets a check on Send Day 5 and the gate&apos;s summary on day 9. The two approvals are independent. Without Go Live the campaign stays at 15 a day: there is no deadline and nothing automatic. The client&apos;s email is{" "}
+        Rupert gets the gate&apos;s email once Send Day 10&apos;s sending is done. One action, Release summary + Go Live, previews the client&apos;s email and then does both. Without it the campaign stays at 15 a day and the client gets no email: there is no deadline and nothing automatic. Test Pilot clients get Go Live only. The client&apos;s email is{" "}
         {page.emailEnabled ? "on" : "off (Forms → Emails, Soft Launch Summary)"}.
       </p>
       {page.rows.map((r) => (

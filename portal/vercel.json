@@ -7,7 +7,7 @@
     },
     {
       "path": "/api/cron/daily-summary",
-      "schedule": "0 22 * * 1-5"
+      "schedule": "45 0 * * 2-6"
     },
     {
       "path": "/api/cron/prospects",
@@ -32,6 +32,10 @@
     {
       "path": "/api/cron/reply-digest",
       "schedule": "0 1 * * *"
+    },
+    {
+      "path": "/api/cron/soft-launch",
+      "schedule": "15 22 * * 1-5"
     }
   ]
 }

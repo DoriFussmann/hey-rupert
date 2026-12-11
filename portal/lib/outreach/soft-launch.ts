@@ -1,9 +1,11 @@
-// The Soft Launch (CEO, 2026-12-10): each client's first 10 sending days at 15 a day, ending in a
-// gate. Rupert gets a lighter check on sending day 5 and a summary on day 9; he then approves two
-// independent things: the client's summary email, and going Live at 30 a day. Until Go Live is
-// approved the campaign stays at 15 (the pace rule in live.ts reads settings.full_pace_from). Pure
-// module: where a client stands, the gate's checks and recommendation, the results, when each email
-// is due, and the emails' wording. Loading, approvals and sending: soft-launch-server.ts.
+// The Soft Launch (CEO, 2026-12-10; one gate since 2026-12-11): each client's first 10 sending days
+// at 15 a day, ending in a gate. Rupert gets the gate's email once Send Day 10's sending window has
+// closed; he then takes one action, "Release summary + Go Live": Go Live at 30 a day and the client's
+// summary email (Live variant). Until Go Live is approved the campaign stays at 15 (the pace rule in
+// live.ts reads settings.full_pace_from); not approving is the "hold at 15" outcome, and then the
+// client gets no email. Pure module: where a client stands, the gate's checks and recommendation, the
+// results, when each email is due, what the action does, and the emails' wording. Loading, approvals
+// and sending: soft-launch-server.ts.
 
 import { stripVerdict } from "./daily-check.ts";
 import { daySummary, type SummaryMessage } from "./day-summary.ts";
@@ -33,16 +35,12 @@ export const dayText = (day: string) => DAY_TEXT.format(new Date(`${day}T12:00:0
 // ---------------------------------------------------------------------------
 // Where a client stands
 
-/** The day of the lighter check (5 of 10) and of the gate (9 of 10), for a Soft Launch of `days` sending days. */
-export const checkDayOf = (days: number) => Math.max(1, Math.ceil(days / 2));
-export const gateDayOf = (days: number) => Math.max(1, days - 1);
-
 export type SoftLaunchProgress = {
   /** Sending days in the Soft Launch (10 by default). 0: the client has none. */
   days: number;
   /** Today's sending day number (0 before the first; a weekend or holiday keeps the last one). */
   today: number;
-  /** Sending days whose sending is done: the days before today, and today once its Day done email went. */
+  /** Sending days whose sending is done: the days before today, and today once its sending window has closed. */
   completed: number;
   /** The last Soft Launch day's date (day 10). */
   lastDay: string | null;
@@ -52,16 +50,15 @@ export type SoftLaunchProgress = {
   inSoftLaunch: boolean;
 };
 
-/** Sending days after day 10 during which an approved, unsent client summary still goes by itself (the 5pm run). */
+/** Sending days after day 10 during which an approved, unsent client summary still goes by itself (the Soft Launch run, 22:15 UTC). */
 export const CLIENT_EMAIL_GRACE = 5;
 
 /**
- * Whether today's sending is over, for a page or an approval: its Day done email went today and the
- * sending window has closed. (Rupert's "send now" mid-day sets day_summary_on too; it doesn't end the
- * day.) The Day done path itself knows the day is over and passes true.
+ * Whether today's sending is over: the client's sending window has closed. (Whether today was a Send
+ * Day at all, a day that sent, is the holds' business: softLaunchProgress asks isSendDay.)
  */
-export function todayDone(input: { daySummaryOn: string | null; today: string; now: number; settings: Pick<LiveSettings, "timezone" | "to"> }) {
-  return input.daySummaryOn === input.today && clockIn(input.now, input.settings.timezone) >= input.settings.to;
+export function todayDone(input: { now: number; settings: Pick<LiveSettings, "timezone" | "to"> }) {
+  return clockIn(input.now, input.settings.timezone) >= input.settings.to;
 }
 
 /**
@@ -143,9 +140,6 @@ export function recommend(checks: GateCheck[], softPace = 15): Recommendation {
   if (watches.length) return { kind: "go_live_with_note", label: "Go Live, with a note", text: `Go Live, with a note: ${names(watches)}.` };
   return { kind: "go_live", label: "Go Live", text: "Go Live: every check is fine." };
 }
-
-/** The day-5 check's verdict: all well, or needs a look (any watch or problem). */
-export const checkVerdict = (checks: GateCheck[]) => (checks.some((c) => weight(c.cell.state) > 0) ? "Needs a look" : "All well");
 
 export type ReplyForResults = AnalyticsReply & { label: string | null; visibility?: string };
 
@@ -230,7 +224,6 @@ export type SoftLaunchReview = {
   summaryApprovedAt: string | null;
   summaryApprovedBy: string | null;
   note: string;
-  checkSentAt: string | null;
   gateSentAt: string | null;
   clientEmailSentAt: string | null;
   clientEmailVariant: "live" | "continuing" | null;
@@ -242,7 +235,6 @@ export const EMPTY_REVIEW: SoftLaunchReview = {
   summaryApprovedAt: null,
   summaryApprovedBy: null,
   note: "",
-  checkSentAt: null,
   gateSentAt: null,
   clientEmailSentAt: null,
   clientEmailVariant: null,
@@ -277,7 +269,7 @@ export function goLiveFrom(start: string, settings: Pick<LiveSettings, "ramp" | 
  */
 export function goLiveUndo(input: { fullPaceFrom: string | null; now: number; loadedSinceApproval: number; liveEmailSent: boolean }): { ok: true } | { ok: false; why: string } {
   if (!input.fullPaceFrom) return { ok: false, why: "Go Live isn't approved." };
-  if (input.liveEmailSent) return { ok: false, why: "Can't undo: the client was already emailed that they are Live at full pace." };
+  if (input.liveEmailSent) return { ok: false, why: "Can't undo: the client was already emailed the Soft Launch summary (they are Live at full pace)." };
   if (pushRanFor(input.fullPaceFrom, input.now)) return { ok: false, why: `Too late to undo: ${dayText(input.fullPaceFrom)} is already loaded at full pace.` };
   if (input.loadedSinceApproval > 0) return { ok: false, why: `Too late to undo: ${plural(input.loadedSinceApproval, "lead")} ${input.loadedSinceApproval === 1 ? "was" : "were"} loaded since the approval for days at full pace (from ${dayText(input.fullPaceFrom)}).` };
   return { ok: true };
@@ -289,24 +281,34 @@ export const summaryUndoable = (review: SoftLaunchReview) => Boolean(review.summ
 // ---------------------------------------------------------------------------
 // When each email is due
 
-export type EmailsDue = { check: boolean; gate: boolean; client: boolean };
+export type EmailsDue = { gate: boolean; client: boolean };
 
 /**
- * Which emails are due once a day's sending is done. Rupert's check on day 5 (only before the gate's
- * day, so a client met late gets the gate, not both); his gate summary from day 9 (once, catching up
- * a missed day while Go Live isn't approved); the client's summary once day 10's sending is over and
- * Rupert approved it, at each run up to CLIENT_EMAIL_GRACE sending days after day 10 (so one held by
- * paused emails or the switch goes once they allow it); after that only a new approval sends it.
+ * Which emails are due at the Soft Launch run (22:15 UTC, after the day's sending window). Rupert's
+ * gate email once Send Day 10's sending is done (once; catching up a missed run while Go Live isn't
+ * approved); the client's summary once day 10's sending is over and Rupert released it, at each run
+ * up to CLIENT_EMAIL_GRACE sending days after day 10 (so one held by paused emails or the switch goes
+ * once they allow it); after that only a new release sends it.
  */
 export function emailsDue(input: { progress: SoftLaunchProgress; review: SoftLaunchReview; goLiveApproved: boolean }): EmailsDue {
   const { progress: p, review: r } = input;
-  if (p.days <= 0) return { check: false, gate: false, client: false };
-  const gateDay = gateDayOf(p.days);
+  if (p.days <= 0) return { gate: false, client: false };
   return {
-    check: p.completed >= checkDayOf(p.days) && p.completed < gateDay && !r.checkSentAt && !r.gateSentAt,
-    gate: p.completed >= gateDay && !r.gateSentAt && (!input.goLiveApproved || p.completed <= p.days),
+    gate: p.completed >= p.days && !r.gateSentAt && (!input.goLiveApproved || p.completed <= p.days),
     client: p.completed >= p.days && p.today <= p.days + CLIENT_EMAIL_GRACE && Boolean(r.summaryApprovedAt) && !r.clientEmailSentAt,
   };
+}
+
+/**
+ * The one action, "Release summary + Go Live" (CEO, 2026-12-11): what it still has to do. Go Live
+ * unless already approved; the client summary unless already released or sent, and never for a Test
+ * Pilot client (Go Live only). Nothing left: an error to show.
+ */
+export function releasePlan(input: { fullPaceFrom: string | null; review: SoftLaunchReview; testPilot: boolean }): { ok: true; goLive: boolean; summary: boolean } | { ok: false; error: string } {
+  const goLive = !input.fullPaceFrom;
+  const summary = !input.testPilot && !input.review.summaryApprovedAt && !input.review.clientEmailSentAt;
+  if (!goLive && !summary) return { ok: false, error: input.testPilot ? "Go Live is already approved." : "Already released: Go Live is approved and the client summary is released." };
+  return { ok: true, goLive, summary };
 }
 
 /** At approval: the client's email goes now if day 10's sending is done. */
@@ -335,17 +337,17 @@ export function summaryEffect(input: { review: SoftLaunchReview; progress: SoftL
   const until = p.clientEmailUntil ? dayText(p.clientEmailUntil) : "";
   const over = p.completed >= p.days;
   if (!r.summaryApprovedAt) {
-    if (!over) return `Approving emails the client after the sending of ${p.lastDay ? `${dayText(p.lastDay)} (day ${p.days})` : `day ${p.days}`} is done.${blocked ? ` Not while ${blocked}.` : ""}`;
-    return blocked ? `Approving sends nothing now: ${blocked}.` : "Approving emails the client now.";
+    if (!over) return `Releasing emails the client after the sending of ${p.lastDay ? `${dayText(p.lastDay)} (day ${p.days})` : `day ${p.days}`} is done.${blocked ? ` Not while ${blocked}.` : ""}`;
+    return blocked ? `Releasing sends nothing now: ${blocked}.` : "Releasing emails the client now.";
   }
-  if (!over) return `Approved: the client is emailed after the sending of ${p.lastDay ? `${dayText(p.lastDay)} (day ${p.days})` : `day ${p.days}`} is done.${blocked ? ` Not while ${blocked}.` : ""}`;
-  if (p.today > p.days + CLIENT_EMAIL_GRACE) return "Approved, not sent. Too late to send automatically. Undo and Approve again to send it now.";
-  if (blocked) return `Approved, not sent: ${blocked}. It goes at the next 5 pm run once that changes, until ${until}; after that, Undo and Approve again to send it.`;
-  return `Approved, not sent yet: it goes at the next 5 pm run (until ${until}).`;
+  if (!over) return `Released: the client is emailed after the sending of ${p.lastDay ? `${dayText(p.lastDay)} (day ${p.days})` : `day ${p.days}`} is done.${blocked ? ` Not while ${blocked}.` : ""}`;
+  if (p.today > p.days + CLIENT_EMAIL_GRACE) return "Released, not sent. Too late to send automatically. Undo the summary and Release again to send it now.";
+  if (blocked) return `Released, not sent: ${blocked}. It goes at the next 5 pm run once that changes, until ${until}; after that, Undo the summary and Release again to send it.`;
+  return `Released, not sent yet: it goes at the next 5 pm run (until ${until}).`;
 }
 
 // ---------------------------------------------------------------------------
-// Rupert's emails (day 5 and day 9)
+// Rupert's gate email (day 10)
 
 const checkLine = (c: GateCheck) => `- ${c.label}: ${c.cell.state === "ok" ? "ok" : c.cell.state === "na" ? "n/a" : c.cell.state === "pending" ? "waiting" : c.cell.state}. ${c.cell.detail}`;
 
@@ -358,7 +360,6 @@ export function resultsLines(r: SoftLaunchResults) {
 }
 
 export function adminEmail(input: {
-  kind: "check" | "gate";
   company: string;
   day: number;
   days: number;
@@ -369,18 +370,12 @@ export function adminEmail(input: {
   goLive: string;
 }) {
   const rec = recommend(input.checks, input.softPace);
-  const verdict = checkVerdict(input.checks);
-  const subject =
-    input.kind === "gate"
-      ? `Soft Launch gate · ${input.company} · Day ${input.day} of ${input.days} · ${rec.label}`
-      : `Soft Launch check · ${input.company} · Day ${input.day} of ${input.days} · ${verdict}`;
+  const subject = `Soft Launch gate · ${input.company} · Day ${input.day} of ${input.days} · ${rec.label}`;
   const lines = [
-    input.kind === "gate" ? `Recommendation: ${rec.text}` : `${verdict}.`,
+    `Recommendation: ${rec.text}`,
     `Checks:\n${input.checks.map(checkLine).join("\n")}`,
     `Results so far:\n${resultsLines(input.results).join("\n")}`,
-    input.kind === "gate"
-      ? `Two decisions, independent of each other: Approve Client Summary (the client's email after day ${input.days}) and Approve Go Live (${input.goLive}). Without Go Live the campaign stays at ${input.softPace} a day.`
-      : `Nothing to decide yet: the gate's summary comes on day ${gateDayOf(input.days)}.`,
+    `One decision: Release summary + Go Live (Go Live: ${input.goLive}; the client's summary email, Live variant, after day ${input.days}'s sending). Without it the campaign stays at ${input.softPace} a day and the client gets no email.`,
     `Soft Launch: ${input.link}`,
   ];
   return { subject, body: lines.join("\n\n") };
@@ -429,9 +424,11 @@ export function clientEmailValues(i: ClientEmailInput) {
     ...(passed ? [`- ${passed} ${passed === 1 ? "investor" : "investors"} passed or said not now. That is a normal part of outreach, and each one closes the loop with that fund.`] : []),
     `- ${r.sent} emails are too few to judge the copy. The picture becomes clearer over the coming weeks.`,
   ].join("\n");
+  // Rupert's note (when he wrote one) goes with either variant: the release shows it in the preview.
+  const note = i.note.trim() ? `A note from Rupert:\n${i.note.trim()}` : "";
   const next =
     i.variant === "live"
-      ? `From ${dayText(i.liveFrom ?? "")} we send at the full pace of up to ${i.fullPace} emails a day, follow-ups included. Replies keep reaching your Investor Inbox after Rupert has reviewed them.`
-      : [`We are continuing at ${i.softPace} emails a day for now, and will tell you before we move to the full pace.`, i.note.trim() ? `A note from Rupert:\n${i.note.trim()}` : ""].filter(Boolean).join("\n\n");
+      ? [`From ${dayText(i.liveFrom ?? "")} we send at the full pace of up to ${i.fullPace} emails a day, follow-ups included. Replies keep reaching your Investor Inbox after Rupert has reviewed them.`, note].filter(Boolean).join("\n\n")
+      : [`We are continuing at ${i.softPace} emails a day for now, and will tell you before we move to the full pace.`, note].filter(Boolean).join("\n\n");
   return { soft_launch_intro: intro, soft_launch_sent: sent, soft_launch_tested: tested, soft_launch_response: response, soft_launch_next: next };
 }

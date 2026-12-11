@@ -2,7 +2,7 @@ import "server-only";
 import { recordDeliveryEvent } from "@/lib/outreach/presend-server";
 import { recoverBounce } from "@/lib/outreach/bounce-server";
 import { needsRecovery } from "@/lib/outreach/bounce";
-import { kickDaySummary, kickPresend, kickReplyBrief } from "@/lib/outreach/presend-kick";
+import { kickPresend, kickReplyBrief } from "@/lib/outreach/presend-kick";
 import { syncFundStop } from "@/lib/outreach/fund-stop-server";
 import { campaignIdsOf } from "@/lib/outreach/live-server";
 import type { createServiceClient } from "@/lib/supabase/admin";
@@ -146,9 +146,6 @@ export async function handleInstantlyEvent(supabase: ServiceClient, payload: Rec
       );
     }
   }
-
-  // A send or a bounce may finish the client's day: the Day done email checks, in its own request.
-  if ((eventType === "email_sent" || eventType === "email_bounced") && message && !aliasId) await kickDaySummary(clientId);
 
   if (eventType === "reply_received" || eventType === "auto_reply_received") {
     const auto = eventType === "auto_reply_received";

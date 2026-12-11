@@ -3,7 +3,6 @@ import { test } from "node:test";
 import { DEFAULT_LIVE_SETTINGS, type LiveSettings } from "./live.ts";
 import {
   adminEmail,
-  checkVerdict,
   clientEmailDueAtApproval,
   clientEmailValues,
   commitment,
@@ -14,6 +13,7 @@ import {
   goLiveFrom,
   goLiveUndo,
   recommend,
+  releasePlan,
   sendsCell,
   softLaunchBounceCell,
   softLaunchProgress,
@@ -30,7 +30,7 @@ import { emailTemplate, renderEmail, SOFT_LAUNCH_SUMMARY_KEY } from "../email-te
 import type { Cell } from "./war-room.ts";
 
 // The Soft Launch gate (CEO, 2026-12-10). A client whose first sending day is Mon 30 Nov 2026, so
-// day 5 is Fri 4 Dec, day 9 Thu 10 Dec, day 10 Fri 11 Dec, day 11 Mon 14 Dec.
+// day 9 is Thu 10 Dec, day 10 Fri 11 Dec, day 11 Mon 14 Dec.
 
 const S: LiveSettings = { ...DEFAULT_LIVE_SETTINGS };
 const START = "2026-11-30";
@@ -41,7 +41,7 @@ const watch = (value: string): Cell => ({ state: "watch", value, detail: "Look."
 const problem = (value: string): Cell => ({ state: "problem", value, detail: "Bad." });
 const checks = (over: Partial<Record<GateCheck["id"], Cell>> = {}) => gateChecks({ sends: ok, bounce: ok, inbox: ok, running: ok, copy: ok, replies: ok, ...over });
 
-test("progress: today counts as done only once its sending is over (Day done path, or Day done sent and the window closed)", () => {
+test("progress: today counts as done only once its sending window has closed", () => {
   const before = softLaunchProgress({ start: START, today: "2026-12-10", todayDone: false, settings: S });
   assert.deepEqual([before.days, before.today, before.completed, before.lastDay, before.clientEmailUntil, before.inSoftLaunch], [10, 9, 8, "2026-12-11", "2026-12-18", true]);
   assert.equal(softLaunchProgress({ start: START, today: "2026-12-10", todayDone: true, settings: S }).completed, 9);
@@ -49,10 +49,11 @@ test("progress: today counts as done only once its sending is over (Day done pat
   assert.deepEqual([end.completed, end.inSoftLaunch], [10, false]);
   assert.equal(softLaunchProgress({ start: START, today: "2026-12-12", todayDone: false, settings: S }).completed, 10, "the weekend after");
   assert.equal(softLaunchProgress({ start: START, today: "2026-12-10", todayDone: false, settings: { ...S, ramp: [] } }).days, 0);
-  // Rupert's "send now" mid-day sets day_summary_on but doesn't end the day; the window's close does.
-  assert.equal(todayDone({ daySummaryOn: "2026-12-10", today: "2026-12-10", now: et("2026-12-10", "13:00"), settings: S }), false);
-  assert.equal(todayDone({ daySummaryOn: "2026-12-10", today: "2026-12-10", now: et("2026-12-10", "17:05"), settings: S }), true);
-  assert.equal(todayDone({ daySummaryOn: "2026-12-09", today: "2026-12-10", now: et("2026-12-10", "17:05"), settings: S }), false);
+  // The window's close ends the day (17:00 ET); the Soft Launch run at 22:15 UTC is 17:15 EST.
+  assert.equal(todayDone({ now: et("2026-12-10", "13:00"), settings: S }), false);
+  assert.equal(todayDone({ now: et("2026-12-10", "16:59"), settings: S }), false);
+  assert.equal(todayDone({ now: Date.parse("2026-12-10T22:15:00Z"), settings: S }), true);
+  assert.equal(todayDone({ now: et("2026-12-10", "17:05"), settings: S }), true);
 });
 
 test("commitment: 15 per sending day done", () => {
@@ -85,51 +86,65 @@ test("recommendation: all ok → Go Live; any problem → hold at 15, naming it;
   assert.equal(noted.text, "Go Live, with a note: Replies to review (2 waiting).");
   // "Not due" and a holiday pause never count against it.
   assert.equal(recommend(checks({ bounce: { state: "na", value: "n/a", detail: "" }, running: { state: "pending", value: "Holiday", detail: "" } })).kind, "go_live");
-  assert.equal(checkVerdict(checks()), "All well");
-  assert.equal(checkVerdict(checks({ inbox: watch("Stale") })), "Needs a look");
 });
 
-test("emails due: day-5 check, day-9 gate (catching up a missed day), the client summary only when approved, up to 5 sending days after day 10", () => {
+test("emails due: the gate once day 10's sending is done (catching up a missed run), the client summary only when released, up to 5 sending days after day 10", () => {
   const p = (completed: number, today = completed) => ({ days: 10, today, completed, lastDay: "2026-12-11", clientEmailUntil: "2026-12-18", inSoftLaunch: completed < 10 });
   const r = (over: Partial<SoftLaunchReview> = {}): SoftLaunchReview => ({ ...EMPTY_REVIEW, ...over });
-  assert.deepEqual(emailsDue({ progress: p(4), review: r(), goLiveApproved: false }), { check: false, gate: false, client: false });
-  assert.deepEqual(emailsDue({ progress: p(5), review: r(), goLiveApproved: false }), { check: true, gate: false, client: false });
-  assert.deepEqual(emailsDue({ progress: p(6), review: r({ checkSentAt: "x" }), goLiveApproved: false }), { check: false, gate: false, client: false });
-  assert.deepEqual(emailsDue({ progress: p(9), review: r({ checkSentAt: "x" }), goLiveApproved: false }), { check: false, gate: true, client: false });
-  // Met late (first seen on day 9): the gate, not the check as well.
-  assert.deepEqual(emailsDue({ progress: p(9), review: r(), goLiveApproved: false }), { check: false, gate: true, client: false });
-  // Day 9's run missed: the gate goes after day 10.
-  assert.equal(emailsDue({ progress: p(10), review: r(), goLiveApproved: false }).gate, true);
-  assert.equal(emailsDue({ progress: p(10), review: r({ gateSentAt: "x" }), goLiveApproved: false }).gate, false);
-  // The client's summary: day 10 done and approved; never without approval; once.
+  // No day-5 check, no day-9 gate any more.
+  for (const n of [4, 5, 6, 9]) assert.deepEqual(emailsDue({ progress: p(n), review: r(), goLiveApproved: false }), { gate: false, client: false }, `day ${n}`);
+  // Day 10 under way (its window open): not yet.
+  assert.equal(emailsDue({ progress: p(9, 10), review: r(), goLiveApproved: false }).gate, false);
+  // Day 10's window closed: the gate.
+  assert.deepEqual(emailsDue({ progress: p(10), review: r(), goLiveApproved: false }), { gate: true, client: false });
+  assert.equal(emailsDue({ progress: p(10), review: r({ gateSentAt: "x" }), goLiveApproved: false }).gate, false, "once");
+  // Released before day 10 ended: the gate still goes on day 10.
+  assert.equal(emailsDue({ progress: p(10), review: r(), goLiveApproved: true }).gate, true);
+  // Catch-up: day 10's run missed, Go Live not approved: the next run sends it; approved meanwhile: not.
+  assert.equal(emailsDue({ progress: p(11, 11), review: r(), goLiveApproved: false }).gate, true);
+  assert.equal(emailsDue({ progress: p(13, 13), review: r(), goLiveApproved: false }).gate, true);
+  assert.equal(emailsDue({ progress: p(11, 11), review: r(), goLiveApproved: true }).gate, false);
+  // The client's summary: day 10 done and released; never without the release; once.
   assert.equal(emailsDue({ progress: p(10), review: r({ gateSentAt: "x" }), goLiveApproved: true }).client, false);
   assert.equal(emailsDue({ progress: p(10), review: r({ gateSentAt: "x", summaryApprovedAt: "y" }), goLiveApproved: true }).client, true);
   assert.equal(emailsDue({ progress: p(10), review: r({ summaryApprovedAt: "y", clientEmailSentAt: "z" }), goLiveApproved: true }).client, false);
   assert.equal(emailsDue({ progress: p(9), review: r({ summaryApprovedAt: "y" }), goLiveApproved: true }).client, false, "not before day 10's sending is done");
-  // Held (paused emails, switch off): each run tries again up to day 15; after that only an approval sends it.
-  assert.equal(emailsDue({ progress: p(12, 12), review: r({ summaryApprovedAt: "y" }), goLiveApproved: false }).client, true);
-  assert.equal(emailsDue({ progress: p(15, 15), review: r({ summaryApprovedAt: "y" }), goLiveApproved: false }).client, true);
-  assert.equal(emailsDue({ progress: p(16, 16), review: r({ summaryApprovedAt: "y" }), goLiveApproved: false }).client, false);
-  // Approved later: the approval sends it once day 10 is done.
+  // Held (paused emails, switch off): each run tries again up to day 15; after that only a release sends it.
+  assert.equal(emailsDue({ progress: p(12, 12), review: r({ summaryApprovedAt: "y" }), goLiveApproved: true }).client, true);
+  assert.equal(emailsDue({ progress: p(15, 15), review: r({ summaryApprovedAt: "y" }), goLiveApproved: true }).client, true);
+  assert.equal(emailsDue({ progress: p(16, 16), review: r({ summaryApprovedAt: "y" }), goLiveApproved: true }).client, false);
+  // Released later: the release sends it once day 10 is done.
   assert.equal(clientEmailDueAtApproval(p(9), r()), false);
   assert.equal(clientEmailDueAtApproval(p(14), r()), true);
   assert.equal(clientEmailDueAtApproval(p(14), r({ clientEmailSentAt: "z" })), false);
   // No Soft Launch: nothing.
-  assert.deepEqual(emailsDue({ progress: { ...p(9), days: 0 }, review: r(), goLiveApproved: false }), { check: false, gate: false, client: false });
+  assert.deepEqual(emailsDue({ progress: { ...p(10), days: 0 }, review: r(), goLiveApproved: false }), { gate: false, client: false });
+});
+
+test("one action, Release summary + Go Live: both; whatever is left; Go Live only for a Test Pilot", () => {
+  const r = (over: Partial<SoftLaunchReview> = {}): SoftLaunchReview => ({ ...EMPTY_REVIEW, ...over });
+  assert.deepEqual(releasePlan({ fullPaceFrom: null, review: r(), testPilot: false }), { ok: true, goLive: true, summary: true });
+  assert.deepEqual(releasePlan({ fullPaceFrom: null, review: r(), testPilot: true }), { ok: true, goLive: true, summary: false });
+  // Summary undone (Go Live stays): releasing again only releases the summary.
+  assert.deepEqual(releasePlan({ fullPaceFrom: "2026-12-14", review: r(), testPilot: false }), { ok: true, goLive: false, summary: true });
+  // An older "continuing at 15" email already went: Go Live only.
+  assert.deepEqual(releasePlan({ fullPaceFrom: null, review: r({ clientEmailSentAt: "x", clientEmailVariant: "continuing" }), testPilot: false }), { ok: true, goLive: true, summary: false });
+  assert.equal(releasePlan({ fullPaceFrom: "2026-12-14", review: r({ summaryApprovedAt: "x" }), testPilot: false }).ok, false);
+  assert.equal(releasePlan({ fullPaceFrom: "2026-12-14", review: r(), testPilot: true }).ok, false);
 });
 
 test("the tab says what the client summary will do, in every state", () => {
   const p = (completed: number, today = completed) => ({ days: 10, today, completed, lastDay: "2026-12-11", clientEmailUntil: "2026-12-18", inSoftLaunch: completed < 10 });
   const on = { enabled: true, paused: false };
-  assert.equal(summaryEffect({ review: EMPTY_REVIEW, progress: p(8), ...on }), "Approving emails the client after the sending of Fri, Dec 11 (day 10) is done.");
-  assert.equal(summaryEffect({ review: EMPTY_REVIEW, progress: p(8), enabled: false, paused: false }), "Approving emails the client after the sending of Fri, Dec 11 (day 10) is done. Not while the email is off (Forms → Emails, Soft Launch Summary).");
-  assert.equal(summaryEffect({ review: EMPTY_REVIEW, progress: p(12), ...on }), "Approving emails the client now.");
-  assert.equal(summaryEffect({ review: EMPTY_REVIEW, progress: p(12), enabled: true, paused: true }), "Approving sends nothing now: the client's automatic emails are paused.");
+  assert.equal(summaryEffect({ review: EMPTY_REVIEW, progress: p(8), ...on }), "Releasing emails the client after the sending of Fri, Dec 11 (day 10) is done.");
+  assert.equal(summaryEffect({ review: EMPTY_REVIEW, progress: p(8), enabled: false, paused: false }), "Releasing emails the client after the sending of Fri, Dec 11 (day 10) is done. Not while the email is off (Forms → Emails, Soft Launch Summary).");
+  assert.equal(summaryEffect({ review: EMPTY_REVIEW, progress: p(12), ...on }), "Releasing emails the client now.");
+  assert.equal(summaryEffect({ review: EMPTY_REVIEW, progress: p(12), enabled: true, paused: true }), "Releasing sends nothing now: the client's automatic emails are paused.");
   const approved = { ...EMPTY_REVIEW, summaryApprovedAt: "x" };
-  assert.equal(summaryEffect({ review: approved, progress: p(8), ...on }), "Approved: the client is emailed after the sending of Fri, Dec 11 (day 10) is done.");
-  assert.equal(summaryEffect({ review: approved, progress: p(12), ...on }), "Approved, not sent yet: it goes at the next 5 pm run (until Fri, Dec 18).");
-  assert.equal(summaryEffect({ review: approved, progress: p(12), enabled: true, paused: true }), "Approved, not sent: the client's automatic emails are paused. It goes at the next 5 pm run once that changes, until Fri, Dec 18; after that, Undo and Approve again to send it.");
-  assert.equal(summaryEffect({ review: approved, progress: p(16), ...on }), "Approved, not sent. Too late to send automatically. Undo and Approve again to send it now.");
+  assert.equal(summaryEffect({ review: approved, progress: p(8), ...on }), "Released: the client is emailed after the sending of Fri, Dec 11 (day 10) is done.");
+  assert.equal(summaryEffect({ review: approved, progress: p(12), ...on }), "Released, not sent yet: it goes at the next 5 pm run (until Fri, Dec 18).");
+  assert.equal(summaryEffect({ review: approved, progress: p(12), enabled: true, paused: true }), "Released, not sent: the client's automatic emails are paused. It goes at the next 5 pm run once that changes, until Fri, Dec 18; after that, Undo the summary and Release again to send it.");
+  assert.equal(summaryEffect({ review: approved, progress: p(16), ...on }), "Released, not sent. Too late to send automatically. Undo the summary and Release again to send it now.");
   assert.equal(summaryEffect({ review: { ...approved, clientEmailSentAt: "y", clientEmailVariant: "live" }, progress: p(12), ...on }), "Sent (Live at full pace).");
   assert.equal(summaryEffect({ review: EMPTY_REVIEW, progress: p(12), ...on, testPilot: true }), "Test Pilot client: no client email is ever sent.");
 });
@@ -164,7 +179,7 @@ test("Go Live undo: until its first day's evening push, never once leads were lo
   assert.equal(pushed.ok, false);
   assert.equal((pushed as { why: string }).why, "Too late to undo: 40 leads were loaded since the approval for days at full pace (from Mon, Dec 14).");
   const told = goLiveUndo({ ...args, liveEmailSent: true, now: et("2026-12-10", "11:00") });
-  assert.equal((told as { why: string }).why, "Can't undo: the client was already emailed that they are Live at full pace.");
+  assert.equal((told as { why: string }).why, "Can't undo: the client was already emailed the Soft Launch summary (they are Live at full pace).");
   assert.equal(goLiveUndo({ ...args, fullPaceFrom: null, now: et("2026-12-10", "11:00") }).ok, false);
   // The summary: undo until its email went.
   assert.equal(summaryUndoable({ ...EMPTY_REVIEW, summaryApprovedAt: "x" }), true);
@@ -199,25 +214,22 @@ test("results: counted as Campaign Analytics counts them; automatic replies neve
 
 const RESULTS: SoftLaunchResults = { sent: 148, delivered: 146, bounced: 2, firsts: 112, followups: 36, replies: 4, interested: 1, questions: 1, notNow: 0, passes: 2, meetings: 1, swapped: 2, corrected: 0, caught: 3, daily: [] };
 
-test("Rupert's emails: the gate's subject carries the recommendation; the day-5 check asks for nothing", () => {
-  const gate = adminEmail({ kind: "gate", company: "Acme", day: 9, days: 10, checks: checks({ replies: watch("1 waiting") }), results: RESULTS, link: "https://x/admin/war-room/soft-launch", softPace: 15, goLive: "30 a day from Mon, Dec 14 if approved now" });
-  assert.equal(gate.subject, "Soft Launch gate · Acme · Day 9 of 10 · Go Live, with a note");
+test("Rupert's gate email (day 10): the subject carries the recommendation; one decision", () => {
+  const gate = adminEmail({ company: "Acme", day: 10, days: 10, checks: checks({ replies: watch("1 waiting") }), results: RESULTS, link: "https://x/admin/war-room/soft-launch", softPace: 15, goLive: "30 a day from Mon, Dec 14 if released now" });
+  assert.equal(gate.subject, "Soft Launch gate · Acme · Day 10 of 10 · Go Live, with a note");
   assert.match(gate.body, /^Recommendation: Go Live, with a note: Replies to review \(1 waiting\)\./);
   assert.match(gate.body, /Replies: 4 \(1 interested, 1 question, 0 not now, 2 passes\)/);
   assert.match(gate.body, /Meetings booked: 1/);
-  assert.match(gate.body, /Approve Client Summary/);
-  assert.doesNotMatch(gate.body, /open/i, "no open rates");
-  const check = adminEmail({ kind: "check", company: "Acme", day: 5, days: 10, checks: checks(), results: RESULTS, link: "https://x", softPace: 15, goLive: "" });
-  assert.equal(check.subject, "Soft Launch check · Acme · Day 5 of 10 · All well");
-  assert.match(check.body, /Nothing to decide yet/);
-  assert.equal(adminEmail({ kind: "check", company: "D", day: 5, days: 10, checks: checks({ inbox: problem("Paused") }), results: RESULTS, link: "", softPace: 15, goLive: "" }).subject, "Soft Launch check · D · Day 5 of 10 · Needs a look");
-  assert.equal(adminEmail({ kind: "gate", company: "D", day: 9, days: 10, checks: checks({ bounce: problem("6.1%") }), results: RESULTS, link: "", softPace: 15, goLive: "" }).subject, "Soft Launch gate · D · Day 9 of 10 · Hold at 15");
+  assert.match(gate.body, /One decision: Release summary \+ Go Live \(Go Live: 30 a day from Mon, Dec 14 if released now;/);
+  assert.match(gate.body, /Without it the campaign stays at 15 a day and the client gets no email\./);
+  assert.doesNotMatch(gate.body, /Approve Client Summary|open/i, "no second approval, no open rates");
+  assert.equal(adminEmail({ company: "D", day: 10, days: 10, checks: checks({ bounce: problem("6.1%") }), results: RESULTS, link: "", softPace: 15, goLive: "" }).subject, "Soft Launch gate · D · Day 10 of 10 · Hold at 15");
 });
 
 test("the client's email renders both variants from its template, calm and without names or open rates", () => {
   const template = emailTemplate(SOFT_LAUNCH_SUMMARY_KEY)!;
   assert.equal(template.defaultEnabled, false, "off until the CEO switches it on");
-  const base = { days: 10, softPace: 15, fullPace: 30, results: RESULTS, committed: 150, inboxOk: true, copyOk: true, fullDays: 10, note: "We want a few more replies before sending more." };
+  const base = { days: 10, softPace: 15, fullPace: 30, results: RESULTS, committed: 150, inboxOk: true, copyOk: true, fullDays: 10, note: "" };
   const render = (values: Record<string, string>) => renderEmail(template, { greeting: "Hi Maya,", portal_link: "https://heyrupert.com/portal/live-campaign", signature: "Dori\nHey Rupert", ...values });
 
   const live = render(clientEmailValues({ ...base, variant: "live", liveFrom: "2026-12-14" }));
@@ -232,9 +244,12 @@ test("the client's email renders both variants from its template, calm and witho
   assert.match(live.body, /148 emails are too few to judge the copy/);
   assert.match(live.body, /What happens next\nFrom Mon, Dec 14 we send at the full pace of up to 30 emails a day/);
   assert.match(live.body, /\[Open your Live Campaign\] → https:\/\/heyrupert\.com\/portal\/live-campaign/);
-  assert.doesNotMatch(live.body, /We want a few more replies/, "the note goes only with the continuing variant");
+  assert.doesNotMatch(live.body, /A note from Rupert/, "no note, no note line");
+  // Rupert's note, typed in the release, goes with the Live variant too.
+  const noted = render(clientEmailValues({ ...base, variant: "live", liveFrom: "2026-12-14", note: "Great first two weeks." }));
+  assert.match(noted.body, /full pace of up to 30 emails a day, follow-ups included\. Replies keep reaching your Investor Inbox after Rupert has reviewed them\.\n\nA note from Rupert:\nGreat first two weeks\./);
 
-  const held = render(clientEmailValues({ ...base, variant: "continuing", liveFrom: null }));
+  const held = render(clientEmailValues({ ...base, variant: "continuing", liveFrom: null, note: "We want a few more replies before sending more." }));
   assert.match(held.body, /What happens next\nWe are continuing at 15 emails a day for now, and will tell you before we move to the full pace\.\n\nA note from Rupert:\nWe want a few more replies before sending more\./);
   assert.doesNotMatch(held.body, /full pace of up to 30/);
 
