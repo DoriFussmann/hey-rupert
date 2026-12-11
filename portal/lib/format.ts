@@ -29,6 +29,7 @@ export function notificationLabel(type: string) {
     return "Confirmed Statement of Work";
   }
   if (type === "service_order_agreed") return "Signed Service Order";
+  if (type === "send_days_changed") return "Send Days Changed";
   if (type === "nda_signed") return "Signed NDA";
   if (type === "password_set") return "Set Portal Password";
   if (type === "viewer_password_set") return "Viewer Set Portal Password";
@@ -134,6 +135,7 @@ export function notificationAction(type: string) {
   if (type === "email_bounced") {
     return "did not get an email: it bounced or was marked as spam";
   }
+  if (type === "send_days_changed") return "had send days changed on the War Room's This Week tab";
   if (type === "desk_item") return "sent you something on the Desk";
   if (type === "desk_reply") return "replied on the Desk";
   if (type === "desk_closed") return "closed an item on the Desk";

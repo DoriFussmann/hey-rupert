@@ -368,7 +368,7 @@ function launchingClient(id: string, company: string, campaign: Row | null, inst
 const JOBS: { job: string; label: string; staleMs?: number }[] = [
   { job: "presend", label: "The nightly Web & Hunter Check and push" },
   { job: "inbox-check", label: "The daily inbox check" },
-  { job: "holidays", label: "The holiday guard" },
+  { job: "holidays", label: "The Send Day Guard" },
   // Weekdays only: the weekend is not a missed run.
   { job: "daily-summary", label: "The evening email", staleMs: 74 * 60 * 60 * 1000 },
   // Weekdays at 22:15 UTC (scheduled-jobs.ts holds every job's schedule).

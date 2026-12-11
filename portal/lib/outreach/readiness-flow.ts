@@ -713,7 +713,7 @@ export const TOO_LATE = "Too late to change: this day's leads are already loaded
 /**
  * Whether a day of step 3 is too late to change: on or before the day the next evening push loads
  * (live.ts firstEmailDay of now: today while the sending window is open, the next weekday after it
- * closes or at the weekend). Its leads are loaded, and the holiday guard may already have run.
+ * closes or at the weekend). Its leads are loaded, and the Send Day Guard may already have run.
  * Saturday afternoon: Monday is fixed (Friday evening's push loaded it), Tuesday on can change.
  */
 export function dayTooLate(day: string, now: number, settings: { timezone: string; to: string }) {
@@ -734,8 +734,12 @@ export function isChecked(cell: PaceCell, choice: boolean | undefined, inForce?:
   return choice ?? cell.defaultSending;
 }
 
-/** Totals over checked cells: per client, per day, and the grand total. `confirmed`: step 3 is confirmed, so a too-late day's stored choice is the one in force. */
-export function paceTotals(rows: { clientId: string; cells: PaceCell[] }[], choices: DayChoices, confirmed = false) {
+/**
+ * Totals over checked cells: per client, per day, and the grand total. `confirmed`: step 3 is
+ * confirmed, so a too-late day's stored choice is the one in force. `thisWeek`: War Room → This
+ * Week's choices, which win over step 3's (a day before the start still can't send).
+ */
+export function paceTotals(rows: { clientId: string; cells: PaceCell[] }[], choices: DayChoices, confirmed = false, thisWeek: DayChoices = {}) {
   const perClient: Record<string, number> = {};
   const perDay: Record<string, number> = {};
   let total = 0;
@@ -743,7 +747,8 @@ export function paceTotals(rows: { clientId: string; cells: PaceCell[] }[], choi
     let sum = 0;
     for (const c of row.cells) {
       const choice = choices[row.clientId]?.[c.day];
-      if (!isChecked(c, choice, confirmed ? choice : undefined)) continue;
+      const set = thisWeek[row.clientId]?.[c.day];
+      if (!(set !== undefined && !c.locked ? set : isChecked(c, choice, confirmed ? choice : undefined))) continue;
       sum += c.cap;
       perDay[c.day] = (perDay[c.day] ?? 0) + c.cap;
     }

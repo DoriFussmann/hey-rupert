@@ -179,7 +179,7 @@ export function campaignIdsOf(row: { instantly_campaign_id?: unknown; instantly_
   return Array.from(new Set(ids.filter(Boolean)));
 }
 
-/** The campaigns Rupert still runs: every campaign but the retired ones. Activate, pause, the holiday guard and the cap act on these. */
+/** The campaigns Rupert still runs: every campaign but the retired ones. Activate, pause, the Send Day Guard and the cap act on these. */
 export function activeCampaignIdsOf(row: { instantly_campaign_id?: unknown; instantly_campaign_ids?: unknown; group_campaigns?: unknown; retired_campaign_ids?: unknown }) {
   const retired = new Set(Array.isArray(row.retired_campaign_ids) ? row.retired_campaign_ids.map(String) : []);
   return campaignIdsOf(row).filter((id) => !retired.has(id));
@@ -1663,10 +1663,12 @@ export async function pushWeek(supabase: ServiceClient, clientId: string, input:
 }
 
 /**
- * Daily, before the sending window: on a US federal holiday (in the
- * campaign's timezone) every live, running campaign is paused in Instantly,
- * so nothing is sent that day (Service Order 1.5 and 4.2). The next run on a
- * Business Day starts it again. A campaign Rupert paused himself is left alone.
+ * The Send Day Guard (was "the holiday guard"), daily at 10:00 UTC, before the sending window: on a
+ * day a live client doesn't send (in the campaign's timezone) its running campaigns are paused in
+ * Instantly, so nothing is sent that day: a US federal holiday (Service Order 1.5 and 4.2), or a day
+ * turned off in Weekly Readiness step 3 or on the War Room's This Week tab (loadDayChoices merges
+ * both; a holiday turned on sends). The next run on a sending day starts it again. A campaign Rupert
+ * paused himself is left alone. `holiday_paused_at` keeps its name: it marks the guard's pause.
  */
 export async function runHolidayGuard(supabase: ServiceClient, now = Date.now()) {
   const { data, error } = await supabase
@@ -1682,30 +1684,30 @@ export async function runHolidayGuard(supabase: ServiceClient, now = Date.now())
     const clientId = String(row.client_id);
     if (ids.length === 0 || (await isTestPilot(supabase, clientId))) continue;
     const settings = asLiveSettings(row.settings);
-    // A federal holiday pauses the client's campaigns for the day; so does a day Weekly Readiness turned
-    // off for this client, and a holiday it turned on doesn't (offDayFor; no choice: the holiday rule).
+    // A federal holiday pauses the client's campaigns for the day; so does a day turned off for this
+    // client (Weekly Readiness step 3 or This Week), and a holiday turned on doesn't (offDayFor; no choice: the holiday rule).
     const today = localDate(now, settings.timezone);
     const holiday = offDayFor(today, (await loadDayChoices(supabase, [today], [clientId])).get(clientId)?.get(today));
     if (holiday && !row.paused_at && !row.holiday_paused_at) {
       const result = await forEachCampaign(ids, (id) => pauseCampaign(id));
       if (!result.ok) {
-        errors.push(`${clientId}: not paused for ${holiday}: ${result.error}`);
+        errors.push(`${clientId}: Send Day Guard: not paused for ${holiday}: ${result.error}`);
         continue;
       }
       const saved = await saveLive(supabase, clientId, { holiday_paused_at: new Date(now).toISOString() });
-      if (!saved.ok) errors.push(`${clientId}: paused for ${holiday} but not recorded: ${saved.error}`);
+      if (!saved.ok) errors.push(`${clientId}: Send Day Guard: paused for ${holiday} but not recorded: ${saved.error}`);
       paused.push(clientId);
     } else if (!holiday && row.holiday_paused_at) {
       if (!row.paused_at) {
         const result = await forEachCampaign(ids, (id) => activateCampaign(id));
         if (!result.ok) {
-          errors.push(`${clientId}: not restarted after the holiday: ${result.error}`);
+          errors.push(`${clientId}: Send Day Guard: not restarted after the day off: ${result.error}`);
           continue;
         }
         resumed.push(clientId);
       }
       const saved = await saveLive(supabase, clientId, { holiday_paused_at: null });
-      if (!saved.ok) errors.push(`${clientId}: holiday pause not cleared: ${saved.error}`);
+      if (!saved.ok) errors.push(`${clientId}: Send Day Guard: day-off pause not cleared: ${saved.error}`);
     }
   }
   return { paused, resumed, errors };
