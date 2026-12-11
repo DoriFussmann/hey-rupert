@@ -51,8 +51,13 @@ export function federalHolidays(year: number): Map<string, string> {
 export function federalHolidayOn(day: string): string | null {
   const year = Number(day.slice(0, 4));
   if (!Number.isFinite(year)) return null;
-  return federalHolidays(year).get(day) ?? null;
+  let days = byYear.get(year);
+  if (!days) byYear.set(year, (days = federalHolidays(year)));
+  return days.get(day) ?? null;
 }
+
+// Each year's holidays, worked out once: the pace asks for every day it counts.
+const byYear = new Map<number, Map<string, string>>();
 
 /** The reason shown when Weekly Readiness turned a client's day off. */
 export const OFF_BY_READINESS = "Off this week (Weekly Readiness)";

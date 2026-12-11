@@ -159,7 +159,7 @@ export async function loadDailyCheck(supabase: ServiceClient, now: number = Date
         person_name: m.person.name,
         fund_name: m.fund_name,
       }));
-      const planFor = (d: string) => dayPlan({ contacts, day: d, settings, followups: data.followups, sendStartDay: data.sendStartDay, paceStart: data.paceStart, weeklyPlan: plans.get(`${c.id}|${mondayOf(d)}`)?.[d] ?? null });
+      const planFor = (d: string) => dayPlan({ contacts, day: d, settings, followups: data.followups, sendStartDay: data.sendStartDay, paceStart: data.paceStart, holds: data.holds, weeklyPlan: plans.get(`${c.id}|${mondayOf(d)}`)?.[d] ?? null });
       const plan = planFor(day);
       const off = data.sendStartDay && data.sendStartDay > day ? `Starts ${data.sendStartDay}` : offDayFor(day, choices.get(c.id)?.get(day)) ? "Off today (Weekly Readiness)" : null;
       const limit = limits.get(c.id) ?? null;

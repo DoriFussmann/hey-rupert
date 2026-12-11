@@ -7,7 +7,7 @@ import { optOutFor } from "./copy.ts";
 import { isApproved, type CoreMessage } from "./core.ts";
 import { waveOf } from "./campaign.ts";
 import { interleaveByTier } from "./mix.ts";
-import { federalHolidayOn } from "./holidays.ts";
+import { federalHolidayOn, offDayFor } from "./holidays.ts";
 
 // ---------------------------------------------------------------------------
 // Sending settings
@@ -407,24 +407,171 @@ export function weekRange(launchDay: string, week: number) {
 }
 
 // ---------------------------------------------------------------------------
-// The pace (CEO, 2026-12-06; the gate 2026-12-10): the first 10 SENDING days of every client are the
-// Soft Launch (15 a day). A sending day is a weekday that isn't a federal holiday, on or after the
-// client's first sending day; a holiday doesn't count in the ten, and the launch day counts only if
-// emails went out that day. `ramp` keeps its meaning in blocks of 5 sending days ([15, 15] = 10 days
-// at 15). After the Soft Launch the cap stays at its last block's pace until Rupert approves Go Live
-// (settings.full_pace_from); from that day on, full pace (30). No approval, no full pace: there is no
-// deadline and nothing automatic. This has nothing to do with Instantly's warm-up (the inbox feature).
+// The pace (CEO, 2026-12-06; the gate 2026-12-10; Send Days 2026-12-10): the first 10 SEND DAYS of
+// every client are the Soft Launch (15 a day). A Send Day is a day the client's campaign actually
+// sends: a weekday that isn't a federal holiday (or a holiday Weekly Readiness turned on for the
+// client), not a day the client asked not to send (Weekly Readiness turned it off), and not a day
+// the campaign was paused or stopped. Counted from the client's first sending day; the launch day
+// counts only if emails went out that day. `ramp` keeps its meaning in blocks of 5 Send Days
+// ([15, 15] = 10 days at 15). After the Soft Launch the cap stays at its last block's pace until
+// Rupert approves Go Live (settings.full_pace_from); from that day on, full pace (30), and never
+// before Send Day 11. No approval, no full pace: there is no deadline and nothing automatic. This
+// has nothing to do with Instantly's warm-up (the inbox feature).
+//
+// Which days are Send Days needs the client's holds (SendDayHolds, loaded once per client per
+// request by sending-days-server.ts and passed in). Without holds every function below is exactly
+// the calendar rule it always was (a weekday that isn't a federal holiday): pre-launch plans, the
+// Launch Confirmation and the tests that pin it.
 
-/** Days per ramp block: each `ramp` entry covers this many sending days. */
+/** Days per ramp block: each `ramp` entry covers this many Send Days. */
 export const PACE_BLOCK_DAYS = 5;
 
-/** A day that sends: a weekday that isn't a federal holiday. */
+/** A day that sends by the calendar: a weekday that isn't a federal holiday. */
 export const isPaceDay = (day: string) => !isWeekendDay(day) && !federalHolidayOn(day);
 
-/** The sending day on or after `day`. */
-export function sendingDayFrom(day: string) {
+/**
+ * What decides a client's Send Days besides the calendar (CEO, 2026-12-10). Built by sendDayHolds.
+ *
+ * - Past days (and today once the sending window has closed): a Send Day if the client meant to send
+ *   that day (a weekday, not turned off by Weekly Readiness, not a holiday unless turned on) AND the
+ *   campaign sent at least one email that day (an `email_sent` event, in the campaign's time zone).
+ *   The sends are the only record of a past pause (paused_at holds only the current one), and a day
+ *   with nothing sent (a pause, a stop, a technical failure) adds a day at 15 rather than ending the
+ *   Soft Launch early.
+ * - Today before the window closes, and future days: a day the client means to send, and today not
+ *   held by a pause or stop now (or a holiday pause made for today). A pause can't be known for days
+ *   after today: they are forecast as Send Days, and each is held as it arrives while the pause lasts.
+ */
+export type SendDayHolds = {
+  /** Today in the campaign's time zone. */
+  today: string;
+  /** Today's sending window has closed: today is judged by its sends, like a past day. */
+  windowClosed: boolean;
+  /** Why today sends nothing (the campaign is paused or stopped, or holiday-paused for today), or null. */
+  heldToday: string | null;
+  /** The client's honoured Weekly Readiness day choices (true sends, a holiday too; false is off). */
+  choices: ReadonlyMap<string, boolean>;
+  /** Days (campaign time zone) with at least one email sent. Null: unreadable, so no past day counts (never shorter at 15). */
+  sent: ReadonlySet<string> | null;
+  /** The sends are complete through this day; a past day after it (only past a long history) is judged as a future one. */
+  sentThrough: string | null;
+};
+
+/**
+ * A client's holds from what was read: `sentAt` the times of its `email_sent` events since its first
+ * sending day (null: the read failed), `complete` false when only the first page came back (then the
+ * sends are trusted up to the day before the last one read). One date formatter (localDate's, kept).
+ */
+export function sendDayHolds(input: {
+  now: number;
+  settings: Pick<LiveSettings, "timezone" | "to">;
+  pausedAt?: string | null;
+  holidayPausedAt?: string | null;
+  choices?: ReadonlyMap<string, boolean> | null;
+  sentAt: readonly string[] | null;
+  complete?: boolean;
+}): SendDayHolds {
+  const tz = input.settings.timezone;
+  const today = localDate(input.now, tz);
+  let sent: Set<string> | null = null;
+  let sentThrough: string | null = null;
+  if (input.sentAt) {
+    sent = new Set<string>();
+    let last = "";
+    for (const at of input.sentAt) {
+      const day = localDate(at, tz);
+      sent.add(day);
+      if (day > last) last = day;
+    }
+    sentThrough = input.complete === false && last ? addDays(last, -1) : today;
+  }
+  const heldToday = input.pausedAt ? "The campaign is paused." : input.holidayPausedAt && localDate(input.holidayPausedAt, tz) === today ? "Paused for the day." : null;
+  return {
+    today,
+    windowClosed: clockIn(input.now, tz) >= input.settings.to,
+    heldToday,
+    choices: input.choices ?? new Map(),
+    sent,
+    sentThrough,
+  };
+}
+
+/** The same holds with the given day choices on top (Weekly Readiness: the week being prepared). */
+export function withChoices(holds: SendDayHolds, choices: Record<string, boolean> | undefined): SendDayHolds {
+  if (!choices || Object.keys(choices).length === 0) return holds;
+  const merged = new Map(holds.choices);
+  for (const [day, sending] of Object.entries(choices)) merged.set(day, sending);
+  return { ...holds, choices: merged };
+}
+
+/** Whether the client means to send on `day`: a weekday, not turned off, not a holiday unless turned on (holidays.ts offDayFor). */
+const meantToSend = (day: string, holds: SendDayHolds) => !isWeekendDay(day) && !offDayFor(day, holds.choices.get(day));
+
+/** Whether `day` is a Send Day. No holds: the calendar rule (isPaceDay). */
+export function isSendDay(day: string, holds?: SendDayHolds | null): boolean {
+  if (!holds) return isPaceDay(day);
+  if (!meantToSend(day, holds)) return false;
+  const past = day < holds.today || (day === holds.today && holds.windowClosed);
+  if (past) {
+    if (!holds.sent) return false;
+    if (holds.sentThrough && day <= holds.sentThrough) return holds.sent.has(day);
+    return true;
+  }
+  return !(day === holds.today && holds.heldToday);
+}
+
+/**
+ * A client's Send Days from `start`, found once and kept (per holds object and start): number, nth
+ * and the next Send Day are a lookup after the first walk, so a plan or a week ahead never walks the
+ * calendar again per day.
+ */
+type SendCalendar = { start: string; days: string[]; scanned: string };
+const calendars = new WeakMap<SendDayHolds, Map<string, SendCalendar>>();
+// Far enough for any plan (52 weeks of 5 Send Days) and any number of held days; a guard, not a rule.
+const CALENDAR_LIMIT_DAYS = 3660;
+
+function calendarFor(start: string, holds: SendDayHolds): SendCalendar {
+  let byStart = calendars.get(holds);
+  if (!byStart) calendars.set(holds, (byStart = new Map()));
+  let cal = byStart.get(start);
+  if (!cal) byStart.set(start, (cal = { start, days: [], scanned: addDays(start, -1) }));
+  return cal;
+}
+
+function scanTo(cal: SendCalendar, day: string, holds: SendDayHolds) {
+  if (day <= cal.scanned) return;
+  for (let d = addDays(cal.scanned, 1); d <= day; d = addDays(d, 1)) if (isSendDay(d, holds)) cal.days.push(d);
+  cal.scanned = day;
+}
+
+/** Index of the first kept Send Day after `day` (binary search). */
+function countThrough(days: string[], day: string) {
+  let lo = 0;
+  let hi = days.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (days[mid] <= day) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+function nthOf(cal: SendCalendar, n: number, holds: SendDayHolds) {
+  const want = Math.max(1, n);
+  const limit = addDays(cal.start, CALENDAR_LIMIT_DAYS);
+  while (cal.days.length < want && cal.scanned < limit) scanTo(cal, addDays(cal.scanned, 31), holds);
+  return cal.days[Math.min(want, cal.days.length) - 1] ?? cal.start;
+}
+
+/** The Send Day on or after `day`. */
+export function sendingDayFrom(day: string, holds?: SendDayHolds | null) {
   let d = day;
-  while (!isPaceDay(d)) d = addDays(d, 1);
+  if (!holds) {
+    while (!isPaceDay(d)) d = addDays(d, 1);
+    return d;
+  }
+  const limit = addDays(day, CALENDAR_LIMIT_DAYS);
+  while (!isSendDay(d, holds) && d < limit) d = addDays(d, 1);
   return d;
 }
 
@@ -441,16 +588,22 @@ export function paceStartOf(input: { liveAt: string | null; sendStartDay?: strin
   return sendingDayFrom(addDays(day, 1));
 }
 
-/** The sending day number of `day` for a client whose first sending day is `start`: 1 on the first, counting only sending days. 0 before it. */
-export function sendingDayNumber(start: string, day: string) {
+/** The Send Day number of `day` for a client whose first sending day is `start`: 1 on the first, counting only Send Days. 0 before it. */
+export function sendingDayNumber(start: string, day: string, holds?: SendDayHolds | null) {
   if (day < start) return 0;
+  if (holds) {
+    const cal = calendarFor(start, holds);
+    scanTo(cal, day, holds);
+    return countThrough(cal.days, day);
+  }
   let n = 0;
   for (let d = start; d <= day; d = addDays(d, 1)) if (isPaceDay(d)) n += 1;
   return n;
 }
 
-/** The date of sending day `n` (1-based) from `start`. */
-export function nthSendingDay(start: string, n: number) {
+/** The date of Send Day `n` (1-based) from `start`. */
+export function nthSendingDay(start: string, n: number, holds?: SendDayHolds | null) {
+  if (holds) return nthOf(calendarFor(start, holds), n, holds);
   let d = start;
   let count = 0;
   for (;;) {
@@ -463,29 +616,33 @@ export function nthSendingDay(start: string, n: number) {
 /** What the pace rule reads from the settings: the Soft Launch's blocks and the Go Live approval. */
 export type PaceGate = Pick<LiveSettings, "ramp" | "full_pace_from">;
 
-/** How many sending days the Soft Launch has: 10 with the default ramp. 0: no Soft Launch (full pace from the start). */
+/** How many Send Days the Soft Launch has: 10 with the default ramp. 0: no Soft Launch (full pace from the start). */
 export const softLaunchDays = (settings: Pick<LiveSettings, "ramp">) => settings.ramp.length * PACE_BLOCK_DAYS;
 
 /** Whether `day` is at full pace by the Go Live approval: approved, and its first full-pace day reached. */
 export const goLiveReached = (settings: PaceGate, day: string) => Boolean(settings.full_pace_from) && day >= String(settings.full_pace_from);
 
 /**
- * The pace block (1-based) a day falls in: the first 5 sending days are block 1, the next 5 block 2…
+ * The pace block (1-based) a day falls in: the first 5 Send Days are block 1, the next 5 block 2…
  * Before the start: block 1. After the Soft Launch's blocks: the last Soft Launch block (its pace)
  * until Go Live is approved and its day reached (`settings.full_pace_from`), then the block itself.
+ * The count decides first, so full pace never comes before Send Day 11 whatever day was stored.
  * The one pace rule: every cap is capForWeek(settings, paceWeek(...)).
  */
-export function paceWeek(start: string, day: string, settings: PaceGate) {
-  const block = Math.max(1, Math.ceil(sendingDayNumber(start, day) / PACE_BLOCK_DAYS));
+export function paceWeek(start: string, day: string, settings: PaceGate, holds?: SendDayHolds | null) {
+  // An approved client whose sends couldn't be read counts by the calendar: approval already
+  // checked Send Day 11, so a read error must never take an approved client back to 15.
+  const readable = holds && !holds.sent && goLiveReached(settings, day) ? null : holds;
+  const block = Math.max(1, Math.ceil(sendingDayNumber(start, day, readable) / PACE_BLOCK_DAYS));
   const blocks = settings.ramp.length;
   if (blocks === 0 || block <= blocks) return block;
   return goLiveReached(settings, day) ? block : blocks;
 }
 
 /** The pace block for a campaign row (live_at, send_start_day) and its settings (the gate): what every cap is read from. */
-export function paceWeekOf(row: { live_at?: unknown; send_start_day?: unknown }, settings: { timezone: string; from: string } & PaceGate, day: string) {
+export function paceWeekOf(row: { live_at?: unknown; send_start_day?: unknown }, settings: { timezone: string; from: string } & PaceGate, day: string, holds?: SendDayHolds | null) {
   const start = paceStartOf({ liveAt: row.live_at ? String(row.live_at) : null, sendStartDay: row.send_start_day ? String(row.send_start_day) : null, settings });
-  return start ? paceWeek(start, day, settings) : 1;
+  return start ? paceWeek(start, day, settings, holds) : 1;
 }
 
 /** The first sending day from a launch day alone (no time of day known): that day if it sends, else the next sending day. */
@@ -495,9 +652,9 @@ export const paceStartFromDay = (launchDay: string) => sendingDayFrom(launchDay)
  * The first day at full pace when Go Live is approved on `approvedOn` (Eastern day): the later of the
  * first day after the Soft Launch (sending day 11) and the next sending day after the approval.
  */
-export function fullPaceStart(start: string, settings: Pick<LiveSettings, "ramp">, approvedOn: string) {
-  const afterSoftLaunch = nthSendingDay(start, softLaunchDays(settings) + 1);
-  const next = sendingDayFrom(addDays(approvedOn, 1));
+export function fullPaceStart(start: string, settings: Pick<LiveSettings, "ramp">, approvedOn: string, holds?: SendDayHolds | null) {
+  const afterSoftLaunch = nthSendingDay(start, softLaunchDays(settings) + 1, holds);
+  const next = sendingDayFrom(addDays(approvedOn, 1), holds);
   return afterSoftLaunch > next ? afterSoftLaunch : next;
 }
 
@@ -505,10 +662,10 @@ const MONTH_DAY = new Intl.DateTimeFormat("en-US", { month: "short", day: "numer
 const monthDayText = (day: string) => MONTH_DAY.format(new Date(`${day}T12:00:00Z`));
 
 /** "Soft Launch · day 7 of 10" for a day at the Soft Launch pace (after day 10: waiting for Go Live, or its day); null at full pace. */
-export function softLaunchHint(settings: Pick<LiveSettings, "ramp" | "daily_limit"> & PaceGate, start: string, day: string) {
-  const n = sendingDayNumber(start, day);
+export function softLaunchHint(settings: Pick<LiveSettings, "ramp" | "daily_limit"> & PaceGate, start: string, day: string, holds?: SendDayHolds | null) {
+  const n = sendingDayNumber(start, day, holds);
   const days = softLaunchDays(settings);
-  if (n < 1 || days === 0 || capForWeek(settings, paceWeek(start, day, settings)) >= Math.min(MAX_DAILY_EMAILS, settings.daily_limit)) return null;
+  if (n < 1 || days === 0 || capForWeek(settings, paceWeek(start, day, settings, holds)) >= Math.min(MAX_DAILY_EMAILS, settings.daily_limit)) return null;
   if (n <= days) return `Soft Launch · day ${n} of ${days}`;
   return settings.full_pace_from ? `Soft Launch · full pace from ${monthDayText(settings.full_pace_from)}` : "Soft Launch · until Go Live is approved";
 }
@@ -520,8 +677,8 @@ export function capForWeek(settings: Pick<LiveSettings, "ramp" | "daily_limit">,
 }
 
 /** The day's cap by the one pace rule, for a client whose first sending day is `start`. */
-export function paceCap(settings: Pick<LiveSettings, "ramp" | "daily_limit"> & PaceGate, start: string, day: string) {
-  return capForWeek(settings, paceWeek(start, day, settings));
+export function paceCap(settings: Pick<LiveSettings, "ramp" | "daily_limit"> & PaceGate, start: string, day: string, holds?: SendDayHolds | null) {
+  return capForWeek(settings, paceWeek(start, day, settings, holds));
 }
 
 /**
@@ -713,9 +870,10 @@ export function proportional(total: number, counts: number[]) {
 /**
  * The week-by-week sending plan for `total` contacts from the first sending day (`launchDay`: the
  * client's first sending day, or the launch day, moved to the next sending day). A plan week is 5
- * sending days (a federal holiday isn't one), so week 1 and 2 are the Soft Launch's 10 days. Each
- * sending day sends at most its cap by the one pace rule (paceWeek); follow-ups due go first (one due
- * on a holiday goes the next sending day) and new investors fill the rest. Each investor is assumed to
+ * Send Days (a federal holiday isn't one, nor, with the client's holds, a held day), so week 1 and 2
+ * are the Soft Launch's 10 days. Each Send Day sends at most its cap by the one pace rule (paceWeek);
+ * follow-ups due go first (one due on a day that doesn't send goes the next Send Day) and new
+ * investors fill the rest. Each investor is assumed to
  * get every follow-up (`followups`), so the plan is the slower case. `today` marks the current week
  * (or, before launch, the first week as next). The gate as planGate reads it: approved, its day; not
  * approved and the Soft Launch still running (or not started), full pace assumed from day 11 (each
@@ -731,22 +889,26 @@ export function sendingPlan(input: {
   tiers?: { label: string; count: number }[];
   /** Follow-ups per investor: 2 for copy by fund type, 1 for copy by source. */
   followups?: number;
+  /** The client's holds (sendDayHolds): plan days are its Send Days. Absent: the calendar rule, as before launch. */
+  holds?: SendDayHolds | null;
 }): PlanWeek[] {
   const { settings } = input;
+  const holds = input.holds ?? null;
   const tiers = (input.tiers ?? []).filter((t) => t.count > 0);
   let cumulative = 0;
   let cumulativeByTier = tiers.map(() => 0);
+  // The count starts at the first sending day (launchDay); the plan's first day is the first Send Day from it.
   const start = paceStartFromDay(input.launchDay);
-  const gate = planGate(start, settings, input.today);
+  const gate = planGate(start, settings, input.today, holds);
   const blocks = settings.ramp.length;
   let n = 0;
   const due = new Map<string, number>();
   let remaining = Math.max(0, Math.floor(input.total));
   let backlog = 0;
   const weeks: PlanWeek[] = [];
-  let day = start;
-  // Follow-ups due on days that don't send (a weekend, a holiday) join the next sending day.
-  let counted = addDays(start, -1);
+  let day = holds ? sendingDayFrom(start, holds) : start;
+  // Follow-ups due on days that don't send (a weekend, a holiday, a held day) join the next Send Day.
+  let counted = addDays(day, -1);
   for (let w = 1; w <= 52; w += 1) {
     // The week's highest cap, and whether its last day is still at the Soft Launch pace (or held at it).
     let cap = 0;
@@ -756,8 +918,8 @@ export function sendingPlan(input: {
     let emails = 0;
     const weekStart = day;
     let weekEnd = day;
-    for (let i = 0; i < PACE_BLOCK_DAYS; i += 1, day = sendingDayFrom(addDays(day, 1))) {
-      // Every plan day is a sending day: the count goes up by one (paceWeek, inline).
+    for (let i = 0; i < PACE_BLOCK_DAYS; i += 1, day = sendingDayFrom(addDays(day, 1), holds)) {
+      // Every plan day is a Send Day: the count goes up by one (paceWeek, inline).
       n += 1;
       let block = Math.max(1, Math.ceil(n / PACE_BLOCK_DAYS));
       if (blocks > 0 && block > blocks) {
@@ -809,12 +971,17 @@ export function sendingPlan(input: {
  * (`assumed`), so pre-launch plans and the Launch Confirmation are as before. Not approved after day
  * 10: held at the Soft Launch pace, as the caps really are.
  */
-export function planGate(start: string, settings: Pick<LiveSettings, "ramp"> & { full_pace_from?: string | null }, today: string | null): { full_pace_from: string | null; assumed: boolean } {
+export function planGate(
+  start: string,
+  settings: Pick<LiveSettings, "ramp"> & { full_pace_from?: string | null },
+  today: string | null,
+  holds?: SendDayHolds | null,
+): { full_pace_from: string | null; assumed: boolean } {
   if (settings.full_pace_from) return { full_pace_from: settings.full_pace_from, assumed: false };
   const days = softLaunchDays(settings);
   if (days === 0) return { full_pace_from: null, assumed: false };
-  if (today && today > nthSendingDay(start, days)) return { full_pace_from: null, assumed: false };
-  return { full_pace_from: nthSendingDay(start, days + 1), assumed: true };
+  if (today && today > nthSendingDay(start, days, holds)) return { full_pace_from: null, assumed: false };
+  return { full_pace_from: nthSendingDay(start, days + 1, holds), assumed: true };
 }
 
 /** "Nov 2 – 6" or "Nov 30 – Dec 4"; one day reads "Jan 14". */

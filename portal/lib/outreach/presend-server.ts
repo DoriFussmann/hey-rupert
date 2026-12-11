@@ -47,6 +47,7 @@ import {
   type StoredCheck,
 } from "@/lib/outreach/presend";
 import { isTestPilot } from "@/lib/outreach/live-server";
+import { loadSendDays } from "@/lib/outreach/sending-days-server";
 import { applyAddressCorrections, hunterAddress, recoverBounce, saveAddressCorrection } from "@/lib/outreach/bounce-server";
 import { domainOf, domainRejectsInbox, needsRecovery, validButFormatDiffers } from "@/lib/outreach/bounce";
 import { PORTAL_URL } from "@/lib/portal-url";
@@ -543,6 +544,8 @@ async function checkCampaign(
   // Bounces not handled yet (the right-away run didn't start or died): handle them first.
   if (!settings.redirect_to_test_inbox) outcome.errors.push(...(await recoverPendingBounces(supabase, clientId, { retryStale: true })));
 
+  // The Soft Launch counts Send Days (CEO, 2026-12-10): the client's holds, read once for every round.
+  const holds = await loadSendDays(supabase, clientId, { ...row, settings }, now);
   for (let round = 0; round < 4; round += 1) {
     const loaded = await loadOutreachMessages(supabase, clientId);
     if (!loaded.ok) {
@@ -550,7 +553,7 @@ async function checkCampaign(
       break;
     }
     const messages = loaded.value;
-    const week = paceWeekOf(row, settings, day);
+    const week = paceWeekOf(row, settings, day, holds);
     const room = ahead ? Math.max(0, ahead.room) : newInvestorRoom(messages, day, settings, capForWeek(settings, week), emailsPerContact(messages) - 1, row.send_start_day ? String(row.send_start_day) : null);
     const pushed = messages.filter((m) => m.pushed_at).length;
     const redirect = settings.redirect_to_test_inbox;

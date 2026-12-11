@@ -35,6 +35,7 @@ import {
   type SoftLaunchReview,
 } from "@/lib/outreach/soft-launch";
 import { loadWarRoom, type WarRoomClientData } from "@/lib/outreach/war-room-server";
+import { loadSendDays } from "@/lib/outreach/sending-days-server";
 import type { Cells } from "@/lib/outreach/war-room";
 
 // The Soft Launch gate's loading, approvals and emails (rules in soft-launch.ts). The pace itself is
@@ -141,11 +142,13 @@ function rowFor(input: { id: string; company: string; data: WarRoomClientData; c
   const settings = d.data.settings;
   const start = d.data.paceStart;
   const today = d.data.today;
-  const progress = softLaunchProgress({ start, today, todayDone: todayDone({ daySummaryOn: s(d.campaign.day_summary_on), today, now, settings }), settings });
+  // Send Days (CEO, 2026-12-10): a day the client held, or the campaign was paused, isn't one.
+  const holds = d.data.holds;
+  const progress = softLaunchProgress({ start, today, todayDone: todayDone({ daySummaryOn: s(d.campaign.day_summary_on), today, now, settings }), settings, holds });
   if (progress.days === 0) return null;
-  const doneDays = Array.from({ length: progress.completed }, (_, i) => nthSendingDay(start, i + 1));
+  const doneDays = Array.from({ length: progress.completed }, (_, i) => nthSendingDay(start, i + 1, holds));
   const results = softLaunchResults({ messages: d.data.messages, events: d.data.events, replies: d.data.replies, timeZone: settings.timezone, windowTo: settings.to, from: start, to: today, days: doneDays });
-  const committed = commitment(settings, start, progress.completed);
+  const committed = commitment(settings, start, progress.completed, holds);
   const sentDone = results.daily.reduce((n, x) => n + x.sent, 0);
   const checks = gateChecks({
     sends: sendsCell({ sent: sentDone, committed, completed: progress.completed }),
@@ -172,7 +175,7 @@ function rowFor(input: { id: string; company: string; data: WarRoomClientData; c
     fullPace: Math.min(MAX_DAILY_EMAILS, settings.daily_limit),
     review,
     fullPaceFrom: settings.full_pace_from,
-    wouldStart: goLiveFrom(start, settings, now),
+    wouldStart: goLiveFrom(start, settings, now, holds),
     live: goLiveReached(settings, today),
     goLiveUndo: goLiveUndo({ fullPaceFrom: settings.full_pace_from, now, loadedSinceApproval: input.loaded, liveEmailSent: Boolean(review.clientEmailSentAt) && review.clientEmailVariant === "live" }),
     summaryUndo: summaryUndoable(review),
@@ -183,7 +186,7 @@ function rowFor(input: { id: string; company: string; data: WarRoomClientData; c
   };
 }
 
-/** Listed: in the Soft Launch, or Go Live not in force yet, or the summary undecided within 5 sending days after it. */
+/** Listed: in the Soft Launch, or Go Live not in force yet, or the summary undecided within 5 Send Days after it. */
 const listed = (r: SoftLaunchRow) => r.progress.inSoftLaunch || !r.live || (!r.review.summaryApprovedAt && r.progress.today <= r.progress.days + 5);
 
 export type SoftLaunchPage = { rows: SoftLaunchRow[]; tableError: string | null; emailEnabled: boolean; errors: string[] };
@@ -244,7 +247,7 @@ async function setFullPaceFrom(supabase: ServiceClient, clientId: string, expect
   return { ok: true, value: null };
 }
 
-/** Approve Go Live: full pace from the later of day 11 and the next sending day not loaded yet. */
+/** Approve Go Live: full pace from the later of Send Day 11 and the next Send Day not loaded yet. */
 export async function approveGoLive(supabase: ServiceClient, clientId: string, by: string | null, now = Date.now()): Promise<Result<{ from: string }>> {
   const loaded = await oneRow(supabase, clientId, now);
   if (!loaded.ok) return loaded;
@@ -329,8 +332,8 @@ function renderFrom(row: SoftLaunchRow, client: Row, template: { subject: string
   const { settings, start, progress } = row;
   const last = progress.lastDay ?? row.today;
   const end = last < row.today ? last : row.today;
-  const days = Array.from({ length: Math.min(progress.completed, progress.days) }, (_, i) => nthSendingDay(start, i + 1));
   const d = row.data.data;
+  const days = Array.from({ length: Math.min(progress.completed, progress.days) }, (_, i) => nthSendingDay(start, i + 1, d.holds));
   // What the client may count: only the replies Rupert passed to their Investor Inbox, as their Campaign Analytics.
   const results = softLaunchResults({ messages: d.messages, events: d.events, replies: d.replies.filter((r) => r.visibility === "released"), timeZone: settings.timezone, windowTo: settings.to, from: start, to: end, days });
   const variant = row.fullPaceFrom ? "live" : "continuing";
@@ -340,10 +343,10 @@ function renderFrom(row: SoftLaunchRow, client: Row, template: { subject: string
     softPace: row.softPace,
     fullPace: row.fullPace,
     results,
-    committed: commitment(settings, start, Math.min(progress.completed, progress.days)),
+    committed: commitment(settings, start, Math.min(progress.completed, progress.days), d.holds),
     inboxOk: row.cells.inbox.state === "ok",
     copyOk: row.cells.copy.state === "ok",
-    fullDays: daysAtPace(results.daily, (day) => paceCap(settings, start, day)),
+    fullDays: daysAtPace(results.daily, (day) => paceCap(settings, start, day, d.holds)),
     liveFrom: row.fullPaceFrom,
     note,
   });
@@ -472,14 +475,19 @@ export async function afterDayDone(supabase: ServiceClient, clientId: string, no
   const out = { sent: [] as string[], errors: [] as string[] };
   // Cheap first: most days nothing is due, and the full gate reads Instantly.
   const [{ data: campaign }, reviews] = await Promise.all([
-    supabase.from("outreach_campaigns").select("settings, live_at, send_start_day, day_summary_on").eq("client_id", clientId).maybeSingle(),
+    supabase
+      .from("outreach_campaigns")
+      .select("settings, live_at, send_start_day, day_summary_on, paused_at, holiday_paused_at, instantly_campaign_id, instantly_campaign_ids, group_campaigns")
+      .eq("client_id", clientId)
+      .maybeSingle(),
     loadReviews(supabase, clientId),
   ]);
   if (!campaign?.live_at || !reviews.ok) return out;
   const settings = asLiveSettings(campaign.settings);
   const start = paceStartOf({ liveAt: String(campaign.live_at), sendStartDay: s(campaign.send_start_day), settings });
-  // Called once the day's sending is over (sendClientDaySummary): today counts as done.
-  const progress = softLaunchProgress({ start, today: localDate(now, settings.timezone), todayDone: true, settings });
+  // Called once the day's sending is over (sendClientDaySummary): today counts as done, if it is a Send Day.
+  const holds = await loadSendDays(supabase, clientId, { ...campaign, settings }, now);
+  const progress = softLaunchProgress({ start, today: localDate(now, settings.timezone), todayDone: true, settings, holds });
   const early = emailsDue({ progress, review: reviews.value.get(clientId) ?? EMPTY_REVIEW, goLiveApproved: Boolean(settings.full_pace_from) });
   if (!early.check && !early.gate && !early.client) return out;
   const loaded = await oneRow(supabase, clientId, now);

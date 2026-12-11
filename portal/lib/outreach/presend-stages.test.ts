@@ -67,7 +67,9 @@ test("the nightly run's functions are unchanged (the staged check only adds code
     replace: "debf17808a9746c2c287d7f869e25edaf71ab3528806e0fb08c6ee714a402a13",
     // Changed on purpose 2026-12-06 (pace-first-10-days): its week is now the client's Soft Launch block
     // (paceWeekOf: first 10 sending days at 15), one line; nothing else in the body moved.
-    checkCampaign: "b943b4e43a9e1f6a26f4c2f2a4346e34232902a1f8150e1d198ad0e13acf835d",
+    // Changed on purpose 2026-12-10 (send-days): the client's Send Day holds are read once before the
+    // rounds (loadSendDays) and passed to paceWeekOf; nothing else in the body moved.
+    checkCampaign: "95632fa65e0f469e3f0d9cc527777aebf7b510789a09846b637ab4978b994bd2",
     checkPresend: "7373b9c737b1c8f31de749eff0663a0e0ea62fdb4911a4f0777e00a97ff005f0",
     saveVerdict: "806d3579009e8444527c97f10f8c9000432155b28ec59c68f5be14dc954a93e3",
     blockedCheck: "a5bf1f7403d8e75ae81a9710e1a3ce62dbfe94207dc1318fd03f321139db45aa",

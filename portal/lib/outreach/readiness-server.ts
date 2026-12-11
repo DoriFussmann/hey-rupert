@@ -5,7 +5,7 @@ import { getAccount, getCampaign, getWarmupAnalytics, isInstantlyConfigured, lis
 import { loadCampaignData, type CampaignData } from "@/lib/outreach/analytics-server";
 import { isApproved } from "@/lib/outreach/core";
 import { loadOutreachMessages, type OutreachMessageView } from "@/lib/outreach/core-server";
-import { addDays, asLiveSettings, dripQueue, softLaunchHint } from "@/lib/outreach/live";
+import { addDays, asLiveSettings, dripQueue, softLaunchHint, withChoices } from "@/lib/outreach/live";
 import { activeCampaignIdsOf, campaignIdsOf, expectedGroupSequences, pushWeek } from "@/lib/outreach/live-server";
 import { heldPassFailure, spareFor, targetSendDay, type DeliveryProof } from "@/lib/outreach/presend";
 import { loadDecisions } from "@/lib/match/corrections-server";
@@ -440,6 +440,8 @@ function contextFor(supabase: ServiceClient, client: ScopeClient, weekStart: str
       paused,
       // Step 3's confirmed day choices: an unchecked day sends nothing, a checked holiday sends.
       sendingOn: sendingOnFrom(choices),
+      // The Soft Launch counts Send Days: the client's holds, with this week's choices on top.
+      holds: withChoices(d.holds, choices),
     });
     return { plan: result, paused, sendStartDay: d.sendStartDay, launchDay: d.launchDay };
   });
@@ -728,6 +730,7 @@ async function paceStep(ctx: Context): Promise<StepResult> {
     waiting: 0,
     nextPushDay: targetSendDay(ctx.now, d.settings.timezone),
     sendingOn: () => true,
+    holds: d.holds,
   });
   const cells: PaceCell[] = plan.days.map((day, i) => {
     const cap = every.days[i].cap;
@@ -735,8 +738,8 @@ async function paceStep(ctx: Context): Promise<StepResult> {
       day: day.day,
       cap,
       // The Soft Launch (the client's first 10 sending days, and after them until Go Live is approved), with its day number: not Instantly's warm-up.
-      warmup: Boolean(softLaunchHint(d.settings, d.paceStart, day.day)),
-      paceHint: softLaunchHint(d.settings, d.paceStart, day.day),
+      warmup: Boolean(softLaunchHint(d.settings, d.paceStart, day.day, d.holds)),
+      paceHint: softLaunchHint(d.settings, d.paceStart, day.day, d.holds),
       defaultSending: day.sending,
       offReason: day.sending ? null : day.before ? "Before the campaign starts" : day.holiday ?? "Off",
       locked: Boolean(every.days[i].before),

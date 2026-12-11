@@ -114,7 +114,7 @@ export default async function SoftLaunchPage() {
     <>
       <header className="mb-md flex flex-wrap items-end justify-between gap-md">
         <div>
-          <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-secondary">The first 10 sending days at 15 a day, then a decision</p>
+          <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-secondary">The first 10 Send Days at 15 a day, then a decision</p>
           <h1>{page.rows.length === 0 ? "No client in its Soft Launch" : `${page.rows.length} ${page.rows.length === 1 ? "client" : "clients"} in the Soft Launch or awaiting a decision`}</h1>
         </div>
         <Link href="/admin/war-room/soft-launch" prefetch={false} className="text-[13px] text-secondary underline-offset-2 hover:text-heading hover:underline">
@@ -132,7 +132,7 @@ export default async function SoftLaunchPage() {
         </p>
       ) : null}
       <p className={`mb-md ${NOTE}`}>
-        Rupert gets a check on sending day 5 and the gate&apos;s summary on day 9. The two approvals are independent. Without Go Live the campaign stays at 15 a day: there is no deadline and nothing automatic. The client&apos;s email is{" "}
+        Rupert gets a check on Send Day 5 and the gate&apos;s summary on day 9. The two approvals are independent. Without Go Live the campaign stays at 15 a day: there is no deadline and nothing automatic. The client&apos;s email is{" "}
         {page.emailEnabled ? "on" : "off (Forms → Emails, Soft Launch Summary)"}.
       </p>
       {page.rows.map((r) => (

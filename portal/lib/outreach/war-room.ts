@@ -3,7 +3,7 @@
 // says nothing; anything else says what to look at. Pure module: the rules
 // only, no loading. Data comes from war-room-server.ts.
 
-import { addDays, firstDayOf, followupDaysFor, isWeekendDay, paceCap, paceStartFromDay, type LiveSettings, type PacedContact } from "./live.ts";
+import { addDays, firstDayOf, followupDaysFor, isWeekendDay, paceCap, paceStartFromDay, type LiveSettings, type PacedContact, type SendDayHolds } from "./live.ts";
 import { federalHolidayOn } from "./holidays.ts";
 
 export type CellState = "ok" | "watch" | "problem" | "pending" | "na";
@@ -282,6 +282,8 @@ export function weekAhead(input: {
   paceStart?: string | null;
   /** Weekly Readiness's day choice for this client (true: sends, even on a holiday; false: off). Absent: weekdays that aren't holidays. */
   sendingOn?: (day: string) => boolean | null | undefined;
+  /** The client's Send Day holds (live.ts): the Soft Launch counts Send Days. Absent: the calendar rule. */
+  holds?: SendDayHolds | null;
 }): WeekDay[] {
   const { settings } = input;
   const loaded = new Map<string, number>();
@@ -303,7 +305,7 @@ export function weekAhead(input: {
     if (!sending) return { day, sending, holiday, cap: 0, firsts: 0, loaded: 0, followups: 0 };
     if (input.sendStartDay && day < input.sendStartDay) return { day, sending: false, holiday: null, before: true, cap: 0, firsts: 0, loaded: 0, followups: 0 };
     // The pace: the Soft Launch for the client's first 10 sending days (holidays don't count), then full pace once Go Live is approved.
-    const cap = paceCap(settings, input.paceStart ?? paceStartFromDay(input.launchDay), day);
+    const cap = paceCap(settings, input.paceStart ?? paceStartFromDay(input.launchDay), day, input.holds);
     const followups = due.get(day) ?? 0;
     const here = loaded.get(day) ?? 0;
     // A day whose evening push already ran keeps what it has; later days are filled from the line.

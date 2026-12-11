@@ -34,6 +34,7 @@ import {
   type LiveSettings,
   type PacedContact,
   type QueueMessage,
+  type SendDayHolds,
 } from "./live.ts";
 
 const DAY_MS = 86_400_000;
@@ -290,6 +291,8 @@ export function upcomingDays<T extends QueueMessage & PacedContact>(
     sendingOn?: (day: string) => boolean | undefined;
     /** The client's first sending day (live.ts paceStartOf), for the pace. Absent: worked out from liveDay. */
     paceStart?: string | null;
+    /** The client's Send Day holds (live.ts): the Soft Launch counts Send Days. Absent: the calendar rule. */
+    holds?: SendDayHolds | null;
   },
 ): UpcomingDay[] {
   const { settings } = options;
@@ -305,7 +308,7 @@ export function upcomingDays<T extends QueueMessage & PacedContact>(
   };
   let day = sends(options.today) ? options.today : after(options.today);
   for (let i = 0; i < (options.count ?? 5); i += 1) {
-    const cap = paceCap(settings, options.paceStart ?? paceStartFromDay(options.liveDay), day);
+    const cap = paceCap(settings, options.paceStart ?? paceStartFromDay(options.liveDay), day, options.holds);
     const room = newInvestorRoom(sim, day, settings, cap, options.followupsPerContact);
     // Only days after today get new investors here: today's were added by this morning's push.
     const taken = day === options.today ? [] : dripQueue(sim, { delayDays: settings.wave2_delay_days, releasedEarly: options.wave2Released, limit: room, now: pushInstant(day) });

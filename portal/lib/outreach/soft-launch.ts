@@ -13,7 +13,7 @@ import {
   clockIn,
   sendingDayFrom,
   goLiveReached,
-  isPaceDay,
+  isSendDay,
   localDate,
   MAX_DAILY_EMAILS,
   nthSendingDay,
@@ -21,6 +21,7 @@ import {
   sendingDayNumber,
   softLaunchDays,
   type LiveSettings,
+  type SendDayHolds,
 } from "./live.ts";
 import { bounceCell, type Cell, type CellState } from "./war-room.ts";
 
@@ -63,28 +64,32 @@ export function todayDone(input: { daySummaryOn: string | null; today: string; n
   return input.daySummaryOn === input.today && clockIn(input.now, input.settings.timezone) >= input.settings.to;
 }
 
-/** Where a client stands. `todayDone`: today's sending is over (todayDone, or the Day done path). */
-export function softLaunchProgress(input: { start: string | null; today: string; todayDone: boolean; settings: Pick<LiveSettings, "ramp"> }): SoftLaunchProgress {
+/**
+ * Where a client stands, in Send Days (live.ts SendDayHolds: a day the client held, or a day the
+ * campaign was paused, isn't one). `todayDone`: today's sending is over (todayDone, or the Day done path).
+ */
+export function softLaunchProgress(input: { start: string | null; today: string; todayDone: boolean; settings: Pick<LiveSettings, "ramp">; holds?: SendDayHolds | null }): SoftLaunchProgress {
   const days = softLaunchDays(input.settings);
+  const holds = input.holds ?? null;
   if (!input.start) return { days, today: 0, completed: 0, lastDay: null, clientEmailUntil: null, inSoftLaunch: days > 0 };
-  const today = sendingDayNumber(input.start, input.today);
-  const before = sendingDayNumber(input.start, addDays(input.today, -1));
-  const doneToday = isPaceDay(input.today) && today > before && input.todayDone;
+  const today = sendingDayNumber(input.start, input.today, holds);
+  const before = sendingDayNumber(input.start, addDays(input.today, -1), holds);
+  const doneToday = isSendDay(input.today, holds) && today > before && input.todayDone;
   const completed = before + (doneToday ? 1 : 0);
   return {
     days,
     today,
     completed,
-    lastDay: days > 0 ? nthSendingDay(input.start, days) : null,
-    clientEmailUntil: days > 0 ? nthSendingDay(input.start, days + CLIENT_EMAIL_GRACE) : null,
+    lastDay: days > 0 ? nthSendingDay(input.start, days, holds) : null,
+    clientEmailUntil: days > 0 ? nthSendingDay(input.start, days + CLIENT_EMAIL_GRACE, holds) : null,
     inSoftLaunch: days > 0 && completed < days,
   };
 }
 
-/** What the Soft Launch promised so far: each completed sending day's cap (15), added up. */
-export function commitment(settings: Pick<LiveSettings, "ramp" | "daily_limit" | "full_pace_from">, start: string, completed: number) {
+/** What the Soft Launch promised so far: each completed Send Day's cap (15), added up. */
+export function commitment(settings: Pick<LiveSettings, "ramp" | "daily_limit" | "full_pace_from">, start: string, completed: number, holds?: SendDayHolds | null) {
   let total = 0;
-  for (let n = 1; n <= completed; n += 1) total += paceCap(settings, start, nthSendingDay(start, n));
+  for (let n = 1; n <= completed; n += 1) total += paceCap(settings, start, nthSendingDay(start, n, holds), holds);
   return total;
 }
 
@@ -93,8 +98,8 @@ export function commitment(settings: Pick<LiveSettings, "ramp" | "daily_limit" |
 
 /** Sends against the commitment: the Daily Check's rule for a day's dot (at the plan, at 80%, below). */
 export function sendsCell(input: { sent: number; committed: number; completed: number }): Cell {
-  const text = `${input.sent} sent of the ${input.committed} committed over ${plural(input.completed, "sending day")}`;
-  if (input.committed <= 0) return { state: "na", value: "Not started", detail: "No sending day is done yet." };
+  const text = `${input.sent} sent of the ${input.committed} committed over ${plural(input.completed, "Send Day")}`;
+  if (input.committed <= 0) return { state: "na", value: "Not started", detail: "No Send Day is done yet." };
   const verdict = stripVerdict({ planned: input.committed, sent: input.sent });
   const state: CellState = verdict === "none" ? "na" : verdict;
   return { state, value: `${input.sent} / ${input.committed}`, detail: state === "ok" ? `${text}.` : `Behind: ${text}.` };
@@ -257,10 +262,10 @@ export const pushRanFor = (day: string, now: number) => now >= Date.parse(`${day
  * the next sending day after the approval (its Eastern day), or the one after that if its evening push
  * has already run. Friday 6 pm or the weekend before Sunday's push: Monday; Sunday after it: Tuesday.
  */
-export function goLiveFrom(start: string, settings: Pick<LiveSettings, "ramp" | "timezone">, now: number) {
-  let next = sendingDayFrom(addDays(localDate(now, settings.timezone), 1));
-  if (pushRanFor(next, now)) next = sendingDayFrom(addDays(next, 1));
-  const afterSoftLaunch = nthSendingDay(start, softLaunchDays(settings) + 1);
+export function goLiveFrom(start: string, settings: Pick<LiveSettings, "ramp" | "timezone">, now: number, holds?: SendDayHolds | null) {
+  let next = sendingDayFrom(addDays(localDate(now, settings.timezone), 1), holds);
+  if (pushRanFor(next, now)) next = sendingDayFrom(addDays(next, 1), holds);
+  const afterSoftLaunch = nthSendingDay(start, softLaunchDays(settings) + 1, holds);
   return afterSoftLaunch > next ? afterSoftLaunch : next;
 }
 

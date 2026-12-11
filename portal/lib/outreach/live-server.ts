@@ -26,7 +26,7 @@ import { ensureContactGroups, loadCampaignState, loadGroupCopy, rebuildAfterCopy
 import { groupCampaignName, groupEmails, groupLeadFor, groupSequenceSteps, matchesGroup } from "@/lib/outreach/group-campaign";
 import { asSourceBucket, BUCKET_LABEL, SOURCE_BUCKETS, type SourceBucket, type SourceGroupCopy } from "@/lib/outreach/source-copy";
 import { offDayFor } from "@/lib/outreach/holidays";
-import { loadDayChoices } from "@/lib/outreach/sending-days-server";
+import { loadDayChoices, loadSendDays } from "@/lib/outreach/sending-days-server";
 import { appPasswordFailure, checkAppPasswordForm, type AppPasswordInput, sameInbox } from "@/lib/outreach/inbox-connect";
 import {
   launchStage,
@@ -71,6 +71,7 @@ import {
   sameDaySwapOpen,
   sendingPlan,
   type LiveSettings,
+  type SendDayHolds,
   type PlanWeek,
 } from "@/lib/outreach/live";
 import { PORTAL_URL } from "@/lib/portal-url";
@@ -278,11 +279,11 @@ export type NextBatch = {
 };
 
 /** The next send day's batch, as the pre-send check and Add Leads see it. */
-function nextBatchOf(messages: OutreachMessageView[], r: LiveRow, now = Date.now()): NextBatch {
+function nextBatchOf(messages: OutreachMessageView[], r: LiveRow, holds: SendDayHolds | null, now = Date.now()): NextBatch {
   const settings = r.settings;
   const tz = settings.timezone;
   const day = targetSendDay(now, tz);
-  const week = paceWeekOf(r, settings, day);
+  const week = paceWeekOf(r, settings, day, holds);
   const cap = capForWeek(settings, week);
   const room = newInvestorRoom(messages, day, settings, cap, emailsPerContact(messages) - 1, r.send_start_day);
   const queue = dripQueue(messages, { delayDays: settings.wave2_delay_days, releasedEarly: Boolean(r.wave2_pushed_at), limit: 0, now: pushInstant(day) });
@@ -291,7 +292,7 @@ function nextBatchOf(messages: OutreachMessageView[], r: LiveRow, now = Date.now
     day,
     week,
     warmup: week <= settings.ramp.length,
-    paceHint: start ? softLaunchHint(settings, start, day) : null,
+    paceHint: start ? softLaunchHint(settings, start, day, holds) : null,
     cap,
     room,
     ready: Math.min(room, queue.filter((m) => m.send_check === "pass").length),
@@ -417,6 +418,8 @@ export async function loadLiveState(supabase: ServiceClient, clientId: string): 
   const today = localDate(Date.now(), r.settings.timezone);
   const approvedActive = messages.value.filter((m) => m.slot === "active" && isApproved(m));
   const tiers = [1, 2, 3, 4].map((tier) => ({ label: TIER_NAMES[tier], count: approvedActive.filter((m) => m.tier === tier).length }));
+  // Send Days (CEO, 2026-12-10): read once, for the plan and the next batch. Null before launch.
+  const holds = await loadSendDays(supabase, clientId, r);
   const plan = sendingPlan({
     total,
     tiers,
@@ -424,6 +427,7 @@ export async function loadLiveState(supabase: ServiceClient, clientId: string): 
     launchDay: paceStartOf({ liveAt: r.live_at, sendStartDay: r.send_start_day, settings: r.settings }) ?? nextWeekday(addDays(today, 1)),
     today: r.live_at ? today : null,
     followups: perContact - 1,
+    holds,
   });
   const stepRead = await loadSetupStep(supabase, clientId, "go_live");
   const stepRow = stepRead.ok ? stepRead.row : null;
@@ -476,7 +480,7 @@ export async function loadLiveState(supabase: ServiceClient, clientId: string): 
         unchecked: messages.value.filter((m) => m.slot === "active" && !m.pushed_at && !m.send_check && isApproved(m)).length,
         lastAt: messages.value.reduce<string | null>((at, m) => (m.send_check_at && (!at || m.send_check_at > at) ? m.send_check_at : at), null),
       },
-      nextBatch: nextBatchOf(messages.value, r),
+      nextBatch: nextBatchOf(messages.value, r, holds),
       testSentAt: r.test_sent_at,
       consentText: r.inbox_email ? CONSENT_TEXT(r.inbox_email) : null,
       testMode,
@@ -834,7 +838,7 @@ export function testRecipientOf(settings: LiveSettings) {
  * of tiers (dripQueue). `limit` 0 adds everyone eligible. In test mode every
  * address is replaced with a + address of the test inbox.
  */
-async function pushBatch(supabase: ServiceClient, clientId: string, options: { start: boolean }): Promise<Result<number>> {
+async function pushBatch(supabase: ServiceClient, clientId: string, options: { start: boolean; holds?: SendDayHolds | null }): Promise<Result<number>> {
   const outcome = await pushBatchDetailed(supabase, clientId, options);
   return outcome.ok ? { ok: true, value: outcome.pushed } : { ok: false, error: outcome.error };
 }
@@ -849,14 +853,14 @@ async function ensureGroupCampaign(
   supabase: ServiceClient,
   clientId: string,
   bucket: SourceBucket,
-  ctx: { row: LiveRow; group: SourceGroupCopy; optOut: string; postalAddress: string; testMode: boolean; redirected: boolean; start: boolean; steps: number },
+  ctx: { row: LiveRow; group: SourceGroupCopy; optOut: string; postalAddress: string; testMode: boolean; redirected: boolean; start: boolean; steps: number; holds: SendDayHolds | null },
 ): Promise<Result<string>> {
   const existing = ctx.row.group_campaigns[bucket];
   if (existing) return { ok: true, value: existing.id };
   if (!ctx.row.inbox_email) return { ok: false, error: "No inbox connected." };
   const settings = ctx.row.settings;
   const tz = settings.timezone;
-  const week = paceWeekOf(ctx.row, settings, localDate(Date.now(), tz));
+  const week = paceWeekOf(ctx.row, settings, localDate(Date.now(), tz), ctx.holds);
   const name = groupCampaignName(await companyName(supabase, clientId), bucket, ctx.testMode || ctx.redirected);
   const created = await createCampaign(
     campaignBody(name, ctx.row.inbox_email, { ...settings, daily_limit: capForWeek(settings, week) }, {
@@ -913,6 +917,8 @@ async function pushBatchDetailed(
      * next day's room, and the i-th contact added gets planned_send_day = days[i]. Absent: today's push.
      */
     explicit?: { ids: ReadonlySet<string>; limit: number; days: readonly string[] };
+    /** The client's Send Day holds when the caller has just read them (the evening push, the same-day Swap). */
+    holds?: SendDayHolds | null;
   },
 ): Promise<PushOutcome & { held?: string[] }> {
   const fail = (error: string, pushed = 0, touched = false): PushOutcome => ({ ok: false, error, pushed, touched });
@@ -932,7 +938,8 @@ async function pushBatchDetailed(
   // The day these contacts' first emails go out: today in the sending window, the next weekday
   // after it closes (the evening push).
   const today = firstEmailDay(new Date().toISOString(), settings);
-  const week = paceWeekOf(row.value, settings, today);
+  const holds = options.holds !== undefined ? options.holds : await loadSendDays(supabase, clientId, row.value);
+  const week = paceWeekOf(row.value, settings, today, holds);
   const followups = emailsPerContact(messages.value) - 1;
   const room = newInvestorRoom(messages.value, today, settings, capForWeek(settings, week), followups, row.value.send_start_day, options.freeBouncedFirsts);
   // A test run's contact limit (test runs only): never more than that many contacts in Instantly.
@@ -978,6 +985,7 @@ async function pushBatchDetailed(
     redirected: Boolean(settings.redirect_to_test_inbox),
     start: options.start,
     steps: followups + 1,
+    holds,
   };
   // Every copy group gets its campaign now, even one with no contact in this batch, so all of
   // the client's emails can be read in Instantly from the first push on.
@@ -1105,6 +1113,7 @@ export async function ensureAllGroupCampaigns(supabase: ServiceClient, clientId:
     redirected: Boolean(row.value.settings.redirect_to_test_inbox),
     start: Boolean(row.value.live_at) && !row.value.paused_at && !row.value.holiday_paused_at,
     steps: emailsPerContact(messages.value),
+    holds: await loadSendDays(supabase, clientId, row.value),
   };
   const created: string[] = [];
   const updated: string[] = [];
@@ -1562,6 +1571,7 @@ export async function pushSwapToday(supabase: ServiceClient, clientId: string): 
   if (bouncesToday > SAME_DAY_SWAP_BOUNCE_LIMIT) {
     return { ok: true, value: { pushed: 0, reason: `${bouncesToday} bounces today: first in the next morning's batch` } };
   }
+  let holds: SendDayHolds | null | undefined;
   if (SAME_DAY_SWAP_OVER_CAP) {
     const messages = all;
     // Every email that bounced today leaves its place free (the room below frees the same ones): a
@@ -1573,7 +1583,8 @@ export async function pushSwapToday(supabase: ServiceClient, clientId: string): 
         (!m.pushed_at && m.bounce?.action === "new_address" && m.bounce.at && localDate(m.bounce.at, tz) === today),
     ).length;
     if (freed > 0) {
-      const week = paceWeekOf(row.value, settings, today);
+      holds = await loadSendDays(supabase, clientId, row.value);
+      const week = paceWeekOf(row.value, settings, today, holds);
       const limit = Math.min(MAX_DAILY_EMAILS + freed, capForWeek(settings, week) + freed);
       await forEachCampaign(activeCampaignIdsOf(row.value), (id) => updateCampaign(id, { daily_limit: limit }));
       if (row.value.inbox_email) await updateAccount(String(row.value.inbox_email), { daily_limit: limit });
@@ -1585,6 +1596,7 @@ export async function pushSwapToday(supabase: ServiceClient, clientId: string): 
     freeBouncedFirsts: SAME_DAY_SWAP_OVER_CAP,
     only: (m) => Boolean(m.replaces_message_id),
     skipIfInCampaign: true,
+    ...(holds !== undefined ? { holds } : {}),
   });
   if (!outcome.ok) return { ok: false, error: outcome.error };
   return { ok: true, value: { pushed: outcome.pushed, reason: outcome.pushed ? "added today" : "no room today: first in the next morning's batch" } };
@@ -1602,7 +1614,7 @@ export async function pushNewlyApproved(supabase: ServiceClient, clientId: strin
 export async function runDueWaves(supabase: ServiceClient) {
   const { data, error } = await supabase
     .from("outreach_campaigns")
-    .select("client_id, live_at, send_start_day, settings, paused_at, instantly_campaign_id, instantly_campaign_ids, group_campaigns, retired_campaign_ids, inbox_email")
+    .select("client_id, live_at, send_start_day, settings, paused_at, holiday_paused_at, instantly_campaign_id, instantly_campaign_ids, group_campaigns, retired_campaign_ids, inbox_email")
     .not("live_at", "is", null);
   if (error) return { started: 0, added: 0, errors: [tableError(error.message, error.code)] };
   let started = 0;
@@ -1618,8 +1630,11 @@ export async function runDueWaves(supabase: ServiceClient) {
     const realClient = !(await isTestPilot(supabase, String(row.client_id)));
     // A federal holiday, or a day Weekly Readiness turned off for this client; a holiday it turned on sends.
     if (realClient && offDayFor(day, (await loadDayChoices(supabase, [day], [String(row.client_id)])).get(String(row.client_id))?.get(day))) continue;
-    // That day's email cap in Instantly: the Soft Launch pace for the first 10 sending days and until Go Live is approved, then full pace (never more than 30).
-    const week = paceWeekOf(row, settings, day);
+    // That day's email cap in Instantly: the Soft Launch pace for the first 10 Send Days and until Go
+    // Live is approved, then full pace (never more than 30). Today's window has closed: it counts as a
+    // Send Day only if it sent; `day` counts unless the client held it.
+    const holds = await loadSendDays(supabase, String(row.client_id), { ...row, settings });
+    const week = paceWeekOf(row, settings, day, holds);
     // Each group campaign, and the inbox itself (which holds the total across them), at this week's cap.
     const cap = capForWeek(settings, week);
     const limited = await forEachCampaign(activeCampaignIdsOf(row), (id) => updateCampaign(id, { daily_limit: cap }));
@@ -1628,7 +1643,7 @@ export async function runDueWaves(supabase: ServiceClient) {
       const capped = await updateAccount(String(row.inbox_email), { daily_limit: Math.min(MAX_DAILY_EMAILS, cap) });
       if (!capped.ok) errors.push(`${row.client_id}: inbox daily limit not updated: ${capped.error}`);
     }
-    const result = await pushBatch(supabase, String(row.client_id), { start: true });
+    const result = await pushBatch(supabase, String(row.client_id), { start: true, holds });
     if (!result.ok) errors.push(`${row.client_id}: ${result.error}`);
     else if (result.value > 0) {
       started += 1;
@@ -1825,7 +1840,8 @@ export async function loadUpcoming(
   const today = localDate(Date.now(), tz);
   // Days Weekly Readiness turned off (or a holiday it turned on) for this client, in the next three weeks.
   const ahead = Array.from({ length: 21 }, (_, i) => addDays(today, i));
-  const choices = (await loadDayChoices(supabase, ahead, [clientId])).get(clientId);
+  const [dayChoices, holds] = await Promise.all([loadDayChoices(supabase, ahead, [clientId]), loadSendDays(supabase, clientId, r)]);
+  const choices = dayChoices.get(clientId);
   const days = upcomingDays(messages.value, {
     settings: r.settings,
     today,
@@ -1834,6 +1850,7 @@ export async function loadUpcoming(
     wave2Released: Boolean(r.wave2_pushed_at),
     followupsPerContact: emailsPerContact(messages.value) - 1,
     ...(choices?.size ? { sendingOn: (day: string) => choices.get(day) } : {}),
+    holds,
   });
   const left = messages.value.filter((m) => m.slot === "active" && !m.pushed_at && isApproved(m) && !m.fund_stopped_at).length;
   return { ok: true, value: { days, paused: Boolean(r.paused_at), timezone: tz, left } };

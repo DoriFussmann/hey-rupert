@@ -7,7 +7,7 @@
 
 import { CLAIM_NOTE } from "./bounce.ts";
 import { federalHolidayOn } from "./holidays.ts";
-import { addDays, firstDayOf, followupDaysFor, isWeekendDay, localDate, paceCap, type LiveSettings } from "./live.ts";
+import { addDays, firstDayOf, followupDaysFor, isWeekendDay, localDate, paceCap, type LiveSettings, type SendDayHolds } from "./live.ts";
 import { displayNo, stepTitle } from "./readiness-flow.ts";
 import type { Cell, CellState } from "./war-room.ts";
 
@@ -102,7 +102,17 @@ const holdsPlace = (c: DailyContact) => c.slot === "active" || Boolean(c.sent_at
  * that hold a place (holdsPlace). Follow-ups: from each first email (followupDaysFor, the plan's
  * forecast); a contact that replied, bounced, unsubscribed or was stopped before the day has none.
  */
-export function dayPlan(input: { contacts: DailyContact[]; day: string; settings: PlanSettings; followups: number; sendStartDay: string | null; paceStart: string; weeklyPlan?: number | null }): DayPlan {
+export function dayPlan(input: {
+  contacts: DailyContact[];
+  day: string;
+  settings: PlanSettings;
+  followups: number;
+  sendStartDay: string | null;
+  paceStart: string;
+  weeklyPlan?: number | null;
+  /** The client's Send Day holds (live.ts): the Soft Launch counts Send Days. Absent: the calendar rule. */
+  holds?: SendDayHolds | null;
+}): DayPlan {
   const { day, settings } = input;
   let loaded = 0;
   let followupsDue = 0;
@@ -119,7 +129,7 @@ export function dayPlan(input: { contacts: DailyContact[]; day: string; settings
   }
   const weekly = typeof input.weeklyPlan === "number" && Number.isFinite(input.weeklyPlan);
   const plannedNew = weekly ? (input.weeklyPlan as number) : loaded;
-  const cap = paceCap(settings, input.paceStart, day);
+  const cap = paceCap(settings, input.paceStart, day, input.holds);
   return { day, plannedNew, plannedBy: weekly ? "weekly" : "loaded", followupsDue, total: plannedNew + followupsDue, cap, loaded };
 }
 

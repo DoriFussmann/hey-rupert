@@ -16,12 +16,15 @@ import {
   paceStartOf,
   isWeekendDay,
   localDate,
+  sendDayHolds,
   sendingPlan,
   weekLabel,
   weekRange,
   type LiveSettings,
   type PlanWeek,
+  type SendDayHolds,
 } from "@/lib/outreach/live";
+import { CHOICES_AHEAD_DAYS, loadDayChoicesBetween } from "@/lib/outreach/sending-days-server";
 
 type ServiceClient = ReturnType<typeof createServiceClient>;
 type Result<T> = { ok: true; value: T } | { ok: false; error: string };
@@ -32,6 +35,8 @@ export type CampaignData = {
   launchDay: string;
   /** The client's first sending day (live.ts paceStartOf): the pace counts its sending days from here. */
   paceStart: string;
+  /** The client's Send Day holds (live.ts SendDayHolds), read once with the rest: pass them to every pace function. */
+  holds: SendDayHolds;
   today: string;
   /** Reporting week (weekdays from the launch day, as the charts have always counted); not the pace. */
   currentWeek: number;
@@ -75,7 +80,7 @@ export type CampaignData = {
 export async function loadCampaignData(supabase: ServiceClient, clientId: string, preloaded?: OutreachMessageView[]): Promise<Result<CampaignData | null>> {
   const { data: live, error } = await supabase
     .from("outreach_campaigns")
-    .select("live_at, settings, paused_at, instantly_campaign_id, instantly_campaign_ids, group_campaigns, send_start_day")
+    .select("live_at, settings, paused_at, holiday_paused_at, instantly_campaign_id, instantly_campaign_ids, group_campaigns, send_start_day")
     .eq("client_id", clientId)
     .maybeSingle();
   if (error) return { ok: false, error: error.message };
@@ -83,8 +88,12 @@ export async function loadCampaignData(supabase: ServiceClient, clientId: string
   if (!live?.live_at || campaignIds.length === 0) return { ok: true, value: null };
   const settings = asLiveSettings(live.settings);
   const tz = settings.timezone;
+  const now = Date.now();
+  const launchDay = localDate(String(live.live_at), tz);
+  const today = localDate(now, tz);
+  const paceStart = paceStartOf({ liveAt: String(live.live_at), sendStartDay: live.send_start_day ? String(live.send_start_day) : null, settings }) ?? launchDay;
 
-  const [messages, events, replies, instantlyReplies] = await Promise.all([
+  const [messages, events, replies, instantlyReplies, choices] = await Promise.all([
     preloaded ? Promise.resolve({ ok: true as const, value: preloaded }) : loadOutreachMessages(supabase, clientId),
     selectAll<Record<string, unknown>>((from, to) =>
       supabase
@@ -116,6 +125,8 @@ export async function loadCampaignData(supabase: ServiceClient, clientId: string
         .order("id")
         .range(from, to),
     ),
+    // The client's Weekly Readiness day choices, for its Send Days.
+    loadDayChoicesBetween(supabase, clientId, paceStart, addDays(today, CHOICES_AHEAD_DAYS)),
   ]);
   if (!messages.ok) return messages;
   if (!events.ok) return events;
@@ -123,8 +134,16 @@ export async function loadCampaignData(supabase: ServiceClient, clientId: string
   if (!instantlyReplies.ok) return instantlyReplies;
 
   const active = messages.value.filter((m) => m.slot === "active");
-  const launchDay = localDate(String(live.live_at), tz);
-  const today = localDate(Date.now(), tz);
+  // Every send of the client's campaigns is here (all pages): the Send Days need no other read.
+  const holds = sendDayHolds({
+    now,
+    settings,
+    pausedAt: live.paused_at ? String(live.paused_at) : null,
+    holidayPausedAt: live.holiday_paused_at ? String(live.holiday_paused_at) : null,
+    choices,
+    sentAt: events.rows.filter((e) => e.event_type === "email_sent").map((e) => String(e.received_at)),
+    complete: true,
+  });
   const activeTotal = active.filter((m) => isApproved(m)).length;
   const followups = emailsPerContact(messages.value) - 1;
   return {
@@ -133,7 +152,8 @@ export async function loadCampaignData(supabase: ServiceClient, clientId: string
       clientId,
       liveAt: String(live.live_at),
       launchDay,
-      paceStart: paceStartOf({ liveAt: String(live.live_at), sendStartDay: live.send_start_day ? String(live.send_start_day) : null, settings }) ?? launchDay,
+      paceStart,
+      holds,
       today,
       currentWeek: campaignWeek(launchDay, today),
       settings,
@@ -183,9 +203,10 @@ export async function loadCampaignData(supabase: ServiceClient, clientId: string
         total: activeTotal,
         settings,
         // The plan's weeks are the pace's: 5 sending days each from the first sending day.
-        launchDay: paceStartOf({ liveAt: String(live.live_at), sendStartDay: live.send_start_day ? String(live.send_start_day) : null, settings }) ?? launchDay,
+        launchDay: paceStart,
         today,
         followups,
+        holds,
         tiers: [1, 2, 3, 4].map((tier) => ({
           label: ["", "Core", "Sphere", "Tier 3", "Tier 4"][tier],
           count: active.filter((m) => m.tier === tier && isApproved(m)).length,

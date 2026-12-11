@@ -183,7 +183,7 @@ function liveClient(input: {
   const remaining = waiting.length;
 
   const nextPushDay = targetSendDay(now, tz);
-  const week = weekAhead({ today, launchDay: data.launchDay, paceStart: data.paceStart, sendStartDay: data.sendStartDay, settings, followups: data.followups, contacts: messages, queued: paused ? 0 : remaining, nextPushDay });
+  const week = weekAhead({ today, launchDay: data.launchDay, paceStart: data.paceStart, sendStartDay: data.sendStartDay, settings, followups: data.followups, contacts: messages, queued: paused ? 0 : remaining, nextPushDay, holds: data.holds });
   const todayDay = week[0];
   const next = week.slice(1).find((d) => d.sending) ?? null;
 
@@ -198,7 +198,7 @@ function liveClient(input: {
   const bouncedIds = new Set(bouncedToday.map((m) => m.id));
   const swapsToday = messages.filter((m) => m.replaces_message_id && bouncedIds.has(m.replaces_message_id) && m.pushed_at && firstDayOf(m, settings) === today).length;
   // The same sum as the Day done email (daily-summary-server.ts), so the two never disagree.
-  const todayCap = paceCap(settings, data.paceStart, today);
+  const todayCap = paceCap(settings, data.paceStart, today, data.holds);
   // Follow-ups Instantly stopped on a "reply" Rupert didn't count can't go out: not planned (as the Day done email).
   const stopped = todayDay.sending
     ? stoppedFollowups({

@@ -337,7 +337,7 @@ const SOFT_LAUNCH_SUMMARY_TEMPLATE: EmailTemplateDefinition = {
   group: "client",
   title: "Soft Launch Summary",
   trigger:
-    "Once per client, after the sending of their 10th sending day is done, only if you approved the client summary by then (War Room → Soft Launch); if you approve it later, at approval. Never without your approval. Respects the client's paused emails. Off until you switch it on.",
+    "Once per client, after the sending of their 10th Send Day is done, only if you approved the client summary by then (War Room → Soft Launch); if you approve it later, at approval. Never without your approval. Respects the client's paused emails. Off until you switch it on.",
   subject: "Your Soft Launch is complete",
   body: [
     "{greeting}",

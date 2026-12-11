@@ -3,7 +3,7 @@
 // words-and-links copy comparison. Pure module. Loading and running is in readiness-server.ts.
 // Nothing here changes what or when leads are pushed.
 
-import { addDays, type LiveSettings, type PacedContact } from "./live.ts";
+import { addDays, type LiveSettings, type PacedContact, type SendDayHolds } from "./live.ts";
 import { federalHolidayOn } from "./holidays.ts";
 import { weekAhead, type Cell, type CellState } from "./war-room.ts";
 
@@ -142,6 +142,8 @@ export function weekPlan(input: {
   paceStart?: string | null;
   /** The client's confirmed day choices (step 3): true sends (a holiday too), false is off. Absent: as before. */
   sendingOn?: (day: string) => boolean | null | undefined;
+  /** The client's Send Day holds (live.ts): the Soft Launch counts Send Days. Absent: the calendar rule. */
+  holds?: SendDayHolds | null;
 }): WeekPlan {
   const base = {
     today: addDays(input.weekStart, -1),
@@ -153,6 +155,7 @@ export function weekPlan(input: {
     nextPushDay: input.nextPushDay,
     ...(input.sendingOn ? { sendingOn: input.sendingOn } : {}),
     ...(input.paceStart ? { paceStart: input.paceStart } : {}),
+    ...(input.holds ? { holds: input.holds } : {}),
   };
   const waiting = Math.max(0, input.waiting);
   const available = Math.max(0, Math.min(waiting, input.available ?? waiting));
