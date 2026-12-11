@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { confirmStepAction, continueStageAction, runStepAction, setDayChoiceAction, startOverAction, syncLoadedAction } from "@/app/admin/readiness-actions";
+import { acceptShortfallAction, confirmStepAction, continueStageAction, runStepAction, setDayChoiceAction, startOverAction, syncLoadedAction } from "@/app/admin/readiness-actions";
 import { StepView } from "@/app/admin/readiness/step-views";
 import { StateIcon } from "@/app/admin/war-room/state-icon";
 import { monthDay } from "@/lib/outreach/readiness";
@@ -26,6 +26,7 @@ import {
   VERIFY_STEP,
   stepStatus,
   stepTitle,
+  DEFAULT_ACCEPT_REASON,
   type StepStatus,
 } from "@/lib/outreach/readiness-flow";
 import type { GuidedView } from "@/lib/outreach/readiness-server";
@@ -179,6 +180,16 @@ export function GuidedFlow({ view, choices, initialStep }: { view: GuidedView; c
     const list = contacts.map((x) => `• ${x.name} (${x.email})`).join("\n");
     if (!window.confirm(`${company}: put ${contacts.length === 1 ? "this contact" : `these ${contacts.length} contacts`} back in the queue? They aren't in Instantly and were never sent; their verification is kept.\n\n${list}`)) return;
     void act(`sync-${clientId}`, () => syncLoadedAction(weekStart, clientId, contacts.map((x) => x.id)));
+  };
+  // Step 6: accept a client's shortfall (a reason is asked, the default offered), or undo it.
+  const onAccept = (clientId: string, company: string, accept: boolean) => {
+    let reason: string | undefined;
+    if (accept) {
+      const typed = window.prompt(`${company}: accept the shortfall for this week? It turns amber and doesn't block Confirm; the push simply has fewer leads.\n\nReason:`, DEFAULT_ACCEPT_REASON);
+      if (typed == null) return;
+      reason = typed;
+    } else if (!window.confirm(`${company}: undo the accepted shortfall? It is red again, and blocks Confirm.`)) return;
+    void act(`accept-${clientId}`, () => acceptShortfallAction(weekStart, clientId, accept, reason));
   };
   const weekIndex = choices.findIndex((c) => c.weekStart === weekStart);
   const gate = canConfirm(flow, selected, { states: view.clientStates[selected] ?? {}, complete: complete(selected), names: Object.fromEntries(view.clients.map((c) => [c.id, c.company])) });
@@ -365,6 +376,7 @@ export function GuidedFlow({ view, choices, initialStep }: { view: GuidedView; c
           busy={Boolean(busy) || view.lock != null}
           onDayChoice={onDayChoice}
           onSync={onSync}
+          onAccept={onAccept}
           weekNav={{ prev: weekIndex > 0 ? choices[weekIndex - 1] : null, next: weekIndex >= 0 && weekIndex < choices.length - 1 ? choices[weekIndex + 1] : null }}
         />
       </section>

@@ -39,6 +39,11 @@ import {
   afterConfirm,
   afterRun,
   asFlow,
+  acceptReason,
+  acceptedOf,
+  isAcceptedCell,
+  withAcceptance,
+  type Acceptance,
   asStepResult,
   canConfirm,
   canRun,
@@ -57,6 +62,8 @@ import {
   replaceComplete,
   REPLACE_STEP,
   stepOrder,
+  displayNo,
+  inFlowOrder,
   type FinalRow,
   type FundNotReached,
   type PrepClient,
@@ -704,7 +711,7 @@ function scopeStep(status: ScopeStatus | undefined): StepResult {
   return stamp({ state: status.sending ? "ok" : "na", value: status.sending ? "Sending" : "Not sending", detail: status.reason }, status);
 }
 
-async function clientStep(supabase: ServiceClient, n: number, ctx: Context, shared: Shared, stored: Record<string, StepResult>): Promise<StepResult> {
+async function clientStep(supabase: ServiceClient, n: number, ctx: Context, shared: Shared, stored: Record<string, StepResult>, accepted?: Acceptance | null): Promise<StepResult> {
   const startLine = () => {
     const start = s(ctx.client.campaign.send_start_day);
     return start && start >= ctx.weekStart ? `Starts ${dayLabel(start)}` : "Live";
@@ -723,7 +730,7 @@ async function clientStep(supabase: ServiceClient, n: number, ctx: Context, shar
       return loadedStep(supabase, ctx, syncLogOf(stored));
     case 6: {
       const r = await requiredFor(ctx, stored);
-      return stamp(requiredCell(r), r);
+      return stamp(requiredCell(r, accepted), r);
     }
     case 7:
       return leadListStep(supabase, ctx, stored);
@@ -737,7 +744,7 @@ async function clientStep(supabase: ServiceClient, n: number, ctx: Context, shar
       // A listed lead the nightly push sent meanwhile ("Already in Instantly") is in the week: ready.
       const pushed = new Set(messages.filter((m) => m.pushed_at).map((m) => m.id));
       const prep = leadPrep(mine, { target, pushed, exhausted: true });
-      return stamp(prepCell(prep, toAdd), { ...finalRow(prep, toAdd), notReached: fundsNotReached(mine) });
+      return stamp(prepCell(prep, toAdd, { accepted }), { ...finalRow(prep, toAdd), notReached: fundsNotReached(mine) });
     }
     case 12:
       return stamp((await warRoomCells(shared, ctx.client.id)).inbox);
@@ -1285,6 +1292,7 @@ export async function runGuidedStep(supabase: ServiceClient, input: { weekStart:
     const choices = input.n > 3 ? await planChoices(supabase, input.weekStart, week.value) : {};
     // Step 2 stores each live client's place in the week; later steps cover the clients sending.
     const statusOf = new Map(scopeRows.map((r) => [r.id, r.status]));
+    const accepted = acceptedOf(week.value.results);
     for (const client of input.n === 2 ? scope.clients : active) {
       const ctx = contextFor(supabase, client, input.weekStart, Date.now(), input.n > 3 ? choices[client.id] : undefined);
       let res: StepResult;
@@ -1294,8 +1302,8 @@ export async function runGuidedStep(supabase: ServiceClient, input: { weekStart:
           input.n === 2
             ? scopeStep(statusOf.get(client.id))
             : input.n === 17
-              ? await pushStep(supabase, ctx, stored.get(client.id) ?? {}, input.by)
-              : await clientStep(supabase, input.n, ctx, shared, stored.get(client.id) ?? {});
+              ? await pushStep(supabase, ctx, stored.get(client.id) ?? {}, input.by, accepted[client.id])
+              : await clientStep(supabase, input.n, ctx, shared, stored.get(client.id) ?? {}, accepted[client.id]);
       } catch (err) {
         res = stamp({ state: "watch", value: "Failed", detail: `This step failed: ${err instanceof Error ? err.message : String(err)}` });
       }
@@ -1455,6 +1463,70 @@ export async function holdClient(supabase: ServiceClient, input: { weekStart: st
   return savedResult(saved.value);
 }
 
+/**
+ * Accept a client's lead shortfall for the week (step 6), or undo it. Stored on the week
+ * (results["6"].accepted), so a re-do of step 6 keeps it. The client's stored cells of the steps
+ * that judge ready against To add (6, Replacements, Final list, Push) are worked out again at once.
+ * Undo is refused once the client's week is pushed; an undo that turns a confirmed step red takes
+ * that step's confirmation back (and the later ones').
+ */
+export async function acceptShortfall(supabase: ServiceClient, input: { weekStart: string; clientId: string; accept: boolean; reason?: string; by: string | null }): Promise<ActionResult> {
+  const scope = await readinessScope(supabase);
+  const client = scope.clients.find((c) => c.id === input.clientId);
+  if (!client) return { ok: false, error: "That client isn't in scope for this week." };
+  const stored = (await loadClientResults(supabase, input.weekStart)).get(input.clientId) ?? {};
+  const six = stored[stepKey(6)];
+  if (!six?.data) return { ok: false, error: "Run step 6 first." };
+  if (input.accept && !(Number((six.data as Required).shortfall) > 0)) return { ok: false, error: "This client isn't short this week: nothing to accept." };
+  if (!input.accept) {
+    const { data: pushed, error: pushedError } = await supabase.from("readiness_pushes").select("pushed_count").eq("week_start", input.weekStart).eq("client_id", input.clientId).maybeSingle();
+    if (pushedError) return { ok: false, error: `Couldn't check whether this client's week was pushed (${pushedError.message}), so nothing was changed. Try again.` };
+    if (Number(pushed?.pushed_count ?? 0) > 0) return { ok: false, error: "This client's week is already pushed to Instantly: the acceptance stays for this week." };
+  }
+  const acceptance: Acceptance | null = input.accept ? { reason: acceptReason(input.reason), by: input.by, at: new Date().toISOString() } : null;
+  const saved = await changeWeek(supabase, input.weekStart, (w) => ({ ...w, results: withAcceptance(w.results, input.clientId, acceptance) }));
+  if (!saved.ok) return saved;
+
+  // The client's cells, worked out again with (or without) the acceptance. ranAt and data are kept.
+  const errors: string[] = [];
+  const keep = (old: StepResult, c: Cell): StepResult => ({ ...c, ranAt: old.ranAt, ...(old.data === undefined ? {} : { data: old.data }) });
+  const save = async (n: number, res: StepResult) => {
+    const e = await saveClientStep(supabase, input.weekStart, input.clientId, stepKey(n), res);
+    if (e) errors.push(e);
+  };
+  await save(6, keep(six, requiredCell(six.data as Required, acceptance)));
+  if (stored[stepKey(REPLACE_STEP)]) await refreshReplaceCells(supabase, input.weekStart, [input.clientId], exhaustedOf(saved.value));
+  if (stored[stepKey(11)]) {
+    try {
+      const choices = await planChoices(supabase, input.weekStart, saved.value);
+      const ctx = contextFor(supabase, client, input.weekStart, Date.now(), choices[input.clientId]);
+      const res = await clientStep(supabase, 11, ctx, { warRoom: memo(() => loadWarRoom(supabase)) }, stored, acceptance);
+      await save(11, keep(stored[stepKey(11)], res));
+    } catch (err) {
+      errors.push(`Final list: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  const push = stored[stepKey(17)];
+  if (push?.data && typeof (push.data as PushNumbers).limit === "number") await save(17, keep(push, pushCell(push.data as PushNumbers, acceptance)));
+
+  // An undo that turns a confirmed step red takes its confirmation back, and every later one's.
+  if (!acceptance) {
+    const now = (await loadClientResults(supabase, input.weekStart)).get(input.clientId) ?? {};
+    const red = [6, REPLACE_STEP, 11, 17].filter((n) => saved.value.flow.confirmed[n] && now[stepKey(n)]?.state === "problem");
+    if (red.length) {
+      const from = inFlowOrder(red)[0];
+      const back = await changeWeek(supabase, input.weekStart, (w) => ({
+        ...w,
+        flow: { ...w.flow, confirmed: Object.fromEntries(Object.entries(w.flow.confirmed).filter(([k]) => stepOrder(Number(k)) < stepOrder(from))) },
+      }));
+      if (!back.ok) errors.push(back.error);
+      else if (!errors.length) return { ok: true, note: `Undone. Step ${displayNo(from)} (${stepTitle(from)}) is red again for this client, so its confirmation was taken back.` };
+    }
+  }
+  if (errors.length) return { ok: true, note: `Saved, but a cell couldn't be updated (${errors.join("; ")}): re-do the step to refresh it.` };
+  return savedResult(saved.value);
+}
+
 // ---------------------------------------------------------------------------
 // The lead stages (steps 8 to 10), in chunks
 
@@ -1471,7 +1543,8 @@ async function refreshVerifyCells(supabase: ServiceClient, weekStart: string, cl
 
 /** Each client's Replacements cell: its lead prep, the funds not reached, and whether its pipeline ran out. */
 async function refreshReplaceCells(supabase: ServiceClient, weekStart: string, clientIds: string[], exhausted: Record<string, boolean>) {
-  const [{ leads }, results] = await Promise.all([loadLeads(supabase, weekStart), loadClientResults(supabase, weekStart)]);
+  const [{ leads }, results, week] = await Promise.all([loadLeads(supabase, weekStart), loadClientResults(supabase, weekStart), loadWeek(supabase, weekStart)]);
+  const accepted = week.ok ? acceptedOf(week.value.results) : {};
   for (const id of clientIds) {
     const rows = leads.filter((l) => l.clientId === id);
     const { toAdd, target } = targetFor(results.get(id));
@@ -1482,7 +1555,7 @@ async function refreshReplaceCells(supabase: ServiceClient, weekStart: string, c
       weekStart,
       id,
       stepKey(REPLACE_STEP),
-      stamp(replaceCell(rows, { toAdd, target, exhausted: Boolean(exhausted[id]) }), {
+      stamp(replaceCell(rows, { toAdd, target, exhausted: Boolean(exhausted[id]), accepted: accepted[id] }), {
         ...finalRow(prep, toAdd),
         toReplace: prep.toReplace,
         notReplaced: prep.notReplaced,
@@ -1785,7 +1858,7 @@ async function deliveryProof(supabase: ServiceClient, emails: string[]): Promise
  * and records what went. A lead already in Instantly is never pushed again; a Re-do pushes only what
  * isn't in yet.
  */
-async function pushStep(supabase: ServiceClient, ctx: Context, stored: Record<string, StepResult>, by: string | null): Promise<StepResult> {
+async function pushStep(supabase: ServiceClient, ctx: Context, stored: Record<string, StepResult>, by: string | null, accepted?: Acceptance | null): Promise<StepResult> {
   const now = new Date().toISOString();
   await supabase.from("readiness_pushes").upsert({ week_start: ctx.weekStart, client_id: ctx.client.id }, { onConflict: "week_start,client_id", ignoreDuplicates: true });
   const stale = new Date(Date.now() - PUSH_CLAIM_MS).toISOString();
@@ -1833,7 +1906,7 @@ async function pushStep(supabase: ServiceClient, ctx: Context, stored: Record<st
       pushed_by: by,
       result: { ...numbers, perCampaign, byDay: byDayText(planned.map((m) => m.planned_send_day!)), plannedByDay: pick.plannedByDay, waitGoLiveByDay: waitGoLive?.byDay ?? null },
     });
-    return stamp(pushCell(numbers), {
+    return stamp(pushCell(numbers, accepted), {
       ...numbers,
       perCampaign,
       weekPushed: planned.length,
@@ -1873,14 +1946,19 @@ async function landedStep(ctx: Context, stored: Record<string, StepResult>): Pro
 
 async function buildSummary(supabase: ServiceClient, weekStart: string, flow: FlowState, clients: ScopeClient[], updated: boolean, scopeRows: ScopeRow[] = []) {
   const reasons = new Map(scopeRows.map((r) => [r.id, r.status.reason]));
-  const results = await loadClientResults(supabase, weekStart);
+  const [results, week] = await Promise.all([loadClientResults(supabase, weekStart), loadWeek(supabase, weekStart)]);
+  const acceptedAll = week.ok ? acceptedOf(week.value.results) : {};
   const rows: SummaryClient[] = clients.map((c) => {
     const r = results.get(c.id) ?? {};
     const watches: string[] = [];
     for (const { n } of GUIDED_STEPS.filter((st) => stepOrder(st.n) >= stepOrder(3) && stepOrder(st.n) <= stepOrder(16))) {
       const res = r[stepKey(n)];
+      // An accepted shortfall is named once, on its own line, not as a watch per step.
+      if (isAcceptedCell(res)) continue;
       if (isAvailable(n) && flow.confirmed[n] && (res?.state === "watch" || (res?.state === "problem" && ALERT_ONLY_STEPS.has(n)))) watches.push(`${stepTitle(n)}: ${res.detail}`);
     }
+    const acc = acceptedAll[c.id];
+    const short = Number((r[stepKey(6)]?.data as Required | undefined)?.shortfall ?? 0);
     const final = r[stepKey(11)]?.data as (FinalRow & { notReached?: FundNotReached[] }) | undefined;
     const push = r[stepKey(17)]?.data as { weekPushed?: number; byDay?: string; waitGoLive?: number; waitGoLiveByDay?: string | null } | undefined;
     return {
@@ -1895,6 +1973,7 @@ async function buildSummary(supabase: ServiceClient, weekStart: string, flow: Fl
       prep: final && typeof final.ready === "number" ? final : null,
       notReached: final?.notReached ?? [],
       watches,
+      accepted: acc && short > 0 ? { short, reason: acc.reason } : null,
     };
   });
   return summaryEmail({ weekStart, clients: rows, portalUrl: PORTAL_URL, pushAvailable: isAvailable(17), updated });

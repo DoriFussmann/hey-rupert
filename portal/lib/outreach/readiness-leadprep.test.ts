@@ -256,3 +256,18 @@ test("replacementCap: half the listed leads, at least 5", async () => {
   assert.equal(replacementCap(4), 5);
   assert.equal(replacementCap(0), 5);
 });
+
+test("accepted shortfall: Replacements and Final list turn amber with the reason, only for that client", () => {
+  const acc = { reason: "Limited list agreed with client", by: null, at: "2026-12-11T15:00:00Z" };
+  const red = prepCell(leadPrep(dex(), { target: 38, exhausted: true }), 34);
+  assert.equal(red.state, "problem");
+  const amber = prepCell(leadPrep(dex(), { target: 38, exhausted: true }), 34, { accepted: acc });
+  assert.equal(amber.state, "watch");
+  assert.equal(amber.value, "1 short · accepted: Limited list agreed with client");
+  const one = [web(), out("x")];
+  assert.equal(replaceCell(one, { toAdd: 5, target: 7, exhausted: true }).state, "problem");
+  assert.equal(replaceCell(one, { toAdd: 5, target: 7, exhausted: true, accepted: acc }).state, "watch");
+  // Under Target only (spares short) stays as it was.
+  assert.equal(prepCell(leadPrep(dex(), { target: 38, exhausted: true }), 29, { accepted: acc }).state, "watch");
+  assert.doesNotMatch(prepCell(leadPrep(dex(), { target: 38, exhausted: true }), 29, { accepted: acc }).value, /accepted/);
+});

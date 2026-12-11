@@ -73,6 +73,7 @@ export function StepView({
   busy,
   onDayChoice,
   onSync,
+  onAccept,
   weekNav,
 }: {
   n: number;
@@ -80,6 +81,7 @@ export function StepView({
   busy: boolean;
   onDayChoice: (clientId: string, day: string, sending: boolean) => void;
   onSync: (clientId: string, company: string, contacts: { id: string; name: string; email: string }[]) => void;
+  onAccept: (clientId: string, company: string, accept: boolean) => void;
   weekNav: { prev: { weekStart: string; label: string } | null; next: { weekStart: string; label: string } | null };
 }) {
   switch (n) {
@@ -116,7 +118,7 @@ export function StepView({
     case 6:
       return (
         <Frame n={6} view={view}>
-          <Step6 view={view} />
+          <Step6 view={view} busy={busy} onAccept={onAccept} />
         </Frame>
       );
     case 7:

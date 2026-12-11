@@ -5,7 +5,7 @@ import { Fragment, useState } from "react";
 import { StateIcon } from "@/app/admin/war-room/state-icon";
 import { dayLabel, dayShort, monthDay, type StepResult } from "@/lib/outreach/readiness";
 import { NotReached } from "@/app/admin/readiness/lead-table";
-import { TOO_LATE, finalTotals, isChecked, paceTotals, stepKey, weekCalendar, type DayChoices, type FinalRow, type FundNotReached, type PaceCell, type Required } from "@/lib/outreach/readiness-flow";
+import { TOO_LATE, acceptedOf, finalTotals, isChecked, paceTotals, stepKey, weekCalendar, type DayChoices, type FinalRow, type FundNotReached, type PaceCell, type Required } from "@/lib/outreach/readiness-flow";
 import type { GuidedView } from "@/lib/outreach/readiness-server";
 
 // The clients-by-days tables and the math tables of the guided Weekly Readiness page (steps 1 to 6).
@@ -468,11 +468,18 @@ export function Step5({ view, busy, onSync }: { view: GuidedView; busy: boolean;
   );
 }
 
-/** Step 6: To add against Approved and waiting → Short by (red above 0). */
-export function Step6({ view }: { view: GuidedView }) {
+/**
+ * Step 6: To add against Approved and waiting → Short by (red above 0). A shortfall can be accepted
+ * for the week with a reason (amber, doesn't block Confirm); undo until the client's week is pushed.
+ */
+export function Step6({ view, busy, onAccept }: { view: GuidedView; busy: boolean; onAccept: (clientId: string, company: string, accept: boolean) => void }) {
   const rows = view.clients.filter((c) => !c.held).map((c) => ({ c, d: dataOf<Required>(view, c.id, 6) }));
   if (rows.every((x) => !x.d)) return <Computing />;
+  const accepted = acceptedOf(view.weekResults);
   const sum = (f: (r: Required) => number) => rows.reduce((n, x) => n + (x.d ? f(x.d) : 0), 0);
+  const unaccepted = rows.reduce((n, x) => n + (x.d && !accepted[x.c.id] ? x.d.shortfall : 0), 0);
+  const pushed = (id: string) => Number(dataOf<{ weekPushed?: number }>(view, id, 17)?.weekPushed ?? 0) > 0;
+  const button = "rounded-md border border-border px-sm py-[2px] text-[12px] font-sans font-medium text-heading disabled:opacity-50";
   return (
     <table className="w-full border-collapse text-[13px]">
       <thead>
@@ -486,25 +493,46 @@ export function Step6({ view }: { view: GuidedView }) {
         </tr>
       </thead>
       <tbody>
-        {rows.map(({ c, d }) => (
-          <tr key={c.id}>
-            <td className={`${td} font-medium text-heading`}>{c.company}</td>
-            <td className={num}>{d?.required ?? "—"}</td>
-            <td className={op}>vs</td>
-            <td className={num} title={d && d.waiting > d.available ? `${d.waiting} approved; ${d.waiting - d.available} held by the second-contact delay or a repeated address` : undefined}>
-              {d?.available ?? "—"}
-            </td>
-            <td className={op}>→</td>
-            <td className={`${num} ${d && d.shortfall > 0 ? "text-error" : ""}`}>{d?.shortfall ?? "—"}</td>
-          </tr>
-        ))}
+        {rows.map(({ c, d }) => {
+          const a = accepted[c.id];
+          const short = d ? d.shortfall : 0;
+          return (
+            <tr key={c.id}>
+              <td className={`${td} font-medium text-heading`}>{c.company}</td>
+              <td className={num}>{d?.required ?? "—"}</td>
+              <td className={op}>vs</td>
+              <td className={num} title={d && d.waiting > d.available ? `${d.waiting} approved; ${d.waiting - d.available} held by the second-contact delay or a repeated address` : undefined}>
+                {d?.available ?? "—"}
+              </td>
+              <td className={op}>→</td>
+              <td className={`${num} ${short > 0 ? (a ? "text-[#7A4E10]" : "text-error") : ""}`}>
+                {d ? (short > 0 && a ? `${short} short · accepted: ${a.reason}` : d.shortfall) : "—"}
+                {short > 0 ? (
+                  <span className="mt-[2px] block">
+                    {a ? (
+                      pushed(c.id) ? null : (
+                        <button type="button" className={button} disabled={busy} onClick={() => onAccept(c.id, c.company, false)}>
+                          Undo
+                        </button>
+                      )
+                    ) : (
+                      <button type="button" className={button} disabled={busy} onClick={() => onAccept(c.id, c.company, true)}>
+                        Accept shortfall
+                      </button>
+                    )}
+                  </span>
+                ) : null}
+              </td>
+            </tr>
+          );
+        })}
         <tr>
           <td className={`${td} text-label uppercase tracking-label text-secondary`}>All clients</td>
           <td className={num}>{sum((r) => r.required)}</td>
           <td className={op}>vs</td>
           <td className={num}>{sum((r) => r.available)}</td>
           <td className={op}>→</td>
-          <td className={`${num} ${sum((r) => r.shortfall) > 0 ? "text-error" : ""}`}>{sum((r) => r.shortfall)}</td>
+          <td className={`${num} ${unaccepted > 0 ? "text-error" : sum((r) => r.shortfall) > 0 ? "text-[#7A4E10]" : ""}`}>{sum((r) => r.shortfall)}</td>
         </tr>
       </tbody>
     </table>
@@ -532,7 +560,9 @@ export function FinalList({ view }: { view: GuidedView }) {
   if (rows.every((x) => !x.d)) return <Computing />;
   const full = rows.filter((x): x is typeof x & { d: FinalRow } => Boolean(x.d && typeof x.d.ready === "number"));
   const total = finalTotals(full.map((x) => x.d));
-  const tone = (d: FinalRow) => (d.ready < d.toAdd ? "text-error" : d.ready < d.target ? "text-[#7A4E10]" : "text-heading");
+  const accepted = acceptedOf(view.weekResults);
+  // Red under To add (amber once the client's shortfall is accepted), amber under Target.
+  const tone = (d: FinalRow, id?: string) => (d.ready < d.toAdd && !(id && accepted[id]) ? "text-error" : d.ready < d.target || d.ready < d.toAdd ? "text-[#7A4E10]" : "text-heading");
   return (
     <>
       <table className="w-full border-collapse text-[13px]">
@@ -556,7 +586,7 @@ export function FinalList({ view }: { view: GuidedView }) {
                 </span>
               </td>
               {FINAL_COLUMNS.map((col) => (
-                <td key={col.key} className={`${num} ${d && (col.key === "ready" || col.key === "shortBy") && typeof d.ready === "number" ? tone(d) : ""}`}>
+                <td key={col.key} className={`${num} ${d && (col.key === "ready" || col.key === "shortBy") && typeof d.ready === "number" ? tone(d, c.id) : ""}`}>
                   {d && typeof d[col.key] === "number" ? d[col.key] : "—"}
                 </td>
               ))}

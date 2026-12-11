@@ -5,7 +5,7 @@ import { isServiceRoleConfigured } from "@/lib/env";
 import { EASTERN, localDate } from "@/lib/outreach/live";
 import { allowedWeeks, isStepNo, REPLACE_STEP, VERIFY_STEP } from "@/lib/outreach/readiness-flow";
 import { kickReadinessStage } from "@/lib/outreach/readiness-kick";
-import { confirmGuidedStep, holdClient, nightlyGate, readinessRunInProgress, runGuidedStep, setDayChoice, startOver, syncLoaded, type ActionResult } from "@/lib/outreach/readiness-server";
+import { acceptShortfall, confirmGuidedStep, holdClient, nightlyGate, readinessRunInProgress, runGuidedStep, setDayChoice, startOver, syncLoaded, type ActionResult } from "@/lib/outreach/readiness-server";
 import { createServiceClient } from "@/lib/supabase/admin";
 
 // The guided Weekly Readiness page's buttons. Every check of order and state is on the server
@@ -58,6 +58,14 @@ export async function holdClientAction(weekStart: string, clientId: string, hold
   if (!g.ok) return g;
   if (!UUID.test(String(clientId))) return { ok: false, error: "Unknown client." };
   return holdClient(g.supabase, { weekStart, clientId, hold: Boolean(hold) });
+}
+
+/** Step 6: accept a client's lead shortfall for the week (with a reason), or undo it. */
+export async function acceptShortfallAction(weekStart: string, clientId: string, accept: boolean, reason?: string): Promise<ActionResult> {
+  const g = await guard(weekStart);
+  if (!g.ok) return g;
+  if (!UUID.test(String(clientId))) return { ok: false, error: "Unknown client." };
+  return acceptShortfall(g.supabase, { weekStart, clientId, accept: Boolean(accept), reason: typeof reason === "string" ? reason : undefined, by: g.by });
 }
 
 /** Step 3: check or uncheck one client's day (stored; applies to sending only once step 3 is confirmed). */
