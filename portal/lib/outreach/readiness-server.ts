@@ -50,6 +50,7 @@ import {
   canRun,
   capacityOf,
   finalRow,
+  finalExtras,
   fundsNotReached,
   GUIDED_STEPS,
   leadPrep,
@@ -745,7 +746,7 @@ async function clientStep(supabase: ServiceClient, n: number, ctx: Context, shar
       // A listed lead the nightly push sent meanwhile ("Already in Instantly") is in the week: ready.
       const pushed = new Set(messages.filter((m) => m.pushed_at).map((m) => m.id));
       const prep = leadPrep(mine, { target, pushed, exhausted: true });
-      return stamp(prepCell(prep, toAdd, { accepted }), { ...finalRow(prep, toAdd), notReached: fundsNotReached(mine) });
+      return stamp(prepCell(prep, toAdd, { accepted }), { ...finalRow(prep, toAdd), ...finalExtras(stored), notReplaced: prep.notReplaced, notReached: fundsNotReached(mine) });
     }
     case 12:
       return stamp((await warRoomCells(shared, ctx.client.id)).inbox);
@@ -1560,6 +1561,7 @@ async function refreshReplaceCells(supabase: ServiceClient, weekStart: string, c
       stepKey(REPLACE_STEP),
       stamp(replaceCell(rows, { toAdd, target, exhausted: Boolean(exhausted[id]), accepted: accepted[id] }), {
         ...finalRow(prep, toAdd),
+        ...finalExtras(results.get(id)),
         toReplace: prep.toReplace,
         notReplaced: prep.notReplaced,
         added: replacements.length,

@@ -5,7 +5,7 @@ import { Fragment, useState } from "react";
 import { StateIcon } from "@/app/admin/war-room/state-icon";
 import { dayLabel, dayShort, monthDay, type StepResult } from "@/lib/outreach/readiness";
 import { NotReached } from "@/app/admin/readiness/lead-table";
-import { TOO_LATE, acceptedOf, finalTotals, isChecked, paceTotals, stepKey, weekCalendar, type DayChoices, type FinalRow, type FundNotReached, type PaceCell, type Required } from "@/lib/outreach/readiness-flow";
+import { TOO_LATE, acceptedOf, isChecked, paceTotals, stepKey, weekCalendar, type DayChoices, type FinalRow, type FundNotReached, type PaceCell, type Required } from "@/lib/outreach/readiness-flow";
 import type { GuidedView } from "@/lib/outreach/readiness-server";
 
 // The clients-by-days tables and the math tables of the guided Weekly Readiness page (steps 1 to 6).
@@ -539,16 +539,20 @@ export function Step6({ view, busy, onAccept }: { view: GuidedView; busy: boolea
   );
 }
 
-const FINAL_COLUMNS: { key: keyof FinalRow; label: string }[] = [
-  { key: "toAdd", label: "To Add" },
-  { key: "spares", label: "Spares" },
-  { key: "target", label: "Target" },
-  { key: "asListed", label: "Verified as Listed" },
-  { key: "swapped", label: "Swapped" },
-  { key: "replaced", label: "Replaced" },
-  { key: "ready", label: "Ready" },
-  { key: "shortBy", label: "Short By" },
+type FinalKey = keyof FinalRow;
+const FINAL_GROUPS: { label: string; cols: { key: FinalKey; label: string }[] }[] = [
+  { label: "Plan", cols: [{ key: "emails", label: "Emails this week" }, { key: "followups", label: "Follow-ups" }, { key: "slots", label: "New-lead slots" }] },
+  { label: "Leads", cols: [{ key: "alreadyLoaded", label: "Already loaded" }, { key: "toAdd", label: "To add" }, { key: "spares", label: "Spares" }, { key: "target", label: "Target" }] },
+  {
+    label: "Verification",
+    cols: [{ key: "verifiedBefore", label: "Verified before" }, { key: "checked", label: "Checked this run" }, { key: "asListed", label: "Passed" }, { key: "swapped", label: "Swapped" }, { key: "replaced", label: "Replaced" }, { key: "notReplaced", label: "Not replaced" }],
+  },
+  { label: "Result", cols: [{ key: "ready", label: "Ready" }, { key: "shortBy", label: "Short by" }] },
 ];
+const FINAL_COLUMNS = FINAL_GROUPS.flatMap((g) => g.cols);
+const fth = "px-sm py-xs text-right text-[11px] font-medium uppercase tracking-label text-secondary whitespace-nowrap";
+const fgh = "border-b border-border px-sm pt-xs pb-[2px] text-center text-[11px] font-medium uppercase tracking-label text-secondary";
+const fnum = "border-t border-border px-sm py-xs text-right font-mono text-[13px] text-heading whitespace-nowrap";
 
 /**
  * Final list: the lead-prep summary, one row per client and a totals row. Ready = verified as listed +
@@ -559,49 +563,66 @@ export function FinalList({ view }: { view: GuidedView }) {
   const rows = view.clients.filter((c) => !c.held).map((c) => ({ c, r: resultOf(view, c.id, 11), d: dataOf<FinalRow & { notReached?: FundNotReached[] }>(view, c.id, 11) }));
   if (rows.every((x) => !x.d)) return <Computing />;
   const full = rows.filter((x): x is typeof x & { d: FinalRow } => Boolean(x.d && typeof x.d.ready === "number"));
-  const total = finalTotals(full.map((x) => x.d));
   const accepted = acceptedOf(view.weekResults);
   // Red under To add (amber once the client's shortfall is accepted), amber under Target.
   const tone = (d: FinalRow, id?: string) => (d.ready < d.toAdd && !(id && accepted[id]) ? "text-error" : d.ready < d.target || d.ready < d.toAdd ? "text-[#7A4E10]" : "text-heading");
   return (
     <>
-      <table className="w-full border-collapse text-[13px]">
-        <thead>
-          <tr>
-            <th className={th}>Client</th>
-            {FINAL_COLUMNS.map((col) => (
-              <th key={col.key} className={thr}>
-                {col.label}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map(({ c, r, d }) => (
-            <tr key={c.id}>
-              <td className={`${td} font-medium text-heading`}>
-                <span className="inline-flex items-center gap-xs">
-                  <StateIcon state={r?.state ?? "pending"} size={14} />
-                  {c.company}
-                </span>
-              </td>
-              {FINAL_COLUMNS.map((col) => (
-                <td key={col.key} className={`${num} ${d && (col.key === "ready" || col.key === "shortBy") && typeof d.ready === "number" ? tone(d, c.id) : ""}`}>
-                  {d && typeof d[col.key] === "number" ? d[col.key] : "—"}
-                </td>
+      <div className="overflow-x-auto">
+        <table className="w-full border-collapse text-[13px]">
+          <thead>
+            <tr>
+              <th rowSpan={2} className={`${th} align-bottom`}>Client</th>
+              {FINAL_GROUPS.map((g) => (
+                <th key={g.label} colSpan={g.cols.length} className={fgh}>
+                  {g.label}
+                </th>
               ))}
             </tr>
-          ))}
-          <tr>
-            <td className={`${td} text-label uppercase tracking-label text-secondary`}>All clients</td>
-            {FINAL_COLUMNS.map((col) => (
-              <td key={col.key} className={num}>
-                {total[col.key]}
-              </td>
+            <tr>
+              {FINAL_COLUMNS.map((col) => (
+                <th key={col.key} className={fth}>
+                  {col.label}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(({ c, r, d }) => (
+              <tr key={c.id}>
+                <td className={`${td} whitespace-nowrap font-medium text-heading`}>
+                  <span className="inline-flex items-center gap-xs">
+                    <StateIcon state={r?.state ?? "pending"} size={14} />
+                    {c.company}
+                  </span>
+                </td>
+                {FINAL_COLUMNS.map((col) => {
+                  const v = d?.[col.key];
+                  const colored = d && (col.key === "ready" || col.key === "shortBy") && typeof d.ready === "number" ? tone(d, c.id) : "";
+                  return (
+                    <td key={col.key} className={`${fnum} ${colored}`}>
+                      {typeof v === "number" ? v : "–"}
+                      {col.key === "shortBy" && typeof v === "number" && v > 0 && accepted[c.id] ? <span className="ml-xs font-sans text-[11px] text-[#7A4E10]">accepted</span> : null}
+                    </td>
+                  );
+                })}
+              </tr>
             ))}
-          </tr>
-        </tbody>
-      </table>
+            <tr className="font-bold">
+              <td className="border-t-2 border-border px-sm py-xs text-[11px] font-bold uppercase tracking-label text-heading">All clients</td>
+              {FINAL_COLUMNS.map((col) => {
+                const vals = full.map((x) => x.d[col.key]);
+                const have = vals.filter((v): v is number => typeof v === "number");
+                return (
+                  <td key={col.key} className={`${fnum} border-t-2 font-bold`}>
+                    {have.length ? have.reduce((n, v) => n + v, 0) : "–"}
+                  </td>
+                );
+              })}
+            </tr>
+          </tbody>
+        </table>
+      </div>
       {rows.map(({ c, r }) =>
         r && r.state !== "ok" && r.state !== "na" ? (
           <p key={`${c.id}-detail`} className={`mt-xs text-[12px] ${r.state === "problem" ? "text-error" : "text-[#7A4E10]"}`}>

@@ -1411,14 +1411,35 @@ export function replaceCell(rows: LeadRow[], input: { toAdd: number; target: num
 }
 
 /** The Final list table's row for one client (one row per client, plus a totals row). */
-export type FinalRow = { toAdd: number; spares: number; target: number; asListed: number; swapped: number; replaced: number; ready: number; shortBy: number };
+export type FinalRow = {
+  toAdd: number; spares: number; target: number; asListed: number; swapped: number; replaced: number; ready: number; shortBy: number;
+  /** Earlier steps' numbers (steps 4, 5, 7), absent when that step's stored data lacks them. */
+  emails?: number; followups?: number; slots?: number; alreadyLoaded?: number; verifiedBefore?: number; checked?: number; notReplaced?: number;
+};
+
+/** The summary's numbers from a client's stored earlier steps: only the ones present are set. */
+export function finalExtras(stored: Record<string, { data?: unknown }> | undefined): Pick<FinalRow, "emails" | "followups" | "slots" | "alreadyLoaded" | "verifiedBefore" | "checked"> {
+  const n = (step: number, k: string): number | undefined => {
+    const v = (stored?.[stepKey(step)]?.data as Record<string, unknown> | undefined)?.[k];
+    return typeof v === "number" && Number.isFinite(v) ? v : undefined;
+  };
+  const out: ReturnType<typeof finalExtras> = {};
+  const set = (k: keyof typeof out, v: number | undefined) => { if (v !== undefined) out[k] = v; };
+  set("emails", n(4, "totalSends"));
+  set("followups", n(4, "followups"));
+  set("slots", n(4, "slots"));
+  set("alreadyLoaded", n(5, "alreadyLoaded"));
+  set("verifiedBefore", n(7, "verifiedBefore"));
+  set("checked", n(7, "toCheck"));
+  return out;
+}
 
 export function finalRow(p: LeadPrep, toAdd: number): FinalRow {
   return { toAdd, spares: Math.max(0, p.target - toAdd), target: p.target, asListed: p.asListed, swapped: p.swapped, replaced: p.replaced, ready: p.ready, shortBy: p.shortBy };
 }
 
 export function finalTotals(rows: FinalRow[]): FinalRow {
-  const sum = (k: keyof FinalRow) => rows.reduce((n, r) => n + r[k], 0);
+  const sum = (k: keyof FinalRow) => rows.reduce((n, r) => n + (r[k] ?? 0), 0);
   return { toAdd: sum("toAdd"), spares: sum("spares"), target: sum("target"), asListed: sum("asListed"), swapped: sum("swapped"), replaced: sum("replaced"), ready: sum("ready"), shortBy: sum("shortBy") };
 }
 
