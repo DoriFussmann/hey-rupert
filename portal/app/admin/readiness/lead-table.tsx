@@ -229,7 +229,7 @@ export function LeadList({ view }: { view: GuidedView }) {
             onToggle={() => toggle(c.id)}
             summary={
               <>
-                {mono(mine.length)} leads: To add {mono(d?.required ?? 0)} + {mono(d?.spares ?? Math.max(0, mine.length - (d?.required ?? 0)))} spares · {mono(before)} already verified, {mono(mine.length - before)} to check
+                {mono(mine.length)} leads: To add {mono(d?.required ?? 0)} + {mono(Math.max(0, d?.spares ?? mine.length - (d?.required ?? 0)))} spares · {mono(before)} already verified, {mono(mine.length - before)} to check
               </>
             }
           >

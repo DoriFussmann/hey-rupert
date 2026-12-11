@@ -41,6 +41,7 @@ import {
   asFlow,
   acceptReason,
   acceptedOf,
+  ACCEPTED_MARK,
   isAcceptedCell,
   withAcceptance,
   type Acceptance,
@@ -733,7 +734,7 @@ async function clientStep(supabase: ServiceClient, n: number, ctx: Context, shar
       return stamp(requiredCell(r, accepted), r);
     }
     case 7:
-      return leadListStep(supabase, ctx, stored);
+      return leadListStep(supabase, ctx, stored, accepted);
     case 11: {
       // No step-6 result: the client came into scope after the week was planned. Not "none needed".
       if (!stored[stepKey(6)]) return stamp({ state: "problem", value: "Not planned", detail: "This client joined after the week was planned: re-do from step 3 (or turn its days off there)." });
@@ -767,7 +768,7 @@ async function clientStep(supabase: ServiceClient, n: number, ctx: Context, shar
 }
 
 /** Step 7: the week's leads (Required + spares, dripQueue order), stored with whether each was verified before. */
-async function leadListStep(supabase: ServiceClient, ctx: Context, stored: Record<string, StepResult>): Promise<StepResult> {
+async function leadListStep(supabase: ServiceClient, ctx: Context, stored: Record<string, StepResult>, accepted?: Acceptance | null): Promise<StepResult> {
   const required = Number((stored[stepKey(6)]?.data as Required | undefined)?.required ?? 0);
   const [messages, d] = await Promise.all([ctx.messages(), ctx.data()]);
   const spares = spareFor(required);
@@ -800,9 +801,11 @@ async function leadListStep(supabase: ServiceClient, ctx: Context, stored: Recor
     required === 0
       ? { state: "na", value: "None", detail: "The week is already full: nothing to add." }
       : rows.length < required
-        ? { state: "problem", value: `${rows.length} / ${required}`, detail: `Only ${rows.length} leads are in line for the ${required} to add.` }
+        ? accepted
+          ? { state: "watch", value: `${rows.length} / ${required}${ACCEPTED_MARK}${accepted.reason}`, detail: `Only ${rows.length} leads are in line for the ${required} to add: shortfall accepted in step 6 (${accepted.reason}). ${verifiedBefore} verified in the last 180 days, ${toCheck} to check.` }
+          : { state: "problem", value: `${rows.length} / ${required}`, detail: `Only ${rows.length} leads are in line for the ${required} to add.` }
         : { state: "ok", value: String(rows.length), detail: `${rows.length} leads (${required} to add + ${rows.length - required} spares). ${verifiedBefore} verified in the last 180 days: not re-checked. ${toCheck} to check.` };
-  return stamp(c, { required, spares: rows.length - required, listed: rows.length, verifiedBefore, toCheck });
+  return stamp(c, { required, spares: Math.max(0, rows.length - required), listed: rows.length, verifiedBefore, toCheck });
 }
 
 /**
