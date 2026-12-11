@@ -72,12 +72,14 @@ export function StepView({
   view,
   busy,
   onDayChoice,
+  onSync,
   weekNav,
 }: {
   n: number;
   view: GuidedView;
   busy: boolean;
   onDayChoice: (clientId: string, day: string, sending: boolean) => void;
+  onSync: (clientId: string, company: string, contacts: { id: string; name: string; email: string }[]) => void;
   weekNav: { prev: { weekStart: string; label: string } | null; next: { weekStart: string; label: string } | null };
 }) {
   switch (n) {
@@ -108,7 +110,7 @@ export function StepView({
     case 5:
       return (
         <Frame n={5} view={view} note="Leads already loaded take the week's first slots, so we add fewer.">
-          <Step5 view={view} />
+          <Step5 view={view} busy={busy} onSync={onSync} />
         </Frame>
       );
     case 6:

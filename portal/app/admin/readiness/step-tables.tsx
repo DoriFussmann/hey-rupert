@@ -277,12 +277,24 @@ type Step5Data = {
   instantlyNotEmailed?: number | null;
   inInstantly?: number | null;
   testMode?: boolean;
-  reconcile?: { matches: boolean; instantlyCount: number; rupertCount: number; onlyInstantly: { count: number; sample: string[] }; onlyRupert: { count: number; sample: string[] } } | null;
+  reconcile?: {
+    matches: boolean;
+    instantlyCount: number;
+    rupertCount: number;
+    onlyInstantly: { count: number; sample: string[] };
+    onlyRupert: { count: number; sample: string[] };
+    oldAddresses?: { count: number; sample: { email: string; person: string }[] };
+  } | null;
+  /** Pushed in Rupert's record, unsent, not stopped, not in Instantly, no email_sent event: Sync may put them back in the queue. */
+  syncable?: SyncContact[];
+  syncLog?: { at: string; by: string | null; contacts: SyncContact[] }[];
   campaigns?: { id: string; label: string; inInstantly: number | null; notEmailed: number | null; rupert: number; rupertNotEmailed: number; error: string | null }[];
 };
 
+type SyncContact = { id: string; name: string; fund: string; email: string; pushedAt: string | null };
+
 /** Step 5: New-lead slots − Already loaded = To add, one row per client; the Instantly match in a detail row. */
-export function Step5({ view }: { view: GuidedView }) {
+export function Step5({ view, busy, onSync }: { view: GuidedView; busy: boolean; onSync: (clientId: string, company: string, contacts: SyncContact[]) => void }) {
   const [open, setOpen] = useState<string | null>(null);
   const rows = view.clients.filter((c) => !c.held).map((c) => ({ c, r: resultOf(view, c.id, 5), d: dataOf<Step5Data>(view, c.id, 5) }));
   if (rows.every((x) => !x.d)) return <Computing />;
@@ -297,7 +309,7 @@ export function Step5({ view }: { view: GuidedView }) {
           <th className={thr}>Already Loaded</th>
           <th className={thc} aria-label="equals">=</th>
           <th className={thr}>To Add</th>
-          <th className={thc}>Matches Instantly</th>
+          <th className={`${thc} whitespace-nowrap`}>Matches Instantly</th>
         </tr>
       </thead>
       <tbody>
@@ -317,16 +329,26 @@ export function Step5({ view }: { view: GuidedView }) {
                 {d ? d.toAdd : "—"}
                 {d && d.toAdd === 0 ? <span className="block text-[11px] font-sans text-secondary">week already full</span> : null}
               </td>
-              <td className={`${td} text-center`} title={r?.detail}>
-                {r ? <StateIcon state={r.state === "ok" ? "ok" : r.state === "na" ? "na" : "watch"} size={16} /> : null}
+              <td className={`${td} align-middle`} title={r?.detail}>
+                {r ? (
+                  <span className="flex items-center justify-center">
+                    <StateIcon state={r.state === "ok" ? "ok" : r.state === "na" ? "na" : "watch"} size={16} />
+                  </span>
+                ) : null}
               </td>
             </tr>
             {open === c.id && d ? (
               <tr>
                 <td colSpan={7} className="border-t border-border bg-background px-md py-sm text-[12px]">
-                  <p className="text-body">{r?.detail}</p>
+                  {r ? (
+                    <p className="flex items-center gap-xs text-label uppercase tracking-label text-secondary">
+                      <StateIcon state={r.state === "ok" ? "ok" : r.state === "na" ? "na" : "watch"} size={14} />
+                      <span>{r.state === "ok" ? "Matches Instantly" : "Matches Instantly: check"}</span>
+                    </p>
+                  ) : null}
+                  <p className="mt-xs text-body">{r?.detail}</p>
                   <p className="mt-xs text-secondary">
-                    &quot;Already loaded&quot; is Rupert&apos;s record (pushed, first email not gone yet): the number every later step subtracts. Instantly&apos;s own count of leads not yet emailed:{" "}
+                    &quot;Already loaded&quot; counts the leads that will really still send: pushed, first email not gone, not stopped (a reply, their fund&apos;s reply, a bounce, an unsubscribe) and present in Instantly. Every later step subtracts it. Instantly&apos;s own count of leads not yet emailed:{" "}
                     <span className="font-mono text-heading">{d.instantlyNotEmailed ?? "?"}</span>.
                   </p>
                   {d.campaigns?.length ? (
@@ -355,6 +377,53 @@ export function Step5({ view }: { view: GuidedView }) {
                         ))}
                       </tbody>
                     </table>
+                  ) : null}
+                  {d.reconcile?.oldAddresses?.count ? (
+                    <div className="mt-sm">
+                      <p className="text-label uppercase tracking-label text-secondary">
+                        Old addresses of bounced contacts <span className="font-mono">({d.reconcile.oldAddresses.count})</span>
+                      </p>
+                      <ul className="mt-[2px] text-[11px] text-body">
+                        {d.reconcile.oldAddresses.sample.map((o) => (
+                          <li key={o.email}>
+                            <span className="font-mono">{o.email}</span> · old address of a bounced contact ({o.person}) · nothing to do
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+                  {d.syncable?.length ? (
+                    <div className="mt-sm rounded-md border border-border bg-surface p-sm">
+                      <p className="text-body">
+                        {d.syncable.length} contact{d.syncable.length === 1 ? "" : "s"} Rupert counts as pushed but Instantly doesn&apos;t have (never sent, not stopped). Sync puts {d.syncable.length === 1 ? "it" : "them"} back in the queue, verification kept.
+                      </p>
+                      <ul className="mt-[2px] text-[11px] text-body">
+                        {d.syncable.map((x) => (
+                          <li key={x.id}>
+                            {x.name} · {x.fund} · <span className="font-mono">{x.email}</span>
+                            {x.pushedAt ? <span className="text-secondary"> · pushed {x.pushedAt.slice(0, 10)}</span> : null}
+                          </li>
+                        ))}
+                      </ul>
+                      <button
+                        type="button"
+                        className="mt-xs rounded-md border border-border px-sm py-[2px] text-[12px] font-medium text-heading disabled:opacity-50"
+                        disabled={busy || Boolean(view.flow.confirmed[5])}
+                        title={view.flow.confirmed[5] ? "Step 5 is confirmed: re-do it first." : undefined}
+                        onClick={() => onSync(c.id, c.company, d.syncable ?? [])}
+                      >
+                        Sync
+                      </button>
+                    </div>
+                  ) : null}
+                  {d.syncLog?.length ? (
+                    <div className="mt-sm text-[11px] text-secondary">
+                      {d.syncLog.map((e) => (
+                        <p key={e.at}>
+                          Synced {e.at.slice(0, 16).replace("T", " ")} UTC{e.by ? ` by ${e.by}` : ""}: {e.contacts.map((x) => `${x.name} (${x.email})`).join(", ")} back in the queue.
+                        </p>
+                      ))}
+                    </div>
                   ) : null}
                   {d.reconcile && !d.reconcile.matches ? (
                     <div className="mt-sm grid gap-sm md:grid-cols-2">
