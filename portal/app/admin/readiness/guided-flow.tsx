@@ -254,7 +254,7 @@ export function GuidedFlow({ view, choices, initialStep }: { view: GuidedView; c
                 </button>
               ) : status !== "confirmed" ? (
                 <button type="button" className={primary} disabled={locked || !gate.ok} onClick={() => confirm()}>
-                  {busy === `confirm-${selected}` ? (selected === 19 ? "Sending…" : "Confirming…") : selected === 19 ? "Send summary" : "Confirm"}
+                  {busy === `confirm-${selected}` ? (selected === 19 ? "Sending…" : "Confirming…") : selected === 19 ? "Send Summary" : "Confirm"}
                 </button>
               ) : null}
             </div>
