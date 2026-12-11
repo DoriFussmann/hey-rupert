@@ -17,6 +17,9 @@ import {
   readLeadItems,
   reconcileLeads,
   requiredCell,
+  stillLoaded,
+  syncCandidates,
+  type LoadedContact,
   requiredOf,
   scopeDays,
   sendingOnFrom,
@@ -170,6 +173,73 @@ test("step 5: Rupert's record against Instantly by address; a mismatch is amber,
   assert.equal(loadedCell({ loadedNotEmailed: 10, inInstantly: 3, reconcile: same }).state, "ok");
   assert.equal(loadedCell({ loadedNotEmailed: 10, inInstantly: null, reconcile: null, error: "Instantly 500" }).state, "watch");
   assert.equal(loadedCell({ loadedNotEmailed: 10, inInstantly: 2, reconcile: off, testMode: true }).state, "ok");
+});
+
+const contact = (id: string, email: string, over: Partial<LoadedContact> = {}): LoadedContact => ({
+  id,
+  person: { name: id, email },
+  pushed_at: "2026-12-06T22:00:00Z",
+  sent_at: null,
+  bounced_at: null,
+  replied_at: null,
+  sequence_stopped_at: null,
+  fund_stopped_at: null,
+  unsubscribed_at: null,
+  ...over,
+});
+
+test("step 5: Already loaded counts only leads that will really still send", () => {
+  const messages = [
+    contact("waiting", "w@x.vc"),
+    // Argentl, Israel Muñoz: pushed, never sent, his fund replied (stop_for_company).
+    contact("fund-stopped", "israel@actoneventures.com", { fund_stopped_at: "2026-12-07T15:00:00Z" }),
+    contact("replied", "r@x.vc", { replied_at: "2026-12-07T15:00:00Z" }),
+    contact("stopped", "s@x.vc", { sequence_stopped_at: "2026-12-07T15:00:00Z" }),
+    contact("unsub", "u@x.vc", { unsubscribed_at: "2026-12-07T15:00:00Z" }),
+    contact("bounced", "b@x.vc", { bounced_at: "2026-12-07T15:00:00Z" }),
+    contact("sent", "sent@x.vc", { sent_at: "2026-12-07T15:00:00Z" }),
+    contact("not-pushed", "n@x.vc", { pushed_at: null }),
+    // Dex World, Carlo Biggio: pushed, never sent, not in Instantly.
+    contact("missing", "cbiggio@accel.com"),
+  ];
+  // Instantly not read: Rupert's record, minus the stopped ones.
+  assert.deepEqual(stillLoaded(messages, null).map((m) => m.id), ["waiting", "missing"]);
+  // Instantly read: present there too (addresses compared lower-cased).
+  const inInstantly = new Set(["w@x.vc", "israel@actoneventures.com"]);
+  assert.deepEqual(stillLoaded([...messages, contact("upper", "Up@X.vc")], new Set([...inInstantly, "up@x.vc"])).map((m) => m.id), ["waiting", "upper"]);
+  assert.equal(stillLoaded(messages, inInstantly).length, 1);
+});
+
+test("step 5: an old address of a bounced contact is bookkeeping, not a mismatch", () => {
+  // Argentl, Ping Li: Instantly still has ping.li@ (bounced); Rupert's row holds pli@ (bounced too).
+  const r = reconcileLeads({ instantly: ["ping.li@accel.com", "pli@accel.com", "a@x.vc"], rupert: ["pli@accel.com", "a@x.vc"], oldAddresses: { "Ping.Li@accel.com": "Ping Li" } });
+  assert.equal(r.matches, true);
+  assert.deepEqual(r.oldAddresses, { count: 1, sample: [{ email: "ping.li@accel.com", person: "Ping Li" }] });
+  assert.equal(r.onlyInstantly.count, 0);
+  const c = loadedCell({ loadedNotEmailed: 0, inInstantly: 3, reconcile: r });
+  assert.equal(c.state, "ok");
+  assert.match(c.detail, /old address of bounced contacts: nothing to do/);
+  // A real unknown stays amber.
+  const unknown = reconcileLeads({ instantly: ["ping.li@accel.com", "manual@x.vc"], rupert: [], oldAddresses: { "ping.li@accel.com": "Ping Li" } });
+  assert.equal(unknown.matches, false);
+  assert.deepEqual(unknown.onlyInstantly.sample, ["manual@x.vc"]);
+  assert.equal(loadedCell({ loadedNotEmailed: 0, inInstantly: 2, reconcile: unknown }).state, "watch");
+});
+
+test("step 5: Sync may reset only pushed, unsent, unstopped contacts missing from Instantly with no email_sent event", () => {
+  const messages = [
+    contact("biggio", "cbiggio@accel.com"),
+    contact("in-instantly", "here@x.vc"),
+    contact("sent-event", "gone@x.vc"),
+    contact("sent", "s@x.vc", { sent_at: "2026-12-07T15:00:00Z" }),
+    contact("fund-stopped", "f@x.vc", { fund_stopped_at: "2026-12-07T15:00:00Z" }),
+    contact("bounced", "b@x.vc", { bounced_at: "2026-12-07T15:00:00Z" }),
+    contact("replied", "r@x.vc", { replied_at: "2026-12-07T15:00:00Z" }),
+    contact("not-pushed", "n@x.vc", { pushed_at: null }),
+    contact("no-email", ""),
+  ];
+  const picked = syncCandidates(messages, new Set(["here@x.vc"]), new Set(["gone@x.vc"]));
+  assert.deepEqual(picked.map((m) => m.id), ["biggio"]);
 });
 
 test("step 6 speaks in the flow's terms: To add, Approved and waiting, Short by", () => {

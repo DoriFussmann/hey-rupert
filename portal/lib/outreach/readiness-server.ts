@@ -98,6 +98,9 @@ import {
   overridesFrom,
   readLeadItems,
   reconcileLeads,
+  pushedUnstopped,
+  stillLoaded,
+  syncCandidates,
   scopeDays,
   sendingOnFrom,
   type DayChoices,
@@ -567,7 +570,7 @@ function rupertRecord(messages: OutreachMessageView[], ctx: Context, id: string)
   });
   const pushed = mine.filter((m) => m.pushed_at).length;
   const leftBehind = mine.filter((m) => m.bounce?.action === "new_address" || m.bounce?.prev_action === "new_address").length;
-  const waitingToSend = mine.filter((m) => m.pushed_at && !m.sent_at && !m.bounced_at && !m.sequence_stopped_at && !m.unsubscribed_at).length;
+  const waitingToSend = mine.filter(pushedUnstopped).length;
   return { pushed: pushed + leftBehind, waitingToSend };
 }
 
@@ -667,7 +670,18 @@ const queueFor = (messages: OutreachMessageView[], ctx: Context, d: CampaignData
     (m) => m.send_check !== "fail",
   );
 
-const unsentOf = (messages: OutreachMessageView[]) => messages.filter((m) => m.pushed_at && !m.sent_at && !m.bounced_at && !m.sequence_stopped_at && !m.unsubscribed_at).length;
+/**
+ * Already loaded, as step 6 subtracts it: the contacts that will still send (stillLoaded), less the
+ * ones step 5 found missing from Instantly (stored as `notInInstantlyIds`).
+ */
+const unsentOf = (messages: OutreachMessageView[], missing: string[] = []) => {
+  const gone = new Set(missing);
+  return stillLoaded(messages, null).filter((m) => !gone.has(m.id)).length;
+};
+const missingOf = (stored: Record<string, StepResult> | undefined) => {
+  const ids = (stored?.[stepKey(5)]?.data as { notInInstantlyIds?: unknown } | undefined)?.notInInstantlyIds;
+  return Array.isArray(ids) ? ids.map(String) : [];
+};
 
 /** A client's lead-prep target from its stored steps: To add (step 6) + spares (spareFor, as step 7 listed them). */
 function targetFor(stored: Record<string, StepResult> | undefined) {
@@ -679,9 +693,9 @@ function targetFor(stored: Record<string, StepResult> | undefined) {
 /** Which clients' pipelines ran out during Replacements (week results "20"). */
 const exhaustedOf = (week: Pick<WeekRecord, "results">): Record<string, boolean> => ({ ...(((week.results[String(REPLACE_STEP)] as { exhausted?: Record<string, boolean> } | undefined)?.exhausted) ?? {}) });
 
-async function requiredFor(ctx: Context): Promise<Required> {
+async function requiredFor(ctx: Context, stored: Record<string, StepResult>): Promise<Required> {
   const [{ plan }, messages] = await Promise.all([ctx.plan(), ctx.messages()]);
-  return requiredOf({ slots: capacityOf(plan).slots, unsent: unsentOf(messages), waiting: plan.waiting, available: plan.available });
+  return requiredOf({ slots: capacityOf(plan).slots, unsent: unsentOf(messages, missingOf(stored)), waiting: plan.waiting, available: plan.available });
 }
 
 /** Step 2 for one live client: sending this week or not, and why (weekScope). Never a problem: a client not sending is simply out of the week. */
@@ -706,9 +720,9 @@ async function clientStep(supabase: ServiceClient, n: number, ctx: Context, shar
       return stamp({ state: "ok", value: String(cap.totalSends), detail: `${cap.totalSends} emails this week − ${cap.followups} follow-ups = ${cap.slots} new-lead slots.` }, cap);
     }
     case 5:
-      return loadedStep(ctx);
+      return loadedStep(supabase, ctx, syncLogOf(stored));
     case 6: {
-      const r = await requiredFor(ctx);
+      const r = await requiredFor(ctx, stored);
       return stamp(requiredCell(r), r);
     }
     case 7:
@@ -829,27 +843,89 @@ async function paceStep(ctx: Context): Promise<StepResult> {
 }
 
 /**
- * Step 5, "Already loaded": New-lead slots − Already loaded = To add. Already loaded is Rupert's
- * record (pushed, first email not gone yet), the number every later step subtracts. In the detail:
- * Instantly's own count of leads not yet emailed, per campaign, and the address-by-address match of
- * Rupert's record against Instantly (all campaigns, retired ones too). A mismatch is amber only.
+ * Step 5, "Already loaded": New-lead slots − Already loaded = To add. Already loaded counts the
+ * contacts that will really still send: pushed, first email not gone, nothing stopped them (a reply,
+ * their fund's reply, a bounce, an unsubscribe), and, when Instantly's leads could be read, present in
+ * Instantly. Step 6 subtracts the same number. In the detail: Instantly's own count of leads not yet
+ * emailed, per campaign, and the address-by-address match of Rupert's record against Instantly (all
+ * campaigns, retired ones too). An old address of a bounced contact is bookkeeping, not a mismatch;
+ * a real mismatch is amber only. Contacts Rupert counts as pushed that Instantly doesn't have are
+ * listed for Sync (syncLoaded), which puts them back in the queue.
  */
-async function loadedStep(ctx: Context): Promise<StepResult> {
+async function loadedStep(supabase: ServiceClient, ctx: Context, sync?: { at: string; by: string | null; contacts: SyncedContact[] }[]): Promise<StepResult> {
   const [{ plan }, messages, d] = await Promise.all([ctx.plan(), ctx.messages(), ctx.data()]);
   const slots = capacityOf(plan).slots;
-  const alreadyLoaded = unsentOf(messages);
+  const syncLog = sync?.length ? { syncLog: sync } : {};
+  const testMode = Boolean(d.settings.redirect_to_test_inbox);
+  const notRead = (error: string) => {
+    const alreadyLoaded = stillLoaded(messages, null).length;
+    return stamp(loadedCell({ loadedNotEmailed: alreadyLoaded, inInstantly: null, reconcile: null, error }), { slots, alreadyLoaded, toAdd: Math.max(0, slots - alreadyLoaded), ...syncLog });
+  };
+  if (!isInstantlyConfigured()) return notRead("Instantly is not configured here.");
+  const read = await readClientLeads(ctx, messages);
+  const { campaigns, instantlyEmails, instantlyNotEmailed, readError } = read;
+  // Test mode: Instantly holds test aliases, so presence can't be judged by address.
+  const present = readError || testMode ? null : new Set(instantlyEmails.filter(Boolean));
+  const alreadyLoaded = stillLoaded(messages, present).length;
   const toAdd = Math.max(0, slots - alreadyLoaded);
   const math = { slots, alreadyLoaded, toAdd };
-  if (!isInstantlyConfigured()) return stamp(loadedCell({ loadedNotEmailed: alreadyLoaded, inInstantly: null, reconcile: null, error: "Instantly is not configured here." }), math);
-  const all = campaignIdsOf(ctx.client.campaign);
+  // Every address Rupert put in Instantly: each pushed contact's address, and the old one a bounce's correction left behind.
+  const rupertEmails = messages.flatMap((m) => [
+    ...(m.pushed_at ? [m.person.email] : []),
+    ...(m.bounce && (m.bounce.action === "new_address" || m.bounce.prev_action === "new_address") && m.bounce.email ? [m.bounce.email] : []),
+  ]);
+  let reconcile: ReturnType<typeof reconcileLeads> | null = null;
+  let notInInstantlyIds: string[] = [];
+  let syncable: SyncedContact[] = [];
+  let syncNote: string | null = null;
+  if (present) {
+    const rupertSet = new Set(rupertEmails.map((e) => e.trim().toLowerCase()));
+    const extra = Array.from(present).filter((e) => !rupertSet.has(e));
+    reconcile = reconcileLeads({ instantly: instantlyEmails, rupert: rupertEmails, oldAddresses: await oldAddressesOf(supabase, messages, extra) });
+    const missing = messages.filter((m) => pushedUnstopped(m) && !present.has(m.person.email.trim().toLowerCase()));
+    notInInstantlyIds = missing.map((m) => m.id);
+    try {
+      const sent = await sentEmailsOf(supabase, ctx.client.id, missing.map((m) => m.person.email));
+      syncable = syncCandidates(missing, present, sent).map(syncedOf);
+    } catch (err) {
+      syncNote = `Sync isn't offered: ${err instanceof Error ? err.message : String(err)}.`;
+    }
+  } else if (!readError) {
+    // Test mode: the match isn't judged (loadedCell), but the cell still needs a value.
+    reconcile = reconcileLeads({ instantly: instantlyEmails, rupert: rupertEmails });
+  }
+  const inInstantly = readError ? null : new Set(instantlyEmails.filter(Boolean)).size;
+  return stamp(loadedCell({ loadedNotEmailed: alreadyLoaded, inInstantly, reconcile, error: readError, testMode }), {
+    ...math,
+    instantlyNotEmailed: readError ? null : instantlyNotEmailed,
+    inInstantly,
+    reconcile,
+    campaigns,
+    testMode,
+    notInInstantlyIds,
+    syncable,
+    ...(syncNote ? { syncNote } : {}),
+    ...syncLog,
+  });
+}
+
+/** A contact Sync put back (or may put back) in the queue. */
+export type SyncedContact = { id: string; name: string; fund: string; email: string; pushedAt: string | null };
+const syncedOf = (m: OutreachMessageView): SyncedContact => ({ id: m.id, name: m.person.name, fund: m.fund_name, email: m.person.email, pushedAt: m.pushed_at });
+
+/** Every lead in all of a client's campaigns (retired ones too), lower-cased, with the per-campaign counts. */
+async function readClientLeads(ctx: Context, messages: OutreachMessageView[]) {
   const campaigns: { id: string; label: string; retired: boolean; inInstantly: number | null; notEmailed: number | null; rupert: number; rupertNotEmailed: number; error: string | null }[] = [];
   const instantlyEmails: string[] = [];
   let instantlyNotEmailed = 0;
   let readError: string | null = null;
-  for (const id of all) {
+  for (const id of campaignIdsOf(ctx.client.campaign)) {
     const read = await readCampaignLeads(id);
     const record = rupertRecord(messages, ctx, id);
     const retired = !ctx.campaignIds.includes(id);
+    // Fewer leads than Rupert pushed there (none, or short by more than 20%): a read that can't be trusted.
+    const short = read.items && record.pushed > 0 && (read.items.length === 0 || read.items.length < record.pushed * 0.8);
+    if (short) readError = readError ?? "Instantly returned fewer leads than expected";
     if (!read.items) readError = readError ?? read.error;
     else {
       instantlyEmails.push(...read.items.map((l) => l.email));
@@ -866,17 +942,121 @@ async function loadedStep(ctx: Context): Promise<StepResult> {
       error: read.error,
     });
   }
-  // Every address Rupert put in Instantly: each pushed contact's address, and the old one a bounce's correction left behind.
-  const rupertEmails = messages.flatMap((m) => [
-    ...(m.pushed_at ? [m.person.email] : []),
-    ...(m.bounce && (m.bounce.action === "new_address" || m.bounce.prev_action === "new_address") && m.bounce.email ? [m.bounce.email] : []),
-  ]);
-  const reconcile = readError ? null : reconcileLeads({ instantly: instantlyEmails, rupert: rupertEmails });
-  const testMode = Boolean(d.settings.redirect_to_test_inbox);
-  return stamp(
-    loadedCell({ loadedNotEmailed: alreadyLoaded, inInstantly: readError ? null : new Set(instantlyEmails.filter(Boolean)).size, reconcile, error: readError, testMode }),
-    { ...math, instantlyNotEmailed: readError ? null : instantlyNotEmailed, inInstantly: readError ? null : new Set(instantlyEmails.filter(Boolean)).size, reconcile, campaigns, testMode },
-  );
+  return { campaigns, instantlyEmails, instantlyNotEmailed, readError };
+}
+
+/**
+ * Of the addresses only Instantly has, those that are an earlier address of one of the client's
+ * contacts whose address changed after a bounce: address → the contact's name. Found in the
+ * contact's own bounce record, or in contact_corrections (a corrected address keys on the old one;
+ * a second bounce keeps that key) for a bounced contact at the same fund.
+ */
+async function oldAddressesOf(supabase: ServiceClient, messages: OutreachMessageView[], extra: string[]): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  if (!extra.length) return out;
+  const wanted = new Set(extra);
+  const lower = (e: string | null | undefined) => String(e ?? "").trim().toLowerCase();
+  for (const m of messages) {
+    const old = lower(m.bounce?.email);
+    if (old && wanted.has(old) && old !== lower(m.person.email)) out[old] = m.person.name;
+  }
+  const bounced = messages.filter((m) => m.bounce || m.bounced_at);
+  const firmIds = Array.from(new Set(bounced.map((m) => m.firm_id).filter(Boolean)));
+  const keys = extra.filter((e) => !out[e]).slice(0, 500);
+  if (!firmIds.length || !keys.length) return out;
+  const { data } = await supabase.from("contact_corrections").select("firm_id, email_key, person_name, email").in("firm_id", firmIds).in("email_key", keys);
+  for (const row of (data ?? []) as Row[]) {
+    const key = lower(String(row.email_key ?? ""));
+    const name = lower(String(row.person_name ?? ""));
+    const corrected = lower(String(row.email ?? ""));
+    const who = bounced.find((m) => m.firm_id === String(row.firm_id) && lower(m.person.email) !== key && ((name && lower(m.person.name) === name) || (corrected && lower(m.person.email) === corrected)));
+    if (who) out[key] = who.person.name;
+  }
+  return out;
+}
+
+/** The addresses among `emails` with any email_sent event logged for the client (lower-cased). */
+async function sentEmailsOf(supabase: ServiceClient, clientId: string, emails: string[]): Promise<Set<string>> {
+  const out = new Set<string>();
+  // Case-insensitive (ilike, with its wildcards escaped): a few addresses at most, one query each.
+  for (const email of Array.from(new Set(emails.map((e) => e.trim().toLowerCase()).filter(Boolean)))) {
+    const pattern = email.replace(/[\\%_]/g, (c) => `\\${c}`);
+    const { data, error } = await supabase.from("outreach_events").select("id").eq("client_id", clientId).eq("event_type", "email_sent").ilike("lead_email", pattern).limit(1);
+    if (error) throw new Error(`Couldn't read the sent emails: ${error.message}`);
+    if (data?.length) out.add(email);
+  }
+  return out;
+}
+
+type SyncEntry = { at: string; by: string | null; contacts: SyncedContact[] };
+const syncLogOf = (stored: Record<string, StepResult> | undefined): SyncEntry[] => {
+  const log = (stored?.[stepKey(5)]?.data as { syncLog?: unknown } | undefined)?.syncLog;
+  return Array.isArray(log) ? (log as SyncEntry[]) : [];
+};
+
+/**
+ * Step 5's Sync for one client: the contacts Rupert counts as pushed that Instantly doesn't have
+ * (unsent, not stopped, no email_sent event) go back in the queue: pushed_at, planned_send_day and
+ * the Instantly lead id are cleared; their verification is kept. Only the ids the admin saw (`ids`)
+ * and only those that still qualify now: Instantly is read again first. Logged in step 5's stored
+ * data, and step 5 is worked out again for the client. Refused once step 5 is confirmed (later
+ * steps would rest on the old number): re-do step 5 first.
+ */
+export async function syncLoaded(supabase: ServiceClient, input: { weekStart: string; clientId: string; ids: string[]; by: string | null }): Promise<ActionResult> {
+  const week = await loadWeek(supabase, input.weekStart);
+  if (!week.ok) return week;
+  if (week.value.flow.confirmed["5"]) return { ok: false, error: "Step 5 is confirmed: re-do it first, then Sync." };
+  if (!week.value.flow.ran["5"]) return { ok: false, error: "Run step 5 first." };
+  if (await readinessRunInProgress(supabase)) return { ok: false, error: "A check is running. Wait for it to finish, then try again." };
+  if (!isInstantlyConfigured()) return { ok: false, error: "Instantly is not configured here." };
+  const { active } = await activeClients(supabase, input.weekStart, week.value);
+  const client = active.find((c) => c.id === input.clientId);
+  if (!client) return { ok: false, error: "That client isn't in this week." };
+  const choices = await planChoices(supabase, input.weekStart, week.value);
+  const ctx = contextFor(supabase, client, input.weekStart, Date.now(), choices[client.id]);
+  try {
+    const [messages, d] = await Promise.all([ctx.messages(), ctx.data()]);
+    if (d.settings.redirect_to_test_inbox) return { ok: false, error: "Test mode: Instantly holds test aliases, so Sync can't compare addresses." };
+    const read = await readClientLeads(ctx, messages);
+    if (read.readError) return { ok: false, error: `Instantly's leads couldn't be read: ${read.readError}. Nothing changed.` };
+    const present = new Set(read.instantlyEmails.filter(Boolean));
+    const asked = new Set(input.ids);
+    const missing = messages.filter((m) => asked.has(m.id) && pushedUnstopped(m) && !present.has(m.person.email.trim().toLowerCase()));
+    const sent = await sentEmailsOf(supabase, client.id, missing.map((m) => m.person.email));
+    const reset = syncCandidates(missing, present, sent);
+    const changed: SyncedContact[] = [];
+    for (const m of reset) {
+      // Guarded: only while still pushed and unsent.
+      const { data, error } = await supabase
+        .from("outreach_messages")
+        .update({ pushed_at: null, planned_send_day: null, instantly_lead_id: null })
+        .eq("id", m.id)
+        .eq("client_id", client.id)
+        .not("pushed_at", "is", null)
+        .is("sent_at", null)
+        .is("bounced_at", null)
+        .is("replied_at", null)
+        .is("sequence_stopped_at", null)
+        .is("fund_stopped_at", null)
+        .is("unsubscribed_at", null)
+        .select("id");
+      if (error) return { ok: false, error: `${m.person.name}: ${error.message}` };
+      if (data?.length) changed.push(syncedOf(m));
+    }
+    const stored = (await loadClientResults(supabase, input.weekStart)).get(client.id);
+    const log = changed.length ? [...syncLogOf(stored), { at: new Date().toISOString(), by: input.by, contacts: changed }] : syncLogOf(stored);
+    // Step 5 again, from a fresh read of the contacts.
+    const fresh = contextFor(supabase, client, input.weekStart, Date.now(), choices[client.id]);
+    const saveError = await saveClientStep(supabase, input.weekStart, client.id, stepKey(5), await loadedStep(supabase, fresh, log));
+    if (saveError) return { ok: false, error: `Synced ${changed.length}, but step 5 couldn't be saved: ${saveError}` };
+    const skipped = input.ids.length - changed.length;
+    return {
+      ok: true,
+      note: `${changed.length} contact${changed.length === 1 ? "" : "s"} put back in the queue${changed.length ? `: ${changed.map((c) => c.name).join(", ")}` : ""}.${skipped ? ` ${skipped} skipped: no longer missing from Instantly, sent, or stopped.` : ""}`,
+    };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
 }
 
 /** Every lead of one campaign, read defensively. */

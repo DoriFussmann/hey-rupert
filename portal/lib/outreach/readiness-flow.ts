@@ -922,11 +922,15 @@ export function readLeadItems(raw: unknown): { items: LeadItem[]; next: string |
  * Rupert pushed should be there: each pushed contact's current address, plus the old address a
  * bounce's correction left behind. Two contacts with one address are one lead.
  */
-export function reconcileLeads(input: { instantly: string[]; rupert: string[]; cap?: number }) {
+export function reconcileLeads(input: { instantly: string[]; rupert: string[]; oldAddresses?: Record<string, string>; cap?: number }) {
   const norm = (list: string[]) => new Set(list.map((e) => e.trim().toLowerCase()).filter(Boolean));
   const inst = norm(input.instantly);
   const rup = norm(input.rupert);
-  const onlyInstantly = Array.from(inst).filter((e) => !rup.has(e)).sort();
+  const old = new Map(Object.entries(input.oldAddresses ?? {}).map(([e, p]) => [e.trim().toLowerCase(), p]));
+  const extra = Array.from(inst).filter((e) => !rup.has(e)).sort();
+  // An earlier address of a contact whose address changed after a bounce: bookkeeping, nothing to do.
+  const oldAddress = extra.filter((e) => old.has(e)).map((email) => ({ email, person: old.get(email) ?? "" }));
+  const onlyInstantly = extra.filter((e) => !old.has(e));
   const onlyRupert = Array.from(rup).filter((e) => !inst.has(e)).sort();
   const cap = input.cap ?? 20;
   return {
@@ -935,7 +939,45 @@ export function reconcileLeads(input: { instantly: string[]; rupert: string[]; c
     rupertCount: rup.size,
     onlyInstantly: { count: onlyInstantly.length, sample: onlyInstantly.slice(0, cap) },
     onlyRupert: { count: onlyRupert.length, sample: onlyRupert.slice(0, cap) },
+    oldAddresses: { count: oldAddress.length, sample: oldAddress.slice(0, cap) },
   };
+}
+
+/** What a contact needs, for whether it still sends (Already loaded) and whether Sync may reset it. */
+export type LoadedContact = {
+  id: string;
+  person: { name: string; email: string };
+  pushed_at: string | null;
+  sent_at: string | null;
+  bounced_at: string | null;
+  replied_at: string | null;
+  sequence_stopped_at: string | null;
+  fund_stopped_at: string | null;
+  unsubscribed_at: string | null;
+};
+
+/** Pushed, first email not gone, and nothing has stopped it (a reply, its fund's reply, a bounce, an unsubscribe, a stop). */
+export const pushedUnstopped = (m: LoadedContact) =>
+  Boolean(m.pushed_at) && !m.sent_at && !m.bounced_at && !m.replied_at && !m.sequence_stopped_at && !m.fund_stopped_at && !m.unsubscribed_at;
+
+/**
+ * Step 5's "Already loaded": the contacts that will really still send. Pushed, unsent, not stopped,
+ * and (when Instantly's leads were read: `inInstantly`, lower-cased) present in Instantly. Null: not
+ * read, so Rupert's record alone (minus the stopped ones).
+ */
+export function stillLoaded<T extends LoadedContact>(messages: T[], inInstantly: Set<string> | null): T[] {
+  return messages.filter((m) => pushedUnstopped(m) && (!inInstantly || inInstantly.has(m.person.email.trim().toLowerCase())));
+}
+
+/**
+ * The contacts Sync may put back in the queue: pushed, unsent, not stopped, absent from Instantly
+ * (read just now), and with no email_sent event logged for their address (`sentEmails`, lower-cased).
+ */
+export function syncCandidates<T extends LoadedContact>(messages: T[], inInstantly: Set<string>, sentEmails: Set<string>): T[] {
+  return messages.filter((m) => {
+    const email = m.person.email.trim().toLowerCase();
+    return pushedUnstopped(m) && Boolean(email) && !inInstantly.has(email) && !sentEmails.has(email);
+  });
 }
 
 /** Step 5's cell for one client: a mismatch is a watch (amber), never a problem. */
@@ -944,11 +986,12 @@ export function loadedCell(input: { loadedNotEmailed: number; inInstantly: numbe
   if (input.inInstantly == null || !input.reconcile) return cell("watch", String(input.loadedNotEmailed), `${head} Instantly's leads couldn't be read${input.error ? `: ${input.error}` : "."}`);
   if (input.testMode) return cell("ok", String(input.loadedNotEmailed), `${head} Test mode: addresses are test aliases, not compared.`);
   const r = input.reconcile;
-  if (r.matches) return cell("ok", String(input.loadedNotEmailed), `${head} ${input.inInstantly} leads in Instantly, matching Rupert's record.`);
+  const old = r.oldAddresses?.count ? ` ${r.oldAddresses.count} old address${r.oldAddresses.count === 1 ? "" : "es"} of bounced contacts: nothing to do.` : "";
+  if (r.matches) return cell("ok", String(input.loadedNotEmailed), `${head} ${input.inInstantly} leads in Instantly, matching Rupert's record.${old}`);
   return cell(
     "watch",
     String(input.loadedNotEmailed),
-    `${head} Doesn't match Rupert's record: ${r.onlyInstantly.count} in Instantly but not in Rupert, ${r.onlyRupert.count} in Rupert but not in Instantly (see the detail).`,
+    `${head} Doesn't match Rupert's record: ${r.onlyInstantly.count} in Instantly but not in Rupert, ${r.onlyRupert.count} in Rupert but not in Instantly (see the detail).${old}`,
   );
 }
 

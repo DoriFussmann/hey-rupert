@@ -5,7 +5,7 @@ import { isServiceRoleConfigured } from "@/lib/env";
 import { EASTERN, localDate } from "@/lib/outreach/live";
 import { allowedWeeks, isStepNo, REPLACE_STEP, VERIFY_STEP } from "@/lib/outreach/readiness-flow";
 import { kickReadinessStage } from "@/lib/outreach/readiness-kick";
-import { confirmGuidedStep, holdClient, nightlyGate, readinessRunInProgress, runGuidedStep, setDayChoice, startOver, type ActionResult } from "@/lib/outreach/readiness-server";
+import { confirmGuidedStep, holdClient, nightlyGate, readinessRunInProgress, runGuidedStep, setDayChoice, startOver, syncLoaded, type ActionResult } from "@/lib/outreach/readiness-server";
 import { createServiceClient } from "@/lib/supabase/admin";
 
 // The guided Weekly Readiness page's buttons. Every check of order and state is on the server
@@ -73,4 +73,14 @@ export async function startOverAction(weekStart: string): Promise<ActionResult> 
   const g = await guard(weekStart);
   if (!g.ok) return g;
   return startOver(g.supabase, { weekStart });
+}
+
+/** Step 5: put the contacts Rupert counts as pushed but Instantly doesn't have back in the queue (the ids the admin saw). */
+export async function syncLoadedAction(weekStart: string, clientId: string, ids: string[]): Promise<ActionResult> {
+  const g = await guard(weekStart);
+  if (!g.ok) return g;
+  if (!UUID.test(String(clientId))) return { ok: false, error: "Unknown client." };
+  const list = Array.isArray(ids) ? ids.map(String).filter((id) => UUID.test(id)) : [];
+  if (!list.length) return { ok: false, error: "No contacts to sync." };
+  return syncLoaded(g.supabase, { weekStart, clientId, ids: list, by: g.by });
 }

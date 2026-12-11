@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { confirmStepAction, continueStageAction, runStepAction, setDayChoiceAction, startOverAction } from "@/app/admin/readiness-actions";
+import { confirmStepAction, continueStageAction, runStepAction, setDayChoiceAction, startOverAction, syncLoadedAction } from "@/app/admin/readiness-actions";
 import { StepView } from "@/app/admin/readiness/step-views";
 import { StateIcon } from "@/app/admin/war-room/state-icon";
 import { monthDay } from "@/lib/outreach/readiness";
@@ -174,6 +174,12 @@ export function GuidedFlow({ view, choices, initialStep }: { view: GuidedView; c
     void run(selected);
   };
   const onDayChoice = (clientId: string, day: string, sending: boolean) => act(`day-${clientId}-${day}`, () => setDayChoiceAction(weekStart, clientId, day, sending));
+  // Step 5's Sync: the list is shown before anything changes; the server checks each contact again.
+  const onSync = (clientId: string, company: string, contacts: { id: string; name: string; email: string }[]) => {
+    const list = contacts.map((x) => `• ${x.name} (${x.email})`).join("\n");
+    if (!window.confirm(`${company}: put ${contacts.length === 1 ? "this contact" : `these ${contacts.length} contacts`} back in the queue? They aren't in Instantly and were never sent; their verification is kept.\n\n${list}`)) return;
+    void act(`sync-${clientId}`, () => syncLoadedAction(weekStart, clientId, contacts.map((x) => x.id)));
+  };
   const weekIndex = choices.findIndex((c) => c.weekStart === weekStart);
   const gate = canConfirm(flow, selected, { states: view.clientStates[selected] ?? {}, complete: complete(selected), names: Object.fromEntries(view.clients.map((c) => [c.id, c.company])) });
   const locked = Boolean(busy) || view.lock != null;
@@ -358,6 +364,7 @@ export function GuidedFlow({ view, choices, initialStep }: { view: GuidedView; c
           view={view}
           busy={Boolean(busy) || view.lock != null}
           onDayChoice={onDayChoice}
+          onSync={onSync}
           weekNav={{ prev: weekIndex > 0 ? choices[weekIndex - 1] : null, next: weekIndex >= 0 && weekIndex < choices.length - 1 ? choices[weekIndex + 1] : null }}
         />
       </section>
