@@ -297,14 +297,60 @@ export function requiredOf(input: { slots: number; unsent: number; waiting: numb
   return { ...input, required, shortfall: Math.max(0, required - input.available) };
 }
 
+// ---------------------------------------------------------------------------
+// Accepted shortfalls (CEO, 2026-12-11)
+
+/**
+ * A client's lead shortfall the admin accepted for the week (a limited list agreed with the client):
+ * stored on the week as results["6"].accepted[clientId]. While accepted, every red that comes only
+ * from ready < To add (Leads to add, Replacements, Final list) is a watch carrying the reason, so it
+ * doesn't block Confirm; the push simply has fewer leads. Kept across a re-do of step 6.
+ */
+export type Acceptance = { reason: string; by: string | null; at: string };
+export const DEFAULT_ACCEPT_REASON = "Limited list agreed with client";
+export const ACCEPTED_MARK = " · accepted: ";
+
+export function acceptedOf(results: Record<string, unknown> | null | undefined): Record<string, Acceptance> {
+  const raw = (results?.["6"] as { accepted?: unknown } | undefined)?.accepted;
+  const out: Record<string, Acceptance> = {};
+  if (raw && typeof raw === "object") {
+    for (const [id, v] of Object.entries(raw as Record<string, unknown>)) {
+      const a = v as Partial<Acceptance> | null;
+      if (a && typeof a.reason === "string" && typeof a.at === "string") out[id] = { reason: a.reason, at: a.at, by: typeof a.by === "string" ? a.by : null };
+    }
+  }
+  return out;
+}
+
+/** The week's results with one client's acceptance set (or removed with null); the rest of results["6"] kept. */
+export function withAcceptance(results: Record<string, unknown>, clientId: string, acceptance: Acceptance | null): Record<string, unknown> {
+  const six = (results["6"] && typeof results["6"] === "object" ? results["6"] : {}) as Record<string, unknown>;
+  const accepted = { ...acceptedOf(results) };
+  if (acceptance) accepted[clientId] = acceptance;
+  else delete accepted[clientId];
+  return { ...results, "6": { ...six, accepted } };
+}
+
+/** The reason as stored: trimmed, at most 200 characters, the default when empty. */
+export const acceptReason = (reason: unknown) => String(reason ?? "").trim().slice(0, 200) || DEFAULT_ACCEPT_REASON;
+
+/** A shortfall's cell: a problem, or a watch naming the reason once accepted. */
+function shortCell(short: number, detail: string, fix: string, accepted?: Acceptance | null): Cell {
+  if (accepted) return cell("watch", `${short} short${ACCEPTED_MARK}${accepted.reason}`, `${detail} Shortfall accepted: ${accepted.reason}.`);
+  return cell("problem", `${short} short`, `${detail} ${fix}`);
+}
+
+/** Whether a stored cell is amber only because of an accepted shortfall (the summary names those apart). */
+export const isAcceptedCell = (c: Pick<Cell, "state" | "value"> | null | undefined) => Boolean(c && c.state === "watch" && c.value.includes(ACCEPTED_MARK));
+
 /**
  * Step 6, "Leads to add": To add against Approved and waiting (only those the queue can give this
- * week) → Short by. Short by more than 0 is a problem.
+ * week) → Short by. Short by more than 0 is a problem, unless the shortfall is accepted (a watch).
  */
-export function requiredCell(r: Required): Cell {
+export function requiredCell(r: Required, accepted?: Acceptance | null): Cell {
   const held = r.waiting - r.available;
   const line = `To add ${r.required}; approved and waiting ${r.available}${held > 0 ? ` (${r.waiting} approved, ${held} of them held by the second-contact delay or a repeated address)` : ""}.`;
-  if (r.shortfall > 0) return cell("problem", `${r.shortfall} short`, `${line} Short by ${r.shortfall}: approve more investors, or turn its days off in step 3.`);
+  if (r.shortfall > 0) return shortCell(r.shortfall, `${line} Short by ${r.shortfall}.`, "Approve more investors, accept the shortfall, or turn its days off in step 3.", accepted);
   if (r.required === 0) return cell("ok", "0", `${line} The week is already full: nothing to add.`);
   return cell("ok", String(r.required), line);
 }
@@ -449,6 +495,8 @@ export type SummaryClient = {
   notReached?: FundNotReached[];
   /** Steps confirmed with a watch on this client: "Copy: words differ in Market Fit". */
   watches: string[];
+  /** An accepted shortfall (step 6): how many short then, and why. */
+  accepted?: { short: number; reason: string } | null;
   /** Step 17: leads pushed for the week, and per planned day ("Mon 30, Tue 30"). Null: not pushed. */
   pushed?: number | null;
   pushedByDay?: string | null;
@@ -481,6 +529,7 @@ export function summaryEmail(input: { weekStart: string; clients: SummaryClient[
           ? "- Last lead-prep run: nothing to add, the week was already full"
           : `- Last lead-prep run: ready ${p.ready} of ${p.target} (to add ${p.toAdd} + ${p.spares} spares): verified as listed ${p.asListed} · swapped ${p.swapped} · replaced ${p.replaced}${p.shortBy ? ` · short by ${p.shortBy}` : ""}`,
     );
+    if (c.accepted) lines.push(`- Accepted shortfall: ${c.accepted.short} short (${c.accepted.reason})`);
     if (c.notReached?.length) lines.push("- Funds not reached this week:", ...c.notReached.map((f) => `  · ${f.fund} (${f.person}): ${f.reason}`));
     for (const w of c.watches) lines.push(`- Watch: ${w}`);
     parts.push(lines.join("\n"));
@@ -609,7 +658,7 @@ export type PushNumbers = {
 };
 
 /** Step 17's cell for one client: a failure or a held-back lead is a problem; a short week a watch. */
-export function pushCell(n: PushNumbers): Cell {
+export function pushCell(n: PushNumbers, accepted?: Acceptance | null): Cell {
   const waits = n.waitGoLive ? ` ${n.waitGoLive} more wait for Go Live: the evening push adds them once it is approved.` : "";
   const line = `${n.pushed} pushed now, ${n.already} already loaded, ${n.limit} new-lead slots left at today's caps.${waits} Each lead has a planned day; Instantly decides the real day within its daily limit.`;
   if (n.error) return cell("problem", "Failed", `${n.error} ${line} Re-do pushes only what isn't in Instantly yet.`);
@@ -617,7 +666,7 @@ export function pushCell(n: PushNumbers): Cell {
   if (n.failedRecheck?.length) return cell("problem", `${n.failedRecheck.length} failed`, `Not pushed, failed the re-check: ${n.failedRecheck.slice(0, 3).join("; ")}. Retry failed in Email verification to Swap them (or the nightly run will). ${line}`);
   if (n.limit === 0 && n.pushed === 0) return cell("na", "None", `No slots left for new leads this week. ${line}`);
   if (n.pushed < Math.min(n.limit, n.ready)) return cell("problem", `${n.pushed} / ${Math.min(n.limit, n.ready)}`, `Not every lead went. ${line}`);
-  if (n.pushed < n.limit) return cell("watch", `${n.pushed} / ${n.limit}`, `Fewer verified leads than slots: the week is short by ${n.limit - n.pushed}. ${line}`);
+  if (n.pushed < n.limit) return cell("watch", `${n.pushed} / ${n.limit}`, `Fewer verified leads than slots: the week is short by ${n.limit - n.pushed}.${accepted ? ` Shortfall accepted: ${accepted.reason}.` : ""} ${line}`);
   return cell("ok", String(n.pushed), line);
 }
 
@@ -1337,28 +1386,28 @@ export function replaceComplete(rows: LeadRow[], clients: PrepClient[], held: st
  * The lead-prep cell (Replacements and Final list): short of To add is a problem; under the target
  * (spares short) a watch. `toAdd` 0: nothing to add.
  */
-export function prepCell(p: LeadPrep, toAdd: number, opts: { replacing?: boolean } = {}): Cell {
+export function prepCell(p: LeadPrep, toAdd: number, opts: { replacing?: boolean; accepted?: Acceptance | null } = {}): Cell {
   const spares = Math.max(0, p.target - toAdd);
   const line = `Ready ${p.ready} of ${p.target} (To add ${toAdd} + ${spares} spares): verified as listed ${p.asListed}, swapped ${p.swapped}, replaced ${p.replaced}.`;
   if (opts.replacing && (p.checking || p.toReplace)) return cell("pending", `${p.ready} / ${p.target}`, `Replacing: ${line}`);
   if (toAdd === 0) return cell("na", "None to add", "The week is already full: nothing to add.");
   const left = p.notReplaced ? ` ${p.notReplaced} not replaced: the pipeline has no one left.` : p.toReplace ? ` ${p.toReplace} still to replace.` : "";
   const errors = p.errors ? ` ${p.errors} couldn't be checked: Retry failed.` : "";
-  if (p.ready < toAdd) return cell("problem", `${toAdd - p.ready} short`, `${line} Short of To add by ${toAdd - p.ready}.${left}${errors} Approve more investors, or turn its days off in step 3.`);
+  if (p.ready < toAdd) return shortCell(toAdd - p.ready, `${line} Short of To add by ${toAdd - p.ready}.${left}${errors}`, "Approve more investors, or turn its days off in step 3.", opts.accepted);
   if (p.ready < p.target) return cell("watch", `${p.ready} / ${p.target}`, `${line} ${p.target - p.ready} spare${p.target - p.ready === 1 ? "" : "s"} short.${left}${errors}`);
   if (p.errors) return cell("watch", `${p.ready} / ${p.target}`, `${line}${errors}`);
   return cell("ok", `${p.ready} / ${p.target}`, line);
 }
 
 /** Replacements' cell: "Nothing to replace" when no lead needed one; else the lead-prep cell. */
-export function replaceCell(rows: LeadRow[], input: { toAdd: number; target: number; exhausted: boolean }): Cell {
+export function replaceCell(rows: LeadRow[], input: { toAdd: number; target: number; exhausted: boolean; accepted?: Acceptance | null }): Cell {
   const p = leadPrep(rows, { target: input.target, exhausted: input.exhausted });
   const replacing = !input.exhausted && (rows.some((r) => isReplacementRow(r) && pendingIn(r)) || p.toReplace > 0);
   if (!rows.some(isReplacementRow) && p.toReplace === 0 && p.notReplaced === 0 && !replacing) {
-    const base = prepCell(p, input.toAdd);
+    const base = prepCell(p, input.toAdd, { accepted: input.accepted });
     return base.state === "ok" || base.state === "na" ? cell(base.state, "Nothing to replace", `Nothing to replace. ${base.detail}`) : base;
   }
-  return prepCell(p, input.toAdd, { replacing });
+  return prepCell(p, input.toAdd, { replacing, accepted: input.accepted });
 }
 
 /** The Final list table's row for one client (one row per client, plus a totals row). */
