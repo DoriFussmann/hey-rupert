@@ -5,7 +5,7 @@ import { Fragment, useState } from "react";
 import { StateIcon } from "@/app/admin/war-room/state-icon";
 import { dayLabel, dayShort, monthDay, type StepResult } from "@/lib/outreach/readiness";
 import { NotReached } from "@/app/admin/readiness/lead-table";
-import { TOO_LATE, finalTotals, isChecked, paceTotals, scopeDays, stepKey, weekCalendar, type DayChoices, type FinalRow, type FundNotReached, type PaceCell, type Required } from "@/lib/outreach/readiness-flow";
+import { TOO_LATE, finalTotals, isChecked, paceTotals, stepKey, weekCalendar, type DayChoices, type FinalRow, type FundNotReached, type PaceCell, type Required } from "@/lib/outreach/readiness-flow";
 import type { GuidedView } from "@/lib/outreach/readiness-server";
 
 // The clients-by-days tables and the math tables of the guided Weekly Readiness page (steps 1 to 6).
@@ -18,10 +18,8 @@ export const td = "border-t border-border px-sm py-xs";
 export const num = "border-t border-border px-sm py-xs text-right font-mono text-[13px] text-heading";
 const op = "border-t border-border px-[2px] py-xs text-center font-mono text-[13px] text-secondary";
 
-type Client = GuidedView["clients"][number];
 const resultOf = (view: GuidedView, clientId: string, n: number): StepResult | undefined => view.results[clientId]?.[stepKey(n)];
 const dataOf = <T,>(view: GuidedView, clientId: string, n: number) => resultOf(view, clientId, n)?.data as T | undefined;
-const startLine = (c: Client, weekStart: string) => (c.startDay && c.startDay >= weekStart ? `Starts ${dayLabel(c.startDay)}` : "Live");
 
 function Computing() {
   return <p className="text-body-sm text-secondary">Computing…</p>;
@@ -82,31 +80,32 @@ function DayHead({ weekStart }: { weekStart: string }) {
   );
 }
 
-/** Step 2: one row per client: its status, whether it sends each day, and its Hold-out toggle. */
-export function Step2({ view, busy, onHold }: { view: GuidedView; busy: boolean; onHold: (clientId: string, company: string, hold: boolean) => void }) {
-  if (view.clients.length === 0) return <p className="text-body-sm text-secondary">No campaign is live.</p>;
+/**
+ * Step 2: one row per client (every non-archived client, Test Pilots marked) and whether it sends this
+ * week: "Sending" with its days, or "Not sending" with the reason. The clients sending are the week's
+ * scope: every later step covers only them.
+ */
+export function Step2({ view }: { view: GuidedView }) {
+  const rows = view.scopeRows ?? [];
+  if (rows.length === 0) return <p className="text-body-sm text-secondary">No clients.</p>;
   return (
     <table className="w-full border-collapse text-[13px]">
       <thead>
         <tr>
           <th className={th}>Client</th>
-          <th className={th}>Status</th>
-          <DayHead weekStart={view.weekStart} />
-          <th className={thc}>Hold Out</th>
+          <th className={th}>This Week</th>
         </tr>
       </thead>
       <tbody>
-        {view.clients.map((c) => (
-          <tr key={c.id} className={c.held ? "text-muted" : ""}>
-            <td className={`${td} font-medium ${c.held ? "line-through" : "text-heading"}`}>{c.company}</td>
-            <td className={`${td} whitespace-nowrap text-secondary`}>{startLine(c, view.weekStart)}</td>
-            {scopeDays(view.weekStart, c.startDay).map((d) => (
-              <td key={d.day} className={`${td} text-center`} title={d.reason ?? "Sends"}>
-                {d.sending ? <span aria-label="Sends" className="inline-block h-[8px] w-[8px] rounded-full bg-primary" /> : <span className="text-[11px] text-secondary">off</span>}
-              </td>
-            ))}
-            <td className={`${td} text-center`}>
-              <input type="checkbox" aria-label={`Hold ${c.company} out of this week`} checked={c.held} disabled={busy} onChange={(e) => onHold(c.id, c.company, e.target.checked)} />
+        {rows.map((r) => (
+          <tr key={r.id} className={r.status.sending ? "" : "text-secondary"}>
+            <td className={`${td} font-medium ${r.status.sending ? "text-heading" : ""}`}>
+              {r.company}
+              {r.testPilot ? <span className="ml-xs rounded-full bg-background px-sm text-[11px] font-normal text-secondary">Test Pilot</span> : null}
+            </td>
+            <td className={td}>
+              <span className={r.status.sending ? "text-heading" : ""}>{r.status.sending ? "Sending" : "Not sending"}</span>
+              <span className="text-secondary"> · {r.status.reason}</span>
             </td>
           </tr>
         ))}
@@ -124,6 +123,20 @@ function SoftLaunchIcon({ hint }: { hint: string }) {
     </svg>
   );
 }
+
+/** Full pace from Send Day 11, planned before Go Live is approved (approved on the day-10 email). */
+function GoLiveForecastIcon({ hint }: { hint: string }) {
+  return (
+    <svg role="img" aria-label={hint} width="12" height="12" viewBox="0 0 12 12" className="inline-block">
+      <title>{hint}</title>
+      <circle cx="6" cy="6" r="5.25" fill="none" stroke="#2F5A3F" strokeWidth="1.2" />
+      <path d="M6 8.6V3.6M3.9 5.6 6 3.4l2.1 2.2" fill="none" stroke="#2F5A3F" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+/** Step 3's cell layout, shared by the client rows and the totals row so the columns line up: [checkbox][number][icon]. */
+const paceGrid = "inline-grid grid-cols-[16px_30px_14px] items-center gap-[4px]";
 
 /**
  * Step 3: a checkbox per client and day, with the emails that day would send (15 or 30, Soft Launch
@@ -169,14 +182,24 @@ export function Step3({ view, busy, onDayChoice }: { view: GuidedView; busy: boo
                     ? `Off by default: ${cell.offReason}`
                     : cell.offReason
                       ? `${cell.offReason}: sending anyway`
-                      : undefined;
+                      : cell.forecast
+                        ? (cell.paceHint ?? undefined)
+                        : undefined;
               return (
                 <td key={d.day} className={`${td} whitespace-nowrap text-center`} title={title}>
                   {/* Fixed columns: [checkbox][number][icon slot], so boxes and numbers line up down the table. */}
-                  <label className="inline-grid grid-cols-[16px_22px_14px] items-center gap-[4px]">
+                  <label className={paceGrid}>
                     <input type="checkbox" aria-label={`${c.company} sends on ${dayLabel(d.day)}`} checked={checked} disabled={frozen || cell.locked || cell.tooLate || set !== undefined} onChange={(e) => onDayChoice(c.id, d.day, e.target.checked)} />
                     <span className={`text-right font-mono ${checked ? "text-heading" : "text-muted line-through"}`}>{cell.cap}</span>
-                    <span className="flex justify-center">{cell.warmup ? <SoftLaunchIcon hint={cell.paceHint ?? "Soft Launch"} /> : set !== undefined ? <span aria-label="Set on This Week" className="text-[10px] text-secondary">TW</span> : null}</span>
+                    <span className="flex justify-center">
+                      {cell.forecast ? (
+                        <GoLiveForecastIcon hint={cell.paceHint ?? "Full pace from day 11 once Go Live is approved"} />
+                      ) : cell.warmup ? (
+                        <SoftLaunchIcon hint={cell.paceHint ?? "Soft Launch"} />
+                      ) : set !== undefined ? (
+                        <span aria-label="Set on This Week" className="text-[10px] text-secondary">TW</span>
+                      ) : null}
+                    </span>
                   </label>
                 </td>
               );
@@ -187,8 +210,13 @@ export function Step3({ view, busy, onDayChoice }: { view: GuidedView; busy: boo
         <tr>
           <td className={`${td} text-label uppercase tracking-label text-secondary`}>All clients</td>
           {days.map((d) => (
-            <td key={d.day} className={`${num} text-center`}>
-              {totals.perDay[d.day] ?? 0}
+            <td key={d.day} className={`${td} whitespace-nowrap text-center`}>
+              {/* The same [checkbox][number][icon] grid as the rows above, so each total sits under its day's numbers. */}
+              <span className={paceGrid}>
+                <span aria-hidden="true" />
+                <span className="text-right font-mono text-[13px] text-heading">{totals.perDay[d.day] ?? 0}</span>
+                <span aria-hidden="true" />
+              </span>
             </td>
           ))}
           <td className={`${num} font-medium`}>{totals.total}</td>

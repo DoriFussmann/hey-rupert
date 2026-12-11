@@ -43,25 +43,22 @@ function NotRun() {
 }
 
 
-function HeldTag({ client }: { client: Client }) {
-  return client.held ? <span className="ml-xs rounded-full bg-background px-sm text-[11px] text-secondary">Held out</span> : null;
-}
 
 /** Each client's state, value and detail for a step: the default view. */
 function ClientCells({ n, view, extra }: { n: number; view: GuidedView; extra?: (c: Client, r: StepResult) => ReactNode }) {
-  const rows = view.clients.map((c) => ({ c, r: resultOf(view, c.id, n) }));
+  // Only the clients sending this week (step 2).
+  const rows = view.clients.filter((c) => !c.held).map((c) => ({ c, r: resultOf(view, c.id, n) }));
   if (rows.every((x) => !x.r)) return <NotRun />;
   return (
     <ul className="grid gap-sm">
       {rows.map(({ c, r }) => (
-        <li key={c.id} className={`rounded-md border border-border p-sm ${c.held ? "opacity-60" : ""}`}>
+        <li key={c.id} className="rounded-md border border-border p-sm">
           <div className="flex items-center gap-sm">
             <StateIcon state={r?.state ?? "pending"} size={18} />
             <span className="text-[13px] font-medium text-heading">{c.company}</span>
-            <HeldTag client={c} />
             {r ? <span className="ml-auto font-mono text-[13px] text-heading">{r.value}</span> : null}
           </div>
-          <p className="mt-xs text-[13px] text-body">{r ? r.detail : c.held ? "Held out: not run for this client." : "Not run for this client."}</p>
+          <p className="mt-xs text-[13px] text-body">{r ? r.detail : "Not run for this client."}</p>
           {r && extra ? extra(c, r) : null}
         </li>
       ))}
@@ -70,42 +67,16 @@ function ClientCells({ n, view, extra }: { n: number; view: GuidedView; extra?: 
 }
 
 
-/** Step 1: the Daily Check's lessons from the week before, per client (nothing shown when there are none). */
-function LastWeekLessons({ view }: { view: GuidedView }) {
-  const names = new Map(view.clients.map((c) => [c.id, c.company]));
-  const rows = view.lessons.filter((l) => l.lessons.length && names.has(l.clientId));
-  if (!rows.length) return null;
-  return (
-    <div className="mb-md rounded-md border border-warning/40 bg-background p-sm text-[13px]">
-      <p className="text-label uppercase tracking-label text-secondary">Lessons from last week</p>
-      <ul className="mt-xs grid gap-xs">
-        {rows.map((r) => (
-          <li key={r.clientId}>
-            <span className="font-medium text-heading">{names.get(r.clientId)}</span>
-            <ul className="ml-md list-disc text-body">
-              {r.lessons.map((l) => (
-                <li key={l}>{l}</li>
-              ))}
-            </ul>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
 export function StepView({
   n,
   view,
   busy,
-  onHold,
   onDayChoice,
   weekNav,
 }: {
   n: number;
   view: GuidedView;
   busy: boolean;
-  onHold: (clientId: string, company: string, hold: boolean) => void;
   onDayChoice: (clientId: string, day: string, sending: boolean) => void;
   weekNav: { prev: { weekStart: string; label: string } | null; next: { weekStart: string; label: string } | null };
 }) {
@@ -113,19 +84,18 @@ export function StepView({
     case 1:
       return (
         <Frame n={1} view={view}>
-          <LastWeekLessons view={view} />
           <Step1 view={view} weekNav={weekNav} />
         </Frame>
       );
     case 2:
       return (
-        <Frame n={2} view={view}>
-          <Step2 view={view} busy={busy} onHold={onHold} />
+        <Frame n={2} view={view} note="A client is in this week when it sends at least one day of it. Every later step covers only the clients sending. To take a client out, turn its days off in step 3 or on the War Room's This Week tab.">
+          <Step2 view={view} />
         </Frame>
       );
     case 3:
       return (
-        <Frame n={3} view={view} note={`${view.flow.confirmed[3] ? "Confirmed: these days apply to sending. Change them to edit." : "Uncheck a day to send nothing that day (as on a holiday); check a holiday to send anyway. Applies once confirmed."} A day marked TW was set on the War Room's This Week tab: it applies already, whatever happens here, and is changed there.`}>
+        <Frame n={3} view={view} note={`${view.flow.confirmed[3] ? "Confirmed: these days apply to sending. Change them to edit." : "Uncheck a day to send nothing that day (as on a holiday); check a holiday to send anyway. Applies once confirmed."} A day marked TW was set on the War Room's This Week tab: it applies already, whatever happens here, and is changed there. The arrow marks full pace from Send Day 11 planned before Go Live is approved: later steps prepare leads for it, and step 17 loads only today's cap (15) until approval.`}>
           <Step3 view={view} busy={busy} onDayChoice={onDayChoice} />
         </Frame>
       );
@@ -184,7 +154,7 @@ export function StepView({
         </Frame>
       );
     case 14: {
-      const rows = view.clients.map((c) => ({ c, r: resultOf(view, c.id, n) }));
+      const rows = view.clients.filter((c) => !c.held).map((c) => ({ c, r: resultOf(view, c.id, n) }));
       if (rows.every((x) => !x.r)) return <Frame n={n} view={view}><NotRun /></Frame>;
       const kpi = (k: BounceKpi | undefined) =>
         k ? (
@@ -216,13 +186,12 @@ export function StepView({
                 const fromText = old ? countsIn(r.detail) : null;
                 const d = old ? { recent: fromText ? bounceKpi(fromText.of, fromText.a) : null, total: undefined } : stored;
                 return (
-                  <tr key={c.id} className={c.held ? "opacity-60" : ""} title={r?.detail ?? ""}>
+                  <tr key={c.id} title={r?.detail ?? ""}>
                     <td className={td}>
                       <span className="inline-flex items-center gap-xs">
                         <StateIcon state={r?.state ?? "pending"} size={16} />
                         {c.company}
-                        <HeldTag client={c} />
-                      </span>
+                                  </span>
                     </td>
                     <td className={`${td} text-right`}>{r ? kpi(d.recent) : "—"}</td>
                     <td className={`${td} text-right`}>{!r ? "—" : old ? <span className="text-secondary">Loading…</span> : kpi(d.total)}</td>
@@ -293,14 +262,22 @@ export function StepView({
               n={17}
               view={view}
               extra={(c) => {
-                const d = dataOf<{ perCampaign?: Record<string, number>; byDay?: string; weekPushed?: number }>(view, c.id, 17);
+                const d = dataOf<{ perCampaign?: Record<string, number>; byDay?: string; weekPushed?: number; waitGoLive?: number; waitGoLiveByDay?: string | null; waitGoLiveLeads?: string[] }>(view, c.id, 17);
                 if (!d) return null;
                 return (
-                  <p className="mt-xs text-[12px] text-secondary">
-                    In Instantly for the week: <span className="font-mono text-heading">{d.weekPushed ?? 0}</span>
-                    {d.byDay ? ` (planned ${d.byDay})` : ""}
-                    {d.perCampaign && Object.keys(d.perCampaign).length ? ` · this run: ${Object.entries(d.perCampaign).map(([k, v]) => `${k} ${v}`).join(", ")}` : ""}
-                  </p>
+                  <>
+                    <p className="mt-xs text-[12px] text-secondary">
+                      In Instantly for the week: <span className="font-mono text-heading">{d.weekPushed ?? 0}</span>
+                      {d.byDay ? ` (planned ${d.byDay})` : ""}
+                      {d.perCampaign && Object.keys(d.perCampaign).length ? ` · this run: ${Object.entries(d.perCampaign).map(([k, v]) => `${k} ${v}`).join(", ")}` : ""}
+                    </p>
+                    {d.waitGoLive ? (
+                      <p className="mt-xs text-[12px] text-[#2F5A3F]" title={d.waitGoLiveLeads?.join("; ")}>
+                        Waiting for Go Live: <span className="font-mono">{d.waitGoLive}</span> verified {d.waitGoLive === 1 ? "lead" : "leads"}
+                        {d.waitGoLiveByDay ? ` (planned ${d.waitGoLiveByDay})` : ""}, not pushed: the evening push adds them once Go Live is approved on the day-10 email.
+                      </p>
+                    ) : null}
+                  </>
                 );
               }}
             />
@@ -322,6 +299,7 @@ export function StepView({
                         Will push <span className="font-mono text-heading">{p.leads.length}</span> of <span className="font-mono">{p.limit}</span> slots
                         {byCampaign.size ? ` · ${Array.from(byCampaign.entries()).map(([k, v]) => `${k} ${v}`).join(", ")}` : ""}
                         {p.already ? ` · ${p.already} already in Instantly` : ""}
+                        {p.waiting?.length ? ` · ${p.waiting.length} wait for Go Live` : ""}
                       </span>
                     </div>
                     {p.error ? <p className="text-[13px] text-error">{p.error}</p> : null}
@@ -330,7 +308,12 @@ export function StepView({
                         Won&apos;t be pushed, failed the re-check (Retry failed in Email verification to Swap them): {p.failedRecheck.join("; ")}
                       </p>
                     ) : null}
-                    {p.leads.length ? (
+                    {p.waiting?.length ? (
+                      <p className="text-[13px] text-[#2F5A3F]">
+                        {p.waiting.length} verified {p.waiting.length === 1 ? "lead waits" : "leads wait"} for Go Live: {p.waiting.length === 1 ? "its day is" : "their days are"} planned at full pace from Send Day 11, but Instantly&apos;s cap stays 15 until Go Live is approved on the day-10 email. They stay verified and unpushed; the evening push adds them once it is approved.
+                      </p>
+                    ) : null}
+                    {p.leads.length || p.waiting?.length ? (
                       <table className="mt-xs w-full border-collapse text-[13px]">
                         <thead>
                           <tr>
@@ -349,6 +332,16 @@ export function StepView({
                               <td className={td}>{l.campaign}</td>
                               <td className={`${td} font-mono text-[12px]`}>
                                 {dayShort(l.plannedDay)} {l.plannedDay.slice(5)}
+                              </td>
+                            </tr>
+                          ))}
+                          {p.waiting?.map((l) => (
+                            <tr key={l.id} className="text-secondary" title="Verified, not pushed now: this day's full pace waits for Go Live. The evening push adds it once Go Live is approved on the day-10 email.">
+                              <td className={td}>{l.person}</td>
+                              <td className={td}>{l.fund}</td>
+                              <td className={td}>{l.campaign}</td>
+                              <td className={`${td} font-mono text-[12px]`}>
+                                {dayShort(l.plannedDay)} {l.plannedDay.slice(5)} <span className="font-sans text-[#2F5A3F]">· waits for Go Live</span>
                               </td>
                             </tr>
                           ))}

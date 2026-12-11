@@ -1,14 +1,15 @@
 // The guided Weekly Readiness flow: the admin walks the week's steps by hand. Every step runs only
 // when clicked, shows its result, and the next step opens only after Confirm. One Confirm per step
-// covers every client; a problem (red) on any client not held out blocks it; a watch (amber) or
-// n/a doesn't. "Hold this client out of this week" takes a client out of every later step. Pure
+// covers every client; a problem (red) on any client in the week blocks it; a watch (amber) or
+// n/a doesn't. A client is in the week when it sends at least one day of it (weekScope; Hold out
+// was removed on 2026-12-11, a stored hold still counts as out). Pure
 // module: the step list, the gating, the week, the per-client rules of the new steps, the lead
 // stages' progress and the summary email. Loading and running: readiness-server.ts.
 // Step 17 pushes the week to Instantly (the only step that writes there); 18 checks it landed.
 
-import { addDays, firstEmailDay } from "./live.ts";
+import { addDays, firstEmailDay, nthSendingDay, softLaunchDays, type LiveSettings, type PaceGate, type SendDayHolds } from "./live.ts";
 import { federalHolidayOn } from "./holidays.ts";
-import { currentWeekStart, dayLabel, monthDay, targetWeekStart, type StepResult, type WeekPlan } from "./readiness.ts";
+import { currentWeekStart, dayLabel, dayShort, monthDay, targetWeekStart, type StepResult, type WeekPlan } from "./readiness.ts";
 import type { Cell, CellState } from "./war-room.ts";
 
 // ---------------------------------------------------------------------------
@@ -176,7 +177,7 @@ export function canConfirm(flow: FlowState, n: number, input: { states: ClientSt
   const missing = Object.entries(input.states).filter(([id, state]) => !state && !flow.held.includes(id));
   if (missing.length) return { ok: false, reason: `Not run for ${missing.map(([id]) => input.names?.[id] ?? "a client").join(", ")}: re-do the step.` };
   const blocked = ALERT_ONLY_STEPS.has(n) ? [] : Object.entries(input.states).filter(([id, state]) => state === "problem" && !flow.held.includes(id));
-  if (blocked.length) return { ok: false, reason: `${blocked.length === 1 ? "A client has" : `${blocked.length} clients have`} a problem: fix it and re-do the step, or hold the client out of this week.` };
+  if (blocked.length) return { ok: false, reason: `${blocked.length === 1 ? "A client has" : `${blocked.length} clients have`} a problem: fix it and re-do the step, or turn its days off in step 3 to take it out of this week.` };
   return { ok: true };
 }
 
@@ -303,7 +304,7 @@ export function requiredOf(input: { slots: number; unsent: number; waiting: numb
 export function requiredCell(r: Required): Cell {
   const held = r.waiting - r.available;
   const line = `To add ${r.required}; approved and waiting ${r.available}${held > 0 ? ` (${r.waiting} approved, ${held} of them held by the second-contact delay or a repeated address)` : ""}.`;
-  if (r.shortfall > 0) return cell("problem", `${r.shortfall} short`, `${line} Short by ${r.shortfall}: approve more investors, or hold the client out of this week.`);
+  if (r.shortfall > 0) return cell("problem", `${r.shortfall} short`, `${line} Short by ${r.shortfall}: approve more investors, or turn its days off in step 3.`);
   if (r.required === 0) return cell("ok", "0", `${line} The week is already full: nothing to add.`);
   return cell("ok", String(r.required), line);
 }
@@ -311,7 +312,7 @@ export function requiredCell(r: Required): Cell {
 /** Step 11: verified against required; short is a problem. */
 export function finalCell(input: { required: number; verified: number }): Cell {
   if (input.required === 0) return cell("na", "None to add", "The week is already full: nothing to add.");
-  if (input.verified < input.required) return cell("problem", `${input.verified} / ${input.required}`, `${input.verified} of the ${input.required} to add are verified: short by ${input.required - input.verified}. Re-do the checks, approve more investors, or hold the client out.`);
+  if (input.verified < input.required) return cell("problem", `${input.verified} / ${input.required}`, `${input.verified} of the ${input.required} to add are verified: short by ${input.required - input.verified}. Re-do the checks, approve more investors, or turn its days off in step 3.`);
   return cell("ok", `${input.verified} / ${input.required}`, `All ${input.required} to add are verified.`);
 }
 
@@ -437,7 +438,10 @@ export function redoStageRows(rows: LeadRow[], stage: Stage): LeadRow[] {
 
 export type SummaryClient = {
   company: string;
+  /** Not in this week (not sending any day of it, or held out in a week stored before). */
   held: boolean;
+  /** Why it isn't in this week (weekScope's reason). */
+  outReason?: string | null;
   sendingDays: string;
   /** The Final list's lead prep (null: not computed). */
   prep: FinalRow | null;
@@ -448,12 +452,15 @@ export type SummaryClient = {
   /** Step 17: leads pushed for the week, and per planned day ("Mon 30, Tue 30"). Null: not pushed. */
   pushed?: number | null;
   pushedByDay?: string | null;
+  /** Step 17: verified leads not pushed because their day's full pace waits for Go Live, and their planned days. */
+  waitGoLive?: number | null;
+  waitGoLiveByDay?: string | null;
 };
 
 export function summaryEmail(input: { weekStart: string; clients: SummaryClient[]; portalUrl: string; pushAvailable: boolean; /** An earlier summary for this week was sent: this one replaces it. */ updated?: boolean }) {
   const active = input.clients.filter((c) => !c.held);
   const held = input.clients.filter((c) => c.held);
-  const subject = `${input.updated ? "Updated: " : ""}Weekly Readiness · week of ${monthDay(input.weekStart)} · ${active.length} ${active.length === 1 ? "client" : "clients"} ready${held.length ? `, ${held.length} held out` : ""}`;
+  const subject = `${input.updated ? "Updated: " : ""}Weekly Readiness · week of ${monthDay(input.weekStart)} · ${active.length} ${active.length === 1 ? "client" : "clients"} ready${held.length ? `, ${held.length} not sending` : ""}`;
   const parts: string[] = [subject];
   if (input.updated) parts.push("This replaces the summary sent earlier for this week: a step was re-done since.");
   const num = (n: number | null) => (n == null ? "–" : String(n));
@@ -466,6 +473,7 @@ export function summaryEmail(input: { weekStart: string; clients: SummaryClient[
     // The week first: what is in Instantly for it. Then the last lead-prep run, labelled as such (after a
     // top-up it covers only the leads added in that run, not the whole week).
     if (input.pushAvailable) lines.push(c.pushed == null ? "- Not pushed this week" : `- In Instantly for the week: ${c.pushed} new ${c.pushed === 1 ? "lead" : "leads"}${c.pushedByDay ? ` (planned ${c.pushedByDay}; Instantly decides the real day)` : ""}`);
+    if (input.pushAvailable && c.waitGoLive) lines.push(`- Waiting for Go Live: ${c.waitGoLive} verified ${c.waitGoLive === 1 ? "lead" : "leads"} not pushed${c.waitGoLiveByDay ? ` (planned ${c.waitGoLiveByDay})` : ""}; the evening push adds them once Go Live is approved on the day-10 email`);
     lines.push(
       !p
         ? `- Lead prep: ${num(null)}`
@@ -477,7 +485,7 @@ export function summaryEmail(input: { weekStart: string; clients: SummaryClient[
     for (const w of c.watches) lines.push(`- Watch: ${w}`);
     parts.push(lines.join("\n"));
   }
-  if (held.length) parts.push(`Held out of this week: ${held.map((c) => c.company).join(", ")}.`);
+  if (held.length) parts.push(`Not sending this week: ${held.map((c) => (c.outReason ? `${c.company} (${c.outReason})` : c.company)).join(", ")}.`);
   if (!input.pushAvailable) parts.push("The push to Instantly (steps 17 and 18) isn't available yet: this flow pushed nothing. The nightly push adds each day's leads as before.");
   parts.push(`Open: ${input.portalUrl}/admin/readiness?week=${input.weekStart}`);
   return { subject, text: parts.join("\n\n") };
@@ -595,12 +603,15 @@ export type PushNumbers = {
   held: string[];
   /** Not pushed: failed the re-check just before the push (bounced since, or removed), left for a Swap. */
   failedRecheck?: string[];
+  /** Verified leads planned for days whose full pace waits for Go Live: not pushed now (goLivePushSplit). */
+  waitGoLive?: number;
   error: string | null;
 };
 
 /** Step 17's cell for one client: a failure or a held-back lead is a problem; a short week a watch. */
 export function pushCell(n: PushNumbers): Cell {
-  const line = `${n.pushed} pushed now, ${n.already} already loaded, ${n.limit} new-lead slots left. Each lead has a planned day; Instantly decides the real day within its daily limit.`;
+  const waits = n.waitGoLive ? ` ${n.waitGoLive} more wait for Go Live: the evening push adds them once it is approved.` : "";
+  const line = `${n.pushed} pushed now, ${n.already} already loaded, ${n.limit} new-lead slots left at today's caps.${waits} Each lead has a planned day; Instantly decides the real day within its daily limit.`;
   if (n.error) return cell("problem", "Failed", `${n.error} ${line} Re-do pushes only what isn't in Instantly yet.`);
   if (n.held.length) return cell("problem", `${n.held.length} held`, `Held back: ${n.held.slice(0, 3).join("; ")}. ${line}`);
   if (n.failedRecheck?.length) return cell("problem", `${n.failedRecheck.length} failed`, `Not pushed, failed the re-check: ${n.failedRecheck.slice(0, 3).join("; ")}. Retry failed in Email verification to Swap them (or the nightly run will). ${line}`);
@@ -689,6 +700,98 @@ export function scopeDays(weekStart: string, sendStartDay: string | null) {
   });
 }
 
+/** A client's place in the week (step 2): sending at least one day, or not and why. */
+export type ScopeStatus = { sending: boolean; days: number; reason: string };
+
+/**
+ * Step 2, "Clients in scope" (CEO, 2026-12-11; replaces Hold out): a client is in the week when it
+ * sends at least one day of it, by its live state and its merged day choices (This Week, and step 3's
+ * once confirmed). Not sending, with the first reason that applies: not live yet, a Test Pilot (not
+ * prepared here), stopped or paused, held out (a week stored before Hold out was removed), starting
+ * after the week, or every day off (before the start, a holiday, turned off).
+ */
+export function weekScope(input: {
+  weekStart: string;
+  live: boolean;
+  testPilot?: boolean;
+  sendStartDay: string | null;
+  paused?: boolean;
+  stoppedBy?: string | null;
+  held?: boolean;
+  choices?: Record<string, boolean>;
+}): ScopeStatus {
+  const out = (reason: string): ScopeStatus => ({ sending: false, days: 0, reason });
+  if (!input.live) return out("Not live yet");
+  if (input.testPilot) return out("Test Pilot: Weekly Readiness doesn't prepare Test Pilots");
+  if (input.stoppedBy) return out(`Stopped by ${input.stoppedBy === "client" ? "the client" : "Rupert"}`);
+  if (input.paused) return out("Paused");
+  if (input.held) return out("Held out (set on this week before Hold out was removed)");
+  const weekEnd = addDays(input.weekStart, 4);
+  if (input.sendStartDay && input.sendStartDay > weekEnd) return out(`Starts ${dayLabel(input.sendStartDay)}, after this week`);
+  const days = scopeDays(input.weekStart, input.sendStartDay).map((d) => {
+    const before = Boolean(input.sendStartDay && d.day < input.sendStartDay);
+    const choice = before ? undefined : input.choices?.[d.day];
+    const sending = before ? false : choice ?? d.sending;
+    const why = sending ? null : before ? "before the start" : choice === false ? "turned off" : (d.reason ?? "off");
+    return { day: d.day, sending, why };
+  });
+  const sending = days.filter((d) => d.sending).length;
+  const offText = days
+    .filter((d) => !d.sending)
+    .map((d) => `${dayShort(d.day)} ${d.why}`)
+    .join(", ");
+  if (sending === 0) return out(`Every day off: ${offText}`);
+  return { sending: true, days: sending, reason: `${sending} ${sending === 1 ? "day" : "days"}${offText ? ` (off: ${offText})` : ""}` };
+}
+
+/**
+ * Step 3's Soft Launch forecast (CEO, 2026-12-11): a client whose Send Day 11 falls in the week and
+ * whose Go Live isn't approved yet is planned at full pace from day 11 (the CEO approves Go Live on
+ * the day-10 email). Returns that day, or null (approved already, no Soft Launch, or day 11 not in
+ * the week). The real caps stay at the Soft Launch pace until approval: step 17 loads only those.
+ */
+export function goLiveForecastFrom(input: { start: string | null; settings: Pick<LiveSettings, "ramp"> & { full_pace_from?: string | null }; weekStart: string; holds?: SendDayHolds | null }): string | null {
+  if (!input.start || input.settings.full_pace_from) return null;
+  const days = softLaunchDays(input.settings);
+  if (days === 0) return null;
+  const first = nthSendingDay(input.start, days + 1, input.holds);
+  return first >= input.weekStart && first <= addDays(input.weekStart, 4) ? first : null;
+}
+
+/** The settings the week is planned with: Go Live assumed from `from` (goLiveForecastFrom), else as they are. */
+export function forecastSettings<T extends PaceGate>(settings: T, from: string | null): T {
+  return from ? { ...settings, full_pace_from: from } : settings;
+}
+
+/** Step 3's hover on a day planned at full pace before Go Live is approved. */
+export const goLiveForecastHint = (cap: number) => `${cap} from day 11 once Go Live is approved on the day-10 email`;
+
+/**
+ * Step 17's per-day push cap (CEO, 2026-12-11): the week is planned at step 3's numbers, but a day
+ * whose full pace waits for Go Live (on or after `forecastFrom`) is loaded only up to its real room
+ * (`realRoom`: the plan's new-lead slots at the real cap, 15). `days`: the planned day of each lead
+ * to push, in order (plannedDays up to To add). `push`: the days that go now, in order; `wait`: the
+ * slots left for the evening push once Go Live is approved (it fills each day up to 30 then).
+ */
+export function goLivePushSplit(input: { days: readonly string[]; realRoom: Record<string, number>; forecastFrom: string | null }): { push: string[]; wait: string[] } {
+  if (!input.forecastFrom) return { push: [...input.days], wait: [] };
+  const push: string[] = [];
+  const wait: string[] = [];
+  const taken = new Map<string, number>();
+  for (const d of input.days) {
+    if (d < input.forecastFrom) {
+      push.push(d);
+      continue;
+    }
+    const n = taken.get(d) ?? 0;
+    if (n < Math.max(0, input.realRoom[d] ?? 0)) {
+      push.push(d);
+      taken.set(d, n + 1);
+    } else wait.push(d);
+  }
+  return { push, wait };
+}
+
 /**
  * Step 3: one client's day as the table shows it. `cap` is the pace that day would have if it sends.
  * `locked`: before the campaign's start (it can't send). `tooLate`: its leads are already loaded
@@ -701,6 +804,8 @@ export type PaceCell = {
   warmup: boolean;
   /** "Soft Launch · day 7 of 10". */
   paceHint?: string | null;
+  /** Planned at full pace from day 11 before Go Live is approved (goLiveForecastFrom); `paceHint` says so. */
+  forecast?: boolean;
   defaultSending: boolean;
   offReason: string | null;
   locked: boolean;
@@ -1188,7 +1293,7 @@ export function prepCell(p: LeadPrep, toAdd: number, opts: { replacing?: boolean
   if (toAdd === 0) return cell("na", "None to add", "The week is already full: nothing to add.");
   const left = p.notReplaced ? ` ${p.notReplaced} not replaced: the pipeline has no one left.` : p.toReplace ? ` ${p.toReplace} still to replace.` : "";
   const errors = p.errors ? ` ${p.errors} couldn't be checked: Retry failed.` : "";
-  if (p.ready < toAdd) return cell("problem", `${toAdd - p.ready} short`, `${line} Short of To add by ${toAdd - p.ready}.${left}${errors} Approve more investors, or hold the client out of this week.`);
+  if (p.ready < toAdd) return cell("problem", `${toAdd - p.ready} short`, `${line} Short of To add by ${toAdd - p.ready}.${left}${errors} Approve more investors, or turn its days off in step 3.`);
   if (p.ready < p.target) return cell("watch", `${p.ready} / ${p.target}`, `${line} ${p.target - p.ready} spare${p.target - p.ready === 1 ? "" : "s"} short.${left}${errors}`);
   if (p.errors) return cell("watch", `${p.ready} / ${p.target}`, `${line}${errors}`);
   return cell("ok", `${p.ready} / ${p.target}`, line);
