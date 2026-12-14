@@ -1,3 +1,4 @@
+import { speedLog } from "@/lib/speed-log";
 import { EmptyState } from "@/components/empty-state";
 import { PageHeader } from "@/components/page-header";
 import { AddClientButton } from "@/app/admin/add-client-panel";
@@ -27,7 +28,9 @@ async function loadNudgeable(): Promise<string[]> {
 }
 
 export default async function AdminClientsPage() {
+  const started = Date.now();
   const [clients, prospects, nudgeable] = await Promise.all([listClients(), loadProspects(), loadNudgeable()]);
+  speedLog("admin/clients-list", started);
 
   return (
     <>

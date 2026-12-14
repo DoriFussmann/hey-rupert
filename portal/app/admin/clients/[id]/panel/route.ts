@@ -1,3 +1,4 @@
+import { speedLog } from "@/lib/speed-log";
 import { NextResponse, type NextRequest } from "next/server";
 import { loadPreviewLeadsAction, loadSourceWorkspaceAction } from "@/app/admin/outreach-actions";
 import { loadCampaignAction } from "@/app/admin/outreach-campaign-actions";
@@ -38,6 +39,7 @@ export async function GET(request: NextRequest, { params }: { params: { id: stri
     const failed = (err: unknown) => ({ ok: false, error: err instanceof Error ? err.message : "That did not load." });
     const results = await withSharedReads(() => Promise.all(parts.map((part) => loaders[part](params.id).catch(failed))));
     const body = Object.fromEntries(parts.map((part, index) => [part, results[index]]));
+    speedLog(`admin/client-panels(${parts.length})`, started);
     return NextResponse.json({ ok: true, parts: body }, { headers: { "Cache-Control": "no-store", "Server-Timing": `load;dur=${Date.now() - started}` } });
   }
 

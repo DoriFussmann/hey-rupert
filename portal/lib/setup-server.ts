@@ -206,6 +206,20 @@ export async function signFileLinks(
   return links;
 }
 
+/**
+ * The admin's links to a client's files: each goes to the admin file route, which signs the
+ * download when it is clicked. Same shape as `signFileLinks`, without a call to Storage per file.
+ * Files outside the client's own folder get no link, as the route would refuse them.
+ */
+export function adminFileLinks(clientId: string, files: MaterialFile[]): Record<string, string> {
+  const links: Record<string, string> = {};
+  for (const file of files) {
+    if (!file.path.startsWith(`${clientId}/`)) continue;
+    links[file.path] = `/admin/clients/${clientId}/file?path=${encodeURIComponent(file.path)}&name=${encodeURIComponent(file.name)}`;
+  }
+  return links;
+}
+
 export function nowIso() {
   return new Date().toISOString();
 }

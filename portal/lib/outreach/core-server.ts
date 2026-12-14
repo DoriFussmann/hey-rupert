@@ -228,27 +228,60 @@ async function readMessageRows(supabase: ServiceClient, clientId: string): Promi
   return { ok: true, rows };
 }
 
+function asOutreachView(row: Record<string, unknown>): OutreachMessageView {
+  return {
+    ...asView(row),
+    ...deliveryOf(row),
+    send_check: row.send_check === "pass" || row.send_check === "fail" ? row.send_check : null,
+    send_check_at: row.send_check_at ? String(row.send_check_at) : null,
+    send_check_note: row.send_check_note ? String(row.send_check_note) : null,
+    replaces_message_id: row.replaces_message_id ? String(row.replaces_message_id) : null,
+    tier: Number(row.tier) || 1,
+  };
+}
+
 /** Every contact row for a client, all tiers. */
 export async function loadOutreachMessages(supabase: ServiceClient, clientId: string): Promise<Result<OutreachMessageView[]>> {
   const rows = await messageRows(supabase, clientId);
   if (!rows.ok) return { ok: false, error: tableError(rows.error) };
-  return {
-    ok: true,
-    value: rows.rows.map((row) => ({
-      ...asView(row),
-      ...deliveryOf(row),
-      send_check: row.send_check === "pass" || row.send_check === "fail" ? row.send_check : null,
-      send_check_at: row.send_check_at ? String(row.send_check_at) : null,
-      send_check_note: row.send_check_note ? String(row.send_check_note) : null,
-      replaces_message_id: row.replaces_message_id ? String(row.replaces_message_id) : null,
-      tier: Number(row.tier) || 1,
-    })),
-  };
+  return { ok: true, value: rows.rows.map(asOutreachView) };
 }
 
 export async function loadCoreMessages(supabase: ServiceClient, clientId: string): Promise<Result<CoreMessageView[]>> {
   const all = await loadOutreachMessages(supabase, clientId);
   return all.ok ? { ok: true, value: all.value.filter((message) => message.tier === 1) } : all;
+}
+
+/** How many rows the lookup by address reads at most. At this many, the answer is not trusted. */
+const BY_EMAIL_LIMIT = 20;
+
+/**
+ * The client's contact with this email address, read by itself: the row
+ * `loadOutreachMessages(...).find(same address)` would give, without reading every contact (megabytes
+ * for a live client, once per Instantly event before this). `null` when the lookup cannot be sure:
+ * no such row, an address with characters a filter can't carry, too many near matches, or a failed
+ * read. The caller then reads the whole list, as before.
+ */
+export async function findOutreachMessageByEmail(supabase: ServiceClient, clientId: string, email: string): Promise<OutreachMessageView | null> {
+  const wanted = email.trim().toLowerCase();
+  // Only characters that mean nothing to a PostgREST filter ("_" matches any one character in the
+  // pattern below; the exact comparison after the read settles it).
+  if (!/^[a-z0-9._+@-]{3,320}$/.test(wanted)) return null;
+  const { data, error } = await supabase
+    .from("outreach_messages")
+    .select("*")
+    .eq("client_id", clientId)
+    // "Contains", so an address stored with spaces around it is found too, as the full list's match finds it.
+    .ilike("person->>email", `%${wanted}%`)
+    // The full list's order: the first match there is the first match here.
+    .order("tier", { ascending: true })
+    .order("fund_name", { ascending: true })
+    .order("position", { ascending: true })
+    .order("id", { ascending: true })
+    .limit(BY_EMAIL_LIMIT);
+  if (error || !data || data.length >= BY_EMAIL_LIMIT) return null;
+  const match = (data as Record<string, unknown>[]).map(asOutreachView).find((m) => m.person.email.trim().toLowerCase() === wanted);
+  return match ?? null;
 }
 
 /** The approved Core emails a client may look through. Nothing else about the contacts. */

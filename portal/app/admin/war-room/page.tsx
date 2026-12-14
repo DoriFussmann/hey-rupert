@@ -1,3 +1,4 @@
+import { speedLog } from "@/lib/speed-log";
 import Link from "next/link";
 import { AttentionHeadline, AttentionProvider, NeedsYou, Watching, type Waiting } from "@/app/admin/war-room/attention";
 import { readiness } from "@/app/admin/war-room/next-day";
@@ -66,6 +67,7 @@ export default async function WarRoomPage() {
   }
   await requireAdmin();
   const supabase = createServiceClient();
+  const started = Date.now();
   const [room, deskCount, unread, allClients, pendingReplies] = await Promise.all([
     loadWarRoom(supabase),
     countWaitingOnUs(supabase),
@@ -73,6 +75,7 @@ export default async function WarRoomPage() {
     listClients(),
     supabase.from("outreach_replies").select("id", { count: "exact", head: true }).eq("visibility", "pending"),
   ]);
+  speedLog("admin/war-room", started);
   // Everything that waits on Rupert across the admin, each with its page.
   const waiting: Waiting[] = [
     { label: "Replies to review", count: pendingReplies.error ? 0 : (pendingReplies.count ?? 0), href: "/admin/war-room/replies" },
