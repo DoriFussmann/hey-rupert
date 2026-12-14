@@ -121,6 +121,15 @@ import { listClientViewers } from "@/lib/viewers";
 import { listViewerComments } from "@/lib/viewer-comments-server";
 import { listReplyRows } from "@/lib/feedback-points-server";
 
+/**
+ * A read started before it is awaited. A failure still surfaces at the await;
+ * the empty handler only keeps Node from reporting it as unhandled meanwhile.
+ */
+function early<T>(started: Promise<T>): Promise<T> {
+  started.catch(() => {});
+  return started;
+}
+
 export default async function ClientDetailPage({
   params,
 }: {
@@ -131,23 +140,6 @@ export default async function ClientDetailPage({
   if (!client) {
     notFound();
   }
-
-  const [sends, serviceOrderSends, ndaSends, access, interview, intake, emailPanel, matchProfile, feedback, viewerList] =
-    await Promise.all([
-      listSowSends(client.id),
-      listServiceOrderSends(client.id),
-      listSignedDocuments(client.id, "nda"),
-      getClientAccess(client.id),
-      getIntakeInterview(client.id),
-      getIntakeSettings(),
-      loadEmailPanel(client.id),
-      loadMatchProfile(client.id),
-      isServiceRoleConfigured() ? loadClientFeedback(createServiceClient(), client.id) : Promise.resolve({ ok: true as const, value: [] }),
-      listClientViewers(client.id),
-    ]);
-
-  const kickedOffAt = kickoffDate(client);
-  const turn = nextTurn(client);
 
   const setupSource = {
     stage: client.stage ?? null,
@@ -161,8 +153,10 @@ export default async function ClientDetailPage({
   // Files Rupert attached to the narrative draft.
   const setupFiles = narrativeRow ? asNarrative(narrativeRow.draft).attachments : [];
   const service = isServiceRoleConfigured() ? createServiceClient() : null;
-  // Reads that don't depend on each other go out together.
-  const [materialLinks, setupFileLinks, materialFields, nudgeLoaded, auditLoaded, factUpdates, deskItems] = await Promise.all([
+  // Every read on this page depends only on the client, so they all start now
+  // and are picked up below where they are used. One after another, each group
+  // waited for the one before: three round trips to the database instead of one.
+  const secondReads = early(Promise.all([
     materialsRow && service
       ? signMaterialLinks(
           service,
@@ -184,7 +178,52 @@ export default async function ClientDetailPage({
     service && isSetupOpen(client.stage) ? latestAudit(service, client.id) : null,
     service ? listFactUpdates(service, client.id) : { ok: true as const, value: [] },
     service ? listDeskItems(service, client.id) : null,
-  ]);
+  ]));
+  const clientId = client.id;
+  const startSetupReads = () => {
+    const listRow = setupSource.setup_steps.find((row) => row.step === "investor_list");
+    const copyRow = setupSource.setup_steps.find((row) => row.step === "email_copy");
+    const list = asInvestorList(listRow?.published);
+    // The step statuses, the brief, the viewers' comments and the replies don't depend on each other.
+    const outreachRead = service
+      ? outreachSteps(service, clientId, {
+          listConfirmed: listRow?.status === "confirmed",
+          fourTier: list.tier_scheme === "four",
+          bySource: Boolean(list.summaries),
+          copyConfirmed: copyRow?.status === "confirmed",
+          copyVersion: copyRow?.version ?? 0,
+          runId: list.run_id ?? null,
+          coreFunds: list.rows.filter((row) => copyTierOf(row) === 1).length,
+          goLivePushed: (setupSource.setup_steps.find((row) => row.step === "go_live")?.version ?? 0) > 0,
+        })
+      : Promise.resolve({ core: { done: false, turn: "none" as const }, campaign: { done: false, turn: "none" as const }, live: { done: false, turn: "none" as const }, coreWarning: null });
+    return Promise.all([
+      outreachRead,
+      service ? loadBriefPanel(service, clientId) : null,
+      listViewerComments(clientId),
+      listReplyRows(clientId),
+    ]);
+  };
+  const setupReads = isSetupOpen(client.stage) ? early(startSetupReads()) : null;
+
+  const [sends, serviceOrderSends, ndaSends, access, interview, intake, emailPanel, matchProfile, feedback, viewerList] =
+    await Promise.all([
+      listSowSends(client.id),
+      listServiceOrderSends(client.id),
+      listSignedDocuments(client.id, "nda"),
+      getClientAccess(client.id),
+      getIntakeInterview(client.id),
+      getIntakeSettings(),
+      loadEmailPanel(client.id),
+      loadMatchProfile(client.id),
+      isServiceRoleConfigured() ? loadClientFeedback(createServiceClient(), client.id) : Promise.resolve({ ok: true as const, value: [] }),
+      listClientViewers(client.id),
+    ]);
+
+  const kickedOffAt = kickoffDate(client);
+  const turn = nextTurn(client);
+
+  const [materialLinks, setupFileLinks, materialFields, nudgeLoaded, auditLoaded, factUpdates, deskItems] = await secondReads;
   const nudgeDetail = nudgeLoaded?.ok ? nudgeLoaded.detail : null;
   const claudeReady = isClaudeConfigured();
   const listAudit: { value: ListAudit | null; error: string | null } = auditLoaded
@@ -281,28 +320,7 @@ export default async function ClientDetailPage({
   }
 
   if (isSetupOpen(client.stage)) {
-    const listRow = setupSource.setup_steps.find((row) => row.step === "investor_list");
-    const copyRow = setupSource.setup_steps.find((row) => row.step === "email_copy");
-    const list = asInvestorList(listRow?.published);
-    // The step statuses, the brief, the viewers' comments and the replies don't depend on each other.
-    const outreachRead = service
-      ? outreachSteps(service, client.id, {
-          listConfirmed: listRow?.status === "confirmed",
-          fourTier: list.tier_scheme === "four",
-          bySource: Boolean(list.summaries),
-          copyConfirmed: copyRow?.status === "confirmed",
-          copyVersion: copyRow?.version ?? 0,
-          runId: list.run_id ?? null,
-          coreFunds: list.rows.filter((row) => copyTierOf(row) === 1).length,
-          goLivePushed: (setupSource.setup_steps.find((row) => row.step === "go_live")?.version ?? 0) > 0,
-        })
-      : Promise.resolve({ core: { done: false, turn: "none" as const }, campaign: { done: false, turn: "none" as const }, live: { done: false, turn: "none" as const }, coreWarning: null });
-    const [outreach, briefData, viewerComments, replyRows] = await Promise.all([
-      outreachRead,
-      service ? loadBriefPanel(service, client.id) : null,
-      listViewerComments(client.id),
-      listReplyRows(client.id),
-    ]);
+    const [outreach, briefData, viewerComments, replyRows] = await setupReads!;
     let briefPanel: { done: boolean; turn: "admin" | "client" | "none" } | null = null;
     if (briefData) {
       const framingRow = setupSource.setup_steps.find((row) => row.step === "framing");

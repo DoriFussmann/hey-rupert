@@ -1,4 +1,5 @@
 import "server-only";
+import { sharedRead } from "@/lib/shared-reads";
 import type { createServiceClient } from "@/lib/supabase/admin";
 import { callClaudeAgent, type ClaudeTool } from "@/lib/anthropic";
 import { outreachCompanyContext } from "@/lib/agents-server";
@@ -54,7 +55,11 @@ type CampaignRow = {
   warm_intro_blurb: string;
 };
 
-async function loadCampaignRow(supabase: ServiceClient, clientId: string): Promise<CampaignRow | null> {
+function loadCampaignRow(supabase: ServiceClient, clientId: string): Promise<CampaignRow | null> {
+  return sharedRead(`campaign_row:${clientId}`, () => readCampaignRow(supabase, clientId));
+}
+
+async function readCampaignRow(supabase: ServiceClient, clientId: string): Promise<CampaignRow | null> {
   const { data } = await supabase.from("outreach_campaigns").select("*").eq("client_id", clientId).maybeSingle();
   if (!data) return null;
   return {

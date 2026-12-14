@@ -1,4 +1,5 @@
 import "server-only";
+import { sharedRead } from "@/lib/shared-reads";
 import type { BounceRecord } from "@/lib/outreach/bounce";
 import type { createServiceClient } from "@/lib/supabase/admin";
 import { callClaudeAgent, webSearchTool, type ClaudeTool } from "@/lib/anthropic";
@@ -180,7 +181,11 @@ const MESSAGE_PAGE = 1000;
  * per thousand on every page that reads them. `id` settles ties so a row never
  * falls between two pages.
  */
-async function messageRows(supabase: ServiceClient, clientId: string): Promise<{ ok: true; rows: Record<string, unknown>[] } | { ok: false; error: string }> {
+function messageRows(supabase: ServiceClient, clientId: string) {
+  return sharedRead(`outreach_messages:${clientId}`, () => readMessageRows(supabase, clientId));
+}
+
+async function readMessageRows(supabase: ServiceClient, clientId: string): Promise<{ ok: true; rows: Record<string, unknown>[] } | { ok: false; error: string }> {
   const page = (from: number, withCount: boolean) =>
     supabase
       .from("outreach_messages")
