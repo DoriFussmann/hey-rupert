@@ -4,6 +4,7 @@ import { PageHeader } from "@/components/page-header";
 import { VersionFiles } from "@/app/admin/fund-database/versions/version-files";
 import { requireAdmin } from "@/lib/auth";
 import { isServiceRoleConfigured } from "@/lib/env";
+import { DbOverview } from "@/app/admin/fund-database/versions/db-overview";
 import { UpdateDb } from "@/app/admin/fund-database/versions/update-db";
 import { DB_DECISIONS, DB_VERSIONS, FIELD_GROUPS, VERSION_NOTES, VERSION_RULES, VERSION_TERMS } from "@/lib/fund-db-versions";
 import { loadVersions } from "@/lib/fund-db/store-server";
@@ -62,9 +63,12 @@ export default async function DatabaseVersionsPage() {
       <PageHeader
         title="Database Versions Controls"
         actions={
-          <Link prefetch={false} href="/admin/fund-database" className={backLink}>
-            ← Fund Database
-          </Link>
+          <div className="flex flex-wrap items-center gap-sm">
+            <DbOverview latest={versions[versions.length - 1].label} />
+            <Link prefetch={false} href="/admin/fund-database" className={backLink}>
+              ← Fund Database
+            </Link>
+          </div>
         }
       />
       <Section id="update" title="Update the DB">

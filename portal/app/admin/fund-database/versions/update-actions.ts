@@ -31,7 +31,8 @@ import {
   type UpdateLine,
 } from "@/lib/fund-db/scan";
 import { FIRM_COLUMNS, type HeaderTarget, type LineValues } from "@/lib/fund-db/schema";
-import { loadIndex, loadVersionTable, loadVersions, saveIndex } from "@/lib/fund-db/store-server";
+import { buildOverview, type DbOverview } from "@/lib/fund-db/overview";
+import { loadIndex, loadOverview, loadVersionTable, loadVersions, saveIndex, saveOverview } from "@/lib/fund-db/store-server";
 import { readSheet, rowsDigest, writeWorkbook } from "@/lib/fund-db/workbook";
 import { FUND_DB_BUCKET } from "@/lib/match/shared";
 import { createServiceClient } from "@/lib/supabase/admin";
@@ -388,6 +389,7 @@ export async function applyUpdate(id: string): Promise<Result<{ label: string; a
   }
   // From here the version exists; the rest is bookkeeping.
   await saveIndex(supabase, writtenIndex);
+  await saveOverview(supabase, buildOverview(next.label, back.table));
   await supabase
     .from("fund_db_updates")
     .update({ status: "applied", result_label: next.label, closed_at: new Date().toISOString() })
@@ -405,4 +407,12 @@ export async function checkDatabase(): Promise<Result<{ label: string; health: D
   const index = await loadIndex(access.supabase, latest.label, true);
   if (!index.ok) return index;
   return { ok: true, label: latest.label, health: index.index.health, expected: latest.records };
+}
+
+/** DB Overview: the counts of the latest version. Counted from its file the first time (up to a minute). */
+export async function loadDbOverview(): Promise<Result<{ overview: DbOverview }>> {
+  const access = await requireAdmin();
+  if (!access.ok) return access;
+  const { versions } = await loadVersions(access.supabase);
+  return loadOverview(access.supabase, versions[versions.length - 1].label);
 }

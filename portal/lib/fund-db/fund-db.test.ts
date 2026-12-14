@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readIntake, tableToLines, textToTable } from "./intake.ts";
+import { buildOverview } from "./overview.ts";
 import { applyEnrichment, buildIndex, buildRows, enrichTargets, firmPrefix, nextVersion, scanLines, versionProblems } from "./scan.ts";
 import { DB_COLUMNS, domainOf, emailDomain, headerTarget, splitName, standardize, websiteValue } from "./schema.ts";
 import { readSheet, rowsDigest, writeWorkbook } from "./workbook.ts";
@@ -288,4 +289,29 @@ test("a file in the database's layout brings its own FirmIDs, notes and source; 
   assert.equal(at(rows[0], "Status Note"), "Email unverified");
   assert.equal(at(rows[0], "Notes"), "From a landscape");
   assert.equal(at(rows[0], "Changed In"), "v8");
+});
+
+test("the overview counts firms and contacts, and firms by how many contacts they have", () => {
+  const overview = buildOverview("7.2", base);
+  assert.equal(overview.records, 4);
+  assert.equal(overview.firms, 3);
+  assert.equal(overview.matchable, 2);
+  assert.equal(overview.blocked, 1);
+  assert.equal(overview.noEmail, 1);
+  assert.deepEqual(overview.contactsPerFirm, { average: 1.3, median: 1, largest: 2 });
+  assert.deepEqual(overview.bySize, [
+    { label: "1 contact", firms: 2, contacts: 2 },
+    { label: "2 to 3", firms: 1, contacts: 2 },
+  ]);
+  assert.deepEqual(overview.largestFirms[0], { name: "Acme Ventures", contacts: 2 });
+  const group = (title: string) => overview.groups.find((item) => item.title === title)!;
+  assert.deepEqual(group("By Firm Type").rows, [
+    { label: "Venture Capital Investment Firm", firms: 1, contacts: 2 },
+    { label: "Individual Angel", firms: 1, contacts: 1 },
+    { label: "Private Equity Investment Firm", firms: 1, contacts: 1 },
+  ]);
+  // A firm counts once in every stage it has; a firm with none is counted too.
+  assert.deepEqual(group("By Stage").rows.map((row) => [row.label, row.firms]), [["Seed", 1], ["Series A", 1], ["Buyout", 1], ["No stage", 1], ["Pre-Seed", 1]]);
+  assert.deepEqual(group("By Contact Status").rows.map((row) => [row.label, row.contacts]), [["Matchable (no status)", 3], ["Left firm", 1]]);
+  assert.deepEqual(overview.coverage.find((item) => item.field === "Work Email"), { field: "Work Email", filled: 3 });
 });
