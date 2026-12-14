@@ -1,4 +1,5 @@
 import "server-only";
+import { withSharedReads } from "@/lib/shared-reads";
 import { SAME_DAY_SWAP_BOUNCE_LIMIT } from "@/lib/outreach/bounce";
 import { timingSafeEqual } from "crypto";
 import type { createServiceClient } from "@/lib/supabase/admin";
@@ -388,13 +389,19 @@ async function loadConfirmed(supabase: ServiceClient, clientId: string) {
 export async function loadLiveState(supabase: ServiceClient, clientId: string): Promise<Result<LiveState>> {
   // A copy the client re-confirmed after the build: rebuild before reading, so neither side waits on the other.
   await rebuildAfterCopyConfirmed(supabase, clientId);
-  const [row, campaign, messages, confirmed, groups] = await Promise.all([
-    loadLiveRow(supabase, clientId),
-    loadCampaignState(supabase, clientId),
-    loadOutreachMessages(supabase, clientId),
-    loadConfirmed(supabase, clientId),
-    loadGroupCopy(supabase, clientId),
-  ]);
+  // These five write nothing, and three of them read the same rows: the campaign state reads every
+  // contact and the setup steps, and so do the lines below and the group copy. Shared, each is read
+  // once (two full contact loads per open of the Go Live panel before, megabytes each). The scope
+  // starts after the rebuild above, so nothing here is from before it.
+  const [row, campaign, messages, confirmed, groups] = await withSharedReads(() =>
+    Promise.all([
+      loadLiveRow(supabase, clientId),
+      loadCampaignState(supabase, clientId),
+      loadOutreachMessages(supabase, clientId),
+      loadConfirmed(supabase, clientId),
+      loadGroupCopy(supabase, clientId),
+    ]),
+  );
   if (!row.ok) return row;
   if (!campaign.ok) return campaign;
   if (!messages.ok) return messages;
