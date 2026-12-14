@@ -411,3 +411,13 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
   - Keep-warm cron NOT shipped: the guard test requires every cron to log to `cron_runs`, a 5-minute job would flood the list the War Room and the evening email read, and its gain was unproven. The guard was left as it is.
   - War Room summary table NOT built: the email text is needed to tell whether a contact is approved, so a summary would have to be invalidated by every write to contacts, events and choices. Storing the approval fingerprint on the row is the smaller, safer change and helps every list reader; proposed as the next piece, with its own plan.
 - **Open (CEO):** Supabase is on the Free plan. It is not what slows a warm page change (two small counts take 50-270 ms), but it is why reading several clients' contacts at once takes over a second. First-visit delay is on the Vercel side.
+
+## 2026-12-14 · Email fingerprints (#341, #342)
+- **Asked (CEO):** go, and merge live. The database change was approved by the CEO at the Supabase prompt.
+- **Decided (Claude):**
+  - The app is the only place a fingerprint is worked out; the database only forgets it (trigger) and guards the three columns. A missing fingerprint means "read the text", as before.
+  - After review: the row version comes from one sequence (never reused), the columns are writable only through `set_email_fingerprints()`, and the stored value names its formula ("v1-").
+  - Shipped behind `?contacts=slim` and compared with the full read on production before any default changed.
+  - NOT made the default: it measured no faster (see STATUS). My estimate that leaving out the email text would roughly halve the read was wrong; the bytes were not what the time went on.
+- **Left in place:** the columns, trigger and functions. They are verified and nothing depends on them; removing them drops columns, which is the CEO's call. A read of named columns only (49 ms against 143 ms in the database for the largest client) is what they make possible.
+- **Rejected:** computing the fingerprint in SQL (it would have to match the app's hash of JS-escaped text exactly, for every character).
