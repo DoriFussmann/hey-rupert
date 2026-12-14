@@ -47,6 +47,8 @@ function Rows({ rows }: { rows: ProspectListItem[] }) {
                   callId: call?.id ?? null,
                   callStart: call?.start_time ?? null,
                   archived: Boolean(p.archived_at),
+                  potentialNote: p.potential_note,
+                  checkBackOn: p.check_back_on,
                 }}
               >
                 <td className="px-lg py-md">
@@ -102,9 +104,12 @@ function ordered(prospects: ProspectListItem[]) {
   return { upcoming, rows: [...upcoming, ...prospects.filter((p) => !p.nextCall)] };
 }
 
-/** Founders who booked a call and aren't clients yet. Archived ones sit in their own group below. */
+/**
+ * Founders who booked a call and aren't clients yet. Archived ones sit in their own group below.
+ * Potential prospects have their own panel (./potential-list.tsx); an archived one is listed here with the rest.
+ */
 export function ProspectList({ prospects, error }: { prospects: ProspectListItem[]; error?: string }) {
-  const { upcoming, rows } = ordered(prospects.filter((p) => !p.archived_at));
+  const { upcoming, rows } = ordered(prospects.filter((p) => !p.archived_at && p.status !== "potential"));
   const archived = ordered(prospects.filter((p) => p.archived_at)).rows;
 
   return (
@@ -134,7 +139,7 @@ export function ProspectList({ prospects, error }: { prospects: ProspectListItem
         <details className="group/archived border-t border-border">
           <summary className="flex cursor-pointer list-none items-center justify-between px-lg py-md [&::-webkit-details-marker]:hidden">
             <h3 className="text-body text-heading">
-              Archived Calls <span className="text-muted">({archived.length})</span>
+              Archived <span className="text-muted">({archived.length})</span>
             </h3>
             <span className="text-body-sm text-muted group-open/archived:hidden">Show</span>
             <span className="hidden text-body-sm text-muted group-open/archived:inline">Hide</span>

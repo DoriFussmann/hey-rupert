@@ -12,7 +12,11 @@ type Result<T> = ({ ok: true } & T) | { ok: false; error: string };
 export const PROSPECTS_MIGRATION =
   "Prospects are not set up in the database yet. Run portal/supabase/prospects.sql in the Supabase SQL editor.";
 
+export const POTENTIAL_MIGRATION =
+  "Potential prospects are not set up in the database yet. Run portal/supabase/prospects_potential.sql in the Supabase SQL editor.";
+
 export function tableError(message: string, code?: string) {
+  if (/potential_note|check_back_on|prospects_status_check/.test(message)) return POTENTIAL_MIGRATION;
   return code === "42P01" || code === "PGRST205" || /prospect|cal_webhook_events/.test(message) ? PROSPECTS_MIGRATION : message;
 }
 
@@ -51,6 +55,10 @@ export type ProspectRow = {
   converted_at: string | null;
   /** Set when the admin archives the prospect: hidden from the Calls Booked list, nothing deleted. */
   archived_at: string | null;
+  /** Potential prospects: why they are on the list and what to check. */
+  potential_note: string | null;
+  /** Potential prospects: the day to check back, "YYYY-MM-DD". */
+  check_back_on: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -83,7 +91,7 @@ export type CallRow = {
 };
 
 export const PROSPECT_COLUMNS =
-  "id, email, name, company_name, website, heard_from, utm, status, brief, brief_status, brief_error, brief_at, match, match_at, outcome_notes, outcome_at, outcome_by, follow_up, follow_up_sent_at, reminder_sent_at, client_id, converted_at, archived_at, created_at, updated_at";
+  "id, email, name, company_name, website, heard_from, utm, status, brief, brief_status, brief_error, brief_at, match, match_at, outcome_notes, outcome_at, outcome_by, follow_up, follow_up_sent_at, reminder_sent_at, client_id, converted_at, archived_at, potential_note, check_back_on, created_at, updated_at";
 export const CALL_COLUMNS =
   "id, prospect_id, cal_uid, status, last_event, event_title, start_time, end_time, location, video_url, guests, notes, responses, rescheduled_from_uid, cancellation_reason, booked_at, prep_email_id, prep_email_at, prep_email_status, prep_email_error, checkin_email_id, checkin_email_at, checkin_email_status, created_at";
 

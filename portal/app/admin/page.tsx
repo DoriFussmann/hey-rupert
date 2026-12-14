@@ -2,6 +2,7 @@ import { EmptyState } from "@/components/empty-state";
 import { PageHeader } from "@/components/page-header";
 import { AddClientButton } from "@/app/admin/add-client-panel";
 import { ClientTable } from "@/app/admin/client-table";
+import { PotentialList } from "@/app/admin/potential-list";
 import { ProspectList } from "@/app/admin/prospect-list";
 import { listClients } from "@/lib/data";
 import { isServiceRoleConfigured } from "@/lib/env";
@@ -32,10 +33,11 @@ export default async function AdminClientsPage() {
     <>
       <PageHeader
         title="Clients & Prospects"
-        description="Founders who booked a call, and every engagement currently on the books."
+        description="Founders who booked a call, people to check on later, and every engagement currently on the books."
         actions={<AddClientButton />}
       />
       <ProspectList prospects={prospects.prospects} error={prospects.error} />
+      <PotentialList prospects={prospects.prospects} error={prospects.error} />
       {clients.length === 0 ? (
         <EmptyState
           title="No Clients Yet"

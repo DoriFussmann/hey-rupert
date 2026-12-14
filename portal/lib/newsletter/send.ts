@@ -109,7 +109,8 @@ export function tagsForClient(stage: string | null | undefined): ContactTag[] {
 export type SyncClient = { email: string | null | undefined; name?: string | null; stage?: string | null; archived?: boolean; internal?: boolean };
 export type SyncProspect = { email: string | null | undefined; name?: string | null; client_id?: string | null; status?: string | null; archived?: boolean };
 /** Prospects in these states are not added to the newsletter. */
-export const SKIPPED_PROSPECT_STATUSES: readonly string[] = ["not_a_fit", "cancelled", "no_show"];
+// "potential": people to check on later, who never asked to hear from us.
+export const SKIPPED_PROSPECT_STATUSES: readonly string[] = ["not_a_fit", "cancelled", "no_show", "potential"];
 export type SyncExisting = { id: string; email: string; tags: readonly string[]; status: string };
 export type ContactSyncPlan = {
   inserts: { email: string; name: string | null; tags: ContactTag[] }[];

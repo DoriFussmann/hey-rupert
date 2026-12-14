@@ -5,6 +5,7 @@ import { buildBriefAndEstimate } from "@/lib/prospects/ai-server";
 import {
   REMINDER_AFTER_MS,
   answerText,
+  cleanDay,
   isProspectStatus,
   prepEmail,
   prepSendAt,
@@ -13,6 +14,7 @@ import {
   websiteFromEmail,
   type CallForEmail,
   type ParsedBooking,
+  type PotentialSource,
   type ProspectStatus,
 } from "@/lib/prospects/core";
 import {
@@ -303,6 +305,9 @@ export type ProspectEdit = {
   /** The call being edited and its new start (ISO). The length of the call is kept. */
   callId?: string | null;
   callStart?: string | null;
+  /** Potential prospects: the note and the day to check back ("YYYY-MM-DD", or empty for none). Left as they are when not given. */
+  potentialNote?: string | null;
+  checkBackOn?: string | null;
 };
 
 /**
@@ -322,6 +327,8 @@ export async function updateProspect(supabase: ServiceClient, prospectId: string
       company_name: clean(edit.companyName),
       website: clean(edit.website, 500),
       status: edit.status,
+      ...(edit.potentialNote !== undefined ? { potential_note: clean(edit.potentialNote ?? "", 4000) } : {}),
+      ...(edit.checkBackOn !== undefined ? { check_back_on: cleanDay(edit.checkBackOn) } : {}),
       updated_at: now(),
     })
     .eq("id", prospectId)
@@ -364,6 +371,51 @@ export async function updateProspect(supabase: ServiceClient, prospectId: string
     else notes.push(...scheduled.notes);
   }
   return { ok: true, notes };
+}
+
+export type PotentialAdd = {
+  name: string;
+  email: string;
+  companyName: string;
+  website: string;
+  source: PotentialSource;
+  note: string;
+  checkBackOn: string;
+};
+
+/**
+ * Adds someone to Potential Prospects by hand: no call, no brief, no email.
+ * Someone already in the system is not added twice; their own row is edited instead.
+ */
+export async function addPotentialProspect(supabase: ServiceClient, add: PotentialAdd): Promise<Result<{ id: string }>> {
+  const email = add.email.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { ok: false, error: "Enter a valid email." };
+  if (add.checkBackOn.trim() && !cleanDay(add.checkBackOn)) return { ok: false, error: "Enter a valid date to check back." };
+  const clean = (v: string, max = 300) => v.trim().slice(0, max) || null;
+  const { data: existing, error: findError } = await supabase.from("prospects").select("id, client_id").eq("email", email).maybeSingle<{ id: string; client_id: string | null }>();
+  if (findError) return { ok: false, error: tableError(findError.message, findError.code) };
+  if (existing) {
+    return { ok: false, error: existing.client_id ? "That email belongs to a client." : "That email is already in Calls Booked. Edit that row and set its status to Potential." };
+  }
+  const { data, error } = await supabase
+    .from("prospects")
+    .insert({
+      email,
+      name: clean(add.name),
+      company_name: clean(add.companyName),
+      website: clean(add.website, 500) ?? websiteFromEmail(email),
+      utm: add.source === "instantly" ? { utm_source: "instantly", utm_medium: "email" } : null,
+      status: "potential",
+      potential_note: clean(add.note, 4000),
+      check_back_on: cleanDay(add.checkBackOn),
+    })
+    .select("id")
+    .single<{ id: string }>();
+  if (error) {
+    if (error.code === "23505") return { ok: false, error: "Someone with that email is already in the system." };
+    return { ok: false, error: tableError(error.message, error.code) };
+  }
+  return { ok: true, id: data.id };
 }
 
 /** Deletes the prospect and its calls. Emails still waiting to go out are cancelled first. */

@@ -6,8 +6,14 @@ import { test } from "node:test";
 import { PROMPTS } from "../prompts.ts";
 import { calSignatureValid } from "./signature.ts";
 import {
+  PROSPECT_STATUSES,
+  STATUS_LABEL,
+  byCheckBack,
+  checkBack,
   cleanBrief,
+  cleanDay,
   clientPrefill,
+  dayIn,
   describeLeadSource,
   estimateMissing,
   estimateReady,
@@ -109,6 +115,48 @@ test("website from a work email only; a client stays a client after a new bookin
   assert.equal(statusAfterBooking("converted"), "converted");
   assert.equal(statusAfterBooking("not_a_fit"), "call_booked");
   assert.equal(statusAfterBooking(null), "call_booked");
+});
+
+test("potential prospects: a status of its own, moved to Call Booked by a booking, kept off the newsletter list", () => {
+  assert.ok((PROSPECT_STATUSES as readonly string[]).includes("potential"));
+  assert.equal(STATUS_LABEL.potential, "Potential");
+  assert.equal(statusAfterBooking("potential"), "call_booked");
+  // The database must allow the status and hold the two fields the panel reads.
+  const sql = readFileSync(join(portal, "supabase", "prospects_potential.sql"), "utf8");
+  for (const status of PROSPECT_STATUSES) assert.ok(sql.includes(`'${status}'`), status);
+  assert.match(sql, /add column if not exists potential_note text/);
+  assert.match(sql, /add column if not exists check_back_on date/);
+  const send = readFileSync(join(portal, "lib", "newsletter", "send.ts"), "utf8");
+  assert.match(send, /SKIPPED_PROSPECT_STATUSES[^\n]*"potential"/);
+});
+
+test("check back: due from the day itself, never without a date; the list puts dated rows first", () => {
+  assert.equal(cleanDay("2027-01-05"), "2027-01-05");
+  assert.equal(cleanDay("2027-02-30"), null);
+  assert.equal(cleanDay("05/01/2027"), null);
+  assert.equal(cleanDay(""), null);
+  assert.equal(cleanDay(null), null);
+
+  const today = "2026-12-13";
+  assert.deepEqual(checkBack(null, today), { due: false, text: "No date" });
+  assert.deepEqual(checkBack("2026-12-14", today), { due: false, text: "Mon, Dec 14" });
+  assert.deepEqual(checkBack("2027-01-05", today), { due: false, text: "Tue, Jan 5, 2027" });
+  assert.deepEqual(checkBack("2026-12-13", today), { due: true, text: "Today" });
+  assert.deepEqual(checkBack("2026-12-12", today), { due: true, text: "Sat, Dec 12 · 1 day ago" });
+  assert.deepEqual(checkBack("2026-12-01", today), { due: true, text: "Tue, Dec 1 · 12 days ago" });
+
+  // Late evening in California is already the next day in UTC: "today" is the admin's day.
+  const lateEvening = Date.parse("2026-12-14T05:30:00Z");
+  assert.equal(dayIn("America/Los_Angeles", lateEvening), "2026-12-13");
+  assert.equal(dayIn("UTC", lateEvening), "2026-12-14");
+
+  const rows = [
+    { id: "none", check_back_on: null },
+    { id: "jan", check_back_on: "2027-01-05" },
+    { id: "overdue", check_back_on: "2026-12-01" },
+    { id: "none2", check_back_on: null },
+  ];
+  assert.deepEqual(byCheckBack(rows).map((r) => r.id), ["overdue", "jan", "none", "none2"]);
 });
 
 const OPTIONS: FitOptions = {
