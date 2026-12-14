@@ -1,18 +1,21 @@
 import type { loadPreviewLeadsAction, loadSourceWorkspaceAction } from "@/app/admin/outreach-actions";
 import type { loadCampaignAction } from "@/app/admin/outreach-campaign-actions";
 import type { loadCoreAction } from "@/app/admin/outreach-core-actions";
+import type { LiveState } from "@/lib/outreach/live-server";
 
 /** What each outreach panel reads when it opens (see `../panel/route.ts`). */
 type Parts = {
   campaign: Awaited<ReturnType<typeof loadCampaignAction>>;
   core: Awaited<ReturnType<typeof loadCoreAction>>;
   leads: Awaited<ReturnType<typeof loadPreviewLeadsAction>>;
+  /** The Go Live panel's state: the answer `loadLiveAction` gives, spelled out so the plain-data check below sees inside it. */
+  live: { ok: true; state: LiveState } | { ok: false; error: string };
   source: Awaited<ReturnType<typeof loadSourceWorkspaceAction>>;
 };
 
 export type PanelPart = keyof Parts;
 
-export const PANEL_PARTS: PanelPart[] = ["campaign", "core", "leads", "source"];
+export const PANEL_PARTS: PanelPart[] = ["campaign", "core", "leads", "live", "source"];
 
 // The results travel as JSON, so they must be plain data: a Date, Map or Set in
 // one of them fails the build here instead of arriving changed in the browser.

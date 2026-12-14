@@ -1,6 +1,7 @@
 "use client";
 import { askConfirm } from "@/components/confirm-dialog";
 
+import { loadPanel } from "@/app/admin/clients/[id]/setup/panel-load";
 import { useEffect, useRef, useState } from "react";
 import {
   draftGoLiveEmailAction,
@@ -143,7 +144,8 @@ export function LivePanel({ clientId }: { clientId: string }) {
 
   useEffect(() => {
     void (async () => {
-      const result = await loadLiveAction(clientId);
+      // With the page's other panels, in one request (`panel-load`): they read the same contacts.
+      const result = await loadPanel("live", clientId);
       if (result.ok) apply(result.state);
       else setMessage({ kind: "error", text: result.error });
     })();
