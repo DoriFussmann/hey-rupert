@@ -421,3 +421,10 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
   - NOT made the default: it measured no faster (see STATUS). My estimate that leaving out the email text would roughly halve the read was wrong; the bytes were not what the time went on.
 - **Left in place:** the columns, trigger and functions. They are verified and nothing depends on them; removing them drops columns, which is the CEO's call. A read of named columns only (49 ms against 143 ms in the database for the largest client) is what they make possible.
 - **Rejected:** computing the fingerprint in SQL (it would have to match the app's hash of JS-escaped text exactly, for every character).
+
+## 2026-12-14 · Speed: first visits, sign-in, client portal (#344)
+- **Asked (CEO):** go on the first-visit delay, the double load after sign-in, and timing the client-facing portal.
+- **Decided (Claude):**
+  - Live Campaign views answer the click at once (#344). The wait itself (about a second: the page reads the client's contacts for every view) is unchanged.
+  - Sign-in's double load left alone: it cannot be tested without typing a password, which Claude does not do.
+  - Signing keys not embedded: it would save 0.2-0.5 s on a first visit, but it changes how a session is verified. Put to the CEO as a yes/no.
