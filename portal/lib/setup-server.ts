@@ -1,4 +1,5 @@
 import "server-only";
+import { sharedRead } from "@/lib/shared-reads";
 import type { createServiceClient } from "@/lib/supabase/admin";
 import {
   MATERIALS_BUCKET,
@@ -86,10 +87,19 @@ const STATUS_COLUMNS =
  * `content: false` skips `draft` and `published` (they come back as `{}` and
  * null): use it for lists that only need each step's status.
  */
-export async function loadSetupSteps(
+export function loadSetupSteps(
   supabase: ServiceClient,
   clientIds: string[],
   options: { content?: boolean } = {},
+): Promise<Map<string, SetupStepState[]>> {
+  const key = `setup_steps:${options.content === false ? "status" : "content"}:${[...clientIds].sort().join(",")}`;
+  return sharedRead(key, () => readSetupSteps(supabase, clientIds, options));
+}
+
+async function readSetupSteps(
+  supabase: ServiceClient,
+  clientIds: string[],
+  options: { content?: boolean },
 ): Promise<Map<string, SetupStepState[]>> {
   const grouped = new Map<string, SetupStepState[]>();
   if (clientIds.length === 0) return grouped;

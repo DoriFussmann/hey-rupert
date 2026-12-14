@@ -257,13 +257,15 @@ export async function getAdminClient(id: string) {
   if (isServiceRoleConfigured()) {
     try {
       const supabase = createServiceClient();
-      const { data, error } = await supabase
-        .from("clients")
-        .select("*")
-        .eq("id", id)
-        .maybeSingle();
+      // The client row and its Setup steps are asked for together: one after
+      // the other, every admin client page waited a round trip longer.
+      const [{ data, error }, steps] = await Promise.all([
+        supabase.from("clients").select("*").eq("id", id).maybeSingle(),
+        loadSetupSteps(supabase, [id]).catch(() => null),
+      ]);
       if (!error && data) {
-        return withClientSetup(asClient(data as Record<string, unknown>));
+        const client = asClient(data as Record<string, unknown>);
+        return steps ? { ...client, setup_steps: steps.get(client.id) ?? [] } : client;
       }
     } catch {
       // Fall through to the cookie-scoped lookup.

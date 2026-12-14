@@ -368,3 +368,14 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
 - **Decided (Claude; the CEO left these open):** stored as prospects with a status of their own (`potential`), a note and a check-back date; someone already in Calls Booked moves to the panel instead of showing in both; overdue dates are marked in the panel; a booking moves them to Calls Booked; kept off the newsletter contact sync. The three check-back dates are Claude's first guess, to be edited.
 - **Rejected:** a separate table (the brief, the prospect page, Convert to Client and the booking webhook would each need a second path; Siddika already is a prospect row).
 - **Not built:** an email on the check-back day; an admin form for a call set by email (done by hand in the database for one call).
+
+## 2026-12-13 · Portal speed: admin client page (#334)
+- **Asked (CEO):** the portal loads slowly; every page change is noticeable. Go on the plan and on the ideas.
+- **Found (Supabase API log, 03:38-03:42 UTC):** an admin client page open cost about 60 queries and 4-7 s of reading. The Campaign, Core Contacts and Email Copy panels each sent a request on open and each re-read the setup steps, the campaign row and every contact row (4-7 MB): 130 ms alone, 1-1.7 s when three ran together. The page's own reads ran in three groups, one after another. Not the cause: region (app and database both US East), indexes, the session check.
+- **Decided (Claude):**
+  - The panels ask in one request and share their reads inside it (`lib/shared-reads.ts`, AsyncLocalStorage). The sharing is switched on by the route, not by the loaders, so crons, webhooks and server actions read exactly as before.
+  - The page's reads all start once the client row is in; the client row and its steps are read together.
+  - Not done: contact reads without the email text. With one read per page the gain is small, and it needs a second view type across about 12 callers, some of them on the sending path.
+  - Shipped without a signed-in browser check (none could be attached to the session; CEO said to continue without). Checked by build, types, lint, 1083 tests, a script for the batcher, an independent review, and the API log after deploy.
+- **Rejected:** React `cache()` for the shared reads (it does nothing in a route handler, and the repeats were across requests); a cache kept between requests (stale rows on the sending path).
+- **Ideas accepted by the CEO, not built:** a stored War Room snapshot; a larger database tier (costs money: asked again before anything is bought, and only if the log still shows the pile-up).

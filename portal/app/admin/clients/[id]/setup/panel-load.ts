@@ -26,17 +26,60 @@ type NotPlain<T> = T extends Date | Map<unknown, unknown> | Set<unknown> | bigin
 const plain: [NotPlain<Parts>] extends [never] ? true : false = true;
 void plain;
 
+type Waiting = { part: PanelPart; done: (value: unknown) => void };
+const waiting = new Map<string, Waiting[]>();
+/** Long enough for the panels of one page to ask, too short to notice. */
+const GATHER_MS = 10;
+
+async function send(clientId: string) {
+  const asked = waiting.get(clientId) ?? [];
+  waiting.delete(clientId);
+  if (asked.length === 0) return;
+  const failed = { ok: false, error: "That did not load. Reload the page to try again." };
+  const parts = Array.from(new Set(asked.map((item) => item.part)));
+  let answers: Partial<Record<PanelPart, unknown>> = {};
+  try {
+    const response = await fetch(`/admin/clients/${clientId}/panel?parts=${parts.join(",")}`, { cache: "no-store", credentials: "same-origin" });
+    const body = (await response.json()) as { ok?: boolean; parts?: Partial<Record<PanelPart, unknown>> } | null;
+    if (body && body.ok && body.parts && typeof body.parts === "object") answers = body.parts;
+  } catch {
+    answers = {};
+  }
+  const usable = (answer: unknown) => Boolean(answer && typeof answer === "object" && "ok" in answer);
+  // A part with no answer (the joint request failed, or its answer was too
+  // large to send together) is asked for by itself, as each part was before.
+  const missing = parts.filter((part) => !usable(answers[part]));
+  await Promise.all(
+    missing.map(async (part) => {
+      try {
+        const response = await fetch(`/admin/clients/${clientId}/panel?part=${part}`, { cache: "no-store", credentials: "same-origin" });
+        answers[part] = await response.json();
+      } catch {
+        // Left without an answer: reported as failed below.
+      }
+    }),
+  );
+  for (const item of asked) {
+    const answer = answers[item.part];
+    item.done(usable(answer) ? answer : failed);
+  }
+}
+
 /**
  * Reads one panel's data. Unlike a server action, several of these run at the
- * same time. Same result as the action of the same name.
+ * same time; the panels that ask together (the ones on a page as it opens) go
+ * out as one request, so the server reads what they share once. Same result as
+ * the action of the same name.
  */
-export async function loadPanel<P extends PanelPart>(part: P, clientId: string): Promise<Parts[P]> {
-  const failed = { ok: false, error: "That did not load. Reload the page to try again." } as Parts[P];
-  try {
-    const response = await fetch(`/admin/clients/${clientId}/panel?part=${part}`, { cache: "no-store", credentials: "same-origin" });
-    const body = (await response.json()) as Parts[P] | null;
-    return body && typeof body === "object" && "ok" in body ? body : failed;
-  } catch {
-    return failed;
-  }
+export function loadPanel<P extends PanelPart>(part: P, clientId: string): Promise<Parts[P]> {
+  return new Promise<Parts[P]>((resolve) => {
+    const asked = waiting.get(clientId);
+    const item: Waiting = { part, done: (value) => resolve(value as Parts[P]) };
+    if (asked) {
+      asked.push(item);
+      return;
+    }
+    waiting.set(clientId, [item]);
+    setTimeout(() => void send(clientId), GATHER_MS);
+  });
 }
