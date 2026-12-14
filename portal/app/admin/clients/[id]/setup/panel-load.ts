@@ -45,9 +45,23 @@ async function send(clientId: string) {
   } catch {
     answers = {};
   }
+  const usable = (answer: unknown) => Boolean(answer && typeof answer === "object" && "ok" in answer);
+  // A part with no answer (the joint request failed, or its answer was too
+  // large to send together) is asked for by itself, as each part was before.
+  const missing = parts.filter((part) => !usable(answers[part]));
+  await Promise.all(
+    missing.map(async (part) => {
+      try {
+        const response = await fetch(`/admin/clients/${clientId}/panel?part=${part}`, { cache: "no-store", credentials: "same-origin" });
+        answers[part] = await response.json();
+      } catch {
+        // Left without an answer: reported as failed below.
+      }
+    }),
+  );
   for (const item of asked) {
     const answer = answers[item.part];
-    item.done(answer && typeof answer === "object" && "ok" in answer ? answer : failed);
+    item.done(usable(answer) ? answer : failed);
   }
 }
 
