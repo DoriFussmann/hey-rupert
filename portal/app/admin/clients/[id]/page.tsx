@@ -1,3 +1,4 @@
+import { speedLog } from "@/lib/speed-log";
 import { Fragment } from "react";
 import { notFound } from "next/navigation";
 import Link from "next/link";
@@ -57,7 +58,7 @@ import {
   setupStep,
   type SetupItem,
 } from "@/lib/setup";
-import { signFileLinks, signMaterialLinks } from "@/lib/setup-server";
+import { adminFileLinks } from "@/lib/setup-server";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { reanalyzeState, startOverPlan } from "@/lib/reanalyze";
 import { listFactUpdates } from "@/lib/update-facts-server";
@@ -135,11 +136,13 @@ export default async function ClientDetailPage({
 }: {
   params: { id: string };
 }) {
+  const started = Date.now();
   const client = await getAdminClient(params.id);
 
   if (!client) {
     notFound();
   }
+  const clientRead = Date.now() - started;
 
   const setupSource = {
     stage: client.stage ?? null,
@@ -156,20 +159,22 @@ export default async function ClientDetailPage({
   // Every read on this page depends only on the client, so they all start now
   // and are picked up below where they are used. One after another, each group
   // waited for the one before: three round trips to the database instead of one.
+  const clientId = client.id;
   const secondReads = early(Promise.all([
+    // Links to the admin file route, which signs a download when it is clicked: signing every
+    // file here cost a call to Storage each, and the page waited for the slowest (up to 1.8 s).
     materialsRow && service
-      ? signMaterialLinks(
+      ? adminFileLinks(
           service,
+          clientId,
           asMaterials(
             materialsRow.status === "submitted"
               ? materialsRow.published
               : materialsRow.draft,
-          ),
+          ).files,
         )
-      : Promise.resolve({}),
-    setupFiles.length > 0 && service
-      ? signFileLinks(service, setupFiles)
-      : Promise.resolve({}),
+      : {},
+    setupFiles.length > 0 && service ? adminFileLinks(service, clientId, setupFiles) : {},
     service
       ? loadMaterialFields(service)
       : Promise.resolve(DEFAULT_MATERIAL_FIELDS),
@@ -179,7 +184,6 @@ export default async function ClientDetailPage({
     service ? listFactUpdates(service, client.id) : { ok: true as const, value: [] },
     service ? listDeskItems(service, client.id) : null,
   ]));
-  const clientId = client.id;
   const startSetupReads = () => {
     const listRow = setupSource.setup_steps.find((row) => row.step === "investor_list");
     const copyRow = setupSource.setup_steps.find((row) => row.step === "email_copy");
@@ -225,6 +229,7 @@ export default async function ClientDetailPage({
 
   const [materialLinks, setupFileLinks, materialFields, nudgeLoaded, auditLoaded, factUpdates, deskItems] = await secondReads;
   const nudgeDetail = nudgeLoaded?.ok ? nudgeLoaded.detail : null;
+  speedLog("admin/client", started, { client: clientRead });
   const claudeReady = isClaudeConfigured();
   const listAudit: { value: ListAudit | null; error: string | null } = auditLoaded
     ? auditLoaded.ok

@@ -1,4 +1,5 @@
 import "server-only";
+import { speedLog } from "@/lib/speed-log";
 import type { createServiceClient } from "@/lib/supabase/admin";
 import { getAccount, getCampaignsAnalytics, getWarmupAnalytics, isInstantlyConfigured, type WarmupAggregate } from "@/lib/instantly";
 import { computeAnalytics } from "@/lib/outreach/analytics";
@@ -411,8 +412,11 @@ export async function loadWarRoom(
   const inboxes = Array.from(new Set([...live, ...launching].map((c) => s(campaigns.get(String(c.id))?.inbox_email)).filter((e): e is string => Boolean(e))));
   const campaignIds = Array.from(new Set(live.flatMap((c) => activeCampaignIdsOf(campaigns.get(String(c.id)) ?? {}))));
 
+  const split = { started: Date.now(), instantly: 0, contacts: 0 };
   const [instantly, loaded] = await Promise.all([
-    loadInstantly(inboxes, campaignIds),
+    loadInstantly(inboxes, campaignIds).finally(() => {
+      split.instantly = Date.now() - split.started;
+    }),
     Promise.all(
       live.map(async (c) => {
         const id = String(c.id);
@@ -423,8 +427,11 @@ export async function loadWarRoom(
         if (!data.value) return { c, error: "live, but no Instantly campaign is linked" };
         return { c, messages: messages.value, data: data.value };
       }),
-    ),
+    ).finally(() => {
+      split.contacts = Date.now() - split.started;
+    }),
   ]);
+  speedLog(`war-room/load(${live.length} live)`, split.started, { instantly: split.instantly, contacts: split.contacts });
 
   const rows: WarRoomClient[] = [];
   for (const item of loaded) {

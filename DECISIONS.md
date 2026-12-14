@@ -379,3 +379,14 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
   - Shipped without a signed-in browser check (none could be attached to the session; CEO said to continue without). Checked by build, types, lint, 1083 tests, a script for the batcher, an independent review, and the API log after deploy.
 - **Rejected:** React `cache()` for the shared reads (it does nothing in a route handler, and the repeats were across requests); a cache kept between requests (stale rows on the sending path).
 - **Ideas accepted by the CEO, not built:** a stored War Room snapshot; a larger database tier (costs money: asked again before anything is bought, and only if the log still shows the pile-up).
+
+## 2026-12-14 · Portal speed, second day (#335, #336)
+- **Asked (CEO):** the best that can be done without raising prices; then see whether Supabase is the bottleneck. All approved.
+- **Found:** the Go Live panel read every contact twice (#335). Every Instantly webhook event read every contact of the client to find one. The client page signed each file link on each load (one outlier of 1.8 s held the page). Supabase is on the Free plan; about 10 connections serve the API, so ~30 small reads together take about half a second each. After an idle spell nearly every request starts a new server instance.
+- **Decided (Claude):**
+  - The webhook looks its contact up by address and falls back to the whole list when unsure; a reply and a bounce keep the whole list. Checked against every stored address first (all 6,883 qualify; at most 2 rows per address).
+  - Admin file links sign on click through an admin-only route limited to the client's folder. Portal pages unchanged (a client-facing file route is an authorization change of its own).
+  - Fluid Compute switched on for the portal project (no new service; reversible in the project settings).
+  - Timing lines in the function log instead of guessing: no browser could be attached, and Vercel's per-route timings are a paid add-on.
+  - War Room summary table NOT built yet: its database part measured 1.8 s of a reported 5 s, and the Instantly part was unmeasured. The timing lines decide what to build.
+- **Rejected:** a cache kept between requests for contacts (stale rows on the sending path); making the client page's 30 reads fewer by hand (one "round" of about 150 ms on a 10-connection pool; small for the churn).

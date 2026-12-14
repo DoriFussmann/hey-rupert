@@ -206,6 +206,34 @@ export async function signFileLinks(
   return links;
 }
 
+/**
+ * Whether the admin file route serves this path for this client: inside the client's own folder,
+ * with nothing in it that a URL would read as a way out (`..`, or `%2e%2e`, which the URL parser
+ * turns into `..` after the check) or as the end of the path.
+ */
+export function isClientFilePath(clientId: string, path: string): boolean {
+  if (!/^[0-9a-f-]{36}$/i.test(clientId) || path.length > 1000 || !path.startsWith(`${clientId}/`)) return false;
+  if (/[%\\?#\u0000-\u001f]/.test(path)) return false;
+  return !path.split("/").some((part) => part === "" || part === "." || part === "..");
+}
+
+/**
+ * The admin's links to a client's files. A file in the client's own folder gets a link to the admin
+ * file route, which signs the download when it is clicked: no call to Storage while the page loads.
+ * Any other file (a document from the shared library attached to a narrative, an odd path) is signed
+ * now, as all of them were before. Same shape as `signFileLinks`.
+ */
+export async function adminFileLinks(supabase: ServiceClient, clientId: string, files: MaterialFile[]): Promise<Record<string, string>> {
+  const links: Record<string, string> = {};
+  const signNow: MaterialFile[] = [];
+  for (const file of files) {
+    if (isClientFilePath(clientId, file.path)) {
+      links[file.path] = `/admin/clients/${clientId}/file?path=${encodeURIComponent(file.path)}&name=${encodeURIComponent(file.name)}`;
+    } else signNow.push(file);
+  }
+  return signNow.length > 0 ? { ...links, ...(await signFileLinks(supabase, signNow)) } : links;
+}
+
 export function nowIso() {
   return new Date().toISOString();
 }

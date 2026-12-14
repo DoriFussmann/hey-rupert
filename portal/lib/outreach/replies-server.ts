@@ -9,7 +9,7 @@ import type { createServiceClient } from "@/lib/supabase/admin";
 import { sendAdminEmail } from "@/lib/email";
 import { getEmail, isInstantlyConfigured } from "@/lib/instantly";
 import { selectAll } from "@/lib/match/db-server";
-import { loadOutreachMessages, type OutreachMessageView } from "@/lib/outreach/core-server";
+import { findOutreachMessageByEmail, loadOutreachMessages, type OutreachMessageView } from "@/lib/outreach/core-server";
 import { asCoreEmails } from "@/lib/outreach/core";
 import {
   testAddressId,
@@ -80,14 +80,24 @@ export async function handleInstantlyEvent(supabase: ServiceClient, payload: Rec
   // the workspace (Rupert's own, where the admin emails name investors) is only logged (above).
   if ((eventType === "reply_received" || eventType === "auto_reply_received") && replyInAnotherInbox(str(owner.inbox_email, 320), str(payload.email_account, 320))) return "ok";
 
-  const messages = await loadOutreachMessages(supabase, clientId);
-  if (!messages.ok) return "error";
   // Test mode: the lead is a + address ending with the contact's id prefix.
   const aliasId = testAddressId(leadEmail);
-  const message =
-    messages.value.find((m) => m.person.email.trim().toLowerCase() === leadEmail) ??
-    (aliasId ? messages.value.find((m) => m.id.replace(/-/g, "").startsWith(aliasId)) : undefined) ??
-    null;
+  // A reply and a bounce read other contacts of the fund below; every other event (sent, opened,
+  // completed: nearly all of them) touches only its own contact, so that row is read by itself.
+  // Before, each event read every contact of the client (4-7 MB), all through the sending hours.
+  const needsEveryContact = eventType === "reply_received" || eventType === "auto_reply_received" || eventType === "email_bounced";
+  let message = !needsEveryContact && leadEmail && !aliasId ? await findOutreachMessageByEmail(supabase, clientId, leadEmail) : null;
+  // The whole list, as before: for a reply or a bounce, a test address, and whenever the lookup found nothing.
+  let everyContact: OutreachMessageView[] = [];
+  if (!message) {
+    const messages = await loadOutreachMessages(supabase, clientId);
+    if (!messages.ok) return "error";
+    everyContact = messages.value;
+    message =
+      everyContact.find((m) => m.person.email.trim().toLowerCase() === leadEmail) ??
+      (aliasId ? everyContact.find((m) => m.id.replace(/-/g, "").startsWith(aliasId)) : undefined) ??
+      null;
+  }
 
   // An email in the investor's thread that the investor didn't send (Instantly files by thread, and the
   // webhook names only the lead): an emoji reaction, or a mail from another domain after the founder
@@ -141,7 +151,7 @@ export async function handleInstantlyEvent(supabase: ServiceClient, payload: Rec
   if (eventType === "email_bounced" && message && !aliasId && needsRecovery({ ...message, bounced_at: message.bounced_at ?? at })) {
     if (process.env.CRON_SECRET) await kickPresend(clientId, { swap: true });
     else {
-      await recoverBounce(supabase, clientId, message, messages.value, at).catch((err) =>
+      await recoverBounce(supabase, clientId, message, everyContact, at).catch((err) =>
         console.error(`Bounce recovery failed for ${leadEmail}: ${err instanceof Error ? err.message : String(err)}`),
       );
     }
@@ -153,7 +163,7 @@ export async function handleInstantlyEvent(supabase: ServiceClient, payload: Rec
     // Who wrote it: a colleague at the fund may answer for the contact we emailed. Their name comes
     // from Instantly, else from Rupert's own record of that person at the fund.
     const senderEmail = sender.email || leadEmail;
-    const senderContact = messages.value.find((m) => m.person.email.trim().toLowerCase() === senderEmail && (!message || m.firm_id === message.firm_id));
+    const senderContact = everyContact.find((m) => m.person.email.trim().toLowerCase() === senderEmail && (!message || m.firm_id === message.firm_id));
     const senderName = sender.name || senderContact?.person.name || "";
     const { data: saved, error } = await supabase
       .from("outreach_replies")
