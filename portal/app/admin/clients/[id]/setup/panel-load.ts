@@ -1,15 +1,15 @@
 import type { loadPreviewLeadsAction, loadSourceWorkspaceAction } from "@/app/admin/outreach-actions";
 import type { loadCampaignAction } from "@/app/admin/outreach-campaign-actions";
 import type { loadCoreAction } from "@/app/admin/outreach-core-actions";
-import type { loadLiveAction } from "@/app/admin/outreach-live-actions";
+import type { LiveState } from "@/lib/outreach/live-server";
 
 /** What each outreach panel reads when it opens (see `../panel/route.ts`). */
 type Parts = {
   campaign: Awaited<ReturnType<typeof loadCampaignAction>>;
   core: Awaited<ReturnType<typeof loadCoreAction>>;
   leads: Awaited<ReturnType<typeof loadPreviewLeadsAction>>;
-  /** The Go Live panel's state: the same answer as `loadLiveAction`. */
-  live: Awaited<ReturnType<typeof loadLiveAction>>;
+  /** The Go Live panel's state: the answer `loadLiveAction` gives, spelled out so the plain-data check below sees inside it. */
+  live: { ok: true; state: LiveState } | { ok: false; error: string };
   source: Awaited<ReturnType<typeof loadSourceWorkspaceAction>>;
 };
 
