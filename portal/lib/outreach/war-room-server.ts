@@ -6,7 +6,7 @@ import { computeAnalytics } from "@/lib/outreach/analytics";
 import { loadCampaignData, type CampaignData } from "@/lib/outreach/analytics-server";
 import { CLAIM_NOTE } from "@/lib/outreach/bounce";
 import { stoppedFollowups } from "@/lib/outreach/day-summary";
-import { loadOutreachMessages, type OutreachMessageView } from "@/lib/outreach/core-server";
+import { fillEmailFingerprints, loadOutreachMessages, loadOutreachMessagesSlim, type OutreachMessageView, type SlimOutreachMessageView } from "@/lib/outreach/core-server";
 import { isApproved } from "@/lib/outreach/core";
 import { federalHolidayOn } from "@/lib/outreach/holidays";
 import { EASTERN, addDays, clockIn, firstDayOf, goLiveReached, isWeekendDay, localDate, newInvestorRoom, paceCap, replyLabelText, weekdaysBetween } from "@/lib/outreach/live";
@@ -164,7 +164,7 @@ function liveClient(input: {
   company: string;
   campaign: Row;
   copyStatus: string | null;
-  messages: OutreachMessageView[];
+  messages: RoomMessage[];
   data: CampaignData;
   instantly: Instantly;
   now: number;
@@ -377,6 +377,20 @@ const JOBS: { job: string; label: string; staleMs?: number }[] = [
 ];
 
 /** One live client's loaded data, for a caller that needs more than the War Room's cells (the Daily Check). */
+/** A contact as the War Room reads it: with its email text, or with the text's fingerprint in its place. */
+type RoomMessage = OutreachMessageView | SlimOutreachMessageView;
+
+/**
+ * The client's contacts without their email text. A contact with no fingerprint yet (new, or its
+ * emails changed) gets one and the read is tried once more; if that still isn't enough, the full
+ * list is read, as before.
+ */
+async function contactsWithoutText(supabase: ServiceClient, clientId: string): Promise<{ ok: true; value: RoomMessage[] } | { ok: false; error: string }> {
+  let slim = await loadOutreachMessagesSlim(supabase, clientId);
+  if (!slim && (await fillEmailFingerprints(supabase, clientId)) !== null) slim = await loadOutreachMessagesSlim(supabase, clientId);
+  return slim ? { ok: true, value: slim } : loadOutreachMessages(supabase, clientId);
+}
+
 export type WarRoomClientData = { messages: OutreachMessageView[]; data: CampaignData; campaign: Row };
 
 /**
@@ -388,8 +402,12 @@ export async function loadWarRoom(
   now: number = Date.now(),
   keep?: Map<string, WarRoomClientData>,
   only?: string,
-  /** `testPilots`: include Test Pilot clients (the Soft Launch tab); the War Room itself leaves them out. */
-  options: { testPilots?: boolean } = {},
+  /**
+   * `testPilots`: include Test Pilot clients (the Soft Launch tab); the War Room itself leaves them out.
+   * `slim`: read the contacts without their email text (the overview page: it shows no email). Not
+   * with `keep`: what is kept has the text, for the callers that write emails from it.
+   */
+  options: { testPilots?: boolean; slim?: boolean } = {},
 ): Promise<WarRoom> {
   const errors: string[] = [];
   const [clientsRes, campaignsRes, stepsRes, cronRes, eventRes] = await Promise.all([
@@ -420,12 +438,14 @@ export async function loadWarRoom(
     Promise.all(
       live.map(async (c) => {
         const id = String(c.id);
-        const messages = await loadOutreachMessages(supabase, id);
+        const full = options.slim && !keep ? null : await loadOutreachMessages(supabase, id);
+        const messages = full ?? (await contactsWithoutText(supabase, id));
         if (!messages.ok) return { c, error: messages.error };
         const data = await loadCampaignData(supabase, id, messages.value);
         if (!data.ok) return { c, error: data.error };
         if (!data.value) return { c, error: "live, but no Instantly campaign is linked" };
-        return { c, messages: messages.value, data: data.value };
+        // `kept`: the contacts with their text, for `keep`. Null when they were read without it.
+        return { c, messages: messages.value, kept: full?.ok ? full.value : null, data: data.value };
       }),
     ).finally(() => {
       split.contacts = Date.now() - split.started;
@@ -440,7 +460,7 @@ export async function loadWarRoom(
       errors.push(`${company}: ${item.error}`);
       continue;
     }
-    keep?.set(String(item.c.id), { messages: item.messages, data: item.data, campaign: campaigns.get(String(item.c.id)) ?? {} });
+    if (item.kept) keep?.set(String(item.c.id), { messages: item.kept, data: item.data, campaign: campaigns.get(String(item.c.id)) ?? {} });
     try {
       rows.push(liveClient({ id: String(item.c.id), company, campaign: campaigns.get(String(item.c.id)) ?? {}, copyStatus: copyStatus.get(String(item.c.id)) ?? null, messages: item.messages, data: item.data, instantly, now }));
     } catch (err) {

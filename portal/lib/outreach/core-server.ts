@@ -24,6 +24,7 @@ import {
 } from "@/lib/outreach/copy";
 import {
   asCoreEmails,
+  EMAIL_FINGERPRINT_VERSION,
   asCorePerson,
   asQuickFacts,
   coreMessageIssues,
@@ -34,6 +35,7 @@ import {
   perFirmOf,
   selectCoreContacts,
   templateFor,
+  writtenEmails,
   type ContactSlot,
   type CoreMessage,
   type CorePerson,
@@ -250,6 +252,83 @@ export async function loadOutreachMessages(supabase: ServiceClient, clientId: st
 export async function loadCoreMessages(supabase: ServiceClient, clientId: string): Promise<Result<CoreMessageView[]>> {
   const all = await loadOutreachMessages(supabase, clientId);
   return all.ok ? { ok: true, value: all.value.filter((message) => message.tier === 1) } : all;
+}
+
+/** A contact without its email text: the text's fingerprint and how many emails are written stand in for it. */
+export type SlimOutreachMessageView = Omit<OutreachMessageView, "emails"> & { emails_hash: string; emails_count: number };
+
+// "v1-": no character that means something inside a PostgREST filter.
+const FINGERPRINT_PREFIX = `${EMAIL_FINGERPRINT_VERSION}-`;
+
+/** What is kept on a row for readers that leave the email text out: exactly what they would work out from the text. */
+function emailFingerprint(stored: unknown): { hash: string; count: number } {
+  const emails = asCoreEmails(stored);
+  return { hash: emailsHash(emails), count: writtenEmails(emails) };
+}
+
+/**
+ * Works out and stores the fingerprint of every contact of the client that has none (new rows, and
+ * rows whose emails changed: the database forgets the fingerprint then). Each is stored only if the
+ * emails are still the ones read here (`emails_rev`). Returns how many rows were set, or null when
+ * it could not run (the columns are not there yet, a failed read): the caller then reads the text.
+ */
+export async function fillEmailFingerprints(supabase: ServiceClient, clientId: string): Promise<number | null> {
+  const PAGE = 500;
+  let set = 0;
+  // Rows that get a fingerprint leave the filter, so the first page is always the next ones. The
+  // count of rounds is bounded in case a row keeps changing under us.
+  for (let round = 0; round < 40; round += 1) {
+    const { data, error } = await supabase
+      .from("outreach_messages")
+      .select("id, emails, emails_rev")
+      .eq("client_id", clientId)
+      .or(`emails_hash.is.null,emails_hash.not.like.${FINGERPRINT_PREFIX}*`)
+      .order("id", { ascending: true })
+      .limit(PAGE);
+    if (error) return null;
+    const rows = (data ?? []) as { id: string; emails: unknown; emails_rev: number }[];
+    if (rows.length === 0) return set;
+    const payload = rows.map((row) => {
+      const print = emailFingerprint(row.emails);
+      return { id: row.id, rev: row.emails_rev, hash: `${FINGERPRINT_PREFIX}${print.hash}`, count: print.count };
+    });
+    const stored = await supabase.rpc("set_email_fingerprints", { p_rows: payload });
+    if (stored.error) return null;
+    const done = Number(stored.data) || 0;
+    set += done;
+    // Nothing stored though rows were waiting: they changed while we read. Leave them for the next reader.
+    if (done === 0) return set;
+  }
+  return set;
+}
+
+/**
+ * Every contact row for a client without the email text (about half the bytes), for readers that
+ * only need to know whether a contact is approved and how many emails it has. `null` when that
+ * cannot be told without the text: a contact has no fingerprint yet, or the read failed. The caller
+ * then fills the fingerprints and asks again, or reads the full list.
+ */
+export async function loadOutreachMessagesSlim(supabase: ServiceClient, clientId: string): Promise<SlimOutreachMessageView[] | null> {
+  const PAGE = 1000;
+  const first = await supabase.rpc("outreach_messages_slim", { p_client: clientId, p_offset: 0, p_limit: PAGE });
+  if (first.error || !Array.isArray(first.data)) return null;
+  const rows = first.data as Record<string, unknown>[];
+  // The first page says whether there is more; the rest go out together, as the full read does.
+  for (let offset = PAGE; rows.length === offset; offset += PAGE) {
+    const next = await supabase.rpc("outreach_messages_slim", { p_client: clientId, p_offset: offset, p_limit: PAGE });
+    if (next.error || !Array.isArray(next.data)) return null;
+    rows.push(...(next.data as Record<string, unknown>[]));
+  }
+  const out: SlimOutreachMessageView[] = [];
+  for (const row of rows) {
+    // No fingerprint, or one of another formula: not usable.
+    if (typeof row.emails_hash !== "string" || !row.emails_hash.startsWith(FINGERPRINT_PREFIX) || typeof row.emails_count !== "number") return null;
+    // The view without an `emails` key at all: `isApproved` tells the two kinds apart by it.
+    const { emails: _text, ...rest } = asOutreachView(row);
+    void _text;
+    out.push({ ...rest, emails_hash: row.emails_hash.slice(FINGERPRINT_PREFIX.length), emails_count: row.emails_count });
+  }
+  return out;
 }
 
 /** How many rows the lookup by address reads at most. At this many, the answer is not trusted. */

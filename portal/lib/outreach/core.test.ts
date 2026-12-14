@@ -8,6 +8,7 @@ import {
   emailsHash,
   firstNameOf,
   isApproved,
+  writtenEmails,
   personKey,
   researchIsFresh,
   selectCoreContacts,
@@ -107,4 +108,25 @@ test("Core emails are read even when Claude sends the array as text or keyed by 
   }
   assert.deepEqual(asCoreEmails("not json").map((e) => e.body), ["", "", ""]);
   assert.deepEqual(asCoreEmails([three[0]]).map((e) => e.body), ["One", "", ""]);
+});
+
+test("a contact read without its email text is approved by its stored fingerprint, exactly as by the text", () => {
+  const emails = [
+    { subject: "Hello", body: "First" },
+    { subject: "", body: "Second" },
+    { subject: "", body: "" },
+  ];
+  const approved = { status: "approved" as const, approved_hash: emailsHash(emails) };
+  // The fingerprint kept on the row is emailsHash of the current text.
+  assert.ok(isApproved({ ...approved, emails_hash: emailsHash(emails) }));
+  assert.equal(isApproved({ ...approved, emails_hash: emailsHash(emails) }), isApproved({ ...approved, emails }));
+  // The text was edited after approval: the row's fingerprint is the new text's.
+  const edited = [{ subject: "Hello", body: "Edited" }, emails[1], emails[2]];
+  assert.ok(!isApproved({ ...approved, emails_hash: emailsHash(edited) }));
+  assert.equal(isApproved({ ...approved, emails_hash: emailsHash(edited) }), isApproved({ ...approved, emails: edited }));
+  // Not approved stays not approved whatever the fingerprint says.
+  assert.ok(!isApproved({ status: "draft" as const, approved_hash: emailsHash(emails), emails_hash: emailsHash(emails) }));
+  // How many emails are written: what is kept as emails_count.
+  assert.equal(writtenEmails(emails), 2);
+  assert.equal(writtenEmails([{ body: "  " }, { body: "x" }]), 1);
 });

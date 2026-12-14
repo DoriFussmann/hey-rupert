@@ -61,7 +61,7 @@ function bounceText(c: WarRoomClient) {
   return `${h.bounced} · ${pct(h.sent ? h.bounced / h.sent : null)}${since}`;
 }
 
-export default async function WarRoomPage() {
+export default async function WarRoomPage({ searchParams }: { searchParams?: { contacts?: string } }) {
   if (!isServiceRoleConfigured()) {
     return <p className="rounded-card border border-border bg-surface px-lg py-lg text-body-sm text-secondary">The War Room needs the service role key.</p>;
   }
@@ -69,7 +69,9 @@ export default async function WarRoomPage() {
   const supabase = createServiceClient();
   const started = Date.now();
   const [room, deskCount, unread, allClients, pendingReplies] = await Promise.all([
-    loadWarRoom(supabase),
+    // The contacts are read without their email text when asked with ?contacts=slim (being checked
+    // against the full read, 2026-12-14); `full` forces the full read once slim is the default.
+    loadWarRoom(supabase, Date.now(), undefined, undefined, { slim: searchParams?.contacts === "slim" }),
     countWaitingOnUs(supabase),
     countUnreadNotifications(),
     listClients(),
