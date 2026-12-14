@@ -134,6 +134,8 @@ test("copy by source: an empty follow-up isn't an email; Plan tiers as numbers",
   const two = { slot: "active" as const, emails: out.emails.concat({ subject: "", body: "Again" }) };
   assert.equal(emailsPerContact([two, { slot: "reserve" as const, emails: [{ subject: "", body: "a" }, { subject: "", body: "b" }, { subject: "", body: "c" }] }]), 2);
   assert.equal(emailsPerContact([]), 3, "nothing built: the three-email default");
+  assert.equal(emailsPerContact([{ slot: "active" as const, emails_count: 2 }, { slot: "reserve" as const, emails_count: 3 }]), 2, "without the text: the count kept on the row");
+  assert.equal(emailsPerContact([{ slot: "active" as const, emails_count: 0 }]), 3, "no written email: the default, as with the text");
 });
 
 test("an approved two-email contact stays approved when read back padded to three", () => {

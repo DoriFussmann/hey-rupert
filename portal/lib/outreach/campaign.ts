@@ -16,7 +16,7 @@ import {
   type TypedCopy,
   type TypedGroupCopy,
 } from "./copy.ts";
-import { emailsHash, firstNameOf, isApproved, type CoreMessage, type CorePerson } from "./core.ts";
+import { emailsHash, firstNameOf, isApproved, writtenEmails, type CoreMessage, type CorePerson } from "./core.ts";
 import { renderSourceEmail, sourceValues, type OutreachFund, type SourceGroupCopy } from "./source-copy.ts";
 import { interleaveByTier } from "./mix.ts";
 
@@ -115,11 +115,11 @@ export function renderSourceContact(
 }
 
 /** How many emails each contact gets: the most any active contact has (2 for copy by source). */
-export function emailsPerContact(messages: Pick<CampaignMessage, "slot" | "emails">[], fallback = SEQUENCE_LENGTH) {
+export function emailsPerContact(messages: (Pick<CampaignMessage, "slot"> & ({ emails: { body: string }[] } | { emails_count: number }))[], fallback = SEQUENCE_LENGTH) {
   let most = 0;
   for (const m of messages) {
     if (m.slot !== "active") continue;
-    most = Math.max(most, m.emails.filter((email) => email.body.trim()).length);
+    most = Math.max(most, "emails" in m ? writtenEmails(m.emails) : m.emails_count);
   }
   return most || fallback;
 }

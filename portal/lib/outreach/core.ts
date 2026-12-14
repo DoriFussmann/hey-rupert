@@ -229,9 +229,20 @@ export function emailsHash(emails: CopyEmail[]) {
   return hash.toString(16).padStart(8, "0");
 }
 
+/** How many of a contact's emails have a body. Kept on the row as `emails_count` for readers without the text. */
+export function writtenEmails(emails: { body: string }[]) {
+  return emails.filter((email) => email.body.trim()).length;
+}
+
+/**
+ * A contact read without its email text carries the text's fingerprint instead (`emails_hash`,
+ * kept on the row; see `supabase/email_fingerprints.sql`): the same value `emailsHash` gives.
+ */
+export type EmailsOrFingerprint = { emails: CopyEmail[] } | { emails_hash: string };
+
 /** Approved, and the text has not changed since. */
-export function isApproved(message: Pick<CoreMessage, "status" | "approved_hash" | "emails">) {
-  return message.status === "approved" && message.approved_hash === emailsHash(message.emails);
+export function isApproved(message: Pick<CoreMessage, "status" | "approved_hash"> & EmailsOrFingerprint) {
+  return message.status === "approved" && message.approved_hash === ("emails" in message ? emailsHash(message.emails) : message.emails_hash);
 }
 
 // ---------------------------------------------------------------------------
