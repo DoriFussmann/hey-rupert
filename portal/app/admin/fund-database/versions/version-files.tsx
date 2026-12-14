@@ -3,8 +3,9 @@
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { finishVersionUpload, startVersionUpload, uploadVersionChunk } from "@/app/admin/fund-database/versions/actions";
+import { Disclosure } from "@/components/disclosure";
 import { formatDate } from "@/lib/format";
-import { DB_VERSIONS, LATEST_DB_VERSION } from "@/lib/fund-db-versions";
+import { DB_VERSIONS, LATEST_DB_VERSION, type DbVersion } from "@/lib/fund-db-versions";
 import type { DbVersionFile } from "@/lib/fund-db-versions-server";
 import { FUND_UPLOAD_CHUNK_BYTES } from "@/lib/match/shared";
 
@@ -21,7 +22,72 @@ function megabytes(bytes: number) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-/** The versions table (newest first) with each file's download, and the drop area for files not stored yet. */
+/** One line per version; the full text of What Changed shows on hover. Fixed columns so the two tables line up. */
+function VersionTable({ versions, files }: { versions: readonly DbVersion[]; files: Record<string, DbVersionFile> }) {
+  return (
+    <div className="overflow-x-auto rounded-card border border-border bg-surface">
+      <table className="w-full min-w-[860px] table-fixed text-left text-body-sm">
+        <colgroup>
+          <col className="w-[8.5rem]" />
+          <col className="w-[13rem]" />
+          <col />
+          <col className="w-[6rem]" />
+          <col className="w-[15rem]" />
+        </colgroup>
+        <thead>
+          <tr className="border-b border-border text-label uppercase tracking-label text-muted">
+            <th className="px-lg py-sm font-medium">Version</th>
+            <th className="px-md py-sm font-medium">Type</th>
+            <th className="px-md py-sm font-medium">What Changed</th>
+            <th className="px-md py-sm text-right font-medium">Records</th>
+            <th className="px-lg py-sm text-right font-medium">File</th>
+          </tr>
+        </thead>
+        <tbody>
+          {versions.map((version) => {
+            const file = files[version.label];
+            return (
+              <tr key={version.label} className="border-b border-border last:border-b-0">
+                <td className="whitespace-nowrap px-lg py-sm font-mono text-heading">
+                  v{version.label}
+                  {version.label === LATEST_DB_VERSION.label ? (
+                    <span className="ml-sm rounded-full bg-primary/10 px-sm py-[2px] font-sans text-label text-primary">Latest</span>
+                  ) : null}
+                </td>
+                <td className="truncate px-md py-sm text-secondary">
+                  {version.kind} <span className="text-muted">· {version.change}</span>
+                </td>
+                <td className="truncate px-md py-sm text-secondary" title={version.what}>
+                  {version.what}
+                </td>
+                <td className="px-md py-sm text-right font-mono">{n(version.records)}</td>
+                <td className="whitespace-nowrap px-lg py-sm text-right">
+                  {file ? (
+                    <>
+                      <span
+                        className="mr-sm text-muted"
+                        title={file.storedAt ? `Stored ${formatDate(file.storedAt)}` : undefined}
+                      >
+                        {megabytes(file.bytes)}
+                      </span>
+                      <a href={`/admin/fund-database/versions/file?v=${version.label}`} className={downloadLink}>
+                        Download
+                      </a>
+                    </>
+                  ) : (
+                    <span className="text-warning">Not stored</span>
+                  )}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** The latest version, the earlier ones in a closed panel, whether every file is stored, and the drop area for missing files. */
 export function VersionFiles({ files, error }: { files: Record<string, DbVersionFile>; error: string | null }) {
   const router = useRouter();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -30,6 +96,7 @@ export function VersionFiles({ files, error }: { files: Record<string, DbVersion
   const [dragging, setDragging] = useState(false);
 
   const missing = DB_VERSIONS.filter((version) => !files[version.label]);
+  const earlier = DB_VERSIONS.filter((version) => version.label !== LATEST_DB_VERSION.label).reverse();
 
   async function store(file: File): Promise<Outcome> {
     const ticket = await startVersionUpload({ name: file.name, size: file.size });
@@ -81,56 +148,20 @@ export function VersionFiles({ files, error }: { files: Record<string, DbVersion
           {error}
         </p>
       ) : null}
-      <div className="overflow-x-auto rounded-card border border-border bg-surface">
-        <table className="w-full min-w-[760px] text-left text-body-sm">
-          <thead>
-            <tr className="border-b border-border text-label uppercase tracking-label text-muted">
-              <th className="px-lg py-sm font-medium">Version</th>
-              <th className="px-md py-sm font-medium">Type</th>
-              <th className="px-md py-sm font-medium">What Changed</th>
-              <th className="px-md py-sm text-right font-medium">Records</th>
-              <th className="px-lg py-sm text-right font-medium">File</th>
-            </tr>
-          </thead>
-          <tbody>
-            {[...DB_VERSIONS].reverse().map((version) => {
-              const file = files[version.label];
-              const latest = version.label === LATEST_DB_VERSION.label;
-              return (
-                <tr key={version.label} className="border-b border-border align-top last:border-b-0">
-                  <td className="whitespace-nowrap px-lg py-sm font-mono text-heading">
-                    v{version.label}
-                    {latest ? (
-                      <span className="ml-sm rounded-full bg-primary/10 px-sm py-[2px] font-sans text-label text-primary">Latest</span>
-                    ) : null}
-                  </td>
-                  <td className="whitespace-nowrap px-md py-sm text-secondary">
-                    {version.kind}
-                    <span className="block text-muted">{version.change}</span>
-                  </td>
-                  <td className="px-md py-sm text-secondary">{version.what}</td>
-                  <td className="px-md py-sm text-right font-mono">{n(version.records)}</td>
-                  <td className="whitespace-nowrap px-lg py-sm text-right">
-                    {file ? (
-                      <>
-                        <a href={`/admin/fund-database/versions/file?v=${version.label}`} className={downloadLink}>
-                          Download
-                        </a>
-                        <span className="mt-xs block text-muted">
-                          {megabytes(file.bytes)}
-                          {file.storedAt ? ` · stored ${formatDate(file.storedAt)}` : ""}
-                        </span>
-                      </>
-                    ) : (
-                      <span className="text-muted">Not stored yet</span>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+      {error ? null : (
+        <p className={`mb-md flex items-center gap-sm text-body-sm ${missing.length === 0 ? "text-success" : "text-warning"}`}>
+          <span aria-hidden className={`h-2 w-2 rounded-full ${missing.length === 0 ? "bg-success" : "bg-warning"}`} />
+          {missing.length === 0
+            ? `All ${DB_VERSIONS.length} version files are stored.`
+            : `${DB_VERSIONS.length - missing.length} of ${DB_VERSIONS.length} version files stored. Missing: ${missing.map((version) => `v${version.label}`).join(", ")}.`}
+        </p>
+      )}
+      <VersionTable versions={[LATEST_DB_VERSION]} files={files} />
+      <Disclosure title="Earlier Versions" meta={`${earlier.length} versions, newest first`}>
+        <div className="mt-md">
+          <VersionTable versions={earlier} files={files} />
+        </div>
+      </Disclosure>
 
       {missing.length > 0 ? (
         <div
@@ -148,11 +179,8 @@ export function VersionFiles({ files, error }: { files: Record<string, DbVersion
             dragging ? "border-primary bg-primary/5" : "border-border bg-surface"
           }`}
         >
-          <p className="text-heading">
-            {missing.length} of {DB_VERSIONS.length} files not stored yet: {missing.map((version) => `v${version.label}`).join(", ")}
-          </p>
-          <p className="mt-xs text-muted">
-            Drop the .xlsx files here, several at once. Each goes to its version by the “v7.2” in its name. A stored file is
+          <p className="text-muted">
+            Drop the missing .xlsx files here, several at once. Each goes to its version by the “v7.2” in its name. A stored file is
             kept as it is: nothing is imported and matching does not change.
           </p>
           <div className="mt-sm flex flex-wrap items-center gap-sm">
