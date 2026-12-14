@@ -1,7 +1,16 @@
 # STATUS — hey-rupert
 
 Maintained by Claude at the end of every working session. Framework: "Operating Framework" doc in the Night Ventures Claude project.
-Last updated: 2026-12-14 (portal speed: #334, #335, #336). Before that: 2026-12-13 Potential Prospects to Follow Up panel (#333; a call set by email added by hand). Before that: 2026-12-11 recurring-jobs review (#320, #321, #322). Earlier history: git log.
+Last updated: 2026-12-14 (Database Versions Controls, #337). Before that: 2026-12-14 (portal speed: #334, #335, #336). Before that: 2026-12-13 Potential Prospects to Follow Up panel (#333; a call set by email added by hand). Before that: 2026-12-11 recurring-jobs review (#320, #321, #322). Earlier history: git log.
+
+## Database Versions Controls (CEO, 2026-12-14; step 1 of the Fund Database re-work)
+- **What:** `/admin/fund-database/versions`, opened by the button on the Fund Database page. Four sections: Versions (v1 to v7.2, newest first, with each file's download), How Versioning Works, Fields (required, then not mandatory), Standing Decisions. **Reference and file storage only: matching and the live database are untouched**, and no version here is applied.
+- **Content is in code:** `lib/fund-db-versions.ts` (pure, tested): `DB_VERSIONS`, `VERSION_RULES`, `FIELD_GROUPS`, `DB_DECISIONS`, copied from the handoff doc and "Versions Evolution" (Drive folder "Rupert DB"; handoff also in the Claude project). **A new version is added to `DB_VERSIONS` by hand** until versions become a table.
+- **Files:** private `fund-database` bucket, `versions/v<label>.xlsx`. Upload on the page: drop several .xlsx at once; each goes to its version by the "v7.2" in its name (`dbVersionOfFile`), in 3 MB pieces like the workbook upload (`versions/actions.ts`; pieces under `versions/incoming/<ticket>/`, removed when the upload finishes). The file is not read or imported. **A stored version is never replaced** (storage refuses; to correct one, delete the object in Supabase). Download: `versions/file?v=7.2`, admin only, a redirect to a storage link good for 60 seconds (the files are ~9 MB, over the hosted response limit).
+- **No database change.** The page reads the live row of `fund_db_versions` only to say what matching runs on.
+- **Field names** come from the Columns panel of the clickable prototype, not re-read from the v7.2 workbook. Contact Status is listed under Set by the App (blank = matchable), not under Required.
+- **Known:** an upload abandoned midway leaves its pieces under `versions/incoming/` (same as the workbook upload).
+- **Open:** the ten .xlsx files are uploaded by the CEO on the page (Claude's session can't fetch Drive files or reach storage). Not checked in a signed-in browser unless noted in DECISIONS.
 
 ## Potential Prospects to Follow Up (CEO, 2026-12-13, branch `potential-prospects`; `supabase/prospects_potential.sql` applied)
 - **What:** a second panel on Clients & Prospects, under Calls Booked (`app/admin/potential-list.tsx`): people to check on later who haven't had a call (an email exchange, a call that fell through, a Statement of Work from before the portal). Columns: person, company, source, note, check back. Due ones (the day has come, admin time zone) come first and are marked; no date is never due.

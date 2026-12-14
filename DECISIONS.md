@@ -390,3 +390,16 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
   - Timing lines in the function log instead of guessing: no browser could be attached, and Vercel's per-route timings are a paid add-on.
   - War Room summary table NOT built yet: its database part measured 1.8 s of a reported 5 s, and the Instantly part was unmeasured. The timing lines decide what to build.
 - **Rejected:** a cache kept between requests for contacts (stale rows on the sending path); making the client page's 30 reads fewer by hand (one "round" of about 150 ms on a 10-connection pool; small for the churn).
+
+## 2026-12-14 · Database Versions Controls (step 1 of the Fund Database re-work)
+- **Asked (CEO):** store the Fund Database versions inside Rupert under Matching > Fund Database: a "Database Versions Controls" button; inside, every version, downloads, how versioning works, what matters from the handoff, and required and non-mandatory fields. No change to matching or to how things work. Not verbose; stable, solid, clear.
+- **Decided (Claude):**
+  - A page of its own (`/admin/fund-database/versions`), not a pop-up: it has a link and room for the re-work.
+  - Versions, rules, fields and decisions are constants in code; no table and no migration in this step.
+  - Files in the existing private bucket; download by a 60-second storage link; a stored version is never replaced.
+  - The files are not committed (the repo is public and they hold 56k contacts) and could not be moved by Claude (no Drive download, no storage key in the session): the page takes all ten in one drop, matched by file name.
+  - Contact Status sits under Set by the App, not Required: it is never entered, and blank means matchable.
+  - Left out of the page: the handoff's open work items and design links (they change; the page is reference).
+- **Rejected:** a link to the Drive folder instead of storing the files (the ask was to store them in Rupert); reading each workbook on upload to check its contents (slow, and the import path is the re-work's job).
+- **Ideas raised, awaiting the CEO:** make the repo private; versions as a table with Add Version.
+

@@ -154,7 +154,19 @@ export default async function FundDatabasePage({
 
   return (
     <>
-      <PageHeader title="Fund Database" description="The provider's investor data that matching runs on. Clients only ever see fund names and counts." />
+      <PageHeader
+        title="Fund Database"
+        description="The provider's investor data that matching runs on. Clients only ever see fund names and counts."
+        actions={
+          <Link
+            prefetch={false}
+            href="/admin/fund-database/versions"
+            className="rounded-md bg-primary px-md py-sm text-body-sm text-white transition-colors duration-hover hover:bg-primary-hover"
+          >
+            Database Versions Controls
+          </Link>
+        }
+      />
       {error ? (
         <p role="alert" className="mb-lg rounded-card border border-error/40 bg-surface px-lg py-md text-body-sm text-error">
           {error}
