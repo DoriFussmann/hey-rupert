@@ -4,7 +4,6 @@ import { PageHeader } from "@/components/page-header";
 import { VersionFiles } from "@/app/admin/fund-database/versions/version-files";
 import { requireAdmin } from "@/lib/auth";
 import { isServiceRoleConfigured } from "@/lib/env";
-import { formatDate } from "@/lib/format";
 import { DB_DECISIONS, FIELD_GROUPS, VERSION_NOTES, VERSION_RULES, VERSION_TERMS } from "@/lib/fund-db-versions";
 import { listDbVersionFiles, type DbVersionFile } from "@/lib/fund-db-versions-server";
 import { createServiceClient } from "@/lib/supabase/admin";
@@ -19,17 +18,10 @@ export const maxDuration = 120;
 const backLink =
   "rounded-md border border-border bg-surface px-md py-sm text-body-sm text-secondary transition-colors duration-hover hover:text-heading";
 
-async function load(): Promise<{ files: Record<string, DbVersionFile>; error: string | null; live: string | null }> {
-  if (!isServiceRoleConfigured()) return { files: {}, error: "Service role key is not configured.", live: null };
-  const supabase = createServiceClient();
-  const [stored, { data }] = await Promise.all([
-    listDbVersionFiles(supabase),
-    supabase.from("fund_db_versions").select("file_name, contacts, applied_at").eq("status", "live").limit(1).maybeSingle(),
-  ]);
-  const live = data
-    ? `${String(data.file_name)}${data.applied_at ? `, applied ${formatDate(String(data.applied_at))}` : ""}, ${Number(data.contacts).toLocaleString("en-US")} contacts`
-    : null;
-  return stored.ok ? { files: stored.files, error: null, live } : { files: {}, error: stored.error, live };
+async function load(): Promise<{ files: Record<string, DbVersionFile>; error: string | null }> {
+  if (!isServiceRoleConfigured()) return { files: {}, error: "Service role key is not configured." };
+  const stored = await listDbVersionFiles(createServiceClient());
+  return stored.ok ? { files: stored.files, error: null } : { files: {}, error: stored.error };
 }
 
 function Section({ id, title, note, children }: { id: string; title: string; note?: string; children: React.ReactNode }) {
@@ -46,25 +38,19 @@ function Section({ id, title, note, children }: { id: string; title: string; not
 
 export default async function DatabaseVersionsPage() {
   await requireAdmin();
-  const { files, error, live } = await load();
+  const { files, error } = await load();
 
   return (
     <>
       <PageHeader
         title="Database Versions Controls"
-        description="Every version of the Fund Database, how versions are numbered and what a record needs."
         actions={
           <Link prefetch={false} href="/admin/fund-database" className={backLink}>
             ← Fund Database
           </Link>
         }
       />
-      <p className="rounded-card border border-border bg-surface px-lg py-md text-body-sm text-secondary">
-        These versions are files for reference and download. None is applied here.{" "}
-        {live ? `Matching still runs on the live database: ${live}.` : "Matching runs on the live database on the Fund Database page."}
-      </p>
-
-      <Section id="versions" title="Versions" note="The latest version, then the earlier ones. Hover a line for its full text.">
+      <Section id="versions" title="Versions">
         <VersionFiles files={files} error={error} />
       </Section>
 
