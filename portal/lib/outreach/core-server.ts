@@ -24,6 +24,7 @@ import {
 } from "@/lib/outreach/copy";
 import {
   asCoreEmails,
+  EMAIL_FINGERPRINT_VERSION,
   asCorePerson,
   asQuickFacts,
   coreMessageIssues,
@@ -256,6 +257,9 @@ export async function loadCoreMessages(supabase: ServiceClient, clientId: string
 /** A contact without its email text: the text's fingerprint and how many emails are written stand in for it. */
 export type SlimOutreachMessageView = Omit<OutreachMessageView, "emails"> & { emails_hash: string; emails_count: number };
 
+// "v1-": no character that means something inside a PostgREST filter.
+const FINGERPRINT_PREFIX = `${EMAIL_FINGERPRINT_VERSION}-`;
+
 /** What is kept on a row for readers that leave the email text out: exactly what they would work out from the text. */
 function emailFingerprint(stored: unknown): { hash: string; count: number } {
   const emails = asCoreEmails(stored);
@@ -278,13 +282,16 @@ export async function fillEmailFingerprints(supabase: ServiceClient, clientId: s
       .from("outreach_messages")
       .select("id, emails, emails_rev")
       .eq("client_id", clientId)
-      .is("emails_hash", null)
+      .or(`emails_hash.is.null,emails_hash.not.like.${FINGERPRINT_PREFIX}*`)
       .order("id", { ascending: true })
       .limit(PAGE);
     if (error) return null;
     const rows = (data ?? []) as { id: string; emails: unknown; emails_rev: number }[];
     if (rows.length === 0) return set;
-    const payload = rows.map((row) => ({ id: row.id, rev: row.emails_rev, ...emailFingerprint(row.emails) }));
+    const payload = rows.map((row) => {
+      const print = emailFingerprint(row.emails);
+      return { id: row.id, rev: row.emails_rev, hash: `${FINGERPRINT_PREFIX}${print.hash}`, count: print.count };
+    });
     const stored = await supabase.rpc("set_email_fingerprints", { p_rows: payload });
     if (stored.error) return null;
     const done = Number(stored.data) || 0;
@@ -314,11 +321,12 @@ export async function loadOutreachMessagesSlim(supabase: ServiceClient, clientId
   }
   const out: SlimOutreachMessageView[] = [];
   for (const row of rows) {
-    if (typeof row.emails_hash !== "string" || !row.emails_hash || typeof row.emails_count !== "number") return null;
+    // No fingerprint, or one of another formula: not usable.
+    if (typeof row.emails_hash !== "string" || !row.emails_hash.startsWith(FINGERPRINT_PREFIX) || typeof row.emails_count !== "number") return null;
     // The view without an `emails` key at all: `isApproved` tells the two kinds apart by it.
     const { emails: _text, ...rest } = asOutreachView(row);
     void _text;
-    out.push({ ...rest, emails_hash: row.emails_hash, emails_count: row.emails_count });
+    out.push({ ...rest, emails_hash: row.emails_hash.slice(FINGERPRINT_PREFIX.length), emails_count: row.emails_count });
   }
   return out;
 }

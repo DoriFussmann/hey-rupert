@@ -235,6 +235,15 @@ export function writtenEmails(emails: { body: string }[]) {
 }
 
 /**
+ * Names the formula behind the fingerprints kept on contact rows (`emails_hash`): `emailsHash` over
+ * `asCoreEmails` of the stored emails. CHANGE THIS whenever either of them, or the limits they cut
+ * text to, changes what they give for the same stored emails: rows kept under another name are then
+ * read as having no fingerprint and get a new one. Without that, a reader that skips the text would
+ * go on comparing approvals with fingerprints of the old formula.
+ */
+export const EMAIL_FINGERPRINT_VERSION = "v1";
+
+/**
  * A contact read without its email text carries the text's fingerprint instead (`emails_hash`,
  * kept on the row; see `supabase/email_fingerprints.sql`): the same value `emailsHash` gives.
  */
