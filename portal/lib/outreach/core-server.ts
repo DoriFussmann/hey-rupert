@@ -275,16 +275,20 @@ function emailFingerprint(stored: unknown): { hash: string; count: number } {
 export async function fillEmailFingerprints(supabase: ServiceClient, clientId: string): Promise<number | null> {
   const PAGE = 500;
   let set = 0;
-  // Rows that get a fingerprint leave the filter, so the first page is always the next ones. The
-  // count of rounds is bounded in case a row keeps changing under us.
-  for (let round = 0; round < 40; round += 1) {
-    const { data, error } = await supabase
+  // By id, each round after the last row of the one before. Asking again for "the rows with no
+  // fingerprint" would be the same request, and inside a page render Next answers a repeated GET
+  // from the first answer: the second round got the first round's rows and stored nothing (seen
+  // on production, 2026-12-14: 500 rows a view). A row that changed while it was read is skipped
+  // and left for the next reader. Bounded in case rows keep arriving.
+  let after: string | null = null;
+  for (let round = 0; round < 60; round += 1) {
+    let query = supabase
       .from("outreach_messages")
       .select("id, emails, emails_rev")
       .eq("client_id", clientId)
-      .or(`emails_hash.is.null,emails_hash.not.like.${FINGERPRINT_PREFIX}*`)
-      .order("id", { ascending: true })
-      .limit(PAGE);
+      .or(`emails_hash.is.null,emails_hash.not.like.${FINGERPRINT_PREFIX}*`);
+    if (after) query = query.gt("id", after);
+    const { data, error } = await query.order("id", { ascending: true }).limit(PAGE);
     if (error) return null;
     const rows = (data ?? []) as { id: string; emails: unknown; emails_rev: number }[];
     if (rows.length === 0) return set;
@@ -294,10 +298,9 @@ export async function fillEmailFingerprints(supabase: ServiceClient, clientId: s
     });
     const stored = await supabase.rpc("set_email_fingerprints", { p_rows: payload });
     if (stored.error) return null;
-    const done = Number(stored.data) || 0;
-    set += done;
-    // Nothing stored though rows were waiting: they changed while we read. Leave them for the next reader.
-    if (done === 0) return set;
+    set += Number(stored.data) || 0;
+    if (rows.length < PAGE) return set;
+    after = rows[rows.length - 1].id;
   }
   return set;
 }
