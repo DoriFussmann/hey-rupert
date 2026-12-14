@@ -165,6 +165,7 @@ export default async function ClientDetailPage({
     // file here cost a call to Storage each, and the page waited for the slowest (up to 1.8 s).
     materialsRow && service
       ? adminFileLinks(
+          service,
           clientId,
           asMaterials(
             materialsRow.status === "submitted"
@@ -173,7 +174,7 @@ export default async function ClientDetailPage({
           ).files,
         )
       : {},
-    setupFiles.length > 0 && service ? adminFileLinks(clientId, setupFiles) : {},
+    setupFiles.length > 0 && service ? adminFileLinks(service, clientId, setupFiles) : {},
     service
       ? loadMaterialFields(service)
       : Promise.resolve(DEFAULT_MATERIAL_FIELDS),
