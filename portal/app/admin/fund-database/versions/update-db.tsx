@@ -12,7 +12,7 @@ import {
 } from "@/app/admin/fund-database/versions/update-actions";
 import { UPDATE_AI_LINES, UPDATE_MAX_BYTES } from "@/lib/fund-db/intake";
 import type { DbHealth, EnrichScope } from "@/lib/fund-db/scan";
-import { FIRM_COLUMNS, PERSON_COLUMNS, type DbColumn } from "@/lib/fund-db/schema";
+import { CARRIED_COLUMNS, FIRM_COLUMNS, PERSON_COLUMNS, type DbColumn } from "@/lib/fund-db/schema";
 import type { LineView, UpdateView } from "@/lib/fund-db/view";
 
 const primaryButton =
@@ -444,7 +444,9 @@ function Line({
         <td className="px-lg py-sm text-heading">{person || "—"}</td>
         <td className="px-md py-sm">
           {line.resolved["Firm Name"] || "—"}
-          <span className="block text-muted">{line.firmId ? `In the database · ${line.firmId}` : "New firm"}</span>
+          <span className="block text-muted">
+            {line.firmId ? `In the database · ${line.firmId}` : `New firm${line.values.FirmID ? ` · ${line.values.FirmID}` : ""}`}
+          </span>
           {line.firmNote ? <span className="block text-warning">{line.firmNote}</span> : null}
         </td>
         <td className="px-md py-sm font-mono">{line.resolved["Work Email"] || "—"}</td>
@@ -507,7 +509,9 @@ function LineEditor({
   run: Run;
   onDone: () => void;
 }) {
-  const columns: DbColumn[] = line.firmId ? ["FirmID", ...PERSON_COLUMNS] : ["FirmID", ...FIRM_COLUMNS, ...PERSON_COLUMNS];
+  const columns: DbColumn[] = line.firmId
+    ? ["FirmID", ...PERSON_COLUMNS, ...CARRIED_COLUMNS]
+    : ["FirmID", ...FIRM_COLUMNS, ...PERSON_COLUMNS, ...CARRIED_COLUMNS];
   const [values, setValues] = useState<Record<string, string>>(() => {
     const start: Record<string, string> = {};
     // The standardized value where there is one, so what is shown is what would be stored.
@@ -530,7 +534,7 @@ function LineEditor({
         {columns.map((column) => (
           <label key={column} className="flex flex-col gap-xs text-body-sm">
             <span className="text-muted">
-              {column === "FirmID" ? "FirmID (a firm already in the database)" : column}
+              {column === "FirmID" ? "FirmID (in the database, or new)" : column}
               {line.ai[column] ? <span className="text-primary"> · {line.ai[column]}</span> : null}
             </span>
             <input className={input} value={values[column]} onChange={(event) => setValues({ ...values, [column]: event.target.value })} />
