@@ -41,7 +41,11 @@ test("messy headers are read as schema columns", () => {
   assert.equal(headerTarget("Full Name"), "name");
   assert.equal(headerTarget("job_title"), "Title");
   assert.equal(headerTarget("Changed In"), null);
-  assert.equal(headerTarget("Contact Status"), null);
+  // A file already in the database's layout keeps its own notes, status and source.
+  assert.equal(headerTarget("Contact Status"), "Contact Status");
+  assert.equal(headerTarget("Email"), "Email");
+  assert.equal(headerTarget("E-mail"), "Work Email");
+  assert.equal(readIntake([["Email", "Fund"], ["a@b.vc", "B"]], "").kind, "table");
   assert.equal(headerTarget("FirmID"), "FirmID");
   assert.equal(headerTarget("Favourite colour"), null);
   assert.deepEqual(splitName("Lee, Ann"), { first: "Ann", last: "Lee" });
@@ -243,7 +247,8 @@ test("a firm is only matched when it is clear which firm is meant", () => {
   assert.match(scans[2].missingRequired.join(), /2 firms share this email domain \(F2, F3\)/);
   assert.deepEqual(scans[3].firm, { kind: "existing", id: "F3", name: "Sequoia Capital China" });
   assert.equal(scans[3].status, "ready");
-  assert.match(scans[4].missingRequired.join(), /FirmID F999 is not in the database/);
+  // A FirmID the database does not hold is the upload's own ID for a new firm.
+  assert.deepEqual(scans[4].firm, { kind: "new", key: "id:f999", name: "", id: "F999" });
   assert.deepEqual(scans[5].firm, { kind: "existing", id: "F1", name: "Horizon Ventures" });
   assert.equal(scans[5].resolved["Work Email"], "ned@horizonvc.com");
   assert.match(scans[5].firmNote ?? "", /email's domain/);
@@ -254,4 +259,33 @@ test("a value holding a comma is not split when the input uses semicolons, and s
   assert.equal(standardize("Geography", "Israel, United States (Mid-Atlantic)", {}).value, "Israel; United States (Mid-Atlantic)");
   const odd = buildIndex("x", { header, rows: [record({ FirmID: "F1", "Firm Name": "A", Industry: "Media, Entertainment; Software", "First Name": "A" })] });
   assert.deepEqual(odd.lists.Industry, ["Media, Entertainment", "Software"]);
+});
+
+test("a file in the database's layout brings its own FirmIDs, notes and source; an angel needs no website", () => {
+  const firm = { "Type of Firm": "Venture Capital Investment Firm", Stage: "Seed", Financing: "Equity", Industry: "Software", Geography: "United States" };
+  const { scans } = scanLines(
+    [
+      { values: { FirmID: "LND-0001", "Firm Name": "Garry Example", "Type of Firm": "Individual Angel", Stage: "Seed", Financing: "Equity", Industry: "Software", Geography: "United States", "First Name": "Garry", "Work Email": "garry@acme.vc", "Status Note": "Email unverified", Source: "Client landscapes", Notes: "From a landscape" } },
+      { values: { FirmID: "LND-0002", "Firm Name": "No Site Ventures", ...firm, "First Name": "Al", "Work Email": "al@nosite.com" } },
+      { values: { FirmID: "LND-0003", "Firm Name": "Acme Ventures", ...firm, Website: "https://other.vc", "First Name": "Bea", "Work Email": "bea@other.vc" } },
+      { values: { FirmID: "not an id!", "Firm Name": "X", "First Name": "Cal", "Work Email": "cal@x.vc" } },
+    ],
+    index,
+  );
+  // The given ID wins over the email's domain (acme.vc is a firm in the database).
+  assert.deepEqual(scans[0].firm, { kind: "new", key: "id:lnd-0001", name: "Garry Example", id: "LND-0001" });
+  assert.equal(scans[0].status, "ready");
+  assert.deepEqual(scans[1].missingRequired, ["Website"]);
+  assert.equal(scans[2].status, "ready");
+  assert.equal(scans[2].included, false);
+  assert.match(scans[2].firmNote ?? "", /F00001 in the database has the same name/);
+  assert.match(scans[3].missingRequired.join(), /not a usable ID/);
+  const { rows } = buildRows(scans, index, "8", "Typed source");
+  const at = (row: string[], column: string) => row[header.indexOf(column)];
+  assert.equal(rows.length, 1);
+  assert.equal(at(rows[0], "FirmID"), "LND-0001");
+  assert.equal(at(rows[0], "Source"), "Client landscapes");
+  assert.equal(at(rows[0], "Status Note"), "Email unverified");
+  assert.equal(at(rows[0], "Notes"), "From a landscape");
+  assert.equal(at(rows[0], "Changed In"), "v8");
 });

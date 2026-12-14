@@ -98,11 +98,22 @@ alias("Middle Initial", ["middle", "middle name", "mi"]);
 alias("Prefix", ["salutation"]);
 alias("Country", ["person country"]);
 
-/** The schema column a header means, or null. Columns the app sets are never taken from an upload, except FirmID. */
+/** App columns a file already in the database's layout may carry. Changed In is always the app's. */
+export const CARRIED_COLUMNS: readonly DbColumn[] = ["Notes", "Firm Match", "Source", "Contact Status", "Status Note"];
+
+/**
+ * The schema column a header means, or null. A header spelled exactly as a
+ * column is that column. Changed In is never taken from an upload.
+ */
 export function headerTarget(header: string): HeaderTarget | null {
-  const target = ALIASES[looseKey(header)] ?? null;
-  if (!target || target === "name") return target;
-  return target !== "FirmID" && APP_COLUMNS.includes(target) ? null : target;
+  const exact = DB_COLUMNS.find((column) => column.toLowerCase() === header.trim().toLowerCase());
+  const target = exact ?? ALIASES[looseKey(header)] ?? null;
+  return target === "Changed In" ? null : target;
+}
+
+/** A FirmID an upload may bring for a new firm: letters, then digits or letters, e.g. LND-0001, RUP-8ACE1A8F. */
+export function isFirmId(value: string) {
+  return /^[A-Za-z]{1,6}-?[A-Za-z0-9]{2,12}$/.test(value.trim());
 }
 
 export function splitName(full: string): { first: string; last: string } {

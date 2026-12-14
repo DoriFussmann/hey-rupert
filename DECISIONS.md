@@ -443,3 +443,8 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
   - The AI prompts are managed prompts like every other AI call (house rule, enforced by a test).
 - **Rejected:** applying v7.2 to the live matching data first (CEO: not now); a per-line delete (Leave Out covers it).
 
+## 2026-12-14 · Update the DB: files in the database's layout
+- **Found** on the CEO's first test file (25 landscape contacts in the v7.2 layout, FirmIDs LND-…): an unknown FirmID was treated as an error, and Notes, Status Note and Source were dropped. Fixed before the file was run.
+- **Decided (CEO):** an individual angel needs no website.
+- **Decided (Claude):** a FirmID not in the database is the upload's ID for a new firm; the app columns except Changed In are carried from the file; a line's own Source wins over the one typed on the form.
+

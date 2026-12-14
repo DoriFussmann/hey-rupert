@@ -36,6 +36,8 @@ export function textToTable(text: string): string[][] {
 export function readIntake(table: string[][], rawText: string): Intake {
   const header = table[0] ?? [];
   const targets = header.map((cell) => headerTarget(cell));
+  // "Email" is the firm's inbox only beside a Work Email column; alone, it is the person's email.
+  if (!targets.includes("Work Email") && targets.includes("Email")) targets[targets.indexOf("Email")] = "Work Email";
   const has = (target: HeaderTarget) => targets.includes(target);
   const headerLooksLikeData = header.some((cell) => isEmail(cell));
   const readable =

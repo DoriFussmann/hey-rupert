@@ -4,6 +4,7 @@
 
 import {
   ADDITIONAL,
+  CARRIED_COLUMNS,
   FIRM_COLUMNS,
   KEY_COLUMNS,
   LIST_COLUMNS,
@@ -17,6 +18,7 @@ import {
   emailDomain,
   firmNameKey,
   isEmail,
+  isFirmId,
   looseKey,
   splitStored,
   standardize,
@@ -142,7 +144,8 @@ export type LineScan = {
   status: LineStatus;
   /** Whether Add will take it. */
   included: boolean;
-  firm: { kind: "existing"; id: string; name: string } | { kind: "new"; key: string; name: string };
+  /** A new firm's `id` is the FirmID the upload brought for it, when it brought one. */
+  firm: { kind: "existing"; id: string; name: string } | { kind: "new"; key: string; name: string; id: string | null };
   /** The line as it would be stored: standardized, with its firm's fields. */
   resolved: LineValues;
   missingRequired: string[];
@@ -175,7 +178,7 @@ export function scanLines(lines: UpdateLine[], index: DbIndex): { scans: LineSca
   const drafts = lines.map((line) => {
     const values: LineValues = {};
     const unknown: string[] = [];
-    for (const column of [...FIRM_COLUMNS, ...PERSON_COLUMNS]) {
+    for (const column of [...FIRM_COLUMNS, ...PERSON_COLUMNS, ...CARRIED_COLUMNS]) {
       const raw = line.values[column];
       if (!raw) continue;
       const result = standardize(column, column === "Website" ? websiteValue(raw) : raw, index.lists);
@@ -199,9 +202,20 @@ export function scanLines(lines: UpdateLine[], index: DbIndex): { scans: LineSca
     const byWebsite = website ? (byDomain.get(website) ?? []) : [];
     const sameName = nameKey ? (byName.get(nameKey) ?? []) : [];
     const byMail = mail ? (byDomain.get(mail) ?? []) : [];
-    if (givenId) {
-      existing = byId.get(givenId.toLowerCase()) ?? null;
-      if (!existing) firmProblem = `FirmID ${givenId} is not in the database`;
+    /** A FirmID that is not in the database: the upload's own ID for a new firm. */
+    let newId: string | null = null;
+    if (givenId && byId.has(givenId.toLowerCase())) existing = byId.get(givenId.toLowerCase())!;
+    else if (givenId) {
+      if (!isFirmId(givenId)) firmProblem = `FirmID ${givenId} is not in the database and is not a usable ID`;
+      else {
+        newId = givenId;
+        // A new ID for a firm the database may already hold is the admin's call.
+        const twins = byWebsite.length > 0 ? byWebsite : sameName;
+        if (twins.length > 0) {
+          hold = true;
+          firmNote = `New FirmID, but ${ids(twins)} in the database has the same ${byWebsite.length > 0 ? "website" : "name"}`;
+        }
+      }
     } else if (byWebsite.length === 1) existing = byWebsite[0];
     else if (byWebsite.length > 1) several(byWebsite, "website");
     else if (sameName.length > 0) {
@@ -218,7 +232,16 @@ export function scanLines(lines: UpdateLine[], index: DbIndex): { scans: LineSca
         if (nameKey) firmNote = "Firm found by the email's domain; the name given is different";
       } else several(byMail, "email domain");
     }
-    return { values, unknown, existing, firmProblem: firmProblem as string | null, hold, firmNote, groupKey: website || mail || nameKey };
+    return {
+      values,
+      unknown,
+      existing,
+      newId,
+      firmProblem: firmProblem as string | null,
+      hold,
+      firmNote,
+      groupKey: newId ? `id:${newId.toLowerCase()}` : website || mail || nameKey,
+    };
   });
 
   // 2. Lines at the same new firm share its fields: the first value given wins.
@@ -239,7 +262,7 @@ export function scanLines(lines: UpdateLine[], index: DbIndex): { scans: LineSca
     const key = draft.groupKey || `line-${position}`;
     const firmValues = draft.existing ? draft.existing.values : (groups.get(key) ?? {});
     const resolved: LineValues = {};
-    for (const column of PERSON_COLUMNS) if (draft.values[column]) resolved[column] = draft.values[column];
+    for (const column of [...PERSON_COLUMNS, ...CARRIED_COLUMNS]) if (draft.values[column]) resolved[column] = draft.values[column];
     for (const column of FIRM_COLUMNS) if (firmValues[column]) resolved[column] = firmValues[column];
 
     const email = resolved["Work Email"] ?? "";
@@ -248,7 +271,8 @@ export function scanLines(lines: UpdateLine[], index: DbIndex): { scans: LineSca
     else if (!isEmail(email)) missingRequired.push("Work Email (not an address)");
     if (!resolved["First Name"]) missingRequired.push("First Name");
     if (!resolved["Firm Name"]) missingRequired.push("Firm Name");
-    if (!resolved.Website) missingRequired.push("Website");
+    // A person investing on their own has no firm website.
+    if (!resolved.Website && !draft.existing && resolved["Type of Firm"] !== "Individual Angel") missingRequired.push("Website");
     if (draft.firmProblem) missingRequired.push(draft.firmProblem);
     else if (!draft.existing) missingRequired.push(...missingFirmFields(resolved));
 
@@ -283,7 +307,7 @@ export function scanLines(lines: UpdateLine[], index: DbIndex): { scans: LineSca
       included,
       firm: draft.existing
         ? { kind: "existing", id: draft.existing.id, name: draft.existing.name }
-        : { kind: "new", key, name: resolved["Firm Name"] ?? "" },
+        : { kind: "new", key, name: resolved["Firm Name"] ?? "", id: draft.newId },
       resolved,
       missingRequired,
       // A firm already in the database keeps its own fields, so the line's firm values are not judged.
@@ -336,10 +360,11 @@ export function buildRows(
     let firmId: string;
     if (scan.firm.kind === "existing") firmId = scan.firm.id;
     else {
-      firmId = ids.get(scan.firm.key) ?? `${prefix}-${String((last += 1)).padStart(4, "0")}`;
+      firmId = ids.get(scan.firm.key) ?? scan.firm.id ?? `${prefix}-${String((last += 1)).padStart(4, "0")}`;
       ids.set(scan.firm.key, firmId);
     }
-    const values: LineValues = { ...scan.resolved, FirmID: firmId, Source: source, "Changed In": `v${version}` };
+    // A Source the upload brought for the line wins over the update's.
+    const values: LineValues = { ...scan.resolved, FirmID: firmId, Source: scan.resolved.Source || source, "Changed In": `v${version}` };
     rows.push(index.header.map((column) => values[column as DbColumn] ?? ""));
   }
   return { rows, newFirms: ids.size };
@@ -407,6 +432,8 @@ export function enrichTargets(scans: LineScan[], scope: EnrichScope, maxLines: n
       const identified = Boolean(firm["Firm Name"] || firm.Website || emailDomain(firm["Work Email"] ?? ""));
       if (!identified) continue;
       for (const column of ["Firm Name", "Website", "Type of Firm", "Stage", "Financing", "Geography"] as DbColumn[]) {
+        // An individual angel has no firm website to find.
+        if (column === "Website" && firm["Type of Firm"] === "Individual Angel") continue;
         if (!firm[column]) fields.push(column);
       }
       if (!firm.Industry && !firm.Vertical) fields.push("Industry");

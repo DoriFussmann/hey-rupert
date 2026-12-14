@@ -141,7 +141,7 @@ export const FIELD_GROUPS: readonly FieldGroup[] = [
     fields: [
       { field: "Work Email", why: "The person's ID: one record per email." },
       { field: "First Name", why: "The greeting in every email." },
-      { field: "Firm Name, Website", why: "Finds the firm. The website is the duplicate and site check." },
+      { field: "Firm Name, Website", why: "Finds the firm. The website is the duplicate and site check. An individual angel needs no website." },
     ],
   },
   {
