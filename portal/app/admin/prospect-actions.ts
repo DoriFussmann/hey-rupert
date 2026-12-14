@@ -3,8 +3,9 @@
 import { revalidatePath } from "next/cache";
 import { getAuthContext } from "@/lib/auth";
 import { isServiceRoleConfigured } from "@/lib/env";
-import { isProspectStatus } from "@/lib/prospects/core";
+import { POTENTIAL_SOURCES, isProspectStatus } from "@/lib/prospects/core";
 import {
+  addPotentialProspect as addPotentialProspectRow,
   buildBriefAndEstimate,
   deleteProspect as deleteProspectRow,
   draftFollowUp,
@@ -13,6 +14,7 @@ import {
   sendFollowUp,
   setProspectArchived,
   updateProspect as updateProspectRow,
+  type PotentialAdd,
   type ProspectEdit,
 } from "@/lib/prospects/server";
 import { createServiceClient } from "@/lib/supabase/admin";
@@ -55,7 +57,7 @@ export async function saveProspectOutcome(id: string, status: string, notes: str
   const a = await access();
   if (!a.ok) return a;
   if (!validId(id)) return { ok: false, error: "Unknown prospect." };
-  if (!isProspectStatus(status) || status === "converted") return { ok: false, error: "Choose an outcome." };
+  if (!isProspectStatus(status) || status === "converted" || status === "potential") return { ok: false, error: "Choose an outcome." };
   const saved = await saveOutcome(a.supabase, id, status, notes, a.email);
   if (saved.ok) {
     revalidatePath(page(id));
@@ -94,11 +96,30 @@ export async function updateProspect(id: string, edit: ProspectEdit): Promise<Re
     status: edit.status,
     callId: edit.callId ?? null,
     callStart: edit.callStart ? String(edit.callStart) : null,
+    ...(edit.potentialNote !== undefined ? { potentialNote: String(edit.potentialNote ?? "") } : {}),
+    ...(edit.checkBackOn !== undefined ? { checkBackOn: String(edit.checkBackOn ?? "") } : {}),
   });
   if (result.ok) {
     revalidatePath(page(id));
     revalidatePath("/admin");
   }
+  return result;
+}
+
+/** Adds someone to Potential Prospects by hand. */
+export async function addPotentialProspect(add: PotentialAdd): Promise<Result<{ id: string }>> {
+  const a = await access();
+  if (!a.ok) return a;
+  const result = await addPotentialProspectRow(a.supabase, {
+    name: String(add?.name ?? ""),
+    email: String(add?.email ?? ""),
+    companyName: String(add?.companyName ?? ""),
+    website: String(add?.website ?? ""),
+    source: POTENTIAL_SOURCES.some((s) => s.value === add?.source) ? add.source : "other",
+    note: String(add?.note ?? ""),
+    checkBackOn: String(add?.checkBackOn ?? ""),
+  });
+  if (result.ok) revalidatePath("/admin");
   return result;
 }
 

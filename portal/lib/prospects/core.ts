@@ -296,7 +296,7 @@ export function firstName(name: string | null | undefined) {
   return (name ?? "").trim().split(/\s+/)[0] ?? "";
 }
 
-export const PROSPECT_STATUSES = ["call_booked", "call_done", "follow_up", "not_a_fit", "no_show", "cancelled", "converted"] as const;
+export const PROSPECT_STATUSES = ["call_booked", "call_done", "follow_up", "not_a_fit", "no_show", "cancelled", "converted", "potential"] as const;
 export type ProspectStatus = (typeof PROSPECT_STATUSES)[number];
 
 export const STATUS_LABEL: Record<ProspectStatus, string> = {
@@ -307,6 +307,7 @@ export const STATUS_LABEL: Record<ProspectStatus, string> = {
   no_show: "No-Show",
   cancelled: "Cancelled",
   converted: "Client",
+  potential: "Potential",
 };
 
 /** The outcomes you log after the call. */
@@ -319,6 +320,59 @@ export const OUTCOMES: { value: ProspectStatus; label: string }[] = [
 
 export function isProspectStatus(value: unknown): value is ProspectStatus {
   return typeof value === "string" && (PROSPECT_STATUSES as readonly string[]).includes(value);
+}
+
+// ---------------------------------------------------------------------------
+// Potential prospects: people to check on later (an email exchange, a call that
+// didn't happen, an old Statement of Work). They sit in their own panel on the
+// admin page, with a note and a date to check back; booking a call moves them
+// to Calls Booked.
+
+export const POTENTIAL_SOURCES = [
+  { value: "instantly", label: "Email campaign" },
+  { value: "other", label: "Other" },
+] as const;
+export type PotentialSource = (typeof POTENTIAL_SOURCES)[number]["value"];
+
+/** A "YYYY-MM-DD" date that exists, or null. */
+export function cleanDay(value: unknown): string | null {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value.trim())) return null;
+  const day = value.trim();
+  const date = new Date(`${day}T00:00:00Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === day ? day : null;
+}
+
+/** Today as "YYYY-MM-DD" in a time zone. */
+export function dayIn(timeZone: string, nowMs: number = Date.now()): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(nowMs));
+}
+
+/** "Mon, Jan 5" (with the year when it isn't this one) for a "YYYY-MM-DD" date. */
+export function formatDay(day: string, today: string): string {
+  const date = new Date(`${day}T12:00:00Z`);
+  const sameYear = day.slice(0, 4) === today.slice(0, 4);
+  return new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }), timeZone: "UTC" }).format(date);
+}
+
+export type CheckBack = { due: boolean; text: string };
+
+/** When to check back: due from that day on. No date is never due. */
+export function checkBack(day: string | null | undefined, today: string): CheckBack {
+  const clean = cleanDay(day);
+  if (!clean) return { due: false, text: "No date" };
+  if (clean > today) return { due: false, text: formatDay(clean, today) };
+  const days = Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${clean}T00:00:00Z`)) / 86_400_000);
+  return { due: true, text: days === 0 ? "Today" : `${formatDay(clean, today)} · ${days} ${days === 1 ? "day" : "days"} ago` };
+}
+
+/** Due first (oldest date first), then by date, then those with no date; ties keep their order. */
+export function byCheckBack<T extends { check_back_on: string | null }>(rows: T[]): T[] {
+  return [...rows].sort((a, b) => {
+    const x = cleanDay(a.check_back_on);
+    const y = cleanDay(b.check_back_on);
+    if (x && y) return x.localeCompare(y);
+    return x ? -1 : y ? 1 : 0;
+  });
 }
 
 /** Status after a new or moved booking: a decided prospect keeps its status; a client stays a client. */

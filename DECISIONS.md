@@ -362,3 +362,9 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
   - The client reply email no longer waits while a reply is pending; what's released goes at 5pm, the rest the next day.
 - **Rejected:** a `source` column on `readiness_day_overrides` (step 3's clean-up deletes by week and upserts by day); per-job "all good" emails (the evening email's Jobs section covers every job).
 - **Declined for now (CEO):** reviewing article publishing, IndexNow, SEO audit and the Night Ventures replies digest.
+
+## 2026-12-13 · Potential Prospects to Follow Up
+- **Decided (CEO):** a panel on the admin page for people to check on later who are not prospects yet (email exchanges, a call that didn't happen, a Statement of Work sent before the portal). First three: Kriti Mukesh Bhayani, Siddika Shaikj, Greg Spittle.
+- **Decided (Claude; the CEO left these open):** stored as prospects with a status of their own (`potential`), a note and a check-back date; someone already in Calls Booked moves to the panel instead of showing in both; overdue dates are marked in the panel; a booking moves them to Calls Booked; kept off the newsletter contact sync. The three check-back dates are Claude's first guess, to be edited.
+- **Rejected:** a separate table (the brief, the prospect page, Convert to Client and the booking webhook would each need a second path; Siddika already is a prospect row).
+- **Not built:** an email on the check-back day; an admin form for a call set by email (done by hand in the database for one call).

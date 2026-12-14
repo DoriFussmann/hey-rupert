@@ -1,7 +1,15 @@
 # STATUS — hey-rupert
 
 Maintained by Claude at the end of every working session. Framework: "Operating Framework" doc in the Night Ventures Claude project.
-Last updated: 2026-12-11 (recurring-jobs review with the CEO: #320 reply timing, inbox summary, removed crons; #321 one evening email for all clients, Soft Launch day-10 gate and one release action, Daily Check page removed; #322 Send Day Guard and War Room → This Week; `evening_emails` and `send_day_choices` applied). Earlier history: git log.
+Last updated: 2026-12-13 (Potential Prospects to Follow Up panel, branch `potential-prospects`; a call set by email added by hand). Before that: 2026-12-11 recurring-jobs review (#320, #321, #322). Earlier history: git log.
+
+## Potential Prospects to Follow Up (CEO, 2026-12-13, branch `potential-prospects`; `supabase/prospects_potential.sql` applied)
+- **What:** a second panel on Clients & Prospects, under Calls Booked (`app/admin/potential-list.tsx`): people to check on later who haven't had a call (an email exchange, a call that fell through, a Statement of Work from before the portal). Columns: person, company, source, note, check back. Due ones (the day has come, admin time zone) come first and are marked; no date is never due.
+- **Storage:** rows of `prospects` with status `potential`, plus `potential_note` and `check_back_on` (date). Not a separate table: the prospect page, the brief (on Refresh only), Convert to Client and the booking webhook all work unchanged. A booking with the same email moves them to Call Booked (`statusAfterBooking`).
+- **Adding and moving:** Add Person in the panel (`potential-add.tsx`, `addPotentialProspect`: no call, no brief, nothing sent; refused when the email is already a prospect or a client). Anyone in Calls Booked moves there by setting Status to Potential in the row's Edit dialog, which then shows the note and the date. Archive and Delete as for booked calls (the archived group lists both kinds).
+- **Left out on purpose:** no email on the check-back day; potential prospects are skipped by the newsletter contact sync (`SKIPPED_PROSPECT_STATUSES`); the outcome form on the prospect page doesn't offer Potential.
+- **A call set by email, not through Cal.com** (Chanoch Rabinowitz, 2026-12-13): there is no admin form for it yet. Done in the database: a `prospects` row (utm `instantly` / `email`) and a `prospect_calls` row with `cal_uid` `manual-<calendar event id>`, and `brief_status` `failed` so the 17:00 UTC daily check writes the brief and schedules the prep email (it skips `pending`).
+- **Untested beyond the pure rules:** the panel and both dialogs in a signed-in browser.
 
 ## Speed (audit and two passes, #310 and the pass after it, 2026-12-09)
 - **Two portal loaders** (`lib/data.ts`): `getPortalShell` gives the client with each Setup step's status only (`draft` is `{}`, `published` null); `getPortalView` gives the content too. The layout, the nav and every page that doesn't show a step's content use the shell. **A new portal page uses the shell unless it shows step content**; never pass a full client to a client component (the layout did, and every portal page was 4.2–4.5 MB).
