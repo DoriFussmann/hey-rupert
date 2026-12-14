@@ -17,6 +17,9 @@ import { AsyncLocalStorage } from "node:async_hooks";
 const store = new AsyncLocalStorage<Map<string, Promise<unknown>>>();
 
 export function withSharedReads<T>(work: () => Promise<T>): Promise<T> {
+  // Inside a request that already shares its reads, join it: a loader with a scope of its own
+  // (the Go Live state) then reads the contacts the other panels of that request read, once.
+  if (store.getStore()) return work();
   return store.run(new Map(), work);
 }
 

@@ -386,9 +386,14 @@ async function loadConfirmed(supabase: ServiceClient, clientId: string) {
   };
 }
 
-export async function loadLiveState(supabase: ServiceClient, clientId: string): Promise<Result<LiveState>> {
+export async function loadLiveState(
+  supabase: ServiceClient,
+  clientId: string,
+  /** `rebuilt`: the caller has just run `rebuildAfterCopyConfirmed` itself (the panel request, which must do it before its shared reads start). */
+  options: { rebuilt?: boolean } = {},
+): Promise<Result<LiveState>> {
   // A copy the client re-confirmed after the build: rebuild before reading, so neither side waits on the other.
-  await rebuildAfterCopyConfirmed(supabase, clientId);
+  if (!options.rebuilt) await rebuildAfterCopyConfirmed(supabase, clientId);
   // These five write nothing, and three of them read the same rows: the campaign state reads every
   // contact and the setup steps, and so do the lines below and the group copy. Shared, each is read
   // once (two full contact loads per open of the Go Live panel before, megabytes each). The scope
