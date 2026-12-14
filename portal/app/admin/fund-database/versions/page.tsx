@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Disclosure } from "@/components/disclosure";
 import { PageHeader } from "@/components/page-header";
 import { VersionFiles } from "@/app/admin/fund-database/versions/version-files";
 import { requireAdmin } from "@/lib/auth";
@@ -63,7 +64,7 @@ export default async function DatabaseVersionsPage() {
         {live ? `Matching still runs on the live database: ${live}.` : "Matching runs on the live database on the Fund Database page."}
       </p>
 
-      <Section id="versions" title="Versions" note="Newest first. Each file's Changed In column names the version that last touched a record.">
+      <Section id="versions" title="Versions" note="The latest version, then the earlier ones. Hover a line for its full text.">
         <VersionFiles files={files} error={error} />
       </Section>
 
@@ -94,27 +95,21 @@ export default async function DatabaseVersionsPage() {
       </Section>
 
       <Section id="fields" title="Fields" note="39 columns, all kept on import. Required fields first, then the ones that are not mandatory.">
-        <div className="space-y-md">
-          {FIELD_GROUPS.map((group) => (
-            <div key={group.title} className="overflow-hidden rounded-card border border-border bg-surface">
-              <div className="flex flex-wrap items-baseline justify-between gap-sm border-b border-border bg-background px-lg py-sm">
-                <h3 className={`text-body-sm font-medium ${group.required ? "text-error" : "text-heading"}`}>{group.title}</h3>
-                <p className="text-body-sm text-muted">{group.note}</p>
-              </div>
-              <dl>
-                {group.fields.map((row) => (
-                  <div
-                    key={row.field}
-                    className="grid gap-xs border-b border-border px-lg py-sm text-body-sm last:border-b-0 sm:grid-cols-[minmax(0,16rem)_1fr] sm:gap-md"
-                  >
-                    <dt className="font-medium text-heading">{row.field}</dt>
-                    <dd className="text-secondary">{row.why}</dd>
-                  </div>
-                ))}
-              </dl>
-            </div>
-          ))}
-        </div>
+        {FIELD_GROUPS.map((group) => (
+          <Disclosure key={group.title} title={group.title} meta={group.note}>
+            <dl className="mt-md overflow-hidden rounded-card border border-border bg-surface">
+              {group.fields.map((row) => (
+                <div
+                  key={row.field}
+                  className="grid gap-xs border-b border-border px-lg py-sm text-body-sm last:border-b-0 sm:grid-cols-[minmax(0,16rem)_1fr] sm:gap-md"
+                >
+                  <dt className="font-medium text-heading">{row.field}</dt>
+                  <dd className="text-secondary">{row.why}</dd>
+                </div>
+              ))}
+            </dl>
+          </Disclosure>
+        ))}
       </Section>
 
       <Section id="decisions" title="Standing Decisions">
