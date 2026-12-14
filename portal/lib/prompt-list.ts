@@ -1,9 +1,9 @@
 // The AI prompts Rupert uses, by name and area only: small enough for the
 // admin nav. Their texts and details are in lib/prompts.ts. Pure module.
 
-export type PromptGroup = "Prospects" | "Intake" | "Company and Narrative" | "Emails to Founders" | "Matching" | "Taxonomy" | "Test Pilot" | "Newsletter";
+export type PromptGroup = "Prospects" | "Intake" | "Company and Narrative" | "Emails to Founders" | "Matching" | "Fund Database" | "Taxonomy" | "Test Pilot" | "Newsletter";
 
-export const PROMPT_GROUPS: PromptGroup[] = ["Prospects", "Intake", "Company and Narrative", "Emails to Founders", "Matching", "Taxonomy", "Test Pilot", "Newsletter"];
+export const PROMPT_GROUPS: PromptGroup[] = ["Prospects", "Intake", "Company and Narrative", "Emails to Founders", "Matching", "Fund Database", "Taxonomy", "Test Pilot", "Newsletter"];
 
 export const PROMPT_LIST = [
   { key: "prospect_brief", title: "Prospect Brief (Before a Call)", group: "Prospects" },
@@ -46,6 +46,9 @@ export const PROMPT_LIST = [
   { key: "investor_website", title: "Step 2: Investors' Websites", group: "Matching" },
   { key: "add_fund_research", title: "Step 2: Research a Fund to Add", group: "Matching" },
   { key: "added_fields_fill", title: "Step 3: Fill an Added Investor's Missing Fields", group: "Matching" },
+  { key: "fund_db_columns", title: "Update the DB: Name the Columns", group: "Fund Database" },
+  { key: "fund_db_reader", title: "Update the DB: Read Contacts from Text", group: "Fund Database" },
+  { key: "fund_db_enrich", title: "Update the DB: Enrich a Firm", group: "Fund Database" },
   { key: "taxonomy_mapping", title: "Taxonomy: Map Raw Labels", group: "Taxonomy" },
   { key: "taxonomy_relationships", title: "Taxonomy: Suggest Relationships", group: "Taxonomy" },
   { key: "test_pilot_intake", title: "Test Pilot: Intake Answers", group: "Test Pilot" },

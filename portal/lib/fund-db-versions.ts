@@ -167,7 +167,7 @@ export const FIELD_GROUPS: readonly FieldGroup[] = [
       { field: "Year Founded", why: "Freshness and confidence." },
       { field: "City, State, Country", why: "The person's location." },
       { field: "HQ City, HQ Country, Region", why: "The firm's location, shown and filtered." },
-      { field: "Principal Contact, Office Lead", why: "Ranking boost for the firm's lead people." },
+      { field: "Principal Contact, Office Lead Contact", why: "Ranking boost for the firm's lead people." },
     ],
   },
   {

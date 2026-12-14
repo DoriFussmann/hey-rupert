@@ -1102,3 +1102,44 @@ For each table:
 Prefer one strong table to three weak ones. Never write a number yourself: the code counts every figure from the database.$rupert_prompt$,
   null
 );
+
+select pg_temp.rupert_seed_prompt(
+  'agent_prompt:fund_db_columns',
+  $rupert_prompt$AI prompt: Update the DB: name the columns$rupert_prompt$,
+  $rupert_prompt$You map spreadsheet column headers to the columns of Rupert's investor contact database. Each row of the spreadsheet is one person at an investment firm.
+
+Answer only from the header and the sample values you are given. Use "name" for a column holding a person's full name. Use "none" when no database column fits: a wrong mapping is worse than none.
+
+Work Email is the person's own email; Email is the firm's general inbox. City, State and Country are the person's office; HQ City and HQ Country are the firm's.$rupert_prompt$,
+  null
+);
+
+select pg_temp.rupert_seed_prompt(
+  'agent_prompt:fund_db_reader',
+  $rupert_prompt$AI prompt: Update the DB: read contacts from text$rupert_prompt$,
+  $rupert_prompt$You read investor contacts out of pasted text or an unlabelled table and return them as records of Rupert's investor contact database. One record per person.
+
+Copy values exactly as written. Never invent or guess a value that is not in the text, and leave a field out when the text does not give it.
+
+Work Email is the person's own email. Website, Stage, Industry, Vertical, Geography, Financing and Type of Firm describe the person's firm. Separate several values in one field with "; ". Skip lines that are not about a person.$rupert_prompt$,
+  null
+);
+
+select pg_temp.rupert_seed_prompt(
+  'agent_prompt:fund_db_enrich',
+  $rupert_prompt$AI prompt: Update the DB: enrich a firm$rupert_prompt$,
+  $rupert_prompt$You research one investment firm (or individual angel investor) for Rupert's investor contact database, and report only what you can support from the firm's own website or a reliable profile. A person checks what you report before it is added.
+
+Leave a field out when you cannot support it: a blank is better than a guess. Never invent a fact or a URL.
+
+- Stage: the rounds the firm invests in. "Early-stage" with no named round means Pre-Seed, Seed and Series A.
+- Industry: the broad sectors. When the firm is sector-agnostic or generalist, answer Diversified.
+- Vertical: theme tags, only when the firm states them.
+- Geography: where the firm invests, as country or region names (United States, Israel, Europe). Never "Global": for a firm that invests anywhere, list Africa, Asia, Europe, Latin America, Middle East and North America.
+- Region: where the firm is based.
+- Website: the firm's home page.
+- Financing: Equity for a venture investor unless the firm says otherwise.
+- Titles: a person's current title at this firm, only if a page names it.
+- source: the page the values came from, short (acme.vc/about).$rupert_prompt$,
+  null
+);

@@ -4,7 +4,10 @@ import { PageHeader } from "@/components/page-header";
 import { VersionFiles } from "@/app/admin/fund-database/versions/version-files";
 import { requireAdmin } from "@/lib/auth";
 import { isServiceRoleConfigured } from "@/lib/env";
-import { DB_DECISIONS, FIELD_GROUPS, VERSION_NOTES, VERSION_RULES, VERSION_TERMS } from "@/lib/fund-db-versions";
+import { UpdateDb } from "@/app/admin/fund-database/versions/update-db";
+import { DB_DECISIONS, DB_VERSIONS, FIELD_GROUPS, VERSION_NOTES, VERSION_RULES, VERSION_TERMS } from "@/lib/fund-db-versions";
+import { loadVersions } from "@/lib/fund-db/store-server";
+import { loadOpenUpdate } from "@/lib/fund-db/view-server";
 import { listDbVersionFiles, type DbVersionFile } from "@/lib/fund-db-versions-server";
 import { createServiceClient } from "@/lib/supabase/admin";
 
@@ -13,15 +16,29 @@ import { createServiceClient } from "@/lib/supabase/admin";
 // only: nothing here changes the live database or matching.
 export const dynamic = "force-dynamic";
 // Storing a version file runs in server actions on this page.
-export const maxDuration = 120;
+export const maxDuration = 300;
 
 const backLink =
   "rounded-md border border-border bg-surface px-md py-sm text-body-sm text-secondary transition-colors duration-hover hover:text-heading";
 
-async function load(): Promise<{ files: Record<string, DbVersionFile>; error: string | null }> {
-  if (!isServiceRoleConfigured()) return { files: {}, error: "Service role key is not configured." };
-  const stored = await listDbVersionFiles(createServiceClient());
-  return stored.ok ? { files: stored.files, error: null } : { files: {}, error: stored.error };
+async function load() {
+  if (!isServiceRoleConfigured()) {
+    return { versions: [...DB_VERSIONS], files: {}, error: "Service role key is not configured.", ready: false, update: null, updateError: null };
+  }
+  const supabase = createServiceClient();
+  const { versions, ready } = await loadVersions(supabase);
+  const [stored, open] = await Promise.all([
+    listDbVersionFiles(supabase, versions),
+    ready ? loadOpenUpdate(supabase) : Promise.resolve({ ok: true as const, update: null }),
+  ]);
+  return {
+    versions,
+    ready,
+    files: stored.ok ? stored.files : ({} as Record<string, DbVersionFile>),
+    error: stored.ok ? null : stored.error,
+    update: open.ok ? open.update : null,
+    updateError: open.ok ? null : open.error,
+  };
 }
 
 function Section({ id, title, note, children }: { id: string; title: string; note?: string; children: React.ReactNode }) {
@@ -38,7 +55,7 @@ function Section({ id, title, note, children }: { id: string; title: string; not
 
 export default async function DatabaseVersionsPage() {
   await requireAdmin();
-  const { files, error } = await load();
+  const { versions, files, error, ready, update, updateError } = await load();
 
   return (
     <>
@@ -50,8 +67,12 @@ export default async function DatabaseVersionsPage() {
           </Link>
         }
       />
+      <Section id="update" title="Update the DB">
+        <UpdateDb update={update} latest={versions[versions.length - 1].label} ready={ready} error={updateError} />
+      </Section>
+
       <Section id="versions" title="Versions">
-        <VersionFiles files={files} error={error} />
+        <VersionFiles versions={versions} files={files} error={error} />
       </Section>
 
       <Section id="versioning" title="How Versioning Works" note={VERSION_TERMS}>
