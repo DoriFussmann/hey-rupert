@@ -428,3 +428,18 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
   - Live Campaign views answer the click at once (#344). The wait itself (about a second: the page reads the client's contacts for every view) is unchanged.
   - Sign-in's double load left alone: it cannot be tested without typing a password, which Claude does not do.
   - Signing keys not embedded: it would save 0.2-0.5 s on a first visit, but it changes how a session is verified. Put to the CEO as a yes/no.
+
+## 2026-12-14 · Update the DB (step 2 of the Fund Database re-work)
+- **Asked (CEO):** on Database Versions Controls, "Update the DB": drag and drop a file or paste text, Submit, a table of the lines with Required Fields and Additional Fields green or not, Enrich All with AI or Enrich Required Fields Only with AI, add to the DB, and a new version by the versioning rules, saved and stored. Input is never standardized; the v7.2 schema is the source. **Nothing to do with the app for now: no logic applied to matching.** Email already in the database: skip. AI: yes, capped at 200 lines per update.
+- **Decided (Claude):**
+  - The versioned database stays as workbooks in storage; the app reads the latest file, appends, writes the next file. No contact table: nothing to load, and the file is what the CEO downloads.
+  - Versions moved to a table so the app can create them. The Google Doc "Versions Evolution" is no longer needed from v7.2 on.
+  - A new version is saved only after the written file is read back and checked against the one before it.
+  - List values are taken from the database itself, not from a list in code: the database is the schema.
+  - A firm already in the database keeps its fields; an upload cannot change them.
+  - Website is required for a new firm and is not guessed from the email domain; AI or Edit fills it.
+  - "Same name already at this firm" lines are ready but left out by default (the CEO decides).
+  - One open update at a time.
+  - The AI prompts are managed prompts like every other AI call (house rule, enforced by a test).
+- **Rejected:** applying v7.2 to the live matching data first (CEO: not now); a per-line delete (Leave Out covers it).
+

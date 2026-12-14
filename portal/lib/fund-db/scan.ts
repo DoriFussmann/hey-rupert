@@ -1,0 +1,461 @@
+// Checking update lines against the database, and building the next version
+// from them. Pure module: the database arrives as its index (built once per
+// version from the workbook), never as the live matching data.
+
+import {
+  ADDITIONAL,
+  FIRM_COLUMNS,
+  KEY_COLUMNS,
+  LIST_COLUMNS,
+  MULTI_COLUMNS,
+  PERSON_COLUMNS,
+  REQUIRED_NEW_FIRM,
+  type DbColumn,
+  type LineValues,
+  type ValueLists,
+  domainOf,
+  emailDomain,
+  firmNameKey,
+  isEmail,
+  looseKey,
+  splitStored,
+  standardize,
+  websiteValue,
+} from "./schema.ts";
+import type { DbTable } from "./workbook.ts";
+
+// ---------------------------------------------------------------------------
+// The index: what a scan needs to know about a version
+
+export type IndexFirm = { id: string; name: string; domain: string; values: LineValues };
+
+export type DbHealth = {
+  records: number;
+  firms: number;
+  columns: number;
+  /** Key columns the workbook's header lacks. Not empty = the version can't be updated. */
+  missingColumns: string[];
+  /** Records whose email already appeared on an earlier record. */
+  duplicateEmails: number;
+  noEmail: number;
+  noFirstName: number;
+  /** Contact Status set. */
+  blocked: number;
+  /** Firms lacking a type, stage, financing, geography, or both industry and vertical. */
+  firmsMissingRequired: number;
+};
+
+export type DbIndex = {
+  label: string;
+  header: string[];
+  emails: string[];
+  firms: IndexFirm[];
+  /** "firmId|firstlast" of every record, to spot the same person under another email. */
+  people: string[];
+  lists: ValueLists;
+  health: DbHealth;
+};
+
+function personKey(firmId: string, first: string, last: string) {
+  return `${firmId}|${looseKey(`${first}${last}`)}`;
+}
+
+function missingFirmFields(values: LineValues): string[] {
+  const missing: string[] = [];
+  for (const column of REQUIRED_NEW_FIRM) {
+    if (column === "Industry") {
+      if (!values.Industry && !values.Vertical) missing.push("Industry or Vertical");
+    } else if (!values[column]) missing.push(column);
+  }
+  return missing;
+}
+
+export function buildIndex(label: string, table: DbTable): DbIndex {
+  const at = new Map(table.header.map((name, index) => [name, index]));
+  const cell = (row: string[], column: DbColumn) => {
+    const index = at.get(column);
+    return index === undefined ? "" : (row[index] ?? "");
+  };
+  const emails = new Set<string>();
+  const firms = new Map<string, IndexFirm>();
+  const people: string[] = [];
+  const lists = new Map<DbColumn, Set<string>>(LIST_COLUMNS.map((column) => [column, new Set<string>()]));
+  const health: DbHealth = {
+    records: table.rows.length,
+    firms: 0,
+    columns: table.header.length,
+    missingColumns: KEY_COLUMNS.filter((column) => !at.has(column)),
+    duplicateEmails: 0,
+    noEmail: 0,
+    noFirstName: 0,
+    blocked: 0,
+    firmsMissingRequired: 0,
+  };
+
+  for (const row of table.rows) {
+    const email = cell(row, "Work Email").toLowerCase();
+    if (!email) health.noEmail += 1;
+    else if (emails.has(email)) health.duplicateEmails += 1;
+    else emails.add(email);
+    if (!cell(row, "First Name")) health.noFirstName += 1;
+    if (cell(row, "Contact Status")) health.blocked += 1;
+
+    const firmId = cell(row, "FirmID");
+    people.push(personKey(firmId, cell(row, "First Name"), cell(row, "Last Name")));
+    if (firmId && !firms.has(firmId)) {
+      const values: LineValues = {};
+      for (const column of FIRM_COLUMNS) {
+        const value = cell(row, column);
+        if (value) values[column] = value;
+      }
+      firms.set(firmId, { id: firmId, name: values["Firm Name"] ?? "", domain: domainOf(values.Website ?? ""), values });
+      for (const column of LIST_COLUMNS) {
+        const value = values[column];
+        if (!value) continue;
+        for (const token of MULTI_COLUMNS.includes(column) ? splitStored(value) : [value]) lists.get(column)!.add(token);
+      }
+    }
+  }
+  health.firms = firms.size;
+  for (const firm of Array.from(firms.values())) if (missingFirmFields(firm.values).length > 0) health.firmsMissingRequired += 1;
+
+  const listObject: ValueLists = {};
+  for (const [column, values] of Array.from(lists.entries())) listObject[column] = Array.from(values).sort((a, b) => a.localeCompare(b, "en"));
+  return { label, header: table.header, emails: Array.from(emails), firms: Array.from(firms.values()), people, lists: listObject, health };
+}
+
+// ---------------------------------------------------------------------------
+// Scanning an update's lines
+
+export type UpdateLine = {
+  values: LineValues;
+  /** Columns AI filled, with where the value came from. */
+  ai?: Partial<Record<DbColumn, string>>;
+  /** The admin's choice for a line that can be added; unset = the default. */
+  include?: boolean;
+};
+
+export type LineStatus = "ready" | "missing" | "in_db" | "repeated";
+
+export type LineScan = {
+  index: number;
+  status: LineStatus;
+  /** Whether Add will take it. */
+  included: boolean;
+  firm: { kind: "existing"; id: string; name: string } | { kind: "new"; key: string; name: string };
+  /** The line as it would be stored: standardized, with its firm's fields. */
+  resolved: LineValues;
+  missingRequired: string[];
+  /** Values that are not in the database's lists, e.g. "Stage: Seed+". */
+  unknown: string[];
+  missingAdditional: string[];
+  /** Same name already at this firm under another email. */
+  possibleDuplicate: boolean;
+  /** How the firm was found when that deserves a look, e.g. "Found by email domain". */
+  firmNote: string | null;
+};
+
+export type ScanCounts = { lines: number; ready: number; missing: number; inDb: number; repeated: number; toAdd: number; newFirms: number };
+
+export function scanLines(lines: UpdateLine[], index: DbIndex): { scans: LineScan[]; counts: ScanCounts } {
+  const emails = new Set(index.emails);
+  const people = new Set(index.people);
+  const byId = new Map(index.firms.map((firm) => [firm.id.toLowerCase(), firm]));
+  // A website or a name that several firms share does not say which firm is meant.
+  const byDomain = new Map<string, IndexFirm[]>();
+  const byName = new Map<string, IndexFirm[]>();
+  for (const firm of index.firms) {
+    if (firm.domain) byDomain.set(firm.domain, [...(byDomain.get(firm.domain) ?? []), firm]);
+    const key = firmNameKey(firm.name);
+    if (key) byName.set(key, [...(byName.get(key) ?? []), firm]);
+  }
+  const ids = (firms: IndexFirm[]) => firms.slice(0, 4).map((firm) => firm.id).join(", ") + (firms.length > 4 ? "…" : "");
+
+  // 1. Standardize each line and find its firm.
+  const drafts = lines.map((line) => {
+    const values: LineValues = {};
+    const unknown: string[] = [];
+    for (const column of [...FIRM_COLUMNS, ...PERSON_COLUMNS]) {
+      const raw = line.values[column];
+      if (!raw) continue;
+      const result = standardize(column, column === "Website" ? websiteValue(raw) : raw, index.lists);
+      if (result.value) values[column] = result.value;
+      for (const token of result.unknown) unknown.push(`${column}: ${token}`);
+    }
+    const website = domainOf(values.Website ?? "");
+    const mail = emailDomain(values["Work Email"] ?? "");
+    const nameKey = firmNameKey(values["Firm Name"] ?? "");
+    const givenId = (line.values.FirmID ?? "").trim();
+
+    let existing: IndexFirm | null = null;
+    /** Stops the line until the admin says which firm (FirmID in Edit). */
+    let firmProblem: string | null = null;
+    /** Leaves the line out until the admin includes it. */
+    let hold = false;
+    let firmNote: string | null = null;
+    const several = (firms: IndexFirm[], what: string) => {
+      firmProblem = `Firm unclear: ${firms.length} firms share this ${what} (${ids(firms)}). Set the FirmID`;
+    };
+    const byWebsite = website ? (byDomain.get(website) ?? []) : [];
+    const sameName = nameKey ? (byName.get(nameKey) ?? []) : [];
+    const byMail = mail ? (byDomain.get(mail) ?? []) : [];
+    if (givenId) {
+      existing = byId.get(givenId.toLowerCase()) ?? null;
+      if (!existing) firmProblem = `FirmID ${givenId} is not in the database`;
+    } else if (byWebsite.length === 1) existing = byWebsite[0];
+    else if (byWebsite.length > 1) several(byWebsite, "website");
+    else if (sameName.length > 0) {
+      // The line's own website, when it has one, must not point somewhere else.
+      const agree = sameName.filter((firm) => !website || !firm.domain || firm.domain === website);
+      if (agree.length === 1 && sameName.length === 1) existing = agree[0];
+      else if (agree.length === 0) {
+        hold = true;
+        firmNote = `New firm, but ${ids(sameName)} has the same name and another website`;
+      } else several(sameName, "name");
+    } else if (byMail.length > 0 && (!website || website === mail)) {
+      if (byMail.length === 1) {
+        existing = byMail[0];
+        if (nameKey) firmNote = "Firm found by the email's domain; the name given is different";
+      } else several(byMail, "email domain");
+    }
+    return { values, unknown, existing, firmProblem: firmProblem as string | null, hold, firmNote, groupKey: website || mail || nameKey };
+  });
+
+  // 2. Lines at the same new firm share its fields: the first value given wins.
+  const groups = new Map<string, LineValues>();
+  drafts.forEach((draft, position) => {
+    if (draft.existing) return;
+    const key = draft.groupKey || `line-${position}`;
+    const merged = groups.get(key) ?? {};
+    for (const column of FIRM_COLUMNS) if (!merged[column] && draft.values[column]) merged[column] = draft.values[column];
+    groups.set(key, merged);
+  });
+
+  const seen = new Set<string>();
+  const counts: ScanCounts = { lines: lines.length, ready: 0, missing: 0, inDb: 0, repeated: 0, toAdd: 0, newFirms: 0 };
+  const newFirmsAdded = new Set<string>();
+
+  const scans = drafts.map((draft, position): LineScan => {
+    const key = draft.groupKey || `line-${position}`;
+    const firmValues = draft.existing ? draft.existing.values : (groups.get(key) ?? {});
+    const resolved: LineValues = {};
+    for (const column of PERSON_COLUMNS) if (draft.values[column]) resolved[column] = draft.values[column];
+    for (const column of FIRM_COLUMNS) if (firmValues[column]) resolved[column] = firmValues[column];
+
+    const email = resolved["Work Email"] ?? "";
+    const missingRequired: string[] = [];
+    if (!email) missingRequired.push("Work Email");
+    else if (!isEmail(email)) missingRequired.push("Work Email (not an address)");
+    if (!resolved["First Name"]) missingRequired.push("First Name");
+    if (!resolved["Firm Name"]) missingRequired.push("Firm Name");
+    if (!resolved.Website) missingRequired.push("Website");
+    if (draft.firmProblem) missingRequired.push(draft.firmProblem);
+    else if (!draft.existing) missingRequired.push(...missingFirmFields(resolved));
+
+    // Flags (Principal Contact, Office Lead Contact) are blank for most people, so they are not counted as missing.
+    const missingAdditional = ADDITIONAL.filter(
+      (column) => column !== "Principal Contact" && column !== "Office Lead Contact" && !resolved[column],
+    );
+
+    let status: LineStatus;
+    if (email && emails.has(email)) status = "in_db";
+    else if (email && seen.has(email)) status = "repeated";
+    else status = missingRequired.length > 0 ? "missing" : "ready";
+    if (email && status !== "in_db") seen.add(email);
+
+    const possibleDuplicate = Boolean(
+      draft.existing && people.has(personKey(draft.existing.id, resolved["First Name"] ?? "", resolved["Last Name"] ?? "")),
+    );
+    const included = status === "ready" && (lines[position].include ?? !(possibleDuplicate || draft.hold));
+
+    if (status === "ready") counts.ready += 1;
+    else if (status === "missing") counts.missing += 1;
+    else if (status === "in_db") counts.inDb += 1;
+    else counts.repeated += 1;
+    if (included) {
+      counts.toAdd += 1;
+      if (!draft.existing) newFirmsAdded.add(key);
+    }
+
+    return {
+      index: position,
+      status,
+      included,
+      firm: draft.existing
+        ? { kind: "existing", id: draft.existing.id, name: draft.existing.name }
+        : { kind: "new", key, name: resolved["Firm Name"] ?? "" },
+      resolved,
+      missingRequired,
+      // A firm already in the database keeps its own fields, so the line's firm values are not judged.
+      unknown: draft.existing ? draft.unknown.filter((item) => !FIRM_COLUMNS.some((column) => item.startsWith(`${column}:`))) : draft.unknown,
+      missingAdditional,
+      possibleDuplicate,
+      firmNote: draft.firmNote,
+    };
+  });
+  counts.newFirms = newFirmsAdded.size;
+  return { scans, counts };
+}
+
+// ---------------------------------------------------------------------------
+// The next version
+
+/** Records added: 10 or more is a major version, fewer a point version. */
+export function nextVersion(latest: string, added: number): { label: string; kind: "Major" | "Point" } {
+  const [major, minor] = latest.split(".").map((part) => Number(part));
+  if (added >= 10) return { label: String(major + 1), kind: "Major" };
+  return { label: `${major}.${(minor || 0) + 1}`, kind: "Point" };
+}
+
+/** "Israel VC Forum" → "IVF"; "angels" → "ANG". The prefix of the FirmIDs a source's new firms get. */
+export function firmPrefix(source: string): string {
+  const words = source.toUpperCase().replace(/[^A-Z0-9 ]+/g, " ").split(/\s+/).filter((word) => /[A-Z]/.test(word));
+  const letters = words.length >= 2 ? words.map((word) => word[0]).join("").slice(0, 4) : (words[0] ?? "").replace(/[^A-Z]/g, "").slice(0, 3);
+  // "F" alone is the provider's prefix.
+  return letters.length >= 2 ? letters : "NEW";
+}
+
+/** The records to append, aligned to the header, and the firms created. */
+export function buildRows(
+  scans: LineScan[],
+  index: DbIndex,
+  version: string,
+  source: string,
+): { rows: string[][]; newFirms: number } {
+  const prefix = firmPrefix(source);
+  const pattern = new RegExp(`^${prefix}-(\\d+)$`);
+  let last = 0;
+  for (const firm of index.firms) {
+    const found = firm.id.match(pattern);
+    if (found) last = Math.max(last, Number(found[1]));
+  }
+  const ids = new Map<string, string>();
+  const rows: string[][] = [];
+  for (const scan of scans) {
+    if (!scan.included) continue;
+    let firmId: string;
+    if (scan.firm.kind === "existing") firmId = scan.firm.id;
+    else {
+      firmId = ids.get(scan.firm.key) ?? `${prefix}-${String((last += 1)).padStart(4, "0")}`;
+      ids.set(scan.firm.key, firmId);
+    }
+    const values: LineValues = { ...scan.resolved, FirmID: firmId, Source: source, "Changed In": `v${version}` };
+    rows.push(index.header.map((column) => values[column as DbColumn] ?? ""));
+  }
+  return { rows, newFirms: ids.size };
+}
+
+/**
+ * What must hold for a new version to be saved, checked on the file as
+ * written and read back. Empty = sound.
+ */
+export function versionProblems(input: {
+  base: { header: string[]; records: number; duplicateEmails: number; digest: string };
+  written: { header: string[]; records: number; duplicateEmails: number; baseDigest: string; newRowsMissingKey: number };
+  added: number;
+}): string[] {
+  const { base, written, added } = input;
+  const problems: string[] = [];
+  if (written.header.join("\u0001") !== base.header.join("\u0001")) problems.push("The columns changed.");
+  if (written.records !== base.records + added) {
+    problems.push(`Record count is ${written.records}, expected ${base.records} + ${added}.`);
+  }
+  if (written.baseDigest !== base.digest) problems.push("Existing records changed.");
+  if (written.duplicateEmails !== base.duplicateEmails) {
+    problems.push(`Duplicate emails went from ${base.duplicateEmails} to ${written.duplicateEmails}.`);
+  }
+  if (written.newRowsMissingKey > 0) problems.push(`${written.newRowsMissingKey} new records lack an email, first name, firm or FirmID.`);
+  return problems;
+}
+
+// ---------------------------------------------------------------------------
+// AI enrichment: what to ask for, and where the answers go
+
+export type EnrichScope = "required" | "all";
+
+export type EnrichTarget = {
+  /** "new:<firm key>" or "old:<FirmID>". */
+  key: string;
+  /** The update lines at this firm, in order. */
+  lines: number[];
+  firm: LineValues;
+  fields: DbColumn[];
+  people: { line: number; email: string; name: string }[];
+};
+
+const FIRM_EXTRAS: DbColumn[] = ["Industry", "Vertical", "Year Founded", "HQ City", "HQ Country", "Region"];
+
+/**
+ * The firms worth asking AI about. "required": what a new firm needs to
+ * enter. "all": also the additional firm fields, and titles of people who
+ * have none. Lines that are duplicates, or lack an email or first name, are
+ * not helped by AI and are left out. Stops once `maxLines` lines are covered.
+ */
+export function enrichTargets(scans: LineScan[], scope: EnrichScope, maxLines: number): EnrichTarget[] {
+  const groups = new Map<string, LineScan[]>();
+  for (const scan of scans) {
+    if (scan.status === "in_db" || scan.status === "repeated") continue;
+    const key = scan.firm.kind === "new" ? `new:${scan.firm.key}` : `old:${scan.firm.id}`;
+    groups.set(key, [...(groups.get(key) ?? []), scan]);
+  }
+  const targets: EnrichTarget[] = [];
+  let covered = 0;
+  for (const [key, members] of Array.from(groups.entries())) {
+    const firm = members[0].resolved;
+    const fields: DbColumn[] = [];
+    if (members[0].firm.kind === "new") {
+      const identified = Boolean(firm["Firm Name"] || firm.Website || emailDomain(firm["Work Email"] ?? ""));
+      if (!identified) continue;
+      for (const column of ["Firm Name", "Website", "Type of Firm", "Stage", "Financing", "Geography"] as DbColumn[]) {
+        if (!firm[column]) fields.push(column);
+      }
+      if (!firm.Industry && !firm.Vertical) fields.push("Industry");
+      if (scope === "all") for (const column of FIRM_EXTRAS) if (!firm[column] && !fields.includes(column)) fields.push(column);
+    }
+    const people =
+      scope === "all"
+        ? members
+            .filter((scan) => !scan.resolved.Title && scan.resolved["Work Email"] && scan.resolved["First Name"])
+            .map((scan) => ({
+              line: scan.index,
+              email: scan.resolved["Work Email"]!,
+              name: `${scan.resolved["First Name"]} ${scan.resolved["Last Name"] ?? ""}`.trim(),
+            }))
+        : [];
+    if (fields.length === 0 && people.length === 0) continue;
+    if (covered + members.length > maxLines && targets.length > 0) break;
+    covered += members.length;
+    const known: LineValues = {};
+    for (const column of FIRM_COLUMNS) if (firm[column]) known[column] = firm[column];
+    if (!known.Website && emailDomain(firm["Work Email"] ?? "")) known.Website = emailDomain(firm["Work Email"] ?? "");
+    targets.push({ key, lines: members.map((scan) => scan.index), firm: known, fields, people });
+  }
+  return targets;
+}
+
+/** Writes AI's answer onto the lines (only the fields asked for), marking where each value came from. */
+export function applyEnrichment(
+  lines: UpdateLine[],
+  target: EnrichTarget,
+  answer: { values: LineValues; titles: Record<string, string>; source: string },
+): UpdateLine[] {
+  const next = lines.map((line) => ({ ...line, values: { ...line.values }, ai: { ...(line.ai ?? {}) } }));
+  const first = next[target.lines[0]];
+  for (const column of target.fields) {
+    const value = answer.values[column];
+    if (!value || !first) continue;
+    // The firm's fields are read from its first line that has them; lines after it are cleared so this one counts.
+    for (const position of target.lines) delete next[position].values[column];
+    first.values[column] = value;
+    first.ai[column] = answer.source;
+  }
+  for (const person of target.people) {
+    const title = answer.titles[person.email.toLowerCase()];
+    const line = next[person.line];
+    if (title && line && !line.values.Title) {
+      line.values.Title = title;
+      line.ai.Title = answer.source;
+    }
+  }
+  return next;
+}

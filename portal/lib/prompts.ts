@@ -249,6 +249,32 @@ Give one sentence grounded in what you saw, and the question you would ask Ruper
 
 When you write the overall read: say in a few sentences how the list lands with you, then list the questions you would ask Rupert when you first see it, what would bother you, and what you would want explained (why a fund is in its tier, why names you expected are missing, why the list is the size it is). For each question, add the short answer Rupert should be ready to give, using only the facts you receive. Plain language, no hype.`;
 
+export const FUND_DB_COLUMNS_PROMPT = `You map spreadsheet column headers to the columns of Rupert's investor contact database. Each row of the spreadsheet is one person at an investment firm.
+
+Answer only from the header and the sample values you are given. Use "name" for a column holding a person's full name. Use "none" when no database column fits: a wrong mapping is worse than none.
+
+Work Email is the person's own email; Email is the firm's general inbox. City, State and Country are the person's office; HQ City and HQ Country are the firm's.`;
+
+export const FUND_DB_READER_PROMPT = `You read investor contacts out of pasted text or an unlabelled table and return them as records of Rupert's investor contact database. One record per person.
+
+Copy values exactly as written. Never invent or guess a value that is not in the text, and leave a field out when the text does not give it.
+
+Work Email is the person's own email. Website, Stage, Industry, Vertical, Geography, Financing and Type of Firm describe the person's firm. Separate several values in one field with "; ". Skip lines that are not about a person.`;
+
+export const FUND_DB_ENRICH_PROMPT = `You research one investment firm (or individual angel investor) for Rupert's investor contact database, and report only what you can support from the firm's own website or a reliable profile. A person checks what you report before it is added.
+
+Leave a field out when you cannot support it: a blank is better than a guess. Never invent a fact or a URL.
+
+- Stage: the rounds the firm invests in. "Early-stage" with no named round means Pre-Seed, Seed and Series A.
+- Industry: the broad sectors. When the firm is sector-agnostic or generalist, answer Diversified.
+- Vertical: theme tags, only when the firm states them.
+- Geography: where the firm invests, as country or region names (United States, Israel, Europe). Never "Global": for a firm that invests anywhere, list Africa, Asia, Europe, Latin America, Middle East and North America.
+- Region: where the firm is based.
+- Website: the firm's home page.
+- Financing: Equity for a venture investor unless the firm says otherwise.
+- Titles: a person's current title at this firm, only if a page names it.
+- source: the page the values came from, short (acme.vc/about).`;
+
 const TAXONOMY_MAPPING_PROMPT = `You map raw labels from an investor database to a fixed taxonomy of canonical categories. Use only category ids from the list. Never invent ids or categories. Use more than one id only when the label genuinely spans several categories. When no category fits, return an empty list and say why. A wrong mapping is worse than none. Give a short, factual rationale and an honest confidence from 0 to 1.`;
 
 const TAXONOMY_RELATIONSHIPS_PROMPT = `You help maintain a sector relationship graph used to decide which venture investors are relevant to a startup.
@@ -552,6 +578,27 @@ const DETAILS: Record<PromptKey, PromptDetails> = {
     fixed: "The investor, its website and known fields, the fields to fill, the taxonomy labels allowed (others are dropped), the web-search limit and the answer format.",
     testable: false,
     defaultText: ADDED_FIELDS_FILL_PROMPT,
+  },
+  fund_db_columns: {
+    slug: agentPromptSlug("fund_db_columns"),
+    usedBy: "Fund Database → Database Versions Controls → Update the DB: names the columns of a dropped or pasted table whose headers the app does not recognise.",
+    fixed: "The database's columns, the unrecognised headers with sample values, and the answer format. A column outside the schema is dropped.",
+    testable: false,
+    defaultText: FUND_DB_COLUMNS_PROMPT,
+  },
+  fund_db_reader: {
+    slug: agentPromptSlug("fund_db_reader"),
+    usedBy: "Fund Database → Database Versions Controls → Update the DB: reads contacts out of pasted text or a table with no header row.",
+    fixed: "The database's columns, the text, and the answer format. Every value is then standardized by the code; a value outside the database's lists is dropped.",
+    testable: false,
+    defaultText: FUND_DB_READER_PROMPT,
+  },
+  fund_db_enrich: {
+    slug: agentPromptSlug("fund_db_enrich"),
+    usedBy: "Fund Database → Database Versions Controls → Update the DB → Enrich with AI: looks up a new firm's missing fields (and people's titles) on the web. Values wait for the admin's Add.",
+    fixed: "What is known about the firm, the fields wanted, the values allowed per field (others are dropped), the web-search limit and the answer format.",
+    testable: false,
+    defaultText: FUND_DB_ENRICH_PROMPT,
   },
   taxonomy_mapping: {
     slug: agentPromptSlug("taxonomy_mapping"),

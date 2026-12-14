@@ -1,7 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getAuthContext } from "@/lib/auth";
 import { isServiceRoleConfigured } from "@/lib/env";
-import { dbVersion, dbVersionFileName, dbVersionPath } from "@/lib/fund-db-versions";
+import { dbVersionFileName, dbVersionPath } from "@/lib/fund-db-versions";
+import { loadVersions } from "@/lib/fund-db/store-server";
 import { FUND_DB_BUCKET } from "@/lib/match/shared";
 import { createServiceClient } from "@/lib/supabase/admin";
 
@@ -17,11 +18,13 @@ export async function GET(request: NextRequest) {
   if (!user || role !== "admin") return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
   if (!isServiceRoleConfigured()) return NextResponse.json({ error: "Service role key is not configured." }, { status: 500 });
 
-  const version = dbVersion(request.nextUrl.searchParams.get("v") ?? "");
+  const supabase = createServiceClient();
+  const wanted = request.nextUrl.searchParams.get("v") ?? "";
+  const version = (await loadVersions(supabase)).versions.find((item) => item.label === wanted);
   if (!version) return NextResponse.json({ error: "Unknown version." }, { status: 404 });
 
-  const { data, error } = await createServiceClient()
-    .storage.from(FUND_DB_BUCKET)
+  const { data, error } = await supabase.storage
+    .from(FUND_DB_BUCKET)
     .createSignedUrl(dbVersionPath(version.label), LINK_SECONDS, { download: dbVersionFileName(version.label) });
   if (error || !data?.signedUrl) {
     return NextResponse.json({ error: `v${version.label} has no stored file.` }, { status: 404 });

@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { finishVersionUpload, startVersionUpload, uploadVersionChunk } from "@/app/admin/fund-database/versions/actions";
 import { Disclosure } from "@/components/disclosure";
 import { formatDate } from "@/lib/format";
-import { DB_VERSIONS, LATEST_DB_VERSION, type DbVersion } from "@/lib/fund-db-versions";
+import type { DbVersion } from "@/lib/fund-db-versions";
 import type { DbVersionFile } from "@/lib/fund-db-versions-server";
 import { FUND_UPLOAD_CHUNK_BYTES } from "@/lib/match/shared";
 
@@ -23,7 +23,15 @@ function megabytes(bytes: number) {
 }
 
 /** One line per version; the full text of What Changed shows on hover. Fixed columns so the two tables line up. */
-function VersionTable({ versions, files }: { versions: readonly DbVersion[]; files: Record<string, DbVersionFile> }) {
+function VersionTable({
+  versions,
+  files,
+  latest,
+}: {
+  versions: readonly DbVersion[];
+  files: Record<string, DbVersionFile>;
+  latest: string;
+}) {
   return (
     <div className="overflow-x-auto rounded-card border border-border bg-surface">
       <table className="w-full min-w-[860px] table-fixed text-left text-body-sm">
@@ -50,7 +58,7 @@ function VersionTable({ versions, files }: { versions: readonly DbVersion[]; fil
               <tr key={version.label} className="border-b border-border last:border-b-0">
                 <td className="whitespace-nowrap px-lg py-sm font-mono text-heading">
                   v{version.label}
-                  {version.label === LATEST_DB_VERSION.label ? (
+                  {version.label === latest ? (
                     <span className="ml-sm rounded-full bg-primary/10 px-sm py-[2px] font-sans text-label text-primary">Latest</span>
                   ) : null}
                 </td>
@@ -88,15 +96,25 @@ function VersionTable({ versions, files }: { versions: readonly DbVersion[]; fil
 }
 
 /** The latest version, the earlier ones in a closed panel, whether every file is stored, and the drop area for missing files. */
-export function VersionFiles({ files, error }: { files: Record<string, DbVersionFile>; error: string | null }) {
+export function VersionFiles({
+  versions,
+  files,
+  error,
+}: {
+  /** Oldest first; the last is the latest. */
+  versions: readonly DbVersion[];
+  files: Record<string, DbVersionFile>;
+  error: string | null;
+}) {
   const router = useRouter();
   const inputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [outcomes, setOutcomes] = useState<Outcome[]>([]);
   const [dragging, setDragging] = useState(false);
 
-  const missing = DB_VERSIONS.filter((version) => !files[version.label]);
-  const earlier = DB_VERSIONS.filter((version) => version.label !== LATEST_DB_VERSION.label).reverse();
+  const latest = versions[versions.length - 1];
+  const missing = versions.filter((version) => !files[version.label]);
+  const earlier = versions.slice(0, -1).reverse();
 
   async function store(file: File): Promise<Outcome> {
     const ticket = await startVersionUpload({ name: file.name, size: file.size });
@@ -152,14 +170,14 @@ export function VersionFiles({ files, error }: { files: Record<string, DbVersion
         <p className={`mb-md flex items-center gap-sm text-body-sm ${missing.length === 0 ? "text-success" : "text-warning"}`}>
           <span aria-hidden className={`h-2 w-2 rounded-full ${missing.length === 0 ? "bg-success" : "bg-warning"}`} />
           {missing.length === 0
-            ? `All ${DB_VERSIONS.length} version files are stored.`
-            : `${DB_VERSIONS.length - missing.length} of ${DB_VERSIONS.length} version files stored. Missing: ${missing.map((version) => `v${version.label}`).join(", ")}.`}
+            ? `All ${versions.length} version files are stored.`
+            : `${versions.length - missing.length} of ${versions.length} version files stored. Missing: ${missing.map((version) => `v${version.label}`).join(", ")}.`}
         </p>
       )}
-      <VersionTable versions={[LATEST_DB_VERSION]} files={files} />
+      <VersionTable versions={[latest]} files={files} latest={latest.label} />
       <Disclosure title="Earlier Versions" meta={`${earlier.length} versions, newest first`}>
         <div className="mt-md">
-          <VersionTable versions={earlier} files={files} />
+          <VersionTable versions={earlier} files={files} latest={latest.label} />
         </div>
       </Disclosure>
 

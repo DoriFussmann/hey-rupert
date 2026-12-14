@@ -3,8 +3,8 @@
 //
 // Reference only: nothing here is read by matching, and no version below is
 // applied to the live database by this page. Source: the Fund Database handoff
-// and "Versions Evolution" (CEO, 2026-12-13). A new version is added to
-// DB_VERSIONS by hand for now.
+// and "Versions Evolution" (CEO, 2026-12-13). The versions themselves live in
+// the fund_db_file_versions table; DB_VERSIONS is its seed and the fallback.
 
 export type DbVersionKind = "Base" | "Major" | "Point";
 
@@ -167,7 +167,7 @@ export const FIELD_GROUPS: readonly FieldGroup[] = [
       { field: "Year Founded", why: "Freshness and confidence." },
       { field: "City, State, Country", why: "The person's location." },
       { field: "HQ City, HQ Country, Region", why: "The firm's location, shown and filtered." },
-      { field: "Principal Contact, Office Lead", why: "Ranking boost for the firm's lead people." },
+      { field: "Principal Contact, Office Lead Contact", why: "Ranking boost for the firm's lead people." },
     ],
   },
   {
