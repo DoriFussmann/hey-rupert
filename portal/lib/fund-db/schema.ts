@@ -118,11 +118,15 @@ export function splitName(full: string): { first: string; last: string } {
 // ---------------------------------------------------------------------------
 // Standardizing values
 
+/** Stored values: separated by ";" only (a value may hold a comma). */
+export function splitStored(value: string): string[] {
+  return value.split(";").map((token) => token.trim()).filter(Boolean);
+}
+
+/** Typed or pasted values: ";", "|" or a new line where there is one; commas only when there is none of those. */
 export function splitMulti(value: string): string[] {
-  return value
-    .split(/\s*[;|\n]\s*|,\s*(?![^()]*\))/)
-    .map((token) => token.trim())
-    .filter(Boolean);
+  const parts = /[;|\n]/.test(value) ? value.split(/[;|\n]/) : value.split(/,(?![^()]*\))/);
+  return parts.map((token) => token.trim()).filter(Boolean);
 }
 
 export function joinMulti(tokens: string[]): string {
@@ -187,14 +191,20 @@ export function standardize(column: DbColumn, raw: string, lists: ValueLists): S
   const allowed = lists[column];
   const isList = LIST_COLUMNS.includes(column) && Boolean(allowed?.length);
   if (!multi && !isList) {
-    if (column === "Work Email" || column === "Email") return { value: text.toLowerCase(), unknown: [] };
+    if (column === "Work Email" || column === "Email") {
+      return { value: text.toLowerCase().replace(/^mailto:/, "").replace(/^<|>$/g, ""), unknown: [] };
+    }
     if (column === "Principal Contact" || column === "Office Lead Contact") {
       return { value: /^(yes|y|true|1|x)$/i.test(text) ? "Yes" : "", unknown: [] };
     }
     return { value: text, unknown: [] };
   }
   const byKey = new Map((allowed ?? []).map((item) => [looseKey(item), item]));
-  const tokens = multi ? splitMulti(text) : [text];
+  const known = (token: string) => byKey.has(looseKey(token)) || Boolean(SYNONYMS[column]?.[looseKey(token)]);
+  // In a list column, a piece that is not a value but holds commas is several values.
+  const tokens = (multi ? splitMulti(text) : [text]).flatMap((token) =>
+    multi && isList && !known(token) && token.includes(",") ? token.split(",").map((part) => part.trim()).filter(Boolean) : [token],
+  );
   const kept: string[] = [];
   const unknown: string[] = [];
   for (const token of tokens) {
@@ -215,11 +225,19 @@ const GENERIC_MAIL = new Set([
   "proton.me", "protonmail.com", "live.com", "msn.com", "mac.com", "pm.me", "hey.com",
 ]);
 
-/** "http://www.Acme.vc/team" → "acme.vc". "" when there is no domain in it. */
+/** Hosts many people or firms share: a page there does not identify a firm. */
+const SHARED_HOSTS = new Set([
+  "linkedin.com", "angel.co", "wellfound.com", "crunchbase.com", "twitter.com", "x.com", "facebook.com", "instagram.com",
+  "medium.com", "substack.com", "github.com", "linktr.ee", "about.me", "notion.site", "notion.so", "google.com",
+  "sites.google.com", "youtube.com", "pitchbook.com", "signal.nfx.com", "t.me", "wixsite.com", "carrd.co",
+]);
+
+/** "http://www.Acme.vc/team" → "acme.vc". "" when there is no domain in it, or the host is one many firms share. */
 export function domainOf(website: string): string {
   const clean = website.trim().toLowerCase().replace(/^[a-z]+:\/\//, "").replace(/^www\./, "");
   const host = clean.split(/[/?#\s]/, 1)[0] ?? "";
-  return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(host) ? host : "";
+  if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(host)) return "";
+  return SHARED_HOSTS.has(host) || SHARED_HOSTS.has(host.split(".").slice(-2).join(".")) ? "" : host;
 }
 
 /** The firm's domain an email suggests; "" for personal mail providers. */

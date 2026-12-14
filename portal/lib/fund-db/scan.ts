@@ -18,7 +18,7 @@ import {
   firmNameKey,
   isEmail,
   looseKey,
-  splitMulti,
+  splitStored,
   standardize,
   websiteValue,
 } from "./schema.ts";
@@ -112,7 +112,7 @@ export function buildIndex(label: string, table: DbTable): DbIndex {
       for (const column of LIST_COLUMNS) {
         const value = values[column];
         if (!value) continue;
-        for (const token of MULTI_COLUMNS.includes(column) ? splitMulti(value) : [value]) lists.get(column)!.add(token);
+        for (const token of MULTI_COLUMNS.includes(column) ? splitStored(value) : [value]) lists.get(column)!.add(token);
       }
     }
   }
@@ -151,6 +151,8 @@ export type LineScan = {
   missingAdditional: string[];
   /** Same name already at this firm under another email. */
   possibleDuplicate: boolean;
+  /** How the firm was found when that deserves a look, e.g. "Found by email domain". */
+  firmNote: string | null;
 };
 
 export type ScanCounts = { lines: number; ready: number; missing: number; inDb: number; repeated: number; toAdd: number; newFirms: number };
@@ -159,13 +161,15 @@ export function scanLines(lines: UpdateLine[], index: DbIndex): { scans: LineSca
   const emails = new Set(index.emails);
   const people = new Set(index.people);
   const byId = new Map(index.firms.map((firm) => [firm.id.toLowerCase(), firm]));
-  const byDomain = new Map<string, IndexFirm>();
-  const byName = new Map<string, IndexFirm>();
+  // A website or a name that several firms share does not say which firm is meant.
+  const byDomain = new Map<string, IndexFirm[]>();
+  const byName = new Map<string, IndexFirm[]>();
   for (const firm of index.firms) {
-    if (firm.domain && !byDomain.has(firm.domain)) byDomain.set(firm.domain, firm);
+    if (firm.domain) byDomain.set(firm.domain, [...(byDomain.get(firm.domain) ?? []), firm]);
     const key = firmNameKey(firm.name);
-    if (key && !byName.has(key)) byName.set(key, firm);
+    if (key) byName.set(key, [...(byName.get(key) ?? []), firm]);
   }
+  const ids = (firms: IndexFirm[]) => firms.slice(0, 4).map((firm) => firm.id).join(", ") + (firms.length > 4 ? "…" : "");
 
   // 1. Standardize each line and find its firm.
   const drafts = lines.map((line) => {
@@ -181,13 +185,40 @@ export function scanLines(lines: UpdateLine[], index: DbIndex): { scans: LineSca
     const website = domainOf(values.Website ?? "");
     const mail = emailDomain(values["Work Email"] ?? "");
     const nameKey = firmNameKey(values["Firm Name"] ?? "");
-    const existing =
-      byId.get((line.values.FirmID ?? "").trim().toLowerCase()) ??
-      (website ? byDomain.get(website) : undefined) ??
-      (nameKey ? byName.get(nameKey) : undefined) ??
-      (mail ? byDomain.get(mail) : undefined) ??
-      null;
-    return { values, unknown, existing, groupKey: website || mail || nameKey };
+    const givenId = (line.values.FirmID ?? "").trim();
+
+    let existing: IndexFirm | null = null;
+    /** Stops the line until the admin says which firm (FirmID in Edit). */
+    let firmProblem: string | null = null;
+    /** Leaves the line out until the admin includes it. */
+    let hold = false;
+    let firmNote: string | null = null;
+    const several = (firms: IndexFirm[], what: string) => {
+      firmProblem = `Firm unclear: ${firms.length} firms share this ${what} (${ids(firms)}). Set the FirmID`;
+    };
+    const byWebsite = website ? (byDomain.get(website) ?? []) : [];
+    const sameName = nameKey ? (byName.get(nameKey) ?? []) : [];
+    const byMail = mail ? (byDomain.get(mail) ?? []) : [];
+    if (givenId) {
+      existing = byId.get(givenId.toLowerCase()) ?? null;
+      if (!existing) firmProblem = `FirmID ${givenId} is not in the database`;
+    } else if (byWebsite.length === 1) existing = byWebsite[0];
+    else if (byWebsite.length > 1) several(byWebsite, "website");
+    else if (sameName.length > 0) {
+      // The line's own website, when it has one, must not point somewhere else.
+      const agree = sameName.filter((firm) => !website || !firm.domain || firm.domain === website);
+      if (agree.length === 1 && sameName.length === 1) existing = agree[0];
+      else if (agree.length === 0) {
+        hold = true;
+        firmNote = `New firm, but ${ids(sameName)} has the same name and another website`;
+      } else several(sameName, "name");
+    } else if (byMail.length > 0 && (!website || website === mail)) {
+      if (byMail.length === 1) {
+        existing = byMail[0];
+        if (nameKey) firmNote = "Firm found by the email's domain; the name given is different";
+      } else several(byMail, "email domain");
+    }
+    return { values, unknown, existing, firmProblem: firmProblem as string | null, hold, firmNote, groupKey: website || mail || nameKey };
   });
 
   // 2. Lines at the same new firm share its fields: the first value given wins.
@@ -218,7 +249,8 @@ export function scanLines(lines: UpdateLine[], index: DbIndex): { scans: LineSca
     if (!resolved["First Name"]) missingRequired.push("First Name");
     if (!resolved["Firm Name"]) missingRequired.push("Firm Name");
     if (!resolved.Website) missingRequired.push("Website");
-    if (!draft.existing) missingRequired.push(...missingFirmFields(resolved));
+    if (draft.firmProblem) missingRequired.push(draft.firmProblem);
+    else if (!draft.existing) missingRequired.push(...missingFirmFields(resolved));
 
     // Flags (Principal Contact, Office Lead Contact) are blank for most people, so they are not counted as missing.
     const missingAdditional = ADDITIONAL.filter(
@@ -234,7 +266,7 @@ export function scanLines(lines: UpdateLine[], index: DbIndex): { scans: LineSca
     const possibleDuplicate = Boolean(
       draft.existing && people.has(personKey(draft.existing.id, resolved["First Name"] ?? "", resolved["Last Name"] ?? "")),
     );
-    const included = status === "ready" && (lines[position].include ?? !possibleDuplicate);
+    const included = status === "ready" && (lines[position].include ?? !(possibleDuplicate || draft.hold));
 
     if (status === "ready") counts.ready += 1;
     else if (status === "missing") counts.missing += 1;
@@ -258,6 +290,7 @@ export function scanLines(lines: UpdateLine[], index: DbIndex): { scans: LineSca
       unknown: draft.existing ? draft.unknown.filter((item) => !FIRM_COLUMNS.some((column) => item.startsWith(`${column}:`))) : draft.unknown,
       missingAdditional,
       possibleDuplicate,
+      firmNote: draft.firmNote,
     };
   });
   counts.newFirms = newFirmsAdded.size;

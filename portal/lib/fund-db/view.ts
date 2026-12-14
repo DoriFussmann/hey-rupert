@@ -9,6 +9,7 @@ export type LineView = {
   status: LineStatus;
   included: boolean;
   possibleDuplicate: boolean;
+  firmNote: string | null;
   /** "F00083" for a firm already in the database, null for a new one. */
   firmId: string | null;
   missingRequired: string[];

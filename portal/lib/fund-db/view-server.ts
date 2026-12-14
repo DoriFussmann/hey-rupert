@@ -50,6 +50,7 @@ export async function loadOpenUpdate(
         status: scan.status,
         included: scan.included,
         possibleDuplicate: scan.possibleDuplicate,
+        firmNote: scan.firmNote,
         firmId: scan.firm.kind === "existing" ? scan.firm.id : null,
         missingRequired: scan.missingRequired,
         unknown: scan.unknown,

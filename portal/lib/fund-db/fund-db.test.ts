@@ -208,3 +208,50 @@ test("AI is asked only for what a firm lacks, and its answers land on the lines"
   assert.equal(after[1].resolved.Geography, "Africa; Asia; Europe; Latin America; Middle East; North America");
   assert.deepEqual(enrichTargets(after, "required", 200), []);
 });
+
+test("a firm is only matched when it is clear which firm is meant", () => {
+  const twins = buildIndex("x", {
+    header,
+    rows: [
+      record({ FirmID: "F1", "Firm Name": "Horizon Ventures", Website: "http://www.horizonvc.com/", "First Name": "A", "Work Email": "a@horizonvc.com" }),
+      record({ FirmID: "F2", "Firm Name": "Sequoia Capital", Website: "http://www.sequoiacap.com/", "First Name": "B", "Work Email": "b@sequoiacap.com" }),
+      record({ FirmID: "F3", "Firm Name": "Sequoia Capital China", Website: "http://www.sequoiacap.com/", "First Name": "C", "Work Email": "c@sequoiacap.com" }),
+      record({ FirmID: "RUP-0001", "Firm Name": "Dana Cohen", "Type of Firm": "Individual Angel", Website: "https://www.linkedin.com/in/danacohen", "First Name": "Dana", "Work Email": "dana@gmail.com" }),
+    ],
+  });
+  const firmFields = { "Type of Firm": "Individual Angel", Stage: "Seed", Financing: "Equity", Industry: "Software", Geography: "Israel" };
+  const { scans } = scanLines(
+    [
+      // A shared host is not a firm's website.
+      { values: { "First Name": "Yossi", "Work Email": "yossi@gmail.com", "Firm Name": "Yossi Levi", Website: "linkedin.com/in/yossilevi", ...firmFields } },
+      // Same name, another website: a new firm, left out until included.
+      { values: { "First Name": "Kim", "Work Email": "kim@horizon.vc", "Firm Name": "Horizon Ventures", Website: "horizon.vc", ...firmFields } },
+      // Two firms share the domain: the admin has to say which.
+      { values: { "First Name": "Lee", "Work Email": "lee@sequoiacap.com" } },
+      { values: { "First Name": "Lee", "Work Email": "lee2@sequoiacap.com", FirmID: "f3" } },
+      { values: { "First Name": "Max", "Work Email": "max@x.vc", FirmID: "F999" } },
+      { values: { "First Name": "Ned", "Work Email": "mailto:ned@horizonvc.com", "Firm Name": "Horizon" } },
+    ],
+    twins,
+  );
+  assert.equal(scans[0].firm.kind, "new");
+  assert.equal(scans[0].status, "ready");
+  assert.equal(scans[1].firm.kind, "new");
+  assert.equal(scans[1].included, false);
+  assert.match(scans[1].firmNote ?? "", /F1 has the same name/);
+  assert.equal(scans[2].status, "missing");
+  assert.match(scans[2].missingRequired.join(), /2 firms share this email domain \(F2, F3\)/);
+  assert.deepEqual(scans[3].firm, { kind: "existing", id: "F3", name: "Sequoia Capital China" });
+  assert.equal(scans[3].status, "ready");
+  assert.match(scans[4].missingRequired.join(), /FirmID F999 is not in the database/);
+  assert.deepEqual(scans[5].firm, { kind: "existing", id: "F1", name: "Horizon Ventures" });
+  assert.equal(scans[5].resolved["Work Email"], "ned@horizonvc.com");
+  assert.match(scans[5].firmNote ?? "", /email's domain/);
+});
+
+test("a value holding a comma is not split when the input uses semicolons, and stored lists split on semicolons only", () => {
+  assert.equal(standardize("Geography", "Korea, Republic of; Israel", {}).value, "Israel; Korea, Republic of");
+  assert.equal(standardize("Geography", "Israel, United States (Mid-Atlantic)", {}).value, "Israel; United States (Mid-Atlantic)");
+  const odd = buildIndex("x", { header, rows: [record({ FirmID: "F1", "Firm Name": "A", Industry: "Media, Entertainment; Software", "First Name": "A" })] });
+  assert.deepEqual(odd.lists.Industry, ["Media, Entertainment", "Software"]);
+});

@@ -93,7 +93,7 @@ export async function submitUpdate(form: FormData): Promise<Result<{ lines: numb
   const hasFile = file instanceof File && file.size > 0;
   if (!hasFile && !pasted.trim()) return { ok: false, error: "Drop a file or paste some text first." };
   if (hasFile && file.size > UPDATE_MAX_BYTES) return { ok: false, error: "The file must be under 3 MB." };
-  if (!hasFile && pasted.length > UPDATE_MAX_BYTES) return { ok: false, error: "The pasted text must be under 3 MB." };
+  if (!hasFile && Buffer.byteLength(pasted) > UPDATE_MAX_BYTES) return { ok: false, error: "The pasted text must be under 3 MB." };
 
   const { versions, ready } = await loadVersions(supabase);
   if (!ready) return { ok: false, error: "Update the DB is not set up yet: supabase/fund_db_updates.sql has not been run." };
@@ -356,7 +356,16 @@ export async function applyUpdate(id: string): Promise<Result<{ label: string; a
 
   // 4. Keep it: the file first, then its row. A version label can exist once.
   const path = dbVersionPath(next.label);
-  const stored = await supabase.storage.from(FUND_DB_BUCKET).upload(path, workbook, { contentType: XLSX, upsert: false });
+  const upload = () => supabase.storage.from(FUND_DB_BUCKET).upload(path, workbook, { contentType: XLSX, upsert: false });
+  let stored = await upload();
+  if (stored.error && /exist|duplicate/i.test(stored.error.message)) {
+    // A file with no version row is what an Add that died midway left behind: it is not a version, so it is replaced.
+    const { data: row, error: rowError } = await supabase.from("fund_db_file_versions").select("label").eq("label", next.label).maybeSingle();
+    if (!rowError && !row) {
+      await supabase.storage.from(FUND_DB_BUCKET).remove([path]);
+      stored = await upload();
+    }
+  }
   if (stored.error) return { ok: false, error: `v${next.label} could not be stored: ${stored.error.message}. Nothing was added.` };
   const what =
     `${added.toLocaleString("en-US")} record${added === 1 ? "" : "s"} from ${update.source}` +

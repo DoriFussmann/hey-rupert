@@ -10,7 +10,7 @@ import {
   saveUpdateLine,
   submitUpdate,
 } from "@/app/admin/fund-database/versions/update-actions";
-import { UPDATE_AI_LINES } from "@/lib/fund-db/intake";
+import { UPDATE_AI_LINES, UPDATE_MAX_BYTES } from "@/lib/fund-db/intake";
 import type { DbHealth, EnrichScope } from "@/lib/fund-db/scan";
 import { FIRM_COLUMNS, PERSON_COLUMNS, type DbColumn } from "@/lib/fund-db/schema";
 import type { LineView, UpdateView } from "@/lib/fund-db/view";
@@ -120,6 +120,10 @@ function Intake({
   const [health, setHealth] = useState<{ label: string; health: DbHealth; expected: number } | null>(null);
 
   async function submit() {
+    if ((file ? file.size : new Blob([text]).size) > UPDATE_MAX_BYTES) {
+      setMessage({ kind: "error", text: "That is over 3 MB. Split it into smaller files." });
+      return;
+    }
     const form = new FormData();
     if (file) form.append("file", file);
     else form.append("text", text);
@@ -441,6 +445,7 @@ function Line({
         <td className="px-md py-sm">
           {line.resolved["Firm Name"] || "—"}
           <span className="block text-muted">{line.firmId ? `In the database · ${line.firmId}` : "New firm"}</span>
+          {line.firmNote ? <span className="block text-warning">{line.firmNote}</span> : null}
         </td>
         <td className="px-md py-sm font-mono">{line.resolved["Work Email"] || "—"}</td>
         <td className={`px-md py-sm ${requiredOk ? "text-success" : "text-error"}`}>
@@ -480,7 +485,7 @@ function Line({
       {open ? (
         <tr className="border-b border-border bg-background">
           <td colSpan={7} className="px-lg py-md">
-            <LineEditor line={line} updateId={updateId} busy={busy} run={run} onDone={onToggle} />
+            <LineEditor key={JSON.stringify(line.values)} line={line} updateId={updateId} busy={busy} run={run} onDone={onToggle} />
           </td>
         </tr>
       ) : null}
@@ -502,19 +507,21 @@ function LineEditor({
   run: Run;
   onDone: () => void;
 }) {
-  const columns: DbColumn[] = line.firmId ? [...PERSON_COLUMNS] : [...FIRM_COLUMNS, ...PERSON_COLUMNS];
+  const columns: DbColumn[] = line.firmId ? ["FirmID", ...PERSON_COLUMNS] : ["FirmID", ...FIRM_COLUMNS, ...PERSON_COLUMNS];
   const [values, setValues] = useState<Record<string, string>>(() => {
     const start: Record<string, string> = {};
     // The standardized value where there is one, so what is shown is what would be stored.
     for (const column of columns) start[column] = line.resolved[column] ?? line.values[column] ?? "";
+    // The firm the line was matched to stays its firm through an edit, unless the FirmID is changed here.
+    start.FirmID = line.firmId ?? line.values.FirmID ?? "";
     return start;
   });
   return (
     <form
       onSubmit={async (event) => {
         event.preventDefault();
-        const kept: Record<string, string> = { ...values };
-        if (line.values.FirmID) kept.FirmID = line.values.FirmID;
+        // Fields not shown (the firm's, for a firm in the database) are kept as they were.
+        const kept: Record<string, string> = { ...(line.values as Record<string, string>), ...values };
         const result = await run("Saving…", () => saveUpdateLine(updateId, line.index, { values: kept }));
         if (result?.ok) onDone();
       }}
@@ -523,7 +530,7 @@ function LineEditor({
         {columns.map((column) => (
           <label key={column} className="flex flex-col gap-xs text-body-sm">
             <span className="text-muted">
-              {column}
+              {column === "FirmID" ? "FirmID (a firm already in the database)" : column}
               {line.ai[column] ? <span className="text-primary"> · {line.ai[column]}</span> : null}
             </span>
             <input className={input} value={values[column]} onChange={(event) => setValues({ ...values, [column]: event.target.value })} />

@@ -3,8 +3,8 @@
 //
 // Reference only: nothing here is read by matching, and no version below is
 // applied to the live database by this page. Source: the Fund Database handoff
-// and "Versions Evolution" (CEO, 2026-12-13). A new version is added to
-// DB_VERSIONS by hand for now.
+// and "Versions Evolution" (CEO, 2026-12-13). The versions themselves live in
+// the fund_db_file_versions table; DB_VERSIONS is its seed and the fallback.
 
 export type DbVersionKind = "Base" | "Major" | "Point";
 
