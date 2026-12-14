@@ -403,3 +403,11 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
 - **Rejected:** a link to the Drive folder instead of storing the files (the ask was to store them in Rupert); reading each workbook on upload to check its contents (slow, and the import path is the re-work's job).
 - **Ideas raised, awaiting the CEO:** make the repo private; versions as a table with Add Version.
 
+
+## 2026-12-14 · Portal speed: browser numbers and what was left out (#338)
+- **Measured (built-in browser, signed in, production, warm):** before #338 the clients list took 0.5 s, a client page 1.5 s to content and 3.5-4.2 s until its panels filled, the War Room overview 1.7 s (3.3 s on an instance's first visit). After #338 a client page is 0.9-1.0 s to content and 2.3-2.4 s with panels. The 5 s loads of Dec 13 were measured minutes after deploys, before these fixes.
+- **Decided (Claude):**
+  - Go Live's load joins the single panel request; its rebuild runs before the shared reads start.
+  - Keep-warm cron NOT shipped: the guard test requires every cron to log to `cron_runs`, a 5-minute job would flood the list the War Room and the evening email read, and its gain was unproven. The guard was left as it is.
+  - War Room summary table NOT built: the email text is needed to tell whether a contact is approved, so a summary would have to be invalidated by every write to contacts, events and choices. Storing the approval fingerprint on the row is the smaller, safer change and helps every list reader; proposed as the next piece, with its own plan.
+- **Open (CEO):** Supabase is on the Free plan. It is not what slows a warm page change (two small counts take 50-270 ms), but it is why reading several clients' contacts at once takes over a second. First-visit delay is on the Vercel side.
