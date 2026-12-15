@@ -277,6 +277,8 @@ test("releasePlan: not before the Soft Launch's last day is done, except for a T
   assert.deepEqual(plan({ fullPaceFrom: null, review, testPilot: false, progress: progress(10) }), { ok: true, goLive: true, summary: true });
   assert.deepEqual(plan({ fullPaceFrom: null, review, testPilot: true, progress: progress(3) }), { ok: true, goLive: true, summary: false });
   assert.equal(releaseWait(progress(10)), null);
+});
+
 test("repeatOpeners: a second open an hour or more after the first counts; automatic bursts don't", async () => {
   const { repeatOpeners } = await import("./soft-launch.ts");
   const messages = [{ id: "a", email: "a@x.vc" }, { id: "b", email: "b@x.vc" }, { id: "c", email: "c@x.vc" }];
