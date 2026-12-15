@@ -129,7 +129,7 @@ function Funnel({ s }: { s: SoftLaunchStory }) {
     { label: "Delivered", value: f.delivered, note: s.rates.delivered },
     { label: "Opened", value: f.opened, note: `${s.rates.opened} of delivered` },
     { label: "Replied", value: f.replies, note: `${s.rates.replied} of delivered` },
-    { label: "Interested", value: f.interested, note: "" },
+    { label: "Interested", value: f.interested, note: `${s.rates.interested} of delivered` },
   ];
   const max = Math.max(1, f.sent);
   return (
@@ -156,7 +156,25 @@ function Funnel({ s }: { s: SoftLaunchStory }) {
               </div>
             );
           })}
-          <p className="pt-sm text-body-sm text-muted">Opens are an estimate: some email apps block them, others open every email automatically.</p>
+          <div className="grid gap-md pt-sm md:grid-cols-2">
+            {s.inboxProof > 0 ? (
+              <div className={`rounded-lg border border-border bg-background p-md transition-opacity duration-700 ${seen ? "opacity-100" : "opacity-0"}`} style={{ transitionDelay: "1200ms" }}>
+                <p className="text-label uppercase text-primary">Landing in the inbox</p>
+                <p className="mt-xs text-body-sm text-secondary">
+                  {s.inboxProof === 1 ? "An investor replied" : `${s.inboxProof} investors replied`}: your emails are reaching the inbox they read, not spam.
+                </p>
+              </div>
+            ) : null}
+            {s.openedAgain > 0 ? (
+              <div className={`rounded-lg border border-border bg-background p-md transition-opacity duration-700 ${seen ? "opacity-100" : "opacity-0"}`} style={{ transitionDelay: "1350ms" }}>
+                <p className="text-label uppercase text-primary">Opened again</p>
+                <p className="mt-xs text-body-sm text-secondary">
+                  {s.openedAgain === 1 ? "1 investor came" : `${s.openedAgain} investors came`} back and opened your email again later: a good sign of real interest.
+                </p>
+              </div>
+            ) : null}
+          </div>
+          <p className="pt-sm text-body-sm text-muted">Opens are an estimate: some email apps block them, others open every email automatically. A second open an hour or more later is a person.</p>
         </div>
       )}
     </Section>

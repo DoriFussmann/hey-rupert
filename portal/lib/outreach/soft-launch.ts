@@ -9,7 +9,7 @@
 
 import { stripVerdict } from "./daily-check.ts";
 import { daySummary, type SummaryMessage } from "./day-summary.ts";
-import { computeAnalytics, percent, type AnalyticsEvent, type AnalyticsMessage, type AnalyticsReply } from "./analytics.ts";
+import { computeAnalytics, messageResolver, percent, type AnalyticsEvent, type AnalyticsMessage, type AnalyticsReply } from "./analytics.ts";
 import {
   addDays,
   clockIn,
@@ -163,7 +163,48 @@ export type SoftLaunchResults = {
   caught: number;
   /** Emails sent on each of `days` (the Soft Launch's sending days so far). */
   daily: { day: string; sent: number }[];
+  /** Emails opened (each contact's email once, as Campaign Analytics counts them). */
+  opened: number;
+  /** Investors who opened again at least an hour after their first open: a real reader, not an automatic open. */
+  openedAgain: number;
 };
+
+/** An hour between opens: automatic opens (privacy proxies, link scanners) come together at delivery. */
+const REOPEN_GAP_MS = 60 * 60 * 1000;
+
+/** Investors (by contact) who opened the same email again at least an hour after its first open, in the period. */
+export function repeatOpeners(input: { messages: { id: string; email: string; old_emails?: string[] }[]; events: AnalyticsEvent[]; timeZone: string; from: string; to: string }) {
+  const resolve = messageResolver(input.messages);
+  const span = new Map<string, { first: number; last: number }>();
+  for (const e of input.events) {
+    if (e.event_type !== "email_opened") continue;
+    const day = localDate(e.at, input.timeZone);
+    if (day < input.from || day > input.to) continue;
+    const who = resolve(e.lead_email)?.id ?? String(e.lead_email ?? "").trim().toLowerCase();
+    if (!who) continue;
+    // The same email opened again (a follow-up's first open is not a second look).
+    const key = `${who}#${e.step ?? 0}`;
+    const t = Date.parse(e.at);
+    const s = span.get(key);
+    if (!s) span.set(key, { first: t, last: t });
+    else span.set(key, { first: Math.min(s.first, t), last: Math.max(s.last, t) });
+  }
+  const again = new Set<string>();
+  span.forEach((s, key) => {
+    if (s.last - s.first >= REOPEN_GAP_MS) again.add(key.slice(0, key.lastIndexOf("#")));
+  });
+  return again.size;
+}
+
+/** Share of delivered emails, as every other Soft Launch rate is given. */
+export const ofDelivered = (n: number, r: { delivered: number }) => percent(r.delivered ? n / r.delivered : null);
+
+/**
+ * Landing in the inbox: one real reply is proof that an email reached a place the investor reads
+ * (their main inbox, not spam or a tab they skip). Null while there is no reply yet.
+ */
+export const inboxProof = (r: { replies: number }) =>
+  r.replies > 0 ? `confirmed: ${r.replies === 1 ? "an investor replied" : `${r.replies} investors replied`}, so the emails are reaching the inbox they read, not spam` : null;
 
 /**
  * The Soft Launch's numbers from its first sending day to `to`, counted as Campaign Analytics counts
@@ -207,6 +248,8 @@ export function softLaunchResults(input: {
     corrected: summary.bounces.corrected,
     caught: summary.checks.caught,
     daily: analytics.daily,
+    opened: totals.opened,
+    openedAgain: repeatOpeners({ messages: input.messages, events: input.events, timeZone: input.timeZone, from: input.from, to: input.to }),
   };
 }
 
@@ -366,7 +409,9 @@ const checkLine = (c: GateCheck) => `- ${c.label}: ${c.cell.state === "ok" ? "ok
 export function resultsLines(r: SoftLaunchResults) {
   return [
     `- Delivered: ${r.delivered} of ${r.sent} sent (${percent(r.sent ? r.delivered / r.sent : null)}); ${plural(r.bounced, "bounce")}, ${r.swapped} Swapped, ${r.corrected} sent again to a corrected address; ${r.caught} caught before sending.`,
-    `- Replies: ${r.replies} (${r.interested} interested, ${plural(r.questions, "question")}, ${r.notNow} not now, ${plural(r.passes, "pass", "passes")}).`,
+    `- Landing in the inbox: ${inboxProof(r) ?? "not confirmed yet (no reply so far)"}.`,
+    `- Opened: ${r.opened} (${ofDelivered(r.opened, r)} of delivered); ${plural(r.openedAgain, "investor")} opened again later.`,
+    `- Replies: ${r.replies} (${ofDelivered(r.replies, r)} of delivered): ${r.interested} interested (${ofDelivered(r.interested, r)}), ${plural(r.questions, "question")}, ${r.notNow} not now, ${plural(r.passes, "pass", "passes")}.`,
     `- Meetings booked: ${r.meetings}.`,
   ];
 }
@@ -413,7 +458,7 @@ export type ClientEmailInput = {
   note: string;
 };
 
-/** The fill-ins of the client's email: the five sections, in plain words, no names, no open rates. */
+/** The fill-ins of the client's email: the five sections, in plain words, no names. */
 export function clientEmailValues(i: ClientEmailInput) {
   const r = i.results;
   const intro = `Your Soft Launch is complete. For the first ${i.days} sending days we sent from your inbox at up to ${i.softPace} emails a day, to check that everything works before sending more.`;
@@ -426,13 +471,15 @@ export function clientEmailValues(i: ClientEmailInput) {
   const tested = [
     i.inboxOk ? "- Your inbox and domain: connected and sending normally." : "- Your inbox and domain: connected; we are keeping an eye on its health.",
     `- Delivery: ${r.delivered} of ${r.sent} delivered (${percent(r.sent ? r.delivered / r.sent : null)}). ${r.bounced === 0 ? "No bounces." : `${plural(r.bounced, "bounce")}${handled ? `: ${handled}` : ", each handled"}.`}${r.caught ? ` Our check caught ${plural(r.caught, "address", "addresses")} before sending and Swapped ${r.caught === 1 ? "it" : "them"}.` : ""}`,
+    ...(inboxProof(r) ? [`- Landing in the inbox: ${inboxProof(r)}.`] : []),
     `- Sending at ${i.softPace} a day: ${i.fullDays} of ${i.days} sending days reached ${i.softPace}.`,
     ...(i.copyOk ? ["- Your emails: sent as you approved them."] : []),
   ].join("\n");
-  const answers = [r.interested ? `${r.interested} interested` : "", r.questions ? `${plural(r.questions, "question")}` : "", r.meetings ? `${plural(r.meetings, "meeting")} booked` : ""].filter(Boolean);
+  const answers = [r.interested ? `${r.interested} interested (${ofDelivered(r.interested, r)} of delivered)` : "", r.questions ? `${plural(r.questions, "question")}` : "", r.meetings ? `${plural(r.meetings, "meeting")} booked` : ""].filter(Boolean);
   const passed = r.passes + r.notNow;
   const response = [
-    `- ${plural(r.replies, "reply", "replies")}${answers.length ? `: ${answers.join(", ")}` : ""}.`,
+    ...(r.opened ? [`- ${r.opened} emails opened (${ofDelivered(r.opened, r)} of delivered)${r.openedAgain ? `; ${r.openedAgain} ${r.openedAgain === 1 ? "investor came back and opened again later, a good sign of real interest" : "investors came back and opened again later, a good sign of real interest"}` : ""}.`] : []),
+    `- ${plural(r.replies, "reply", "replies")} (${ofDelivered(r.replies, r)} of delivered)${answers.length ? `: ${answers.join(", ")}` : ""}.`,
     ...(passed ? [`- ${passed} ${passed === 1 ? "investor" : "investors"} passed or said not now. That is a normal part of outreach, and each one closes the loop with that fund.`] : []),
     `- ${r.sent} emails are too few to judge the copy. The picture becomes clearer over the coming weeks.`,
   ].join("\n");

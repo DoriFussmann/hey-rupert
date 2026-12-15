@@ -1,7 +1,6 @@
 import "server-only";
 import type { createServiceClient } from "@/lib/supabase/admin";
 import { loadCampaignData } from "@/lib/outreach/analytics-server";
-import { computeAnalytics } from "@/lib/outreach/analytics";
 import { goLiveFrom, softLaunchProgress, softLaunchResults, todayDone } from "@/lib/outreach/soft-launch";
 import { MAX_DAILY_EMAILS, nthSendingDay } from "@/lib/outreach/live";
 import { buildStory, daysToFinish, type SoftLaunchStory, type StoryFund } from "@/lib/outreach/soft-launch-story";
@@ -39,7 +38,6 @@ export async function loadSoftLaunchStory(supabase: ServiceClient, clientId: str
   // The client counts only the replies Rupert passed on.
   const released = data.replies.filter((r) => r.visibility === "released");
   const results = softLaunchResults({ messages: data.messages, events: data.events, replies: released, timeZone: settings.timezone, windowTo: settings.to, from: start, to: lastDay, days: doneDays });
-  const analytics = computeAnalytics({ messages: data.messages, events: data.events, replies: released, timeZone: settings.timezone, period: { from: start, to: lastDay }, days: doneDays });
 
   const { data: rows, error } = await supabase
     .from("outreach_messages")
@@ -70,7 +68,7 @@ export async function loadSoftLaunchStory(supabase: ServiceClient, clientId: str
     fullPace,
     liveFrom,
     results,
-    opened: analytics.totals.opened,
+    opened: results.opened,
     replies: released.filter((r) => !r.auto && r.at.slice(0, 10) <= lastDay).map((r) => ({ fund: r.fund_name, label: r.label })),
     reached,
     remaining,

@@ -71,8 +71,8 @@ export const TOKEN_HELP: Record<EmailToken, string> = {
   other_line: '"Also 2 other replies (automatic replies, opt-outs), under Other Replies." (blank when there are none)',
   soft_launch_intro: '"Your Soft Launch is complete. For the first 10 sending days we sent…"',
   soft_launch_sent: "What we sent: emails sent of planned, investors who got a first email, follow-ups (one line each)",
-  soft_launch_tested: "What we tested: inbox and domain, delivery with bounces and Swaps, sending 15 a day, copy as approved",
-  soft_launch_response: "Early response: replies, interested, questions, meetings; passes in a sentence; why it is too early to judge the copy",
+  soft_launch_tested: "What we tested: inbox and domain, delivery with bounces and Swaps, landing in the inbox (shown once an investor replied), sending 15 a day, copy as approved",
+  soft_launch_response: "Early response: opens and investors who opened again; replies, interested, questions, meetings (with % of delivered); passes in a sentence; why it is too early to judge the copy",
   soft_launch_next: "What happens next: the Live date at 30 a day, or continuing at 15 for now with your note",
   task_summary:
     '"sign your NDA", or "complete 2 waiting steps" when several are waiting',
@@ -123,9 +123,9 @@ export const SAMPLE_VALUES: Record<EmailToken, string> = {
   soft_launch_intro: "Your Soft Launch is complete. For the first 10 sending days we sent from your inbox at up to 15 emails a day, to check that everything works before sending more.",
   soft_launch_sent: "- 148 emails sent of the 150 planned\n- 112 investors received a first email\n- 36 follow-ups",
   soft_launch_tested:
-    "- Your inbox and domain: connected and sending normally.\n- Delivery: 146 of 148 delivered (98.6%). 2 bounces: 2 Swapped with another partner at the same fund.\n- Sending at 15 a day: 10 of 10 sending days reached 15.\n- Your emails: sent as you approved them.",
+    "- Your inbox and domain: connected and sending normally.\n- Delivery: 146 of 148 delivered (98.6%). 2 bounces: 2 Swapped with another partner at the same fund.\n- Landing in the inbox: confirmed: 4 investors replied, so the emails are reaching the inbox they read, not spam.\n- Sending at 15 a day: 10 of 10 sending days reached 15.\n- Your emails: sent as you approved them.",
   soft_launch_response:
-    "- 4 replies: 1 interested, 1 question.\n- 2 investors passed or said not now. That is a normal part of outreach, and each one closes the loop with that fund.\n- 148 emails are too few to judge the copy. The picture becomes clearer over the coming weeks.",
+    "- 90 emails opened (61.6% of delivered); 12 investors came back and opened again later, a good sign of real interest.\n- 4 replies (2.7% of delivered): 1 interested (0.7% of delivered), 1 question.\n- 2 investors passed or said not now. That is a normal part of outreach, and each one closes the loop with that fund.\n- 148 emails are too few to judge the copy. The picture becomes clearer over the coming weeks.",
   soft_launch_next: "From Mon, Dec 21 we send at the full pace of up to 30 emails a day, follow-ups included. Replies keep reaching your Investor Inbox after Rupert has reviewed them.",
 };
 
