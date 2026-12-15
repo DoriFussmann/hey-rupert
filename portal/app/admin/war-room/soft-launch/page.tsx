@@ -4,7 +4,7 @@ import { CARD, CARD_HEAD, COUNT, H2, NOTE, ROW, TABLE, TD, THEAD_ROW, TH } from 
 import { SoftLaunchControls } from "@/app/admin/war-room/soft-launch/soft-launch-controls";
 import { requireAdmin } from "@/lib/auth";
 import { isServiceRoleConfigured } from "@/lib/env";
-import { dayText, goLiveEffect, resultsLines, summaryEffect, type Recommendation } from "@/lib/outreach/soft-launch";
+import { dayText, goLiveEffect, releaseWait, resultsLines, summaryEffect, type Recommendation } from "@/lib/outreach/soft-launch";
 import { loadSoftLaunch, type SoftLaunchRow } from "@/lib/outreach/soft-launch-server";
 import type { CellState } from "@/lib/outreach/war-room";
 import { createServiceClient } from "@/lib/supabase/admin";
@@ -84,6 +84,7 @@ function Client({ r, emailEnabled, tableReady }: { r: SoftLaunchRow; emailEnable
           company={r.company}
           tableReady={tableReady}
           testPilot={r.testPilot}
+          wait={r.testPilot ? null : releaseWait(r.progress)}
           goLive={{
             approved: Boolean(r.fullPaceFrom),
             effect: goLiveEffect({ approvedFrom: r.fullPaceFrom, wouldStart: r.wouldStart, settings: r.settings, today: r.today }),

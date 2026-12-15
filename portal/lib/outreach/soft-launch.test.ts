@@ -265,3 +265,15 @@ test("the client's email renders both variants from its template, calm and witho
   // No passes: no pass sentence.
   assert.doesNotMatch(clientEmailValues({ ...base, results: { ...RESULTS, passes: 0 }, variant: "live", liveFrom: "2026-12-14" }).soft_launch_response, /passed/);
 });
+
+test("releasePlan: not before the Soft Launch's last day is done, except for a Test Pilot client", async () => {
+  const { releasePlan: plan, releaseWait } = await import("./soft-launch.ts");
+  const review = { goLiveApprovedAt: null, goLiveApprovedBy: null, summaryApprovedAt: null, summaryApprovedBy: null, note: "", gateSentAt: null, clientEmailSentAt: null, clientEmailVariant: null };
+  const progress = (completed: number) => ({ days: 10, today: completed, completed, lastDay: "2026-12-18", clientEmailUntil: null, inSoftLaunch: completed < 10 });
+  const early = plan({ fullPaceFrom: null, review, testPilot: false, progress: progress(7) });
+  assert.equal(early.ok, false);
+  assert.match(early.ok ? "" : early.error, /Opens once day 10 is done \(7 of 10 so far\)/);
+  assert.deepEqual(plan({ fullPaceFrom: null, review, testPilot: false, progress: progress(10) }), { ok: true, goLive: true, summary: true });
+  assert.deepEqual(plan({ fullPaceFrom: null, review, testPilot: true, progress: progress(3) }), { ok: true, goLive: true, summary: false });
+  assert.equal(releaseWait(progress(10)), null);
+});

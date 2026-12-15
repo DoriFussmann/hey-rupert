@@ -293,7 +293,7 @@ export async function releaseAndGoLive(
   const loaded = await oneRow(supabase, clientId, now);
   if (!loaded.ok) return loaded;
   const { row } = loaded.value;
-  const plan = releasePlan({ fullPaceFrom: row.fullPaceFrom, review: row.review, testPilot: row.testPilot });
+  const plan = releasePlan({ fullPaceFrom: row.fullPaceFrom, review: row.review, testPilot: row.testPilot, progress: row.progress });
   if (!plan.ok) return plan;
   const shown = plan.goLive ? row.wouldStart : row.fullPaceFrom;
   if (expectedFrom !== shown) return { ok: false, error: `The start day changed (now ${shown ? dayText(shown) : "none"}): preview again.` };
