@@ -65,7 +65,7 @@ export default async function WarRoomAnalyticsPage({ searchParams }: { searchPar
         </>
       );
     }
-    const range = rangeFrom(searchParams ?? {}, data.today, data.launchDay, "30d");
+    const range = rangeFrom(searchParams ?? {}, data.today, data.paceStart, "30d");
     return <CampaignAnalyticsView data={data} view={clientAnalytics(data, null, { allReplies: true, people: true, range })} basePath={`${BASE}?client=${clientId}`} people header={chips} />;
   }
 

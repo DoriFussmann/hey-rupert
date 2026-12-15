@@ -8,7 +8,12 @@ const LAUNCH = "2026-11-24";
 test("rangeFrom: the six presets, clamped to launch and today", () => {
   assert.deepEqual(rangeFrom({ range: "day" }, TODAY, LAUNCH), { preset: "day", from: TODAY, to: TODAY, label: "Today" });
   assert.equal(rangeFrom({ range: "day" }, "2026-12-06", LAUNCH)?.from, "2026-12-04", "Sunday: Friday's summary");
-  assert.deepEqual(rangeFrom({ range: "7d" }, TODAY, LAUNCH), { preset: "7d", from: "2026-11-26", to: TODAY, label: "Last 7 days" });
+  // Seven sending days back from Wed Dec 2, the weekend skipped: Tue Nov 24.
+  assert.deepEqual(rangeFrom({ range: "7d" }, TODAY, "2026-11-02"), { preset: "7d", from: "2026-11-24", to: TODAY, label: "Last 7 sending days" });
+  assert.equal(rangeFrom({ range: "7d" }, "2026-12-14", "2026-12-02")?.from, "2026-12-04", "Mon Dec 14: back to Fri Dec 4, seven weekdays");
+  assert.equal(rangeFrom({ range: "7d" }, "2026-12-13", "2026-12-02")?.from, "2026-12-03", "a Sunday counts back from Friday");
+  assert.equal(rangeFrom({ range: "30d" }, "2026-12-14", "2026-11-02")?.from, "2026-11-03", "thirty weekdays");
+  assert.equal(rangeFrom({ range: "30d" }, "2026-12-14", "2026-12-02")?.from, "2026-12-02", "never before the first sending day");
   assert.equal(rangeFrom({ range: "30d" }, TODAY, LAUNCH)?.from, LAUNCH, "never before launch");
   assert.equal(rangeFrom({ range: "wtd" }, TODAY, LAUNCH)?.from, "2026-11-30", "from Monday");
   assert.equal(rangeFrom({ range: "mtd" }, TODAY, LAUNCH)?.from, "2026-12-01");

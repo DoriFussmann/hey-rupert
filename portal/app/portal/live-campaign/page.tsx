@@ -73,7 +73,7 @@ export default async function LiveCampaignPage({
   const sendingNow = data ? !isWeekendDay(data.today) && clock >= data.settings.from && clock < data.settings.to : false;
 
   // Analytics presets (Day, 7 Days, 30 Days, Week to Date, Month to Date); defaults to 30 Days.
-  const analyticsRange = data && view === "analytics" ? rangeFrom(searchParams ?? {}, data.today, data.launchDay, "30d") : null;
+  const analyticsRange = data && view === "analytics" ? rangeFrom(searchParams ?? {}, data.today, data.paceStart, "30d") : null;
 
   return (
     // Numbers on this page are set in Inter like the rest (CEO, 2026-12-03), not the mono face.

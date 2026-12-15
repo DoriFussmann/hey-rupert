@@ -32,7 +32,22 @@ export function lastSendingDay(day: string) {
   return d;
 }
 
-/** Reads ?range= into dates, never before launch or after today. Null: no preset asked for. */
+/** The day `count` weekdays back from `day`, counting `day` itself when it is a weekday. */
+export function weekdaysBack(day: string, count: number) {
+  let d = day;
+  let seen = isWeekendDay(d) ? 0 : 1;
+  while (seen < count) {
+    d = addDays(d, -1);
+    if (!isWeekendDay(d)) seen += 1;
+  }
+  return d;
+}
+
+/**
+ * Reads ?range= into dates, never before `launchDay` or after today. Null: no preset asked for.
+ * Pass the client's first sending day as `launchDay` for a chart: the launch day itself can be the
+ * day before (launched after the window closed), and would show as an empty first day.
+ */
 export function rangeFrom(
   params: { range?: string | string[] },
   today: string,
@@ -48,8 +63,9 @@ export function rangeFrom(
     return { preset, from: day, to: day, label: day === today ? "Today" : dayText(day) };
   }
   if (preset === "7d" || preset === "30d") {
-    const span = preset === "7d" ? 6 : 29;
-    return { preset, from: clamp(addDays(today, -span)), to: today, label: preset === "7d" ? "Last 7 days" : "Last 30 days" };
+    // Sending days (weekdays), not calendar days: "7 Days" is seven bars on the chart, which shows weekdays only.
+    const count = preset === "7d" ? 7 : 30;
+    return { preset, from: clamp(weekdaysBack(today, count)), to: today, label: `Last ${count} sending days` };
   }
   if (preset === "wtd") {
     const weekday = new Date(`${today}T12:00:00Z`).getUTCDay();
