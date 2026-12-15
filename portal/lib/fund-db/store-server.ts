@@ -1,6 +1,7 @@
 import "server-only";
 
 import { DB_VERSIONS, DB_VERSION_FOLDER, dbVersionPath, type DbVersion } from "@/lib/fund-db-versions";
+import { buildOverview, type DbOverview } from "@/lib/fund-db/overview";
 import { buildIndex, type DbIndex } from "@/lib/fund-db/scan";
 import { DB_SHEET, readSheet, type DbTable } from "@/lib/fund-db/workbook";
 import { FUND_DB_BUCKET } from "@/lib/match/shared";
@@ -81,4 +82,33 @@ export async function loadIndex(supabase: ServiceClient, label: string, rebuild 
   const saved = await saveIndex(supabase, index);
   if (!saved.ok) return saved;
   return { ok: true, index };
+}
+
+export function overviewPath(label: string) {
+  return `${DB_VERSION_FOLDER}/overview/v${label}.json`;
+}
+
+export async function saveOverview(supabase: ServiceClient, overview: DbOverview): Promise<void> {
+  // Kept beside the version so the next open is instant; a failure only means it is counted again.
+  await supabase.storage
+    .from(FUND_DB_BUCKET)
+    .upload(overviewPath(overview.label), Buffer.from(JSON.stringify(overview)), { contentType: "application/json", upsert: true });
+}
+
+/** The version's counts: read from storage, or counted from the workbook the first time. */
+export async function loadOverview(supabase: ServiceClient, label: string): Promise<Result<{ overview: DbOverview }>> {
+  const { data } = await supabase.storage.from(FUND_DB_BUCKET).download(overviewPath(label));
+  if (data) {
+    try {
+      const overview = JSON.parse(await data.text()) as DbOverview;
+      if (overview.label === label && Array.isArray(overview.groups) && Array.isArray(overview.bySize)) return { ok: true, overview };
+    } catch {
+      // Unreadable: counted again below.
+    }
+  }
+  const loaded = await loadVersionTable(supabase, label);
+  if (!loaded.ok) return loaded;
+  const overview = buildOverview(label, loaded.table);
+  await saveOverview(supabase, overview);
+  return { ok: true, overview };
 }
