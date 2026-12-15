@@ -48,7 +48,7 @@ export default async function AdminAnalyticsPage({
   }
 
   // Presets only (Day, 7 Days, 30 Days, Week to Date, Month to Date); defaults to 30 Days.
-  const range = rangeFrom(searchParams ?? {}, data.today, data.launchDay, "30d");
+  const range = rangeFrom(searchParams ?? {}, data.today, data.paceStart, "30d");
   return (
     <CampaignAnalyticsView
       data={data}
