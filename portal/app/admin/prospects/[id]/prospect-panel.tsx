@@ -2,14 +2,8 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import {
-  draftProspectFollowUp,
-  refreshProspectBrief,
-  resendProspectPrep,
-  saveProspectOutcome,
-  sendProspectFollowUp,
-} from "@/app/admin/prospect-actions";
-import { OUTCOMES, type ProspectBrief, type ProspectStatus } from "@/lib/prospects/core";
+import { refreshProspectBrief, resendProspectPrep } from "@/app/admin/prospect-actions";
+import type { ProspectBrief, ProspectStatus } from "@/lib/prospects/core";
 
 export type PanelProspect = {
   id: string;
@@ -20,18 +14,12 @@ export type PanelProspect = {
   briefStatus: "pending" | "running" | "ready" | "failed";
   briefError: string | null;
   briefAt: string | null;
-  outcomeNotes: string | null;
-  outcomeAt: string | null;
-  followUp: { subject: string; body: string; draftedAt: string } | null;
-  followUpSentAt: string | null;
   converted: boolean;
 };
 
 const card = "rounded-card border border-border bg-surface px-lg py-md";
 const label = "text-label uppercase tracking-label text-muted";
-const primary = "rounded-md bg-primary px-md py-sm text-body-sm text-white transition-colors duration-hover hover:bg-primary-hover disabled:opacity-40";
 const secondary = "rounded-md border border-border bg-surface px-md py-sm text-body-sm text-secondary transition-colors duration-hover hover:text-heading disabled:opacity-40";
-const field = "mt-sm w-full rounded-md border border-border bg-background px-sm py-sm text-body-sm text-body outline-none";
 
 const dateText = (iso: string | null) =>
   iso ? new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(iso)) : "";
@@ -174,162 +162,34 @@ export function PrepBrief({ prospect }: { prospect: PanelProspect }) {
 
 // ---------------------------------------------------------------------------
 
-export function AfterCall({ prospect }: { prospect: PanelProspect }) {
+/** Sends the prep email again: the latest brief now, or in place of one still waiting. */
+export function PrepEmail({ prospectId }: { prospectId: string }) {
   const router = useRouter();
   const [pending, start] = useTransition();
-  const initialOutcome = OUTCOMES.some((o) => o.value === prospect.status) ? prospect.status : "";
-  const [outcome, setOutcome] = useState<string>(initialOutcome);
-  const [notes, setNotes] = useState(prospect.outcomeNotes ?? "");
-  const [subject, setSubject] = useState(prospect.followUp?.subject ?? "");
-  const [body, setBody] = useState(prospect.followUp?.body ?? "");
-  const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
 
-  function run(name: string, task: () => Promise<{ ok: boolean; error?: string } | { ok: true }>, done?: string) {
+  function send() {
     setError(null);
     setNotice(null);
-    setBusy(name);
     start(async () => {
-      const r = (await task()) as { ok: boolean; error?: string };
-      setBusy(null);
-      if (!r.ok) setError(r.error ?? "Something went wrong.");
-      else {
-        if (done) setNotice(done);
-        router.refresh();
-      }
+      const r = await resendProspectPrep(prospectId);
+      if (!r.ok) return setError(r.error);
+      if (r.scheduled === 0) return setError(r.notes[0] ?? "No upcoming call to send it for.");
+      setNotice("Prep email sent or rescheduled.");
+      router.refresh();
     });
   }
 
-  const draft = () =>
-    run("draft", async () => {
-      if (notes.trim() !== (prospect.outcomeNotes ?? "").trim() || outcome !== initialOutcome) {
-        if (!outcome) return { ok: false, error: "Choose the outcome first." };
-        const saved = await saveProspectOutcome(prospect.id, outcome, notes);
-        if (!saved.ok) return saved;
-      }
-      const r = await draftProspectFollowUp(prospect.id);
-      if (r.ok) {
-        setSubject(r.subject);
-        setBody(r.body);
-      }
-      return r;
-    });
-
   return (
-    <>
-      {!prospect.converted ? (
-        <section className={card}>
-          <h2 className="text-h4">After the Call</h2>
-          <label className={`mt-sm block ${label}`}>
-            Outcome
-            <select className={field} value={outcome} onChange={(e) => setOutcome(e.target.value)}>
-              <option value="">Choose…</option>
-              {OUTCOMES.map((o) => (
-                <option key={o.value} value={o.value}>
-                  {o.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className={`mt-md block ${label}`}>
-            Notes
-            <textarea
-              className={`${field} min-h-[140px]`}
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder="What they need, what you agreed, next step."
-            />
-          </label>
-          <div className="mt-md flex flex-wrap gap-sm">
-            <button
-              type="button"
-              className={primary}
-              disabled={pending || !outcome}
-              onClick={() => run("save", () => saveProspectOutcome(prospect.id, outcome, notes), "Saved.")}
-            >
-              {busy === "save" ? "Saving…" : "Save Outcome"}
-            </button>
-            <button type="button" className={secondary} disabled={pending || !notes.trim()} onClick={draft}>
-              {busy === "draft" ? "Drafting…" : prospect.followUp ? "Redraft Follow-Up" : "Draft Follow-Up"}
-            </button>
-          </div>
-          {prospect.outcomeAt ? <p className="mt-sm text-body-sm text-muted">Last saved {dateText(prospect.outcomeAt)}.</p> : null}
-          <p className="mt-xs text-body-sm text-muted">A good-fit prospect who isn&apos;t a client 3 days later gets you one reminder email.</p>
-        </section>
-      ) : null}
-
-      {subject || body ? (
-        <section className={card}>
-          <div className="flex flex-wrap items-baseline justify-between gap-sm">
-            <h2 className="text-h4">Follow-Up Email</h2>
-            {prospect.followUpSentAt ? <span className="text-body-sm text-success">Sent {dateText(prospect.followUpSentAt)}</span> : null}
-          </div>
-          <label className={`mt-sm block ${label}`}>
-            Subject
-            <input className={field} value={subject} onChange={(e) => setSubject(e.target.value)} />
-          </label>
-          <label className={`mt-md block ${label}`}>
-            Body
-            <textarea className={`${field} min-h-[220px]`} value={body} onChange={(e) => setBody(e.target.value)} />
-          </label>
-          <div className="mt-md flex flex-wrap items-center gap-sm">
-            {confirming ? (
-              <>
-                <button
-                  type="button"
-                  className={primary}
-                  disabled={pending}
-                  onClick={() =>
-                    run(
-                      "send",
-                      async () => {
-                        const r = await sendProspectFollowUp(prospect.id, subject, body);
-                        setConfirming(false);
-                        return r;
-                      },
-                      `Sent to ${prospect.email}.`,
-                    )
-                  }
-                >
-                  {busy === "send" ? "Sending…" : `Yes, send to ${prospect.email}`}
-                </button>
-                <button type="button" className={secondary} onClick={() => setConfirming(false)} disabled={pending}>
-                  Cancel
-                </button>
-              </>
-            ) : (
-              <button type="button" className={primary} disabled={pending || !subject.trim() || !body.trim()} onClick={() => setConfirming(true)}>
-                {prospect.followUpSentAt ? "Send Again" : "Send"}
-              </button>
-            )}
-          </div>
-          <p className="mt-xs text-body-sm text-muted">Sent from Rupert&apos;s address, with a copy to you.</p>
-        </section>
-      ) : null}
-
-      <section className={card}>
-        <h2 className="text-h4">Prep Email</h2>
-        <p className="mt-xs text-body-sm text-muted">Goes to you 30 minutes before each call, with the brief. Send it again to get the latest version now, or to replace one still waiting.</p>
-        <button
-          type="button"
-          className={`${secondary} mt-sm`}
-          disabled={pending}
-          onClick={() =>
-            run("prep", async () => {
-              const r = await resendProspectPrep(prospect.id);
-              if (r.ok && r.scheduled === 0) return { ok: false, error: r.notes[0] ?? "No upcoming call to send it for." };
-              return r;
-            }, "Prep email sent or rescheduled.")
-          }
-        >
-          {busy === "prep" ? "Sending…" : "Send Prep Email Again"}
-        </button>
-      </section>
-
-      {error ? <p className="text-body-sm text-error">{error}</p> : null}
-      {notice ? <p className="text-body-sm text-success">{notice}</p> : null}
-    </>
+    <section className={card}>
+      <h2 className="text-h4">Prep Email</h2>
+      <p className="mt-xs text-body-sm text-muted">Goes to you 30 minutes before each call, with the brief. Send it again to get the latest version now, or to replace one still waiting.</p>
+      <button type="button" className={`${secondary} mt-sm`} disabled={pending} onClick={send}>
+        {pending ? "Sending…" : "Send Prep Email Again"}
+      </button>
+      {error ? <p className="mt-sm text-body-sm text-error">{error}</p> : null}
+      {notice ? <p className="mt-sm text-body-sm text-success">{notice}</p> : null}
+    </section>
   );
 }

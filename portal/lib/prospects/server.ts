@@ -266,34 +266,6 @@ export async function prepareProspect(supabase: ServiceClient, prospectId: strin
 }
 
 // ---------------------------------------------------------------------------
-// After the call
-
-export async function saveOutcome(supabase: ServiceClient, prospectId: string, status: ProspectStatus, notes: string, actor: string | null) {
-  const { error } = await supabase
-    .from("prospects")
-    .update({ status, outcome_notes: notes.trim().slice(0, 8000) || null, outcome_at: now(), outcome_by: actor, reminder_sent_at: null, updated_at: now() })
-    .eq("id", prospectId)
-    .is("client_id", null);
-  return error ? { ok: false as const, error: error.message } : { ok: true as const };
-}
-
-export async function sendFollowUp(supabase: ServiceClient, prospectId: string, subject: string, body: string): Promise<Result<object>> {
-  const p = await getProspectRow(supabase, prospectId);
-  if (!p.ok) return p;
-  const s = subject.trim();
-  const b = body.trim();
-  if (!s || !b) return { ok: false, error: "The email needs a subject and a body." };
-  // Rupert gets a copy, as with every email to a founder.
-  const sent = await sendEmail({ to: [p.prospect.email], bcc: adminAddresses(), subject: s, text: b });
-  if (!sent.ok) return { ok: false, error: sent.reason };
-  await supabase
-    .from("prospects")
-    .update({ follow_up: { subject: s, body: b, draftedAt: p.prospect.follow_up?.draftedAt ?? now() }, follow_up_sent_at: now(), updated_at: now() })
-    .eq("id", prospectId);
-  return { ok: true };
-}
-
-// ---------------------------------------------------------------------------
 // Editing and deleting from the admin list
 
 export type ProspectEdit = {

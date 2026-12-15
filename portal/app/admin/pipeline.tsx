@@ -1,0 +1,400 @@
+import Link from "next/link";
+import { ChevronDown } from "@/components/chevron";
+import { StagePill } from "@/components/stage-pill";
+import { NudgeButton } from "@/app/admin/clients/[id]/nudge-button";
+import { FollowUpCell, SnoozeButton, type FollowUpView } from "@/app/admin/pipeline-follow-up";
+import { AddPotentialButton } from "@/app/admin/potential-add";
+import { ProspectRow } from "@/app/admin/prospect-row-actions";
+import {
+  PIPELINE_STAGES,
+  STAGE_HINT,
+  STAGE_LABEL,
+  byUrgency,
+  groupByPerson,
+  lastNote,
+  needsAttention,
+  personKey,
+  prospectStage,
+  type FollowUpState,
+  type PipelineItem,
+  type PipelineStage,
+} from "@/lib/pipeline/core";
+import { followUpView } from "@/lib/pipeline/view";
+import { nextActionText } from "@/lib/progress";
+import { STATUS_LABEL, dayIn, formatWhen, sourceTag, type SourceTag } from "@/lib/prospects/core";
+import { ADMIN_TIME_ZONE, type ProspectListItem } from "@/lib/prospects/server";
+import { isKickoffReady } from "@/lib/service-order";
+import type { Client } from "@/lib/types";
+
+type Row = {
+  key: string;
+  stage: PipelineStage;
+  state: FollowUpState;
+  view: FollowUpView;
+  name: string;
+  email: string;
+  company: string | null;
+  source: SourceTag | null;
+  /** The newest note, shown under the next step. */
+  note: string | null;
+  /** Sorts Call Booked by the call's time. */
+  callAt: number;
+  prospect?: ProspectListItem;
+  client?: Client;
+  nudge: boolean;
+};
+
+const clientPerson = (client: Client) => [client.first_name, client.last_name].filter(Boolean).join(" ") || client.founder_name || "";
+
+/** Clients who have the onboarding link and haven't signed and paid. Test pilots are not sales. */
+export function pipelineClients(clients: Client[]): Client[] {
+  return clients.filter((client) => !client.archived_at && !client.is_test_pilot && !isKickoffReady(client));
+}
+
+function buildRows(prospects: ProspectListItem[], clients: Client[], items: PipelineItem[], nudgeable: string[], today: string): Row[] {
+  const byPerson = groupByPerson(items);
+  const now = Date.now();
+  const rows: Row[] = [];
+  for (const p of prospects) {
+    if (p.archived_at) continue;
+    const last = p.lastCall;
+    const hadCall = Boolean(last && last.status === "ACCEPTED" && last.end_time && Date.parse(last.end_time) <= now);
+    const stage = prospectStage({ status: p.status, hasUpcomingCall: Boolean(p.nextCall), hadCall });
+    if (!stage) continue;
+    const person = { prospectId: p.id };
+    const mine = byPerson.get(personKey(person)) ?? [];
+    const view = followUpView({ person, who: p.name || p.email, stage, items: mine, today, timeZone: ADMIN_TIME_ZONE });
+    rows.push({
+      key: personKey(person),
+      stage,
+      state: view.state,
+      view,
+      name: p.name || p.email,
+      email: p.email,
+      company: p.company_name || p.brief?.company.website || (p.website ?? "").replace(/^https?:\/\//i, "").replace(/\/$/, "") || null,
+      source: sourceTag(p.utm, p.heard_from),
+      note: lastNote(mine),
+      callAt: Date.parse(p.nextCall?.start_time ?? "") || 0,
+      prospect: p,
+      nudge: false,
+    });
+  }
+  for (const client of pipelineClients(clients)) {
+    const person = { clientId: client.id };
+    const mine = byPerson.get(personKey(person)) ?? [];
+    const who = clientPerson(client) || client.company_name || "Client";
+    const view = followUpView({ person, who, stage: "link_sent", items: mine, today, timeZone: ADMIN_TIME_ZONE });
+    rows.push({
+      key: personKey(person),
+      stage: "link_sent",
+      state: view.state,
+      view,
+      name: who,
+      email: client.email || client.founder_email || "",
+      company: client.company_name || null,
+      source: null,
+      note: lastNote(mine),
+      callAt: 0,
+      client,
+      nudge: nudgeable.includes(client.id),
+    });
+  }
+  return rows;
+}
+
+const th = "px-lg py-sm font-medium";
+/** Person, Company, Call or Onboarding, Source, Next Step, Follow Up, Actions. */
+const COLUMN_WIDTHS = ["16%", "10%", "15%", "8%", "20%", "15%", "16%"];
+const openLink = "rounded-md border border-border bg-surface px-sm py-xs text-body-sm text-secondary no-underline transition-colors duration-hover hover:text-heading";
+
+function PersonCell({ row }: { row: Row }) {
+  return (
+    <td className="px-lg py-md">
+      {row.client ? (
+        <Link prefetch={false} href={`/admin/clients/${row.client.id}`} className="text-primary no-underline transition-colors duration-hover hover:text-primary-hover">
+          {row.name}
+        </Link>
+      ) : (
+        <span className="text-primary">{row.name}</span>
+      )}
+      {row.email && row.email !== row.name ? <p className="break-words text-body-sm text-muted">{row.email}</p> : null}
+    </td>
+  );
+}
+
+function StandsCell({ row }: { row: Row }) {
+  if (row.client) {
+    return (
+      <td className="px-lg py-md">
+        <StagePill stage={row.client.stage} />
+        <p className="mt-xs text-body-sm text-muted">{nextActionText(row.client)}</p>
+      </td>
+    );
+  }
+  const p = row.prospect!;
+  const call = p.nextCall ?? p.lastCall;
+  return (
+    <td className="px-lg py-md text-body">
+      {call ? formatWhen(call.start_time, null, ADMIN_TIME_ZONE) : <span className="text-muted">No call</span>}
+      {p.nextCall ? <p className="text-body-sm text-primary">Upcoming</p> : null}
+      {!p.nextCall && (p.status === "no_show" || p.status === "cancelled") ? <p className="text-body-sm text-warning">{STATUS_LABEL[p.status]}</p> : null}
+    </td>
+  );
+}
+
+function NextStepCell({ row }: { row: Row }) {
+  return (
+    <td className="px-lg py-md text-body-sm">
+      {row.view.nextStep ? <p className="text-body">{row.view.nextStep}</p> : null}
+      {row.note ? (
+        <p className="line-clamp-2 whitespace-pre-line text-muted" title={row.note}>
+          {row.note}
+        </p>
+      ) : null}
+      {!row.view.nextStep && !row.note ? <span className="text-muted">–</span> : null}
+    </td>
+  );
+}
+
+function SourceCell({ source }: { source: SourceTag | null }) {
+  return (
+    <td className="px-lg py-md text-body">
+      {source ? (
+        <>
+          {source.label}
+          {source.detail ? <p className="text-body-sm text-muted">{source.detail}</p> : null}
+        </>
+      ) : (
+        <span className="text-muted">–</span>
+      )}
+    </td>
+  );
+}
+
+function rowProspect(p: ProspectListItem, stage?: PipelineStage) {
+  // A lead's call didn't happen: it is history, and its time isn't edited.
+  const call = stage === "lead" ? null : p.nextCall ?? p.lastCall;
+  return {
+    id: p.id,
+    name: p.name,
+    email: p.email,
+    companyName: p.company_name,
+    website: p.website,
+    status: p.status,
+    callId: call?.id ?? null,
+    callStart: call?.start_time ?? null,
+    archived: Boolean(p.archived_at),
+  };
+}
+
+function PipelineRow({ row }: { row: Row }) {
+  const cells = (
+    <>
+      <PersonCell row={row} />
+      <td className="px-lg py-md text-body">{row.company || <span className="text-muted">–</span>}</td>
+      <StandsCell row={row} />
+      <SourceCell source={row.source} />
+      <NextStepCell row={row} />
+      <td className="px-lg py-md">
+        <FollowUpCell view={row.view} />
+      </td>
+    </>
+  );
+  if (row.prospect) return <ProspectRow prospect={rowProspect(row.prospect, row.stage)}>{cells}</ProspectRow>;
+  return (
+    <tr className="border-b border-border last:border-b-0 transition-colors duration-hover hover:bg-background">
+      {cells}
+      <td className="px-lg py-md text-right">
+        <span className="inline-flex flex-nowrap items-center gap-xs">
+          {row.nudge ? <NudgeButton clientId={row.client!.id} /> : null}
+          <Link prefetch={false} href={`/admin/clients/${row.client!.id}`} className={openLink}>
+            Open
+          </Link>
+        </span>
+      </td>
+    </tr>
+  );
+}
+
+/** Due today or earlier, and anyone left without a next step: the list to work through. */
+function FollowUpToday({ rows, error }: { rows: Row[]; error?: string }) {
+  const due = byUrgency(rows.filter((row) => needsAttention(row.state)));
+  const late = due.filter((row) => row.state.kind === "due").length;
+  return (
+    <section className="mb-lg rounded-card border border-border bg-surface">
+      <div className="flex flex-wrap items-baseline justify-between gap-sm border-b border-border px-lg py-md">
+        <h2 className="text-h4">
+          Follow Up Today <span className="text-muted">({due.length})</span>
+          {late ? <span className="ml-sm text-body-sm text-warning">{late} Due</span> : null}
+        </h2>
+        <p className="text-body-sm text-muted">Due today or earlier, and anyone with no next step.</p>
+      </div>
+      {error ? <p className="border-b border-border px-lg py-md text-body-sm text-error">{error}</p> : null}
+      {due.length === 0 ? (
+        <p className="px-lg py-lg text-body-sm text-muted">Nothing to follow up today.</p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[820px] text-left text-body-sm">
+            <tbody>
+              {due.map((row) => (
+                <tr key={row.key} className="border-b border-border last:border-b-0">
+                  <td className="px-lg py-md">
+                    <Link
+                      prefetch={false}
+                      href={row.client ? `/admin/clients/${row.client.id}` : `/admin/prospects/${row.prospect!.id}`}
+                      className="text-primary no-underline transition-colors duration-hover hover:text-primary-hover"
+                    >
+                      {row.name}
+                    </Link>
+                    {row.company ? <p className="text-body-sm text-muted">{row.company}</p> : null}
+                  </td>
+                  <td className="px-lg py-md text-secondary">{STAGE_LABEL[row.stage]}</td>
+                  <NextStepCell row={row} />
+                  <td className="whitespace-nowrap px-lg py-md text-warning">{row.state.kind === "due" ? `Due · ${row.state.text}` : row.state.text}</td>
+                  <td className="px-lg py-md text-right">
+                    <span className="inline-flex flex-nowrap items-center gap-xs">
+                      {row.nudge ? <NudgeButton clientId={row.client!.id} /> : null}
+                      {row.state.kind === "due" ? <SnoozeButton person={row.view.person} /> : null}
+                      <FollowUpCell view={row.view} variant="button" />
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function ordered(stage: PipelineStage, rows: Row[]) {
+  return stage === "call_booked" ? [...rows].sort((a, b) => a.callAt - b.callAt) : byUrgency(rows);
+}
+
+/** Prospects out of the pipeline: archived, or not a fit. Edit brings one back. */
+function Closed({ prospects }: { prospects: ProspectListItem[] }) {
+  if (prospects.length === 0) return null;
+  return (
+    <details className="group/closed border-t border-border">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-sm px-lg py-sm transition-colors duration-hover hover:bg-background">
+        <h3 className="text-label uppercase tracking-label text-secondary">
+          Archived &amp; Not a Fit <span className="text-muted">({prospects.length})</span>
+        </h3>
+        <ChevronDown className="h-4 w-4 transition-transform duration-hover group-open/closed:rotate-180" />
+      </summary>
+      <div className="overflow-x-auto border-t border-border">
+        <table className="w-full min-w-[820px] text-left text-body-sm">
+          <tbody>
+            {prospects.map((p) => {
+              const call = p.nextCall ?? p.lastCall;
+              return (
+                <ProspectRow key={p.id} prospect={rowProspect(p)}>
+                  <td className="px-lg py-md">
+                    <span className="text-primary">{p.name || p.email}</span>
+                    <p className="text-body-sm text-muted">{p.email}</p>
+                  </td>
+                  <td className="px-lg py-md text-body">{p.company_name || <span className="text-muted">–</span>}</td>
+                  <td className="px-lg py-md text-body">{call ? formatWhen(call.start_time, null, ADMIN_TIME_ZONE) : <span className="text-muted">No call</span>}</td>
+                  <td className="px-lg py-md text-muted">{p.archived_at ? `Archived · ${STATUS_LABEL[p.status] ?? p.status}` : STATUS_LABEL[p.status] ?? p.status}</td>
+                </ProspectRow>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </details>
+  );
+}
+
+/**
+ * The admin home's sales side: Follow Up Today, then everyone between a first
+ * contact and a signed, paid Service Order, by stage. A prospect row opens its
+ * Edit window; the Follow Up column opens notes and the next step.
+ */
+export function Pipeline({
+  prospects,
+  clients,
+  items,
+  nudgeable,
+  prospectError,
+  itemsError,
+}: {
+  prospects: ProspectListItem[];
+  clients: Client[];
+  items: PipelineItem[];
+  nudgeable: string[];
+  prospectError?: string;
+  itemsError?: string;
+}) {
+  const today = dayIn(ADMIN_TIME_ZONE);
+  const rows = buildRows(prospects, clients, items, nudgeable, today);
+  const open = new Set(rows.map((row) => row.key));
+  const closed = prospects.filter((p) => !open.has(`prospect:${p.id}`));
+
+  return (
+    <>
+      <FollowUpToday rows={rows} error={itemsError} />
+      <section className="mb-lg rounded-card border border-border bg-surface">
+        <div className="flex flex-wrap items-center justify-between gap-sm border-b border-border px-lg py-md">
+          <div>
+            <h2 className="text-h4">
+              Sales Pipeline <span className="text-muted">({rows.length})</span>
+            </h2>
+            <p className="text-body-sm text-muted">Everyone between a first contact and a signed, paid Service Order.</p>
+          </div>
+          <AddPotentialButton />
+        </div>
+        {prospectError ? <p className="border-b border-border px-lg py-md text-body-sm text-error">{prospectError}</p> : null}
+        {rows.length === 0 ? (
+          <p className="px-lg py-lg text-body-sm text-muted">No one in the pipeline right now.</p>
+        ) : (
+          PIPELINE_STAGES.map((stage) => {
+            const mine = ordered(stage, rows.filter((row) => row.stage === stage));
+            return (
+              <div key={stage} className="border-b border-border last:border-b-0">
+                <div className="flex flex-wrap items-baseline justify-between gap-sm bg-background px-lg py-sm">
+                  <h3 className="text-label uppercase tracking-label text-secondary">
+                    {STAGE_LABEL[stage]} <span className="text-muted">({mine.length})</span>
+                  </h3>
+                  <p className="text-body-sm text-muted">{STAGE_HINT[stage]}</p>
+                </div>
+                {mine.length === 0 ? (
+                  <p className="px-lg py-md text-body-sm text-muted">No one here.</p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full min-w-[1180px] table-fixed text-left text-body-sm">
+                      {/* The same widths in every stage, so the columns line up down the page. */}
+                      <colgroup>
+                        {COLUMN_WIDTHS.map((width, index) => (
+                          <col key={index} style={{ width }} />
+                        ))}
+                      </colgroup>
+                      <thead>
+                        <tr className="border-b border-border text-label uppercase tracking-label text-muted">
+                          <th className={th}>Person</th>
+                          <th className={th}>Company</th>
+                          <th className={th}>{stage === "link_sent" ? "Onboarding" : "Call"}</th>
+                          <th className={th}>Source</th>
+                          <th className={th}>Next Step</th>
+                          <th className={th}>Follow Up</th>
+                          <th className={`${th} text-right`}>Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {mine.map((row) => (
+                          <PipelineRow key={row.key} row={row} />
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            );
+          })
+        )}
+        <Closed prospects={closed} />
+      </section>
+    </>
+  );
+}

@@ -13,7 +13,7 @@ const field = "mt-xs w-full rounded-md border border-border bg-background px-sm 
 
 const empty = { name: "", email: "", companyName: "", website: "", source: "instantly" as PotentialSource, note: "", checkBackOn: "" };
 
-/** Adds someone to Potential Prospects to Follow Up by hand. */
+/** Adds someone to the Pipeline by hand, as a lead with no call. */
 export function AddPotentialButton() {
   const router = useRouter();
   const titleId = useId();
@@ -74,7 +74,7 @@ export function AddPotentialButton() {
                 onClick={(e) => e.stopPropagation()}
               >
                 <h3 id={titleId} className="text-h4 text-heading">
-                  Add Potential Prospect
+                  Add Person to the Sales Pipeline
                 </h3>
                 <div className="mt-md grid gap-md sm:grid-cols-2">
                   <label className="block">
@@ -104,12 +104,12 @@ export function AddPotentialButton() {
                     </select>
                   </label>
                   <label className="block">
-                    <span className={label}>Check back on</span>
+                    <span className={label}>Follow up on</span>
                     <input className={field} type="date" value={form.checkBackOn} onChange={set("checkBackOn")} />
                   </label>
                   <label className="block sm:col-span-2">
-                    <span className={label}>Note</span>
-                    <textarea className={`${field} min-h-[96px]`} value={form.note} onChange={set("note")} placeholder="Where it stands and what to check." />
+                    <span className={label}>Next step</span>
+                    <textarea className={`${field} min-h-[96px]`} value={form.note} onChange={set("note")} placeholder="Where it stands and what to do on that day." />
                   </label>
                 </div>
                 <p className="mt-sm text-body-sm text-muted">Nothing is sent to them. No brief is written until you ask for one on their page.</p>

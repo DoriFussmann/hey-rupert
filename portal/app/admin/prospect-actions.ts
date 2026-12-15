@@ -3,15 +3,13 @@
 import { revalidatePath } from "next/cache";
 import { getAuthContext } from "@/lib/auth";
 import { isServiceRoleConfigured } from "@/lib/env";
-import { POTENTIAL_SOURCES, isProspectStatus } from "@/lib/prospects/core";
+import { savePipelineEntry } from "@/lib/pipeline/server";
+import { POTENTIAL_SOURCES, cleanDay } from "@/lib/prospects/core";
 import {
   addPotentialProspect as addPotentialProspectRow,
   buildBriefAndEstimate,
   deleteProspect as deleteProspectRow,
-  draftFollowUp,
-  saveOutcome,
   scheduleCallEmails,
-  sendFollowUp,
   setProspectArchived,
   updateProspect as updateProspectRow,
   type PotentialAdd,
@@ -53,35 +51,6 @@ export async function resendProspectPrep(id: string): Promise<Result<{ scheduled
   return result;
 }
 
-export async function saveProspectOutcome(id: string, status: string, notes: string): Promise<Result<object>> {
-  const a = await access();
-  if (!a.ok) return a;
-  if (!validId(id)) return { ok: false, error: "Unknown prospect." };
-  if (!isProspectStatus(status) || status === "converted" || status === "potential") return { ok: false, error: "Choose an outcome." };
-  const saved = await saveOutcome(a.supabase, id, status, notes, a.email);
-  if (saved.ok) {
-    revalidatePath(page(id));
-    revalidatePath("/admin");
-  }
-  return saved;
-}
-
-export async function draftProspectFollowUp(id: string): Promise<Result<{ subject: string; body: string }>> {
-  const a = await access();
-  if (!a.ok) return a;
-  if (!validId(id)) return { ok: false, error: "Unknown prospect." };
-  return draftFollowUp(a.supabase, id, a.email);
-}
-
-export async function sendProspectFollowUp(id: string, subject: string, body: string): Promise<Result<object>> {
-  const a = await access();
-  if (!a.ok) return a;
-  if (!validId(id)) return { ok: false, error: "Unknown prospect." };
-  const sent = await sendFollowUp(a.supabase, id, String(subject ?? ""), String(body ?? ""));
-  if (sent.ok) revalidatePath(page(id));
-  return sent;
-}
-
 /** Edits a booked call from the admin list: the founder's details, status and the call time. */
 export async function updateProspect(id: string, edit: ProspectEdit): Promise<Result<{ notes: string[] }>> {
   const a = await access();
@@ -106,20 +75,33 @@ export async function updateProspect(id: string, edit: ProspectEdit): Promise<Re
   return result;
 }
 
-/** Adds someone to Potential Prospects by hand. */
+/**
+ * Adds someone to the Pipeline by hand, as a lead with no call. The day and
+ * the next step are stored as their follow-up (pipeline_items), not on the
+ * prospect row.
+ */
 export async function addPotentialProspect(add: PotentialAdd): Promise<Result<{ id: string }>> {
   const a = await access();
   if (!a.ok) return a;
+  const dueOn = String(add?.checkBackOn ?? "").trim();
+  const nextStep = String(add?.note ?? "").trim();
+  if (dueOn && !cleanDay(dueOn)) return { ok: false, error: "Enter a valid day to follow up." };
+  if (nextStep && !dueOn) return { ok: false, error: "Pick a day for the next step." };
   const result = await addPotentialProspectRow(a.supabase, {
     name: String(add?.name ?? ""),
     email: String(add?.email ?? ""),
     companyName: String(add?.companyName ?? ""),
     website: String(add?.website ?? ""),
     source: POTENTIAL_SOURCES.some((s) => s.value === add?.source) ? add.source : "other",
-    note: String(add?.note ?? ""),
-    checkBackOn: String(add?.checkBackOn ?? ""),
+    note: "",
+    checkBackOn: "",
   });
-  if (result.ok) revalidatePath("/admin");
+  if (!result.ok) return result;
+  revalidatePath("/admin");
+  if (dueOn) {
+    const saved = await savePipelineEntry(a.supabase, { prospectId: result.id }, { note: "", nextStep, dueOn }, a.email);
+    if (!saved.ok) return { ok: false, error: `They were added, but the follow-up was not saved: ${saved.error}` };
+  }
   return result;
 }
 

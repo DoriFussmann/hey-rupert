@@ -3,18 +3,26 @@ import { EmptyState } from "@/components/empty-state";
 import { PageHeader } from "@/components/page-header";
 import { AddClientButton } from "@/app/admin/add-client-panel";
 import { ClientTable } from "@/app/admin/client-table";
-import { PotentialList } from "@/app/admin/potential-list";
-import { ProspectList } from "@/app/admin/prospect-list";
+import { Pipeline, pipelineClients } from "@/app/admin/pipeline";
 import { listClients } from "@/lib/data";
 import { isServiceRoleConfigured } from "@/lib/env";
 import { listProspects, type ProspectListItem } from "@/lib/prospects/server";
 import { loadNudgeOverview } from "@/lib/nudge-server";
+import type { PipelineItem } from "@/lib/pipeline/core";
+import { loadPipelineItems } from "@/lib/pipeline/server";
 import { createServiceClient } from "@/lib/supabase/admin";
 
 async function loadProspects(): Promise<{ prospects: ProspectListItem[]; error?: string }> {
   if (!isServiceRoleConfigured()) return { prospects: [] };
   const result = await listProspects(createServiceClient());
   return result.ok ? { prospects: result.prospects } : { prospects: [], error: result.error };
+}
+
+/** Notes and follow-ups. Before pipeline_items.sql is run the page still loads, with the reason shown. */
+async function loadItems(): Promise<{ items: PipelineItem[]; error?: string }> {
+  if (!isServiceRoleConfigured()) return { items: [] };
+  const result = await loadPipelineItems(createServiceClient());
+  return result.ok ? { items: result.items } : { items: [], error: result.error };
 }
 
 /** Prospects waiting on the Statement of Work or the Service Order: they get a Nudge button. */
@@ -29,25 +37,32 @@ async function loadNudgeable(): Promise<string[]> {
 
 export default async function AdminClientsPage() {
   const started = Date.now();
-  const [clients, prospects, nudgeable] = await Promise.all([listClients(), loadProspects(), loadNudgeable()]);
+  const [clients, prospects, nudgeable, pipeline] = await Promise.all([listClients(), loadProspects(), loadNudgeable(), loadItems()]);
+  const inPipeline = pipelineClients(clients).map((client) => client.id);
   speedLog("admin/clients-list", started);
 
   return (
     <>
       <PageHeader
         title="Clients & Prospects"
-        description="Founders who booked a call, people to check on later, and every engagement currently on the books."
+        description="Who to follow up with today, everyone in the pipeline, and every engagement on the books."
         actions={<AddClientButton />}
       />
-      <ProspectList prospects={prospects.prospects} error={prospects.error} />
-      <PotentialList prospects={prospects.prospects} error={prospects.error} />
+      <Pipeline
+        prospects={prospects.prospects}
+        clients={clients}
+        items={pipeline.items}
+        nudgeable={nudgeable}
+        prospectError={prospects.error}
+        itemsError={pipeline.error}
+      />
       {clients.length === 0 ? (
         <EmptyState
           title="No Clients Yet"
           description="New clients will appear here once they are added."
         />
       ) : (
-        <ClientTable clients={clients} nudgeable={nudgeable} />
+        <ClientTable clients={clients} nudgeable={nudgeable} inPipeline={inPipeline} />
       )}
     </>
   );

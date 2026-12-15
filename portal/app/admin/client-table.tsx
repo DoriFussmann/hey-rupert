@@ -38,10 +38,12 @@ function matches(client: Client, needle: string) {
 }
 
 /**
- * Clients in three groups: Active (Service Order signed and Setup Fee paid),
- * Prospects (not signed or paid yet), and Archived, folded away at the bottom.
+ * Clients in groups: Active (Service Order signed and Setup Fee paid) and
+ * Archived, folded away at the bottom. Those not signed or paid yet are in the
+ * Pipeline above (`inPipeline`); any left over (a test pilot) are listed as
+ * Not Signed Yet.
  */
-export function ClientTable({ clients, nudgeable = [] }: { clients: Client[]; nudgeable?: string[] }) {
+export function ClientTable({ clients, nudgeable = [], inPipeline = [] }: { clients: Client[]; nudgeable?: string[]; inPipeline?: string[] }) {
   const [query, setQuery] = useState("");
   const needle = query.trim().toLowerCase();
 
@@ -52,11 +54,11 @@ export function ClientTable({ clients, nudgeable = [] }: { clients: Client[]; nu
         (client) => !client.archived_at && isKickoffReady(client),
       ),
       prospects: shown.filter(
-        (client) => !client.archived_at && !isKickoffReady(client),
+        (client) => !client.archived_at && !isKickoffReady(client) && !inPipeline.includes(client.id),
       ),
       archived: shown.filter((client) => Boolean(client.archived_at)),
     };
-  }, [clients, needle]);
+  }, [clients, needle, inPipeline]);
 
   const empty = needle ? "No clients match your search." : null;
 
@@ -78,13 +80,15 @@ export function ClientTable({ clients, nudgeable = [] }: { clients: Client[]; nu
         clients={groups.active}
         empty={empty ?? "No active clients yet."}
       />
-      <ClientSection
-        title="Prospects"
-        hint="Not signed or paid yet: Statement of Work and Service Order."
-        clients={groups.prospects}
-        empty={empty ?? "No prospects right now."}
-        nudgeable={nudgeable}
-      />
+      {groups.prospects.length > 0 ? (
+        <ClientSection
+          title="Not Signed Yet"
+          hint="Not signed or paid, and not in the Pipeline: test pilots."
+          clients={groups.prospects}
+          empty="No one here."
+          nudgeable={nudgeable}
+        />
+      ) : null}
       {groups.archived.length > 0 || !needle ? (
         <details
           className="group rounded-card border border-border bg-surface"
