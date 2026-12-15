@@ -346,11 +346,11 @@ const SOFT_LAUNCH_SUMMARY_TEMPLATE: EmailTemplateDefinition = {
     "What we tested\n{soft_launch_tested}",
     "Early response\n{soft_launch_response}",
     "What happens next\n{soft_launch_next}",
-    "[Open your Live Campaign] → {portal_link}",
+    "[See your Soft Launch Summary] → {portal_link}",
     "{signature}",
   ].join("\n\n"),
   tokens: ["greeting", "first_name", "company", "soft_launch_intro", "soft_launch_sent", "soft_launch_tested", "soft_launch_response", "soft_launch_next", "portal_link", "signature"],
-  path: "/portal/live-campaign",
+  path: "/portal/live-campaign/soft-launch",
   switchable: true,
   defaultEnabled: false,
 };

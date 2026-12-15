@@ -230,7 +230,7 @@ test("the client's email renders both variants from its template, calm and witho
   const template = emailTemplate(SOFT_LAUNCH_SUMMARY_KEY)!;
   assert.equal(template.defaultEnabled, false, "off until the CEO switches it on");
   const base = { days: 10, softPace: 15, fullPace: 30, results: RESULTS, committed: 150, inboxOk: true, copyOk: true, fullDays: 10, note: "" };
-  const render = (values: Record<string, string>) => renderEmail(template, { greeting: "Hi Maya,", portal_link: "https://heyrupert.com/portal/live-campaign", signature: "Dori\nHey Rupert", ...values });
+  const render = (values: Record<string, string>) => renderEmail(template, { greeting: "Hi Maya,", portal_link: "https://heyrupert.com/portal/live-campaign/soft-launch", signature: "Dori\nHey Rupert", ...values });
 
   const live = render(clientEmailValues({ ...base, variant: "live", liveFrom: "2026-12-14" }));
   assert.equal(live.subject, "Your Soft Launch is complete");
@@ -243,7 +243,7 @@ test("the client's email renders both variants from its template, calm and witho
   assert.match(live.body, /Early response\n- 4 replies: 1 interested, 1 question, 1 meeting booked\.\n- 2 investors passed or said not now\./);
   assert.match(live.body, /148 emails are too few to judge the copy/);
   assert.match(live.body, /What happens next\nFrom Mon, Dec 14 we send at the full pace of up to 30 emails a day/);
-  assert.match(live.body, /\[Open your Live Campaign\] → https:\/\/heyrupert\.com\/portal\/live-campaign/);
+  assert.match(live.body, /\[See your Soft Launch Summary\] → https:\/\/heyrupert\.com\/portal\/live-campaign\/soft-launch/);
   assert.doesNotMatch(live.body, /A note from Rupert/, "no note, no note line");
   // Rupert's note, typed in the release, goes with the Live variant too.
   const noted = render(clientEmailValues({ ...base, variant: "live", liveFrom: "2026-12-14", note: "Great first two weeks." }));

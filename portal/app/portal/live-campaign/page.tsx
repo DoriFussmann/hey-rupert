@@ -21,6 +21,7 @@ import { PipelineBoard } from "@/components/pipeline-board";
 import { InboxView } from "@/app/portal/(live)/inbox/inbox-view";
 import { clientLiveData, clientRepliesFor } from "@/lib/outreach/replies-server";
 import { isLiveUnlocked } from "@/lib/checklists";
+import { softLaunchReleased } from "@/lib/outreach/soft-launch-story-server";
 
 export const dynamic = "force-dynamic";
 
@@ -46,10 +47,11 @@ export default async function LiveCampaignPage({
   ]);
   // A failed read leaves each loader to read (and report) for itself, as before.
   const messages = messagesRead?.ok ? messagesRead.value : undefined;
-  const [upcoming, campaign, tracker] = await Promise.all([
+  const [upcoming, campaign, tracker, softLaunchOpen] = await Promise.all([
     supabase && client ? loadUpcoming(supabase, client.id, messages) : null,
     supabase && client ? loadCampaignData(supabase, client.id, messages) : null,
     supabase && client && view === "tracker" ? clientLiveData(supabase, client.id, messages) : null,
+    supabase && client ? softLaunchReleased(supabase, client.id) : false,
   ]);
   const next = upcoming?.ok ? upcoming.value : null;
   const stopState = stopRead?.ok ? stopRead.value : null;
@@ -87,6 +89,19 @@ export default async function LiveCampaignPage({
         <div className="mb-lg">
           <LiveBanner since={client.live_at ?? null} />
         </div>
+      ) : null}
+      {softLaunchOpen ? (
+        <Link
+          prefetch={false}
+          href="/portal/live-campaign/soft-launch"
+          className="group mb-lg flex items-center justify-between gap-md rounded-card bg-heading px-lg py-md text-white transition-colors duration-hover hover:bg-[#25253d]"
+        >
+          <span>
+            <span className="block text-label uppercase text-white/60">Soft Launch complete</span>
+            <span className="text-h4 font-normal">See your Soft Launch Summary</span>
+          </span>
+          <span aria-hidden className="text-h3 transition-transform duration-hover group-hover:translate-x-1">&rarr;</span>
+        </Link>
       ) : null}
       {inboxDownEmail ? (
         <p role="alert" className="mb-lg max-w-prose rounded-card border border-error bg-surface px-lg py-md text-body-sm text-heading">

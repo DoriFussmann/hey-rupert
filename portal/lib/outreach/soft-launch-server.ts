@@ -386,7 +386,7 @@ function renderFrom(row: SoftLaunchRow, client: Row, template: { subject: string
     greeting: greetingFor(client),
     first_name: firstNameOf(client),
     company: String(client.company_name ?? "").slice(0, 200),
-    portal_link: `${PORTAL_URL}/portal/live-campaign`,
+    portal_link: `${PORTAL_URL}/portal/live-campaign/soft-launch`,
     signature,
     ...values,
   });
