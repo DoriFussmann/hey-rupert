@@ -310,14 +310,6 @@ export const STATUS_LABEL: Record<ProspectStatus, string> = {
   potential: "Potential",
 };
 
-/** The outcomes you log after the call. */
-export const OUTCOMES: { value: ProspectStatus; label: string }[] = [
-  { value: "follow_up", label: "Good fit: follow up" },
-  { value: "call_done", label: "Call done, undecided" },
-  { value: "not_a_fit", label: "Not a fit" },
-  { value: "no_show", label: "No-show" },
-];
-
 export function isProspectStatus(value: unknown): value is ProspectStatus {
   return typeof value === "string" && (PROSPECT_STATUSES as readonly string[]).includes(value);
 }

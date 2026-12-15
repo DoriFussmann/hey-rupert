@@ -37,7 +37,9 @@ import { sendClientEmail } from "@/lib/email-log";
 import { withoutBoxMarks } from "@/lib/email-html";
 import { createPriceInvoice, isStripeConfigured, listInvoicePrices, type InvoicePrice } from "@/lib/stripe";
 import { WELCOME_EMAIL_KEY } from "@/lib/email-templates";
-import { linkProspectToClient } from "@/lib/prospects/server";
+import { ADMIN_TIME_ZONE, linkProspectToClient } from "@/lib/prospects/server";
+import { dayIn } from "@/lib/prospects/core";
+import { followUpAfterLinkSent } from "@/lib/pipeline/server";
 import { advanceStage, advanceToKickoff } from "@/lib/kickoff";
 import { DEFAULT_NDA } from "@/lib/nda";
 import { DEFAULT_LAUNCH_CONFIRMATION } from "@/lib/launch-confirmation";
@@ -406,7 +408,11 @@ export async function createClientRecord(
   }
 
   // A prospect who booked a call with this email is now this client.
-  if (!testPilot) await linkProspectToClient(supabase, email, userId);
+  if (!testPilot) {
+    await linkProspectToClient(supabase, email, userId);
+    // Their notes move to the client, and the standard nudge is set for a week out.
+    await followUpAfterLinkSent(supabase, userId, dayIn(ADMIN_TIME_ZONE));
+  }
 
   revalidatePath("/admin");
   return {

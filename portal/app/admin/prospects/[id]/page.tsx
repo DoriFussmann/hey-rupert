@@ -4,10 +4,14 @@ import { AddClientButton } from "@/app/admin/add-client-panel";
 import { BackLink } from "@/components/back-link";
 import { PageHeader } from "@/components/page-header";
 import { isServiceRoleConfigured } from "@/lib/env";
-import { STATUS_LABEL, answerText, clientPrefill, describeLeadSource, formatWhen } from "@/lib/prospects/core";
+import { STATUS_LABEL, answerText, clientPrefill, dayIn, describeLeadSource, formatWhen } from "@/lib/prospects/core";
 import { ADMIN_TIME_ZONE, loadProspect, type CallRow } from "@/lib/prospects/server";
 import { createServiceClient } from "@/lib/supabase/admin";
-import { AfterCall, PrepBrief, type PanelProspect } from "./prospect-panel";
+import { FollowUpEditor } from "@/app/admin/pipeline-follow-up";
+import { prospectStage } from "@/lib/pipeline/core";
+import { itemsOf } from "@/lib/pipeline/server";
+import { followUpView } from "@/lib/pipeline/view";
+import { PrepBrief, PrepEmail, type PanelProspect } from "./prospect-panel";
 
 // Refresh brief researches the web in a server action on this page.
 export const maxDuration = 300;
@@ -48,6 +52,35 @@ export default async function ProspectPage({ params }: { params: { id: string } 
     .filter((a): a is { name: string; label: string; value: string } => Boolean(a.value));
   const source = describeLeadSource(prospect.utm, ADMIN_TIME_ZONE);
 
+  // Notes and the follow-up. Once the onboarding link is out they belong to the client.
+  const person = prospect.client_id ? { clientId: prospect.client_id } : { prospectId: prospect.id };
+  const entries = await itemsOf(supabase, person);
+  const live = shownCalls.filter((c) => c.status === "ACCEPTED" || c.status === "PENDING");
+  const stage = prospect.client_id
+    ? "link_sent"
+    : prospectStage({
+        status: prospect.status,
+        hasUpcomingCall: live.some((c) => c.end_time && Date.parse(c.end_time) > Date.now()),
+        hadCall: shownCalls.some((c) => c.status === "ACCEPTED" && c.end_time && Date.parse(c.end_time) <= Date.now()),
+      }) ?? "lead";
+  const followUp = followUpView({
+    person,
+    who: prospect.name || prospect.email,
+    stage,
+    items: entries.ok ? entries.items : [],
+    today: dayIn(ADMIN_TIME_ZONE),
+    timeZone: ADMIN_TIME_ZONE,
+  });
+  // Notes typed into the outcome form this panel replaced (2026-12-15) stay readable.
+  if (prospect.outcome_notes?.trim()) {
+    followUp.log.push({
+      id: "outcome-notes",
+      kind: "note",
+      text: prospect.outcome_notes.trim(),
+      when: `${prospect.outcome_at ? formatWhen(prospect.outcome_at, null, ADMIN_TIME_ZONE) : "Earlier"} · after the call`,
+    });
+  }
+
   const panel: PanelProspect = {
     id: prospect.id,
     email: prospect.email,
@@ -57,10 +90,6 @@ export default async function ProspectPage({ params }: { params: { id: string } 
     briefStatus: prospect.brief_status,
     briefError: prospect.brief_error,
     briefAt: prospect.brief_at,
-    outcomeNotes: prospect.outcome_notes,
-    outcomeAt: prospect.outcome_at,
-    followUp: prospect.follow_up,
-    followUpSentAt: prospect.follow_up_sent_at,
     converted: Boolean(prospect.client_id),
   };
 
@@ -144,7 +173,11 @@ export default async function ProspectPage({ params }: { params: { id: string } 
               {answers.length === 0 && !prospect.heard_from && !source.cameFrom ? <p className="text-muted">Nothing beyond name and email.</p> : null}
             </dl>
           </section>
-          <AfterCall prospect={panel} />
+          <section className="rounded-card border border-border bg-surface px-lg py-md">
+            <h2 className="mb-md text-h4">Notes &amp; Follow-Up</h2>
+            {entries.ok ? <FollowUpEditor view={followUp} /> : <p className="text-body-sm text-error">{entries.error}</p>}
+          </section>
+          <PrepEmail prospectId={prospect.id} />
         </div>
       </div>
     </>

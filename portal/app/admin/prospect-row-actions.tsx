@@ -17,8 +17,6 @@ export type RowProspect = {
   callId: string | null;
   callStart: string | null;
   archived: boolean;
-  potentialNote: string | null;
-  checkBackOn: string | null;
 };
 
 const primary = "rounded-md bg-primary px-md py-sm text-body-sm text-white transition-colors duration-hover hover:bg-primary-hover disabled:opacity-40";
@@ -39,7 +37,7 @@ function toLocalInput(iso: string | null) {
 
 const EDITABLE_STATUSES = PROSPECT_STATUSES.filter((s) => s !== "converted");
 
-/** A row of the Calls Booked table, with its Edit, Archive and Delete buttons. Clicking the row also opens Edit. */
+/** A prospect's row in the Pipeline, with its Edit, Archive and Delete buttons. Clicking the row also opens Edit. */
 export function ProspectRow({ prospect, children }: { prospect: RowProspect; children: React.ReactNode }) {
   const router = useRouter();
   const titleId = useId();
@@ -56,8 +54,6 @@ export function ProspectRow({ prospect, children }: { prospect: RowProspect; chi
       website: p.website ?? "",
       status: p.status,
       callStart: toLocalInput(p.callStart),
-      potentialNote: p.potentialNote ?? "",
-      checkBackOn: p.checkBackOn ?? "",
     };
   }
 
@@ -95,9 +91,6 @@ export function ProspectRow({ prospect, children }: { prospect: RowProspect; chi
         status: form.status,
         callId: moved ? prospect.callId : null,
         callStart: moved ? new Date(form.callStart).toISOString() : null,
-        // Kept when the status changes, so moving someone back to Potential brings the note with them.
-        potentialNote: form.potentialNote,
-        checkBackOn: form.checkBackOn,
       });
       if (!r.ok) return setError(r.error);
       setMode(null);
@@ -125,7 +118,7 @@ export function ProspectRow({ prospect, children }: { prospect: RowProspect; chi
     });
   }
 
-  const set = (key: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) =>
+  const set = (key: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
     setForm((f) => ({ ...f, [key]: e.target.value }));
   const who = prospect.name || prospect.email;
 
@@ -181,7 +174,7 @@ export function ProspectRow({ prospect, children }: { prospect: RowProspect; chi
             {mode === "edit" ? (
               <>
                 <h3 id={titleId} className="text-h4 text-heading">
-                  {prospect.status === "potential" ? "Edit Potential Prospect" : "Edit Booked Call"}
+                  Edit {who}
                 </h3>
                 <div className="mt-md grid gap-md sm:grid-cols-2">
                   <label className="block">
@@ -216,22 +209,10 @@ export function ProspectRow({ prospect, children }: { prospect: RowProspect; chi
                       <input className={field} type="datetime-local" value={form.callStart} onChange={set("callStart")} />
                     </label>
                   ) : null}
-                  {form.status === "potential" ? (
-                    <>
-                      <label className="block">
-                        <span className={label}>Check back on</span>
-                        <input className={field} type="date" value={form.checkBackOn} onChange={set("checkBackOn")} />
-                      </label>
-                      <label className="block sm:col-span-2">
-                        <span className={label}>Note</span>
-                        <textarea className={`${field} min-h-[96px]`} value={form.potentialNote} onChange={set("potentialNote")} placeholder="Where it stands and what to check." />
-                      </label>
-                    </>
-                  ) : null}
                 </div>
-                {form.status === "potential" && prospect.status !== "potential" ? (
-                  <p className="mt-sm text-body-sm text-muted">Saving moves them to Potential Prospects to Follow Up. Booking a call brings them back here.</p>
-                ) : null}
+                <p className="mt-sm text-body-sm text-muted">
+                  Notes and the day to follow up are in the Follow Up column. Not a Fit takes them out of the pipeline; Potential makes them a lead with no call.
+                </p>
                 {prospect.callId ? (
                   <p className="mt-sm text-body-sm text-muted">
                     Changing the time updates it here and reschedules the prep and check-in emails. It doesn&apos;t move the booking on Cal.com.
@@ -255,7 +236,7 @@ export function ProspectRow({ prospect, children }: { prospect: RowProspect; chi
                       {prospect.archived ? "Unarchive" : "Archive"}
                     </button>
                     <Link prefetch={false} href={`/admin/prospects/${prospect.id}`} className="text-body-sm text-primary no-underline hover:text-primary-hover">
-                      Brief &amp; Follow-Up →
+                      Brief &amp; Notes →
                     </Link>
                   </div>
                   <div className="flex gap-sm">
