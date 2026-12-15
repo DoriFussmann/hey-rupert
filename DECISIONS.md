@@ -448,3 +448,10 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
 - **Decided (CEO):** an individual angel needs no website.
 - **Decided (Claude):** a FirmID not in the database is the upload's ID for a new firm; the app columns except Changed In are carried from the file; a line's own Source wins over the one typed on the form.
 
+## 2026-12-15 · Sales Pipeline, notes and follow-ups
+- **Asked (CEO):** Calls Booked, Potential Prospects to Follow Up and Prospects are too messy; a basic, practical CRM: details, follow-up dates, a reminder; some follow-ups are a standard nudge, some a date agreed on the call.
+- **Decided (CEO):** reminders show at the top of Clients & Prospects only (not the morning email, a nav badge or the Desk). A standard nudge reminds; the CEO sends it (the Nudge draft), nothing goes out by itself. The first standard follow-up is 7 days after the onboarding link. The outcome form and the AI follow-up email are removed; notes stay possible and visible.
+- **Decided (Claude):** one list by stage instead of three panels; the stage is derived (a call whose time has passed is Call Done, nothing to log); one table `pipeline_items` for notes and follow-ups, pointing at a prospect or a client, so no existing table or row changes; one open follow-up per person; anyone open with no follow-up is listed as "No next step"; a prospect's entries move to the client when the onboarding link goes out; a day agreed before the link wins over the standard nudge; the section is called Sales Pipeline (clients already have a Pipeline page for investors).
+- **Rejected:** follow-up columns on both `prospects` and `clients` (two code paths, no history); reusing `check_back_on` (prospects only); a new status per stage (the outcome form was not being filled in, so a stage that needs logging would be wrong most of the time); auto-sending the nudge (emails real people unseen).
+- **Ideas offered, awaiting a go / no-go:** a form to add a call set by email (S); a no-show or cancelled call sets a follow-up for the next day (S); source through to close on client rows (S to M).
+
