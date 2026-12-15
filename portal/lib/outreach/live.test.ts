@@ -325,6 +325,19 @@ test("upcomingDays: today's added contacts, then the cap's room each Business Da
   assert.equal(later[5].firsts, 0);
 });
 
+test("upcomingDays: a day already full takes no one from the line (not the whole line)", () => {
+  const settings = { ...asLiveSettings({}), ramp: [15, 15], followup_days: [7, 7] as [number, number] };
+  const today = "2026-12-14"; // Monday
+  // Thursday is full: 13 first emails planned for it and 2 follow-ups due (first emails a week earlier).
+  const planned = Array.from({ length: 13 }, (_, i) => ({ ...qm(`p${i}`, `P${i}`, 1, 0, { pushed_at: "2026-12-11T22:00:00Z" }), fund_name: `Fund P${i}`, planned_send_day: "2026-12-17" }));
+  const earlier = Array.from({ length: 2 }, (_, i) => ({ ...qm(`e${i}`, `E${i}`, 1, 0, { pushed_at: "2026-12-10T15:00:00Z" }), fund_name: `Fund E${i}` }));
+  const waiting = Array.from({ length: 200 }, (_, i) => ({ ...qm(`w${i}`, `W${i}`, 1, 0), fund_name: `Fund W${i}` }));
+  const days = upcomingDays([...planned, ...earlier, ...waiting], { settings, today, liveDay: "2026-12-02", wave2Released: false, followupsPerContact: 1 });
+  const thursday = days.find((d) => d.day === "2026-12-17")!;
+  assert.deepEqual([thursday.firsts, thursday.followups], [13, 2]);
+  assert.ok(days.every((d) => d.firsts + d.followups <= 15), "no day goes over the cap");
+});
+
 test("dripQueue: a contact back in line with a new address after a bounce goes first", () => {
   const a = qm("a", "A", 1, 0);
   const b = qm("b", "B", 1, 0);
