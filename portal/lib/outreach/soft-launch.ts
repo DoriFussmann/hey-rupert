@@ -304,11 +304,23 @@ export function emailsDue(input: { progress: SoftLaunchProgress; review: SoftLau
  * unless already approved; the client summary unless already released or sent, and never for a Test
  * Pilot client (Go Live only). Nothing left: an error to show.
  */
-export function releasePlan(input: { fullPaceFrom: string | null; review: SoftLaunchReview; testPilot: boolean }): { ok: true; goLive: boolean; summary: boolean } | { ok: false; error: string } {
+export function releasePlan(input: { fullPaceFrom: string | null; review: SoftLaunchReview; testPilot: boolean; progress?: SoftLaunchProgress }): { ok: true; goLive: boolean; summary: boolean } | { ok: false; error: string } {
+  // Not before the Soft Launch's last day is done (CEO, 2026-12-15); a Test Pilot client may go early.
+  const wait = input.progress && !input.testPilot ? releaseWait(input.progress) : null;
+  if (wait) return { ok: false, error: wait };
   const goLive = !input.fullPaceFrom;
   const summary = !input.testPilot && !input.review.summaryApprovedAt && !input.review.clientEmailSentAt;
   if (!goLive && !summary) return { ok: false, error: input.testPilot ? "Go Live is already approved." : "Already released: Go Live is approved and the client summary is released." };
   return { ok: true, goLive, summary };
+}
+
+/**
+ * Why "Release summary + Go Live" can't be used yet: the Soft Launch's last day isn't done
+ * (sending over). Null: it can.
+ */
+export function releaseWait(progress: SoftLaunchProgress): string | null {
+  if (progress.days <= 0 || progress.completed >= progress.days) return null;
+  return `Opens once day ${progress.days} is done (${progress.completed} of ${progress.days} so far).`;
 }
 
 /** At approval: the client's email goes now if day 10's sending is done. */

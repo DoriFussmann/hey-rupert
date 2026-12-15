@@ -14,6 +14,8 @@ type Props = {
   company: string;
   tableReady: boolean;
   testPilot: boolean;
+  /** Why the release can't be used yet (the Soft Launch's last day isn't done), or null. */
+  wait?: string | null;
   /** `continuingSent`: the client was already emailed that they continue at 15 (before the one action). */
   goLive: { approved: boolean; effect: string; undo: string | null; by: string | null; continuingSent: boolean; /** The first full-pace day as the page shows it (approved, or if released now). */ from: string | null };
   summary: { approved: boolean; sent: boolean; effect: string; undoable: boolean; by: string | null; note: string };
@@ -26,7 +28,7 @@ type Preview = { to: string; subject: string; body: string; variant: string; sum
  * (Live variant) and the client's numbers come first, with the note; confirming does both. Go Live and
  * the summary each keep their own undo while it can still be undone.
  */
-export function SoftLaunchControls({ clientId, company, tableReady, testPilot, goLive, summary }: Props) {
+export function SoftLaunchControls({ clientId, company, tableReady, testPilot, wait = null, goLive, summary }: Props) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ error: boolean; text: string } | null>(null);
@@ -102,6 +104,7 @@ export function SoftLaunchControls({ clientId, company, tableReady, testPilot, g
           {summary.approved && summary.by && !summary.sent ? `Summary released by ${summary.by}. ` : ""}
           {summary.effect}
         </p>
+        {!released && wait ? <p className="mt-[2px] text-[12px] text-warning">{wait}</p> : null}
         {released ? null : (
           <p className="mt-[2px] text-[12px] text-secondary">To hold, don&apos;t release: the campaign stays at the Soft Launch pace and the client gets no email.</p>
         )}
@@ -126,11 +129,11 @@ export function SoftLaunchControls({ clientId, company, tableReady, testPilot, g
 
       <div className="flex flex-wrap gap-sm">
         {released ? null : needsSummary && !preview ? (
-          <button type="button" className={PRIMARY} disabled={busy || !tableReady} onClick={loadPreview}>
+          <button type="button" className={PRIMARY} disabled={busy || !tableReady || Boolean(wait)} title={wait ?? undefined} onClick={loadPreview}>
             Release summary + Go Live…
           </button>
         ) : (
-          <button type="button" className={PRIMARY} disabled={busy || !tableReady} onClick={release}>
+          <button type="button" className={PRIMARY} disabled={busy || !tableReady || Boolean(wait)} title={wait ?? undefined} onClick={release}>
             {needsSummary ? "Confirm: Release summary + Go Live" : testPilot ? "Approve Go Live" : "Release summary + Go Live"}
           </button>
         )}
