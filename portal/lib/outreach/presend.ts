@@ -313,7 +313,8 @@ export function upcomingDays<T extends QueueMessage & PacedContact>(
     const cap = paceCap(settings, options.paceStart ?? paceStartFromDay(options.liveDay), day, options.holds);
     const room = newInvestorRoom(sim, day, settings, cap, options.followupsPerContact, undefined, false, carry);
     // Only days after today get new investors here: today's were added by this morning's push.
-    const taken = day === options.today ? [] : dripQueue(sim, { delayDays: settings.wave2_delay_days, releasedEarly: options.wave2Released, limit: room, now: pushInstant(day) });
+    // A full day takes no one: dripQueue reads a limit of 0 as "no limit", which put the whole line on that day.
+    const taken = day === options.today || room <= 0 ? [] : dripQueue(sim, { delayDays: settings.wave2_delay_days, releasedEarly: options.wave2Released, limit: room, now: pushInstant(day) });
     const stamp = `${day}T17:00:00.000Z`;
     for (const m of taken) m.pushed_at = stamp;
     let firsts = 0;

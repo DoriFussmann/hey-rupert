@@ -1,50 +1,54 @@
 import type { UpcomingDay } from "@/lib/outreach/presend";
 
 // The client's Live page: the next five sending days, one row each, with a
-// few of the funds getting a first email that day. Today is highlighted in
-// the Live banner's green.
+// few of the funds getting a first email that day. Today is the row in the
+// Live banner's green (no "Today" label). Every row is one line: the number
+// columns are as wide as their content, and the funds take the rest.
 
 const dayText = (day: string) =>
   new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`));
 
-export function UpcomingDaysTable({ days, today, paused, left }: { days: UpcomingDay[]; today: string; paused: boolean; left: number }) {
+/** Funds named on a row: three fit on one line beside the numbers. */
+const FUNDS_SHOWN = 3;
+
+export function UpcomingDaysTable({ days, today, paused }: { days: UpcomingDay[]; today: string; paused: boolean }) {
   if (days.length === 0) return null;
-  const total = days.reduce((n, d) => n + d.firsts, 0);
   return (
     <section className="mt-lg rounded-card border border-border bg-surface px-lg py-lg">
       <h2 className="text-h3">Next 5 Sending Days</h2>
-      <p className="mt-xs max-w-prose text-body-sm text-secondary">
+      <p className="mt-xs text-body-sm text-secondary">
         {paused
           ? "Your campaign is paused, so nothing goes out until it starts again. This is what the days look like once it does."
-          : `About ${total} new investors over these days, from your inbox, weekdays 9am to 5pm Eastern. Follow-ups go out 5 business days after each first email, in the same thread; anyone who replies gets none.`}{" "}
-        {left > 0 ? `${left} still to reach after today.` : ""}
+          : "Weekdays, 9am to 5pm Eastern. A follow-up goes 5 business days after the first email."}
       </p>
       <div className="mt-md overflow-x-auto">
         <table className="w-full min-w-[640px] border-collapse text-body-sm">
           <thead>
-            <tr className="text-left text-label uppercase tracking-label text-muted">
-              <th className="py-sm pl-sm pr-sm font-medium">Day</th>
-              <th className="px-sm py-sm text-right font-medium">First Emails</th>
-              <th className="px-sm py-sm text-right font-medium">Follow-Ups</th>
-              <th className="px-sm py-sm text-right font-medium">Total</th>
-              <th className="py-sm pl-md pr-sm font-medium">Some of the Funds</th>
+            <tr className="whitespace-nowrap text-left text-label uppercase tracking-label text-muted">
+              <th className="w-px py-sm pl-sm pr-lg font-medium">Day</th>
+              <th className="w-px px-md py-sm text-right font-medium">First Emails</th>
+              <th className="w-px px-md py-sm text-right font-medium">Follow-Ups</th>
+              <th className="w-px px-md py-sm text-right font-medium">Total</th>
+              <th className="py-sm pl-lg pr-sm font-medium">Some of the Funds</th>
             </tr>
           </thead>
           <tbody>
             {days.map((d) => {
               const on = d.day === today;
-              const more = d.fundCount - d.funds.length;
+              const shown = d.funds.slice(0, FUNDS_SHOWN);
+              const more = d.fundCount - shown.length;
+              const funds = shown.length ? `${shown.join(", ")}${more > 0 ? ` +${more} more` : ""}` : d.followups ? "Follow-ups only" : "—";
               return (
                 <tr key={d.day} className="border-t" style={on ? { backgroundColor: "#eaf4ee", borderColor: "#a8d2c6" } : { borderColor: "#e4e4de" }}>
-                  <td className="py-sm pl-sm pr-sm whitespace-nowrap" style={on ? { color: "#0e5e4f", fontWeight: 500 } : undefined}>
-                    {on ? "● Today" : dayText(d.day)}
-                    {on ? <span className="ml-xs text-muted">{dayText(d.day)}</span> : null}
+                  <td className="whitespace-nowrap py-sm pl-sm pr-lg" style={on ? { color: "#0e5e4f", fontWeight: 500 } : undefined} aria-current={on ? "date" : undefined}>
+                    {dayText(d.day)}
                   </td>
-                  <td className="px-sm py-sm text-right font-mono text-mono">{d.firsts}</td>
-                  <td className="px-sm py-sm text-right font-mono text-mono">{d.followups}</td>
-                  <td className="px-sm py-sm text-right font-mono text-mono">{d.firsts + d.followups}</td>
-                  <td className="py-sm pl-md pr-sm text-secondary">
-                    {d.funds.length ? `${d.funds.join(", ")}${more > 0 ? ` and ${more} more` : ""}` : d.followups ? "Follow-ups only" : "—"}
+                  <td className="px-md py-sm text-right font-mono text-mono">{d.firsts}</td>
+                  <td className="px-md py-sm text-right font-mono text-mono">{d.followups}</td>
+                  <td className="px-md py-sm text-right font-mono text-mono">{d.firsts + d.followups}</td>
+                  {/* max-w-0 lets the cell take the width left over and cut a long list with "…" instead of wrapping. */}
+                  <td className="max-w-0 truncate py-sm pl-lg pr-sm text-secondary" title={funds}>
+                    {funds}
                   </td>
                 </tr>
               );

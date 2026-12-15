@@ -1,9 +1,9 @@
 import { percent } from "@/lib/outreach/analytics";
-import { bounceShort, type DaySummary } from "@/lib/outreach/day-summary";
+import type { DaySummary } from "@/lib/outreach/day-summary";
 
 // The client's Day Summary on the Live Campaign page: one small card for the current sending day.
 // It fills in as the day goes ("so far"); once the window closes it is that day's final count.
-// Bounces read calmly: they happen, and each one is handled. Other periods are in Campaign Analytics.
+// The check counts (checked, caught and Swapped, bounced) are not shown to the client (CEO, 2026-12-14). Other periods are in Campaign Analytics.
 
 function Stat({ label, value, note }: { label: string; value: string; note?: string }) {
   return (
@@ -29,10 +29,6 @@ export function DaySummaryCard({
   isToday: boolean;
 }) {
   const s = summary;
-  const checked = s.checks.passedWeb + s.checks.passedHunter + s.checks.passedEarlier + s.checks.caught;
-  const caught = s.checks.caught
-    ? `${s.checks.caught} caught and Swapped${s.swappedFunds.length ? ` (${s.swappedFunds.join(", ")})` : ""}`
-    : "";
   return (
     <section id="day-summary" className="mb-lg scroll-mt-lg rounded-card border border-border bg-surface px-lg py-lg">
       <h2 className="text-h3">{`Day Summary · ${dayLabel}${live ? " so far" : ""}`}</h2>
@@ -52,9 +48,6 @@ export function DaySummaryCard({
         <p className="mt-xs max-w-prose text-body-sm text-secondary">
           Every address is checked the evening before sending. One that doesn&apos;t pass is never sent; another partner at the same
           fund is Swapped in.
-        </p>
-        <p className="mt-sm text-body-sm text-secondary">
-          {checked === 0 ? "No addresses checked for this day." : [`${checked} checked`, caught, bounceShort(s.bounces)].filter(Boolean).join(" · ")}
         </p>
       </div>
     </section>
