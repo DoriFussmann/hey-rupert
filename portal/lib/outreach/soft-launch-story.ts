@@ -16,7 +16,11 @@ export type SoftLaunchStory = {
   /** The first day at full pace (Go Live approved), or null while it isn't. */
   liveFrom: string | null;
   funnel: { sent: number; delivered: number; opened: number; replies: number; interested: number };
-  rates: { delivered: string; opened: string; replied: string };
+  rates: { delivered: string; opened: string; replied: string; interested: string };
+  /** Investors who opened again at least an hour later. */
+  openedAgain: number;
+  /** Replies prove the emails land in the inbox investors read; 0: not shown. */
+  inboxProof: number;
   firsts: number;
   followups: number;
   daily: { day: string; sent: number }[];
@@ -89,7 +93,10 @@ export function buildStory(input: {
       delivered: percent(r.sent ? r.delivered / r.sent : null),
       opened: percent(r.delivered ? input.opened / r.delivered : null),
       replied: percent(r.delivered ? replies / r.delivered : null),
+      interested: percent(r.delivered ? interested / r.delivered : null),
     },
+    openedAgain: r.openedAgain,
+    inboxProof: replies,
     firsts: r.firsts,
     followups: r.followups,
     daily: r.daily,

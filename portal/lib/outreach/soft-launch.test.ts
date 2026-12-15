@@ -212,21 +212,23 @@ test("results: counted as Campaign Analytics counts them; automatic replies neve
   assert.equal(daysAtPace([{ day: "2026-11-30", sent: 15 }, { day: "2026-12-01", sent: 14 }], () => 15), 1);
 });
 
-const RESULTS: SoftLaunchResults = { sent: 148, delivered: 146, bounced: 2, firsts: 112, followups: 36, replies: 4, interested: 1, questions: 1, notNow: 0, passes: 2, meetings: 1, swapped: 2, corrected: 0, caught: 3, daily: [] };
+const RESULTS: SoftLaunchResults = { sent: 148, delivered: 146, bounced: 2, firsts: 112, followups: 36, replies: 4, interested: 1, questions: 1, notNow: 0, passes: 2, meetings: 1, swapped: 2, corrected: 0, caught: 3, daily: [], opened: 90, openedAgain: 12 };
 
 test("Rupert's gate email (day 10): the subject carries the recommendation; one decision", () => {
   const gate = adminEmail({ company: "Acme", day: 10, days: 10, checks: checks({ replies: watch("1 waiting") }), results: RESULTS, link: "https://x/admin/war-room/soft-launch", softPace: 15, goLive: "30 a day from Mon, Dec 14 if released now" });
   assert.equal(gate.subject, "Soft Launch gate · Acme · Day 10 of 10 · Go Live, with a note");
   assert.match(gate.body, /^Recommendation: Go Live, with a note: Replies to review \(1 waiting\)\./);
-  assert.match(gate.body, /Replies: 4 \(1 interested, 1 question, 0 not now, 2 passes\)/);
+  assert.match(gate.body, /Replies: 4 \(2\.7% of delivered\): 1 interested \(0\.7%\), 1 question, 0 not now, 2 passes/);
+  assert.match(gate.body, /Landing in the inbox: confirmed: 4 investors replied/);
+  assert.match(gate.body, /Opened: 90 \(61\.6% of delivered\); 12 investors opened again later/);
   assert.match(gate.body, /Meetings booked: 1/);
   assert.match(gate.body, /One decision: Release summary \+ Go Live \(Go Live: 30 a day from Mon, Dec 14 if released now;/);
   assert.match(gate.body, /Without it the campaign stays at 15 a day and the client gets no email\./);
-  assert.doesNotMatch(gate.body, /Approve Client Summary|open/i, "no second approval, no open rates");
+  assert.doesNotMatch(gate.body, /Approve Client Summary/i, "no second approval");
   assert.equal(adminEmail({ company: "D", day: 10, days: 10, checks: checks({ bounce: problem("6.1%") }), results: RESULTS, link: "", softPace: 15, goLive: "" }).subject, "Soft Launch gate · D · Day 10 of 10 · Hold at 15");
 });
 
-test("the client's email renders both variants from its template, calm and without names or open rates", () => {
+test("the client's email renders both variants from its template, calm and without names", () => {
   const template = emailTemplate(SOFT_LAUNCH_SUMMARY_KEY)!;
   assert.equal(template.defaultEnabled, false, "off until the CEO switches it on");
   const base = { days: 10, softPace: 15, fullPace: 30, results: RESULTS, committed: 150, inboxOk: true, copyOk: true, fullDays: 10, note: "" };
@@ -240,7 +242,7 @@ test("the client's email renders both variants from its template, calm and witho
   assert.match(live.body, /Delivery: 146 of 148 delivered \(98\.6%\)\. 2 bounces: 2 Swapped with another partner at the same fund\. Our check caught 3 addresses before sending/);
   assert.match(live.body, /Sending at 15 a day: 10 of 10 sending days reached 15\./);
   assert.match(live.body, /Your emails: sent as you approved them\./);
-  assert.match(live.body, /Early response\n- 4 replies: 1 interested, 1 question, 1 meeting booked\.\n- 2 investors passed or said not now\./);
+  assert.match(live.body, /Early response\n- 90 emails opened \(61\.6% of delivered\); 12 investors came back and opened again later, a good sign of real interest\.\n- 4 replies \(2\.7% of delivered\): 1 interested \(0\.7% of delivered\), 1 question, 1 meeting booked\.\n- 2 investors passed or said not now\./);
   assert.match(live.body, /148 emails are too few to judge the copy/);
   assert.match(live.body, /What happens next\nFrom Mon, Dec 14 we send at the full pace of up to 30 emails a day/);
   assert.match(live.body, /\[See your Soft Launch Summary\] → https:\/\/heyrupert\.com\/portal\/live-campaign\/soft-launch/);
@@ -255,7 +257,6 @@ test("the client's email renders both variants from its template, calm and witho
 
   for (const body of [live.body, held.body]) {
     assert.doesNotMatch(body, /!/, "no exclamation marks");
-    assert.doesNotMatch(body, /open(ed|s| rate)/i, "no open rates");
     assert.doesNotMatch(body, /\{[a-z_]+\}/, "every fill-in filled");
   }
   // Only what holds is said: a copy difference leaves the copy line out; an inbox under watch says so.
@@ -276,4 +277,25 @@ test("releasePlan: not before the Soft Launch's last day is done, except for a T
   assert.deepEqual(plan({ fullPaceFrom: null, review, testPilot: false, progress: progress(10) }), { ok: true, goLive: true, summary: true });
   assert.deepEqual(plan({ fullPaceFrom: null, review, testPilot: true, progress: progress(3) }), { ok: true, goLive: true, summary: false });
   assert.equal(releaseWait(progress(10)), null);
+});
+
+test("repeatOpeners: a second open an hour or more after the first counts; automatic bursts don't", async () => {
+  const { repeatOpeners } = await import("./soft-launch.ts");
+  const messages = [{ id: "a", email: "a@x.vc" }, { id: "b", email: "b@x.vc" }, { id: "c", email: "c@x.vc" }];
+  const open = (lead: string, at: string) => ({ event_type: "email_opened", lead_email: lead, step: 1, at });
+  const events = [
+    open("a@x.vc", "2026-12-02T15:00:00Z"), open("a@x.vc", "2026-12-03T18:00:00Z"),
+    open("b@x.vc", "2026-12-02T15:00:00Z"), open("b@x.vc", "2026-12-02T15:00:20Z"),
+    open("c@x.vc", "2026-12-02T15:00:00Z"),
+    open("c@x.vc", "2026-12-20T15:00:00Z"),
+    { event_type: "email_opened", lead_email: "b@x.vc", step: 2, at: "2026-12-05T15:00:00Z" },
+  ];
+  assert.equal(repeatOpeners({ messages, events, timeZone: "America/New_York", from: "2026-12-01", to: "2026-12-14" }), 1);
+});
+
+test("client email: inbox proof only with a reply", async () => {
+  const { clientEmailValues: values } = await import("./soft-launch.ts");
+  const base = { days: 10, softPace: 15, fullPace: 30, committed: 150, inboxOk: true, copyOk: true, fullDays: 10, note: "", variant: "live" as const, liveFrom: "2026-12-16" };
+  assert.match(values({ ...base, results: RESULTS }).soft_launch_tested, /Landing in the inbox: confirmed: 4 investors replied, so the emails are reaching the inbox they read, not spam\./);
+  assert.doesNotMatch(values({ ...base, results: { ...RESULTS, replies: 0, interested: 0, questions: 0, passes: 0, meetings: 0 } }).soft_launch_tested, /Landing/);
 });
