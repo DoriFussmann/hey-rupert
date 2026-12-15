@@ -18,7 +18,10 @@ export const PIPELINE_MIGRATION =
   "Notes and follow-ups are not set up in the database yet. Run portal/supabase/pipeline_items.sql in the Supabase SQL editor.";
 
 function tableError(message: string, code?: string) {
-  return code === "42P01" || code === "PGRST205" || /pipeline_items/.test(message) ? PIPELINE_MIGRATION : message;
+  // Only a missing table: a broken constraint on pipeline_items also names it, and is not a missing migration.
+  if (code === "42P01" || code === "PGRST205" || /pipeline_items.*(does not exist|schema cache)/i.test(message)) return PIPELINE_MIGRATION;
+  if (code === "23505") return "Someone else just saved a follow-up for this person. Reload the page and try again.";
+  return message;
 }
 
 const COLUMNS = "id, prospect_id, client_id, kind, body, due_on, auto, done_at, created_by, created_at";

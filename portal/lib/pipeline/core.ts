@@ -54,12 +54,13 @@ export const STAGE_HINT: Record<PipelineStage, string> = {
  * fit, or already a client: clients have their own stage). Nothing is logged
  * after a call: a call whose time has passed is a call done.
  */
-export function prospectStage(prospect: { status: string; hasUpcomingCall: boolean; hadCall: boolean }): PipelineStage | null {
+export function prospectStage(prospect: { status: string; hasUpcomingCall: boolean; hadCall?: boolean }): PipelineStage | null {
   if (prospect.status === "not_a_fit" || prospect.status === "converted") return null;
   if (prospect.hasUpcomingCall) return "call_booked";
   if (prospect.status === "potential" || prospect.status === "no_show" || prospect.status === "cancelled") return "lead";
-  // A booking with no call row yet (or one still pending) is still a call booked.
-  return prospect.hadCall || prospect.status !== "call_booked" ? "call_done" : "call_booked";
+  // No call still to come: the call is behind them, so they need a next step
+  // (a booking that was never confirmed lands here too, rather than waiting forever).
+  return "call_done";
 }
 
 // ---------------------------------------------------------------------------

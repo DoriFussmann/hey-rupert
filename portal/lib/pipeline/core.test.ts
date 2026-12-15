@@ -32,7 +32,8 @@ const item = (over: Partial<PipelineItem>): PipelineItem => ({
 test("prospectStage: a call whose time has passed is a call done, with nothing logged", () => {
   assert.equal(prospectStage({ status: "call_booked", hasUpcomingCall: true, hadCall: false }), "call_booked");
   assert.equal(prospectStage({ status: "call_booked", hasUpcomingCall: false, hadCall: true }), "call_done");
-  assert.equal(prospectStage({ status: "call_booked", hasUpcomingCall: false, hadCall: false }), "call_booked");
+  // A booking never confirmed, with its time passed, is not left waiting.
+  assert.equal(prospectStage({ status: "call_booked", hasUpcomingCall: false, hadCall: false }), "call_done");
   assert.equal(prospectStage({ status: "follow_up", hasUpcomingCall: false, hadCall: false }), "call_done");
 });
 

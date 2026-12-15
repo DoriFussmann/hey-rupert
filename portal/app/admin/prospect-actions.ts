@@ -100,7 +100,8 @@ export async function addPotentialProspect(add: PotentialAdd): Promise<Result<{ 
   revalidatePath("/admin");
   if (dueOn) {
     const saved = await savePipelineEntry(a.supabase, { prospectId: result.id }, { note: "", nextStep, dueOn }, a.email);
-    if (!saved.ok) return { ok: false, error: `They were added, but the follow-up was not saved: ${saved.error}` };
+    // They are added either way: without the follow-up they show as "No next step", where it can be set.
+    if (!saved.ok) console.error(`Follow-up not saved for a new lead: ${saved.error}`);
   }
   return result;
 }
