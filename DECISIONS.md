@@ -476,3 +476,12 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
 - **Decided (Claude):** the first draft uses the fees in the default Statement of Work and Service Order ($250 setup, $1,000 a month, month-to-month) and marks them CONFIRM, because the live templates are editable in the database and could differ. Site figures ($250m, 50 clients, 10,000 funds) and the client logos are also marked CONFIRM: `New Build Site.md` says a statistic stays only if it is supportable, and the logos may include Dori's advisory work, not only Rupert clients.
 - **Watch:** the page does not check which version the other feature graded a call against; it reads the active text at the time.
 
+## 2026-12-16 · Call Transcripts (branch `call-transcripts`)
+- **Asked (CEO):** after a sales call, attach the transcript (paste for now; Google Meet fetch later, by someone else), have AI review it, and review the result on the prospect page: facts to accept, the next step as the follow-up, a scorecard.
+- **Decided (Claude):** one new table `call_transcripts`, one per call, with `source` and `external_doc_id` so the later fetch only inserts a row. No columns added to `prospects`: only "how they heard of Rupert" maps to an existing column (`heard_from`); the brief's raise and company fields are AI output, so call facts don't overwrite them. Other accepted facts stay on the transcript row.
+- **Decided (Claude):** the talk ratio is counted by the code from the speaker names, not estimated by the AI; scoring 5 at ≤45% host share, 4 ≤55%, 3 ≤65%, 2 ≤75%, else 1. No speaker names = not scored, and the review says so.
+- **Decided (Claude):** quotes the AI gives are checked against the transcript; a quote not found is shown with a warning rather than dropped, so the admin judges it.
+- **Decided (Claude):** save and analyze are two server actions run one after the other, so a failed or slow review never loses the pasted text. Analyze claims the row (status running) so two runs can't overlap; a run older than 10 minutes counts as failed.
+- **Decided (Claude):** the next step and the promises go through the existing `savePipelineEntry` (one open follow-up, the log), not a new write path. Promises are one note; the open follow-up is passed back unchanged so it stays.
+- **Decided (Claude):** the new prompt is registered in `lib/prompt-list.ts`, so the Agents menu gains one item; the prompt and nav count tests moved from 54 to 55 (`lib/nav.test.ts`, one number).
+
