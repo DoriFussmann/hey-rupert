@@ -11,6 +11,10 @@ import { FollowUpEditor } from "@/app/admin/pipeline-follow-up";
 import { prospectStage } from "@/lib/pipeline/core";
 import { itemsOf } from "@/lib/pipeline/server";
 import { followUpView } from "@/lib/pipeline/view";
+import { formatDay } from "@/lib/pipeline/core";
+import { analysisStatusNow, factViews, reviewState, storedReview, wordCount } from "@/lib/prospects/call-review";
+import { loadTranscripts } from "@/lib/prospects/call-review-server";
+import { CallTranscript, type TranscriptView } from "./call-transcript";
 import { PrepBrief, PrepEmail, type PanelProspect } from "./prospect-panel";
 
 // Refresh brief researches the web in a server action on this page.
@@ -80,6 +84,39 @@ export default async function ProspectPage({ params }: { params: { id: string } 
       when: `${prospect.outcome_at ? formatWhen(prospect.outcome_at, null, ADMIN_TIME_ZONE) : "Earlier"} · after the call`,
     });
   }
+
+  // Call transcripts: one per call that has taken place (or already has one).
+  const transcripts = await loadTranscripts(supabase, prospect.id);
+  const today = dayIn(ADMIN_TIME_ZONE);
+  const when = (iso: string | null) => (iso ? formatWhen(iso, null, ADMIN_TIME_ZONE) : null);
+  const byCall = new Map((transcripts.ok ? transcripts.rows : []).map((row) => [row.prospect_call_id, row]));
+  const pastCalls = shownCalls.filter(
+    (c) => byCall.has(c.id) || (c.status === "ACCEPTED" && c.start_time && Date.parse(c.start_time) <= Date.now()),
+  );
+  const transcriptView = (callId: string): TranscriptView | null => {
+    const row = byCall.get(callId);
+    if (!row) return null;
+    const review = storedReview(row.analysis);
+    const state = reviewState(row.review);
+    const facts = review ? factViews(review, state, { heard_from: prospect.heard_from }) : [];
+    const shown = new Set(facts.map((f) => f.key));
+    return {
+      id: row.id,
+      body: row.body,
+      words: wordCount(row.body),
+      source: row.source,
+      added: [when(row.updated_at), row.added_by].filter(Boolean).join(" · "),
+      status: analysisStatusNow(row.analysis_status, row.analysis_started_at),
+      error: row.analysis_status === "running" ? "it did not finish" : row.analysis_error,
+      analyzed: when(row.analyzed_at),
+      review,
+      facts,
+      earlierAccepted: state.facts.filter((f) => f.decision === "accepted" && !shown.has(f.key)),
+      followUpSet: state.followUp ? { text: state.followUp.text, day: formatDay(state.followUp.dueOn, today), when: when(state.followUp.at) ?? "" } : null,
+      promisesNoted: state.promisesNoted ? when(state.promisesNoted.at) : null,
+    };
+  };
+  const openFollowUpNow = followUp.dueOn ? { text: followUp.nextStep, day: formatDay(followUp.dueOn, today) } : null;
 
   const panel: PanelProspect = {
     id: prospect.id,
@@ -180,6 +217,29 @@ export default async function ProspectPage({ params }: { params: { id: string } 
           <PrepEmail prospectId={prospect.id} />
         </div>
       </div>
+
+      {pastCalls.length ? (
+        <div className="mt-lg grid gap-lg">
+          {transcripts.ok ? (
+            pastCalls.map((call) => (
+              <CallTranscript
+                key={call.id}
+                prospectId={prospect.id}
+                callId={call.id}
+                callWhen={formatWhen(call.start_time, call.end_time, ADMIN_TIME_ZONE)}
+                today={today}
+                transcript={transcriptView(call.id)}
+                openFollowUp={openFollowUpNow}
+              />
+            ))
+          ) : (
+            <section className="rounded-card border border-border bg-surface px-lg py-md">
+              <h2 className="text-h4">Call Transcript</h2>
+              <p className="mt-sm text-body-sm text-error">{transcripts.error}</p>
+            </section>
+          )}
+        </div>
+      ) : null}
     </>
   );
 }
