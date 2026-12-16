@@ -70,3 +70,16 @@ test("contactActivity: one row per investor, newest first; bounces carry what Ru
   assert.deepEqual(act.replied.map((r) => [r.person, r.comment]), [["Ana Lopez", "interested"]]);
   assert.deepEqual(act.booked.map((r) => r.status), ["Meeting booked"]);
 });
+
+test("an open on an email that bounced doesn't count: opened never exceeds delivered", () => {
+  const bounced = [...events, { event_type: "email_opened", lead_email: "bo@fo.com", step: 1, at: at("2026-11-02") }];
+  const all = computeAnalytics({ messages, events: bounced, replies, timeZone: tz, period: { from: null, to: null }, days: [] });
+  assert.deepEqual([all.totals.sent, all.totals.delivered, all.totals.opened, all.totals.openRate], [3, 2, 1, 0.5]);
+  // A bounce recorded without its step still can't push opens past delivered.
+  const loose = [
+    { event_type: "email_sent", lead_email: "ann@vc.com", step: 1, at: at("2026-11-02") },
+    { event_type: "email_opened", lead_email: "ann@vc.com", step: 1, at: at("2026-11-02") },
+    { event_type: "email_bounced", lead_email: "ann@vc.com", step: null, at: at("2026-11-02") },
+  ];
+  assert.equal(computeAnalytics({ messages, events: loose, replies: [], timeZone: tz, period: { from: null, to: null }, days: [] }).totals.opened, 0);
+});
