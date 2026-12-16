@@ -19,6 +19,10 @@ export type WelcomeState = "sent" | "delivered" | "opened" | "clicked" | "bounce
 export type WelcomeLine = {
   email: string;
   state: WelcomeState;
+  /** Each step on its own, for the check marks. A click counts as opened too: nobody clicks an unopened email. */
+  delivered: boolean;
+  opened: boolean;
+  clicked: boolean;
   /** Times opened (0 when not opened, or when opens could not be counted). */
   opens: number;
   /** When it reached that point (ISO). */
@@ -57,7 +61,16 @@ export function welcomeLines(rows: WelcomeLogRow[]): Record<string, WelcomeLine[
   for (const key of keys) {
     const row = newest.get(key)!;
     const email = key.slice(key.indexOf("\n") + 1);
-    (out[row.client_id] ??= []).push({ email, opens: row.open_count, ...stateOf(row) });
+    const clicked = row.click_count > 0 && Boolean(row.first_clicked_at);
+    const opened = clicked || (row.open_count > 0 && Boolean(row.last_opened_at));
+    (out[row.client_id] ??= []).push({
+      email,
+      delivered: !row.bounced_at && (Boolean(row.delivered_at) || opened),
+      opened: !row.bounced_at && opened,
+      clicked: !row.bounced_at && clicked,
+      opens: row.open_count,
+      ...stateOf(row),
+    });
   }
   return out;
 }

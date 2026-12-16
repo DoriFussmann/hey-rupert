@@ -52,3 +52,15 @@ test("wording", () => {
   assert.equal(line({ bounced_at: "b" }), "Bounced");
   assert.equal(line({}), "Sent");
 });
+
+test("check marks: each step on its own; a click implies opened and delivered; a bounce clears them", () => {
+  const marks = (over: Partial<WelcomeLogRow>) => {
+    const line = welcomeLines([row(over)]).c1[0];
+    return [line.delivered, line.opened, line.clicked];
+  };
+  assert.deepEqual(marks({}), [false, false, false]);
+  assert.deepEqual(marks({ delivered_at: "d" }), [true, false, false]);
+  assert.deepEqual(marks({ delivered_at: "d", open_count: 2, last_opened_at: "o" }), [true, true, false]);
+  assert.deepEqual(marks({ click_count: 1, first_clicked_at: "c" }), [true, true, true]);
+  assert.deepEqual(marks({ delivered_at: "d", open_count: 1, last_opened_at: "o", bounced_at: "b" }), [false, false, false]);
+});
