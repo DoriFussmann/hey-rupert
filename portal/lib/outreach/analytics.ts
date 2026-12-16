@@ -45,18 +45,32 @@ export type Analytics = {
   daily: { day: string; sent: number }[];
 };
 
-type Counter = { sent: number; bounced: number; opens: Set<string>; replies: number; meetings: number };
-const counter = (): Counter => ({ sent: 0, bounced: 0, opens: new Set(), replies: 0, meetings: 0 });
+type Counter = { sent: number; bounced: number; opens: Set<string>; bounces: Set<string>; replies: number; meetings: number };
+const counter = (): Counter => ({ sent: 0, bounced: 0, opens: new Set(), bounces: new Set(), replies: 0, meetings: 0 });
+
+/**
+ * Emails opened, of those delivered: an email that bounced was never delivered, so an "open" on it
+ * (a mail server or scanner fetching it before the bounce) doesn't count, and the count never exceeds
+ * delivered (Dex World, 2026-12-16: 147 opened of 146 delivered).
+ */
+function openedOf(c: Counter, delivered: number) {
+  let opened = 0;
+  c.opens.forEach((key) => {
+    if (!c.bounces.has(key)) opened += 1;
+  });
+  return Math.min(opened, delivered);
+}
 
 function row(name: string, c: Counter): AnalyticsRow {
   const delivered = Math.max(0, c.sent - c.bounced);
+  const opened = openedOf(c, delivered);
   return {
     name,
     sent: c.sent,
     bounced: c.bounced,
     delivered,
-    opened: c.opens.size,
-    openRate: delivered > 0 ? Math.min(1, c.opens.size / delivered) : null,
+    opened,
+    openRate: delivered > 0 ? opened / delivered : null,
     replies: c.replies,
     replyRate: delivered > 0 ? c.replies / delivered : null,
     meetings: c.meetings,
@@ -121,7 +135,10 @@ export function computeAnalytics(input: {
     const key = `${m?.id ?? String(event.lead_email ?? "").toLowerCase()}#${event.step ?? 0}`;
     for (const c of groups(m)) {
       if (event.event_type === "email_sent") c.sent += 1;
-      else if (event.event_type === "email_bounced") c.bounced += 1;
+      else if (event.event_type === "email_bounced") {
+        c.bounced += 1;
+        c.bounces.add(key);
+      }
       else if (event.event_type === "email_opened") c.opens.add(key);
     }
     if (event.event_type === "email_sent") daily.set(day, (daily.get(day) ?? 0) + 1);
