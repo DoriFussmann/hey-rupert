@@ -49,7 +49,9 @@ export function TeamWelcome({
 
   const reachable = people.filter((person) => person.setupUrl);
   const sentTo = lines.filter((line) => line.outcome === "sent").map((line) => line.email);
-  const left = reachable.filter((person) => !sentTo.includes(person.email));
+  // Someone skipped (already in, or no link to send) is not waiting on this window either.
+  const settled = lines.filter((line) => line.outcome !== "failed").map((line) => line.email);
+  const left = reachable.filter((person) => !settled.includes(person.email));
   const lineFor = (email: string) => lines.find((line) => line.email === email);
 
   async function send() {
@@ -68,7 +70,7 @@ export function TeamWelcome({
       } else {
         // Keep earlier "sent" lines; a later run reports only whoever it tried.
         setLines((current) => [
-          ...current.filter((line) => line.outcome === "sent" && !result.lines.some((next) => next.email === line.email)),
+          ...current.filter((line) => line.outcome !== "failed" && !result.lines.some((next) => next.email === line.email)),
           ...result.lines,
         ]);
       }
@@ -140,7 +142,7 @@ export function TeamWelcome({
         </div>
         <p className="mt-sm text-body-sm text-muted">
           One email per person. The words in curly brackets are filled in for each: their name, their own link and
-          login, and a line saying who can confirm. Leave them as they are.
+          login, when their link expires, and a line saying who can confirm. Leave them as they are.
         </p>
         {error ? (
           <p role="alert" className="mt-sm text-body-sm text-error">

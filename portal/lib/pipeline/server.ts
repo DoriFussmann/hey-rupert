@@ -160,7 +160,8 @@ export async function loadWelcomeLog(supabase: ServiceClient, clientIds: string[
       .in("client_id", clientIds)
       .in("template_key", ["welcome", "viewer_welcome"])
       .eq("status", "sent")
-      .order("created_at", { ascending: true })
+      // Newest first: past the limit it is the oldest emails that are left out.
+      .order("created_at", { ascending: false })
       .limit(1000)
       .returns<WelcomeLogRow[]>();
     if (error) return [];

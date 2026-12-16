@@ -1756,8 +1756,9 @@ export async function testClaudeConnection(): Promise<
 export type SetupEmailKind = "welcome" | "reset";
 
 /**
- * Sends the welcome or set-password email to the client from the portal's
- * address, exactly as Rupert edited it, and records it in the client's email
+ * Sends the welcome or set-password email to the client (the welcome from
+ * the tracked sender, the new-password email from the main one), exactly as
+ * Rupert edited it, and records it in the client's email
  * history. The welcome email is tracked (delivered, opened, clicked); the
  * new-password email is not.
  * The address is the client's login email on file, never one from the page.

@@ -6,10 +6,14 @@ import { plainEmailHtml, withoutBoxMarks } from "@/lib/email-html";
 import { sendClientEmail } from "@/lib/email-log";
 import { WELCOME_EMAIL_KEY } from "@/lib/email-templates";
 import { isServiceRoleConfigured } from "@/lib/env";
+import { formatDate } from "@/lib/format";
 import { getClientAccess } from "@/lib/password-setup";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { issueViewerSetupLink, listClientViewers } from "@/lib/viewers";
 import { personalize, teamDraftProblem, type TeamRecipient } from "@/lib/welcome-team";
+
+/** A second send to the same address within this time is treated as the first one's repeat. */
+const RESEND_GUARD_MS = 3 * 60 * 1000;
 
 export type TeamSendLine = {
   email: string;
@@ -43,9 +47,9 @@ export async function sendTeamWelcome(
   if (!isServiceRoleConfigured()) return { ok: false, error: "Service role key is not configured." };
   const supabase = createServiceClient();
 
-  const cleanSubject = String(subject ?? "").replace(/\s+/g, " ").trim().slice(0, 300);
+  const subjectDraft = String(subject ?? "").replace(/\s+/g, " ").trim().slice(0, 300);
   const body = String(draft ?? "").trim().slice(0, 20000);
-  const problem = teamDraftProblem(cleanSubject, body);
+  const problem = teamDraftProblem(subjectDraft, body);
   if (problem) return { ok: false, error: problem };
 
   const { data: client, error } = await supabase
@@ -74,7 +78,13 @@ export async function sendTeamWelcome(
   if (done.has(signerEmail)) {
     // Sent a moment ago from this window.
   } else if (access.status === "pending") {
-    recipients.push({ role: "signer", firstName: signerFirstName, email: signerEmail, setupUrl: access.url });
+    recipients.push({
+      role: "signer",
+      firstName: signerFirstName,
+      email: signerEmail,
+      setupUrl: access.url,
+      linkExpires: formatDate(access.expiresAt),
+    });
   } else {
     lines.push({
       email: signerEmail,
@@ -83,7 +93,9 @@ export async function sendTeamWelcome(
       detail:
         access.status === "set"
           ? "Already set their password."
-          : "Their set-password link has expired. Create a new one from Welcome Email on the client page.",
+          : access.status === "expired"
+            ? "Their set-password link has expired. Create a new one from Welcome Email on the client page."
+            : "They have no set-password link. Create one from Welcome Email on the client page.",
     });
   }
 
@@ -95,8 +107,10 @@ export async function sendTeamWelcome(
       continue;
     }
     let url: string;
+    let expiresAt: string;
     if (viewer.access.status === "pending") {
       url = viewer.access.url;
+      expiresAt = viewer.access.expiresAt;
     } else {
       const issued = await issueViewerSetupLink(supabase, viewer.id);
       if (!issued.ok) {
@@ -104,8 +118,16 @@ export async function sendTeamWelcome(
         continue;
       }
       url = issued.url;
+      expiresAt = issued.expiresAt;
     }
-    recipients.push({ role: "viewer", firstName: viewer.firstName, email, setupUrl: url, viewerId: viewer.id });
+    recipients.push({
+      role: "viewer",
+      firstName: viewer.firstName,
+      email,
+      setupUrl: url,
+      linkExpires: formatDate(expiresAt),
+      viewerId: viewer.id,
+    });
   }
 
   // Everyone with view access is named to the signer, whether or not they are emailed in this run.
@@ -114,9 +136,27 @@ export async function sendTeamWelcome(
     viewerFirstNames: viewers.viewers.map((viewer) => viewer.firstName),
   };
 
+  // A run that was cut off (a timeout) leaves the window not knowing who was reached: anyone this
+  // client's history shows a welcome email for in the last few minutes is not written to again.
+  const justSent = new Set<string>();
+  const { data: recent } = await supabase
+    .from("email_log")
+    .select("recipients")
+    .eq("client_id", String(client.id))
+    .eq("template_key", WELCOME_EMAIL_KEY)
+    .eq("status", "sent")
+    .gte("created_at", new Date(Date.now() - RESEND_GUARD_MS).toISOString())
+    .returns<{ recipients: string[] | null }[]>();
+  for (const row of recent ?? []) for (const address of row.recipients ?? []) justSent.add(String(address).trim().toLowerCase());
+
   // One email per person: each carries that person's own one-time link.
   for (const person of recipients) {
+    if (justSent.has(person.email)) {
+      lines.push({ email: person.email, role: person.role, outcome: "sent", detail: null });
+      continue;
+    }
     const text = personalize(body, person, team);
+    const cleanSubject = personalize(subjectDraft, person, team).replace(/\s+/g, " ").slice(0, 300);
     const sent = await sendClientEmail(supabase, {
       clientId: String(client.id),
       kind: "manual",

@@ -37,7 +37,8 @@ const when = (value: unknown) => (value != null && value !== "" ? String(value) 
  * whether it was delivered or not. A failed log write never blocks the send.
  *
  * Client updates are tracked (opens and clicks) once a tracked sender is
- * configured; agreements and access links never are (see isTrackedEmail).
+ * configured, and so are the welcome emails; agreements and new-password
+ * emails never are (see isTrackedEmail).
  * A tracked email always carries an HTML part, and Rupert's own copy goes as
  * a separate untracked email, so opening it doesn't count as the client's.
  */

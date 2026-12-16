@@ -67,7 +67,7 @@ export function teamNote(
 }
 
 /** The fill-ins that differ per person. In a team draft they stay as written until the email is sent. */
-export const PERSON_TOKENS = ["greeting", "first_name", "setup_link", "login_email", "team_note"] as const;
+export const PERSON_TOKENS = ["greeting", "first_name", "setup_link", "link_expires", "login_email", "team_note"] as const;
 export type PersonToken = (typeof PERSON_TOKENS)[number];
 
 /** Values that keep each per-person fill-in as its own placeholder, for the draft. */
@@ -80,6 +80,8 @@ export type TeamRecipient = {
   firstName: string;
   email: string;
   setupUrl: string;
+  /** When this person's own link stops working, as shown in the email ("Dec 30, 2026"). */
+  linkExpires: string;
 };
 
 /** One person's email from the team draft. Blank lines left by an empty fill-in are closed up. */
@@ -93,6 +95,7 @@ export function personalize(
     greeting: firstName ? `Hi ${firstName},` : "Hi,",
     first_name: firstName || "there",
     setup_link: person.setupUrl,
+    link_expires: person.linkExpires,
     login_email: person.email,
     team_note: teamNote(person.role, team),
   };

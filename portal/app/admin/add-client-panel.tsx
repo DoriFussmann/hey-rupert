@@ -461,6 +461,7 @@ export function AddClientButton({ initial, label = "Add Client" }: { initial?: A
                           <button
                             type="button"
                             className={secondaryButton}
+                            aria-label={`Remove ${[row.first_name, row.last_name].filter(Boolean).join(" ") || `additional person ${index + 1}`}`}
                             onClick={() => setTeam((current) => current.filter((_, i) => i !== index))}
                           >
                             Remove

@@ -44,12 +44,12 @@ test("the default welcome email uses only its own fill-ins, and one person's has
 
 test("a team draft is filled in per person: own name, link, login and note", () => {
   const draft = renderEmail(template, { ...base, ...personPlaceholders() }).body;
-  for (const token of ["{greeting}", "{first_name}", "{setup_link}", "{login_email}", "{team_note}"]) assert.ok(draft.includes(token), token);
+  for (const token of ["{greeting}", "{first_name}", "{setup_link}", "{link_expires}", "{login_email}", "{team_note}"]) assert.ok(draft.includes(token), token);
   assert.equal(teamDraftProblem(template.subject, draft), null);
 
   const team = { signerFirstName: "Maya", viewerFirstNames: ["Ben", "Cal"] };
-  const signer = personalize(draft, { role: "signer", firstName: "Maya", email: "maya@acme.com", setupUrl: "https://heyrupert.com/auth/setup?token=AAA" }, team);
-  const viewer = personalize(draft, { role: "viewer", firstName: "Ben", email: "ben@acme.com", setupUrl: "https://heyrupert.com/auth/setup?token=BBB" }, team);
+  const signer = personalize(draft, { role: "signer", firstName: "Maya", email: "maya@acme.com", setupUrl: "https://heyrupert.com/auth/setup?token=AAA", linkExpires: "Dec 30, 2026" }, team);
+  const viewer = personalize(draft, { role: "viewer", firstName: "Ben", email: "ben@acme.com", setupUrl: "https://heyrupert.com/auth/setup?token=BBB", linkExpires: "Jan 2, 2027" }, team);
   for (const text of [signer, viewer]) assert.doesNotMatch(text, /\{[a-z_]+\}/);
   assert.ok(signer.startsWith("Hi Maya,") && viewer.startsWith("Hi Ben,"));
   assert.ok(signer.includes("token=AAA") && !signer.includes("token=BBB"));
@@ -58,10 +58,12 @@ test("a team draft is filled in per person: own name, link, login and note", () 
   assert.match(signer, /given Ben and Cal access/);
   assert.match(viewer, /Maya is the one who confirms/);
   assert.ok(viewer.includes("Thanks again, Ben."));
+  assert.ok(signer.includes("valid until Dec 30, 2026") && viewer.includes("valid until Jan 2, 2027"), "each link's own expiry");
+  assert.equal(personalize("Welcome {first_name}", { role: "viewer", firstName: "Ben", email: "b@a.co", setupUrl: "U", linkExpires: "D" }, team), "Welcome Ben", "the subject is filled in the same way");
 });
 
 test("no first name, and other curly words are left alone", () => {
-  const text = personalize("{greeting}\n\n\n\n{team_note}\n\nSee {portal_link} and {setup_link}", { role: "signer", firstName: " ", email: "a@b.co", setupUrl: "URL" }, { signerFirstName: "", viewerFirstNames: [] });
+  const text = personalize("{greeting}\n\n\n\n{team_note}\n\nSee {portal_link} and {setup_link}", { role: "signer", firstName: " ", email: "a@b.co", setupUrl: "URL", linkExpires: "D" }, { signerFirstName: "", viewerFirstNames: [] });
   assert.equal(text, "Hi,\n\nSee {portal_link} and URL");
 });
 
