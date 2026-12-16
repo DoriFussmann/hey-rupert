@@ -9,6 +9,7 @@ import {
   type PipelineItem,
 } from "@/lib/pipeline/core";
 import type { WelcomeLogRow } from "@/lib/pipeline/welcome";
+import { currentEstimate, type Estimate, type ProspectFacts } from "@/lib/pipeline/estimate";
 
 // Pipeline entries (notes and follow-ups) in public.pipeline_items. Sends nothing.
 
@@ -131,6 +132,7 @@ export async function followUpAfterLinkSent(supabase: ServiceClient, clientId: s
     const { data: linked } = await supabase.from("prospects").select("id").eq("client_id", clientId);
     const prospectIds = ((linked ?? []) as { id: string }[]).map((row) => row.id);
     if (prospectIds.length) {
+      await moveEstimates(supabase, clientId, prospectIds);
       const { error } = await supabase.from("pipeline_items").update({ client_id: clientId, prospect_id: null }).in("prospect_id", prospectIds);
       if (error) throw new Error(error.message);
     }
@@ -168,5 +170,89 @@ export async function loadWelcomeLog(supabase: ServiceClient, clientIds: string[
     return data ?? [];
   } catch {
     return [];
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Conversion estimates (public.conversion_estimates). The pure side is ./estimate.ts.
+
+export const ESTIMATE_MIGRATION =
+  "Estimates are not set up in the database yet. Run portal/supabase/conversion_estimates.sql in the Supabase SQL editor.";
+
+function estimateTableError(message: string, code?: string) {
+  if (code === "42P01" || code === "PGRST205" || /conversion_estimates.*(does not exist|schema cache)/i.test(message)) return ESTIMATE_MIGRATION;
+  return message;
+}
+
+const ESTIMATE_COLUMNS = "id, prospect_id, client_id, percent, created_by, created_at";
+
+type EstimateRow = { id: string; prospect_id: string | null; client_id: string | null; percent: number; created_by: string | null; created_at: string };
+
+const toEstimate = (row: EstimateRow): Estimate => ({
+  id: row.id,
+  prospectId: row.prospect_id,
+  clientId: row.client_id,
+  percent: row.percent,
+  createdBy: row.created_by,
+  createdAt: row.created_at,
+});
+
+/**
+ * Every estimate, plus the facts of the prospects they were made on (so an
+ * older or converted prospect still counts on the scorecard). Never throws:
+ * before conversion_estimates.sql is run the error says which file to run.
+ */
+export async function loadEstimates(supabase: ServiceClient): Promise<Result<{ estimates: Estimate[]; prospects: ProspectFacts[] }>> {
+  try {
+    const { data, error } = await supabase.from("conversion_estimates").select(ESTIMATE_COLUMNS).order("created_at", { ascending: false }).limit(5000);
+    if (error) return { ok: false, error: estimateTableError(error.message, error.code) };
+    const estimates = ((data ?? []) as EstimateRow[]).map(toEstimate);
+    const ids = Array.from(new Set(estimates.map((e) => e.prospectId).filter((id): id is string => Boolean(id))));
+    if (!ids.length) return { ok: true, estimates, prospects: [] };
+    const { data: rows, error: prospectError } = await supabase.from("prospects").select("id, name, email, status, archived_at, client_id").in("id", ids);
+    if (prospectError) return { ok: false, error: prospectError.message };
+    const prospects = ((rows ?? []) as { id: string; name: string | null; email: string; status: string; archived_at: string | null; client_id: string | null }[]).map((p) => ({
+      id: p.id,
+      name: p.name || p.email,
+      status: p.status,
+      archived: Boolean(p.archived_at),
+      clientId: p.client_id,
+    }));
+    return { ok: true, estimates, prospects };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/** One person's estimates, newest first. A client's include those made while they were a prospect. */
+async function estimatesOf(supabase: ServiceClient, person: PersonRef): Promise<Result<{ estimates: Estimate[] }>> {
+  let filter = `prospect_id.eq.${person.prospectId}`;
+  if (person.clientId) {
+    const { data } = await supabase.from("prospects").select("id").eq("client_id", person.clientId);
+    const ids = ((data ?? []) as { id: string }[]).map((row) => row.id);
+    filter = ids.length ? `client_id.eq.${person.clientId},prospect_id.in.(${ids.join(",")})` : `client_id.eq.${person.clientId}`;
+  }
+  const { data, error } = await supabase.from("conversion_estimates").select(ESTIMATE_COLUMNS).or(filter).order("created_at", { ascending: false }).limit(500);
+  if (error) return { ok: false, error: estimateTableError(error.message, error.code) };
+  return { ok: true, estimates: ((data ?? []) as EstimateRow[]).map(toEstimate) };
+}
+
+/** Records a new estimate (a new row: the history is kept). The same number as the current one is not a new row. */
+export async function saveConversionEstimate(supabase: ServiceClient, person: PersonRef, percent: number, actor: string | null): Promise<Result<{ changed: boolean }>> {
+  const mine = await estimatesOf(supabase, person);
+  if (!mine.ok) return mine;
+  if (currentEstimate(mine.estimates)?.percent === percent) return { ok: true, changed: false };
+  const { error } = await supabase.from("conversion_estimates").insert({ ...ref(person), percent, created_by: actor });
+  if (error) return { ok: false, error: estimateTableError(error.message, error.code) };
+  return { ok: true, changed: true };
+}
+
+/** The prospect's estimates follow them to the client. Never throws: a missing table or a failed move is logged only. */
+async function moveEstimates(supabase: ServiceClient, clientId: string, prospectIds: string[]): Promise<void> {
+  try {
+    const { error } = await supabase.from("conversion_estimates").update({ client_id: clientId, prospect_id: null }).in("prospect_id", prospectIds);
+    if (error && estimateTableError(error.message, error.code) !== ESTIMATE_MIGRATION) console.error(`Estimates not moved to the client: ${error.message}`);
+  } catch (error) {
+    console.error(`Estimates not moved to the client: ${error instanceof Error ? error.message : String(error)}`);
   }
 }

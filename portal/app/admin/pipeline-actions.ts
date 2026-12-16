@@ -4,7 +4,8 @@ import { revalidatePath } from "next/cache";
 import { getAuthContext } from "@/lib/auth";
 import { isServiceRoleConfigured } from "@/lib/env";
 import type { PersonRef } from "@/lib/pipeline/core";
-import { savePipelineEntry, snoozeFollowUp, type PipelineSave } from "@/lib/pipeline/server";
+import { cleanPercent } from "@/lib/pipeline/estimate";
+import { saveConversionEstimate, savePipelineEntry, snoozeFollowUp, type PipelineSave } from "@/lib/pipeline/server";
 import { dayIn } from "@/lib/prospects/core";
 import { ADMIN_TIME_ZONE } from "@/lib/prospects/server";
 import { createServiceClient } from "@/lib/supabase/admin";
@@ -61,5 +62,18 @@ export async function snoozePipeline(person: PersonRef, days: number): Promise<R
   if (!SNOOZE_DAYS.includes(days)) return { ok: false, error: "Choose how long to wait." };
   const result = await snoozeFollowUp(a.supabase, who, dayIn(ADMIN_TIME_ZONE), days);
   if (result.ok) refresh(who);
+  return result;
+}
+
+/** Records the admin's estimate (whole percent, 0 to 100) that this person becomes a client. Sends nothing. */
+export async function saveEstimate(person: PersonRef, percent: number): Promise<Result<{ changed: boolean }>> {
+  const a = await access();
+  if (!a.ok) return a;
+  const who = personOf(person);
+  if (!who) return { ok: false, error: "Unknown person." };
+  const value = typeof percent === "number" ? cleanPercent(percent) : null;
+  if (value === null) return { ok: false, error: "Enter a whole number from 0 to 100." };
+  const result = await saveConversionEstimate(a.supabase, who, value, a.email);
+  if (result.ok && result.changed) refresh(who);
   return result;
 }

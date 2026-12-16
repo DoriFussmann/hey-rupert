@@ -4,13 +4,15 @@ import { PageHeader } from "@/components/page-header";
 import { AddClientButton } from "@/app/admin/add-client-panel";
 import { ClientTable } from "@/app/admin/client-table";
 import { Pipeline, pipelineClients } from "@/app/admin/pipeline";
+import { EstimateScorecard } from "@/app/admin/estimate-scorecard";
 import { listClients } from "@/lib/data";
 import { isServiceRoleConfigured } from "@/lib/env";
 import { prospectChoices } from "@/lib/prospects/prefill";
 import { listProspects, type ProspectListItem } from "@/lib/prospects/server";
 import { loadNudgeOverview } from "@/lib/nudge-server";
 import type { PipelineItem } from "@/lib/pipeline/core";
-import { loadPipelineItems, loadWelcomeLog } from "@/lib/pipeline/server";
+import { loadEstimates, loadPipelineItems, loadWelcomeLog } from "@/lib/pipeline/server";
+import type { Estimate, ProspectFacts } from "@/lib/pipeline/estimate";
 import { welcomeLines } from "@/lib/pipeline/welcome";
 import { createServiceClient } from "@/lib/supabase/admin";
 
@@ -27,6 +29,13 @@ async function loadItems(): Promise<{ items: PipelineItem[]; error?: string }> {
   return result.ok ? { items: result.items } : { items: [], error: result.error };
 }
 
+/** Conversion estimates. Before conversion_estimates.sql is run the page still loads, with the reason shown. */
+async function loadConversionEstimates(): Promise<{ estimates: Estimate[]; prospects: ProspectFacts[]; error?: string }> {
+  if (!isServiceRoleConfigured()) return { estimates: [], prospects: [] };
+  const result = await loadEstimates(createServiceClient());
+  return result.ok ? { estimates: result.estimates, prospects: result.prospects } : { estimates: [], prospects: [], error: result.error };
+}
+
 /** Prospects waiting on the Statement of Work or the Service Order: they get a Nudge button. */
 async function loadNudgeable(): Promise<string[]> {
   if (!isServiceRoleConfigured()) return [];
@@ -39,7 +48,7 @@ async function loadNudgeable(): Promise<string[]> {
 
 export default async function AdminClientsPage() {
   const started = Date.now();
-  const [clients, prospects, nudgeable, pipeline] = await Promise.all([listClients(), loadProspects(), loadNudgeable(), loadItems()]);
+  const [clients, prospects, nudgeable, pipeline, estimates] = await Promise.all([listClients(), loadProspects(), loadNudgeable(), loadItems(), loadConversionEstimates()]);
   const inPipeline = pipelineClients(clients).map((client) => client.id);
   // After the clients: only the people with the onboarding link are asked about.
   const welcome = isServiceRoleConfigured() ? welcomeLines(await loadWelcomeLog(createServiceClient(), inPipeline)) : {};
@@ -60,6 +69,16 @@ export default async function AdminClientsPage() {
         welcome={welcome}
         prospectError={prospects.error}
         itemsError={pipeline.error}
+        estimates={estimates.estimates}
+        estimateProspects={estimates.prospects}
+        estimatesError={estimates.error}
+      />
+      <EstimateScorecard
+        estimates={estimates.estimates}
+        estimateProspects={estimates.prospects}
+        prospects={prospects.prospects}
+        clients={clients}
+        error={estimates.error}
       />
       {clients.length === 0 ? (
         <EmptyState
