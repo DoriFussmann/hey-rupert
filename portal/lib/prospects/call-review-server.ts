@@ -276,8 +276,12 @@ export async function analyzeTranscript(supabase: ServiceClient, transcriptId: s
     return { ok: false, error: "The review is already running. It takes a minute or two; reload the page to see it." };
   }
 
+  // Once this run has claimed the row, it only writes while the claim is still its own:
+  // a run that finishes after the transcript was replaced must not overwrite the newer one.
+  let claimedAt: string | null = null;
   const fail = async (message: string) => {
-    await supabase.from("call_transcripts").update({ analysis_status: "failed", analysis_error: message.slice(0, 500), updated_at: now() }).eq("id", transcriptId);
+    const update = supabase.from("call_transcripts").update({ analysis_status: "failed", analysis_error: message.slice(0, 500), updated_at: now() }).eq("id", transcriptId);
+    await (claimedAt ? update.eq("analysis_started_at", claimedAt) : update);
     return { ok: false as const, error: message };
   };
   if (!isClaudeConfigured()) return fail("ANTHROPIC_API_KEY is not configured.");
@@ -293,6 +297,7 @@ export async function analyzeTranscript(supabase: ServiceClient, transcriptId: s
     .select("id");
   if (claimError) return { ok: false, error: tableError(claimError.message, claimError.code) };
   if (!claimed?.length) return { ok: false, error: "The review is already running. It takes a minute or two; reload the page to see it." };
+  claimedAt = startedAt;
 
   try {
     const [p, call, guide] = await Promise.all([getProspectRow(supabase, row.prospect_id), getCall(supabase, row.prospect_call_id), loadCallGuide(supabase)]);
@@ -322,7 +327,8 @@ export async function analyzeTranscript(supabase: ServiceClient, transcriptId: s
         analysis_prompt_version: prompt.value.version,
         updated_at: now(),
       })
-      .eq("id", transcriptId);
+      .eq("id", transcriptId)
+      .eq("analysis_started_at", startedAt);
     if (error) return fail(tableError(error.message, error.code));
     return { ok: true };
   } catch (err) {

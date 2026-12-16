@@ -378,7 +378,7 @@ export function storedReview(value: unknown): CallReview | null {
 }
 
 // ---------------------------------------------------------------------------
-// The call guide (Forms → Call Guide, form_templates slug "call_guide")
+// The call guide (Admin → Call Guide, form_templates slug "call_guide")
 
 /** The guide's text, whether it is stored as plain text or JSON. Empty when there is none. */
 export function callGuideText(content: unknown): string {

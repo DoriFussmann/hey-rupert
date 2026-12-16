@@ -236,7 +236,7 @@ function ReviewPanel({
               <div className="flex flex-wrap items-baseline justify-between gap-sm">
                 <p className="text-body">
                   <span className="text-muted">{FACT_LABEL[fact.field]}:</span> {fact.value}
-                  {fact.column && fact.status === "open" && !fact.conflict ? <span className="ml-sm text-muted">(saved to the prospect)</span> : null}
+                  {fact.column && fact.status === "open" && !fact.conflict ? <span className="ml-sm text-muted">(saved to the prospect when accepted)</span> : null}
                 </p>
                 {fact.status === "open" ? (
                   fact.conflict ? null : (
