@@ -78,6 +78,7 @@ export default async function AdminClientsPage() {
         estimateProspects={estimates.prospects}
         prospects={prospects.prospects}
         clients={clients}
+        items={pipeline.items}
         error={estimates.error}
       />
       {clients.length === 0 ? (

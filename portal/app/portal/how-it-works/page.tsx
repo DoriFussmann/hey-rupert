@@ -60,7 +60,8 @@ function TourHeader({ page }: { page: TourPage }) {
           Back to My Statement of Work
         </Link>
       </div>
-      <nav aria-label="Sample pages" className="mt-md flex flex-wrap gap-xs">
+      {/* One row of five from a laptop up, menu open or not: equal columns, short labels. */}
+      <nav aria-label="Sample pages" className="mt-md grid grid-cols-2 gap-xs sm:grid-cols-3 lg:grid-cols-5">
         {TOUR_PAGES.map((entry) => {
           const on = entry.id === page.id;
           return (
@@ -69,12 +70,12 @@ function TourHeader({ page }: { page: TourPage }) {
               key={entry.id}
               href={tourHref(entry.id)}
               aria-current={on ? "page" : undefined}
-              className={`flex min-h-[44px] flex-col justify-center rounded-md border px-md py-xs no-underline transition-colors duration-hover ${
+              className={`flex min-h-[44px] min-w-0 flex-col justify-center rounded-md border px-sm py-xs no-underline transition-colors duration-hover ${
                 on ? "border-[#5E3F0E] bg-[#5E3F0E] text-white" : "border-[#E0C48F] bg-surface text-[#5E3F0E] hover:bg-[#F6E7C8]"
               }`}
             >
-              <span className={`text-label uppercase tracking-label ${on ? "text-white/70" : "text-[#8A6A33]"}`}>{entry.phase}</span>
-              <span className="text-body-sm">{entry.title}</span>
+              <span className={`truncate text-label uppercase tracking-label ${on ? "text-white/70" : "text-[#8A6A33]"}`}>{entry.phase}</span>
+              <span className="text-body-sm leading-snug">{entry.title}</span>
             </Link>
           );
         })}

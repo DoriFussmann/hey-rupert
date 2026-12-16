@@ -1,6 +1,7 @@
 import { ChevronDown } from "@/components/chevron";
 import { ScorecardBody } from "@/app/admin/pipeline-estimate";
-import { MIN_SCORED, peopleWithEstimates, scorecard, type ClientFacts, type Estimate, type ProspectFacts } from "@/lib/pipeline/estimate";
+import type { PipelineItem } from "@/lib/pipeline/core";
+import { MIN_SCORED, peopleWithEstimates, scorecard, type ClientFacts, type Estimate, type PersonActivity, type ProspectFacts } from "@/lib/pipeline/estimate";
 import type { ProspectListItem } from "@/lib/prospects/server";
 import type { Client } from "@/lib/types";
 
@@ -16,6 +17,7 @@ export function EstimateScorecard({
   estimateProspects,
   prospects,
   clients,
+  items = [],
   error,
 }: {
   estimates: Estimate[];
@@ -24,6 +26,8 @@ export function EstimateScorecard({
   /** The pipeline's prospects (no client yet). */
   prospects: ProspectListItem[];
   clients: Client[];
+  /** The pipeline's notes and follow-ups: movement, and next steps still ahead. */
+  items?: PipelineItem[];
   error?: string;
 }) {
   // Test pilots and match sandboxes are not sales.
@@ -35,15 +39,32 @@ export function EstimateScorecard({
       archived: Boolean(client.archived_at),
       service_order_agreed_at: client.service_order_agreed_at ?? null,
       payment_received_at: client.payment_received_at ?? null,
+      linkSentAt: client.created_at ?? null,
+      lastMovementAt: client.last_activity_at ?? client.created_at ?? null,
     }));
   const known = new Set(estimateProspects.map((p) => p.id));
   const prospectFacts: ProspectFacts[] = [
     ...estimateProspects,
     ...prospects
       .filter((p) => !known.has(p.id))
-      .map((p) => ({ id: p.id, name: p.name || p.email, status: p.status, archived: Boolean(p.archived_at), clientId: p.client_id })),
+      .map((p) => ({ id: p.id, name: p.name || p.email, status: p.status, archived: Boolean(p.archived_at), clientId: p.client_id, lastMovementAt: p.updated_at ?? null })),
   ];
-  const card = scorecard(peopleWithEstimates(estimates, prospectFacts, clientFacts));
+  // Notes, follow-ups and calls: what counts as movement, and whether a next step is still ahead.
+  const activity: Record<string, PersonActivity> = {};
+  const note = (key: string, patch: PersonActivity) => {
+    const entry = (activity[key] ??= {});
+    if (patch.last && (!entry.last || patch.last > entry.last)) entry.last = patch.last;
+    if (patch.nextStepOn && (!entry.nextStepOn || patch.nextStepOn > entry.nextStepOn)) entry.nextStepOn = patch.nextStepOn;
+  };
+  for (const item of items) {
+    const key = item.clientId ? `client:${item.clientId}` : `prospect:${item.prospectId}`;
+    note(key, { last: item.createdAt, nextStepOn: item.kind === "follow_up" && !item.doneAt ? item.dueOn : null });
+  }
+  for (const p of prospects) {
+    const call = p.nextCall?.start_time;
+    if (call) note(`prospect:${p.id}`, { nextStepOn: call.slice(0, 10) });
+  }
+  const card = scorecard(peopleWithEstimates(estimates, prospectFacts, clientFacts, { now: new Date().toISOString(), activity }));
 
   return (
     <details className="group/score mb-lg rounded-card border border-border bg-surface">
