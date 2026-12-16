@@ -393,7 +393,7 @@ const WELCOME_TEMPLATE: EmailTemplateDefinition = {
     "Thank you for the call today.",
     "I want to share two things with you:",
     "The Statement of Work: a summary of what we discussed about how Rupert works, including the stages and the commercial terms.",
-    "Your Portal login: the Statement of Work is there for you to review.",
+    "Your Portal login: the Statement of Work is there for you to review. There is also a section called See How It Works, where you can go through the matching, the competitive landscape analysis, the analytics and the other main parts of the portal, shown with sample data. They fill with your own data once we go live.",
     "If everything looks good in the Statement of Work, click to confirm. This is not a commitment of any sort: it makes sure we are aligned on terms, for if and when we proceed. If you have any questions, or would like to discuss anything in it, just let me know.",
     "{team_note}",
     "Once the Statement of Work is confirmed, I'll issue the Service Order and send the next step.",
