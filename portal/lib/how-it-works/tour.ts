@@ -4,11 +4,15 @@ export const HOW_IT_WORKS_HREF = "/portal/how-it-works";
 
 /**
  * Shown only to a portal (client, viewer, or Rupert viewing as the client)
- * whose client has not confirmed the Statement of Work. Once confirmed, the
- * menu item, the card and the page are gone. No client: not shown.
+ * whose client is still at the Statement of Work and has not confirmed it.
+ * Once confirmed, the menu item, the card and the page are gone. A client
+ * past that stage never sees it, even with no confirmation date on file
+ * (a test pilot, or a client from before confirmations were recorded).
+ * No client: not shown.
  */
-export function showHowItWorks(client: { sow_confirmed_at?: string | null } | null | undefined): boolean {
-  return Boolean(client) && !client?.sow_confirmed_at;
+export function showHowItWorks(client: { sow_confirmed_at?: string | null; stage?: string | null } | null | undefined): boolean {
+  if (!client || client.sow_confirmed_at) return false;
+  return !client.stage || client.stage === "sow";
 }
 
 export const TOUR_PAGES = [

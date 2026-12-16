@@ -165,6 +165,9 @@ test("See How It Works shows only before the Statement of Work is confirmed", ()
   assert.equal(showHowItWorks({ sow_confirmed_at: null }), true);
   assert.equal(showHowItWorks({}), true);
   assert.equal(showHowItWorks({ sow_confirmed_at: "2026-12-01T10:00:00Z" }), false);
+  assert.equal(showHowItWorks({ sow_confirmed_at: null, stage: "sow" }), true);
+  assert.equal(showHowItWorks({ sow_confirmed_at: null, stage: "setup" }), false, "past the Statement of Work with no date on file: not shown");
+  assert.equal(showHowItWorks({ sow_confirmed_at: null, stage: "live" }), false);
   assert.equal(showHowItWorks(null), false);
   assert.equal(showHowItWorks(undefined), false);
 });
