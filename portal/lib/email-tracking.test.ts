@@ -4,11 +4,11 @@ import { test } from "node:test";
 import { isTrackedEmail, NO_TRACKING, parseResendEvent, portalViews, summarizeEvents, trackingParts } from "./email-tracking.ts";
 import { resendSignatureValid } from "./email-tracking-signature.ts";
 
-test("agreements and access links are never tracked; client updates are", () => {
-  for (const key of ["client:statement_of_work_ready", "client:service_order_ready", "client:nda_ready", "nudge:nda", "nudge:sow", "nudge:service_order", "viewer_welcome"]) {
+test("agreements and new-password links are never tracked; client updates and welcome emails are", () => {
+  for (const key of ["client:statement_of_work_ready", "client:service_order_ready", "client:nda_ready", "nudge:nda", "nudge:sow", "nudge:service_order", "password_reset"]) {
     assert.equal(isTrackedEmail(key), false, key);
   }
-  for (const key of ["client:framing_ready", "client:investor_list_ready", "client:email_copy_ready", "client:question_answered", "nudge:setup:investor_list", "reminder", "feedback_replies", undefined, null]) {
+  for (const key of ["client:framing_ready", "client:investor_list_ready", "client:email_copy_ready", "client:question_answered", "nudge:setup:investor_list", "reminder", "feedback_replies", "welcome", "viewer_welcome", undefined, null]) {
     assert.equal(isTrackedEmail(key), true, String(key));
   }
 });

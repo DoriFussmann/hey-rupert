@@ -9,7 +9,8 @@ import { isServiceRoleConfigured } from "@/lib/env";
 import { listProspects, type ProspectListItem } from "@/lib/prospects/server";
 import { loadNudgeOverview } from "@/lib/nudge-server";
 import type { PipelineItem } from "@/lib/pipeline/core";
-import { loadPipelineItems } from "@/lib/pipeline/server";
+import { loadPipelineItems, loadWelcomeLog } from "@/lib/pipeline/server";
+import { welcomeLines } from "@/lib/pipeline/welcome";
 import { createServiceClient } from "@/lib/supabase/admin";
 
 async function loadProspects(): Promise<{ prospects: ProspectListItem[]; error?: string }> {
@@ -39,6 +40,8 @@ export default async function AdminClientsPage() {
   const started = Date.now();
   const [clients, prospects, nudgeable, pipeline] = await Promise.all([listClients(), loadProspects(), loadNudgeable(), loadItems()]);
   const inPipeline = pipelineClients(clients).map((client) => client.id);
+  // After the clients: only the people with the onboarding link are asked about.
+  const welcome = isServiceRoleConfigured() ? welcomeLines(await loadWelcomeLog(createServiceClient(), inPipeline)) : {};
   speedLog("admin/clients-list", started);
 
   return (
@@ -53,6 +56,7 @@ export default async function AdminClientsPage() {
         clients={clients}
         items={pipeline.items}
         nudgeable={nudgeable}
+        welcome={welcome}
         prospectError={prospects.error}
         itemsError={pipeline.error}
       />

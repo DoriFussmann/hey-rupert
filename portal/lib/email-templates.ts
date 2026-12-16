@@ -27,6 +27,7 @@ export type EmailToken =
   | "link_expires"
   | "login_email"
   | "portal_host"
+  | "team_note"
   | "question"
   | "answer"
   | "invoice_link"
@@ -84,6 +85,8 @@ export const TOKEN_HELP: Record<EmailToken, string> = {
   link_expires: 'When the set-password link stops working, e.g. "Nov 6, 2026"',
   login_email: "The email address the client logs in with",
   portal_host: 'Where the client logs in later, e.g. "heyrupert.com"',
+  team_note:
+    "Who else has access, when you added more than one person: the signer is told who can view, each viewer is told who confirms (blank for one person)",
   question: "The client's question, as they wrote it",
   answer: "Your answer, as you wrote it",
   invoice_link: "The Stripe link to the client's first monthly invoice",
@@ -112,6 +115,7 @@ export const SAMPLE_VALUES: Record<EmailToken, string> = {
   link_expires: "Nov 6, 2026",
   login_email: "maya@acme.com",
   portal_host: "heyrupert.com",
+  team_note: "",
   question: "Could we leave out funds that backed our main competitor?",
   answer: "Yes. I've marked them, and they won't be contacted.",
   invoice_link: "https://invoice.stripe.com/i/sample",
@@ -283,7 +287,8 @@ export const DEFAULT_SIGNATURE = "Dori\nHey Rupert";
 
 export const WELCOME_EMAIL_KEY = "welcome";
 
-export const WELCOME_TOKENS_LIST: readonly EmailToken[] = [
+/** The viewer's welcome email: one person, so no {team_note}. */
+export const VIEWER_WELCOME_TOKENS_LIST: readonly EmailToken[] = [
   "greeting",
   "first_name",
   "company",
@@ -293,6 +298,8 @@ export const WELCOME_TOKENS_LIST: readonly EmailToken[] = [
   "portal_host",
   "signature",
 ];
+
+export const WELCOME_TOKENS_LIST: readonly EmailToken[] = [...VIEWER_WELCOME_TOKENS_LIST, "team_note"];
 
 /**
  * The welcome email for a new client, with the set-password details filled
@@ -379,24 +386,25 @@ const WELCOME_TEMPLATE: EmailTemplateDefinition = {
   group: "client",
   title: "Welcome Email (New Client)",
   trigger:
-    "Drafted when you add a client, and again from Welcome Email on the client page. Edit it there, then Send to client (from the portal's address, never tracked) or copy it and send it yourself.",
+    "Drafted when you add a client, and again from Welcome Email on the client page. Edit it there, then Send (from the portal's address; delivery, opens and clicks show in the client's email history and on the Sales Pipeline) or copy it and send it yourself. When you add more than one person, each gets it with their own name, link and login, and {team_note} says who can confirm.",
   subject: "Your Rupert Portal & Statement of Work",
   body: [
     "{greeting}",
-    "Thank you for the call today. I enjoyed the conversation and appreciate you taking the time.",
-    "A small heads-up that this email is slightly longer than usual, but I wanted to put everything you need in one place.",
-    "Statement of Work",
-    "I've created your Rupert Client Portal, where you'll find the Statement of Work we discussed today.",
-    "Please take a look when you have a chance. If everything looks good, click to confirm. If you have any questions or would like to discuss anything in the SOW, just let me know.",
-    "Once you confirm, I'll issue the Service Order and send you the next step.",
-    "You can also see the overall onboarding process in the portal, so you'll have visibility into what comes next. The other sections of the portal will become active as we move through setup and launch the campaign.",
+    "Thank you for the call today.",
+    "I want to share two things with you:",
+    "The Statement of Work: a summary of what we discussed about how Rupert works, including the stages and the commercial terms.",
+    "Your Portal login: the Statement of Work is there for you to review.",
+    "If everything looks good in the Statement of Work, click to confirm. This is not a commitment of any sort: it makes sure we are aligned on terms, for if and when we proceed. If you have any questions, or would like to discuss anything in it, just let me know.",
+    "{team_note}",
+    "Once the Statement of Work is confirmed, I'll issue the Service Order and send the next step.",
+    "You can also see the overall onboarding process in the portal, so you'll know what comes next. The other sections of the portal become active as we move through setup and launch the campaign.",
     "Your portal link is below.",
     "///\nYour Rupert Portal",
     "Set your password here (link valid until {link_expires}):\n{setup_link}",
     "You'll be taken straight into your portal. After that, log in any time at {portal_host} (Login, top-right corner) with {login_email} and the password you chose.",
     "Once logged in, you'll see your Statement of Work and onboarding steps.\n///",
     "Thanks again, {first_name}.",
-    "I'm looking forward to hopefully working together, and please reach out with any questions as you review everything.",
+    "I'm looking forward to working together. Please reach out with any questions as you review everything.",
     "Dori",
   ].join("\n\n"),
   tokens: WELCOME_TOKENS_LIST,
@@ -425,7 +433,7 @@ const VIEWER_WELCOME_TEMPLATE: EmailTemplateDefinition = {
     "If anything doesn't work, just reply to this email.",
     "{signature}",
   ].join("\n\n"),
-  tokens: WELCOME_TOKENS_LIST,
+  tokens: VIEWER_WELCOME_TOKENS_LIST,
   switchable: false,
 };
 

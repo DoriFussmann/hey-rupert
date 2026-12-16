@@ -131,6 +131,57 @@ export async function issueViewerSetupLink(
   return { ok: true, url: setupUrl(token), expiresAt };
 }
 
+/**
+ * Creates a view-only login on this client's portal, with a set-password
+ * link. No password is set and no email goes out here. An email that already
+ * has a login (a client, an admin or another viewer) is refused: one login
+ * can't be both. Anything created is removed again when a later step fails.
+ */
+export async function createViewerLogin(
+  supabase: ServiceClient,
+  clientId: string,
+  person: { firstName: string; lastName: string; email: string },
+): Promise<{ ok: true; viewerId: string; url: string; expiresAt: string } | { ok: false; error: string }> {
+  // Fail before creating a login when the table isn't there yet.
+  const { error: tableError } = await supabase.from(TABLE).select("id").limit(1);
+  if (tableError) return { ok: false, error: describeViewerError(tableError) };
+
+  const { data: created, error: createError } = await supabase.auth.admin.createUser({
+    email: person.email,
+    email_confirm: true,
+    app_metadata: { role: "viewer" },
+  });
+  if (createError || !created.user) {
+    const message = createError?.message ?? "Unable to create the viewer's login.";
+    return {
+      ok: false,
+      error: /already (been )?registered|already exists/i.test(message)
+        ? "This email already has a Rupert login (a client, an admin or another viewer), so it can't be added as a viewer."
+        : message,
+    };
+  }
+  const viewerId = created.user.id;
+
+  const { error: insertError } = await supabase.from(TABLE).insert({
+    id: viewerId,
+    client_id: clientId,
+    first_name: person.firstName,
+    last_name: person.lastName,
+    email: person.email,
+  });
+  if (insertError) {
+    await supabase.auth.admin.deleteUser(viewerId);
+    return { ok: false, error: describeViewerError(insertError) };
+  }
+
+  const issued = await issueViewerSetupLink(supabase, viewerId);
+  if (!issued.ok) {
+    await supabase.auth.admin.deleteUser(viewerId);
+    return issued;
+  }
+  return { ok: true, viewerId, url: issued.url, expiresAt: issued.expiresAt };
+}
+
 // Resolves a token to its viewer when the link is unused and unexpired.
 // `viewerId: null` means the link is unknown, used or expired (or the
 // viewers table isn't there, which must never break client setup links).

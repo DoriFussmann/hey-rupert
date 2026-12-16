@@ -9,6 +9,8 @@ import {
   SetupLinkResult,
   type SetupLinkDetails,
 } from "@/app/admin/setup-link-result";
+import { TeamWelcome, type TeamWelcomePerson } from "@/app/admin/team-welcome";
+import { TEAM_MAX } from "@/lib/welcome-team";
 
 const fieldClass =
   "mt-sm w-full rounded-md border border-border bg-background px-sm py-sm text-body-sm text-body outline-none";
@@ -33,6 +35,9 @@ const emptyForm = {
 
 type TextField = keyof typeof emptyForm;
 
+type TeamRow = { first_name: string; last_name: string; email: string };
+const emptyTeamRow: TeamRow = { first_name: "", last_name: "", email: "" };
+
 type Created = {
   clientId: string;
   testPilot: boolean;
@@ -42,6 +47,8 @@ type Created = {
   setup: SetupLinkDetails | null;
   subject: string;
   sow: { ok: true } | { ok: false; error: string } | null;
+  /** The signer first, then the colleagues asked for. Empty when nobody was added. */
+  people: TeamWelcomePerson[];
 };
 
 function RequiredMark() {
@@ -104,6 +111,11 @@ export function AddClientButton({ initial, label = "Add Client" }: { initial?: A
   const [pushSow, setPushSow] = useState(true);
   const [created, setCreated] = useState<Created | null>(null);
   const [emailDraft, setEmailDraft] = useState("");
+  const [team, setTeam] = useState<TeamRow[]>([]);
+
+  function updateTeam(index: number, field: keyof TeamRow, value: string) {
+    setTeam((current) => current.map((row, i) => (i === index ? { ...row, [field]: value } : row)));
+  }
 
   useEffect(() => {
     if (!open) return;
@@ -135,6 +147,7 @@ export function AddClientButton({ initial, label = "Add Client" }: { initial?: A
     setPushSow(true);
     setCreated(null);
     setEmailDraft("");
+    setTeam([]);
     setError(null);
     setPending(false);
   }
@@ -157,6 +170,7 @@ export function AddClientButton({ initial, label = "Add Client" }: { initial?: A
         ...form,
         is_test_pilot: testPilot,
         push_statement_of_work: pushSow,
+        team: testPilot ? [] : team,
       });
 
       if (!result.ok) {
@@ -182,6 +196,25 @@ export function AddClientButton({ initial, label = "Add Client" }: { initial?: A
         setup,
         subject: result.welcome?.subject ?? "",
         sow: result.sow ?? null,
+        people:
+          result.team.length > 0
+            ? [
+                {
+                  role: "signer",
+                  name: [form.first_name, form.last_name].map((part) => part.trim()).filter(Boolean).join(" "),
+                  email: result.email,
+                  setupUrl: result.setupUrl,
+                  error: null,
+                },
+                ...result.team.map((member) => ({
+                  role: "viewer" as const,
+                  name: `${member.firstName} ${member.lastName}`.trim(),
+                  email: member.email,
+                  setupUrl: member.setupUrl,
+                  error: member.error,
+                })),
+              ]
+            : [],
       });
       setEmailDraft(result.welcome?.body ?? "");
       setPending(false);
@@ -257,7 +290,24 @@ export function AddClientButton({ initial, label = "Add Client" }: { initial?: A
                         } Send them the link below to set their password.`}
                   </p>
                   <SowPushStatus clientId={created.clientId} sow={created.sow} />
-                  {created.setup ? (
+                  {created.setup && created.people.some((person) => person.role === "viewer" && person.setupUrl) ? (
+                    <TeamWelcome
+                      clientId={created.clientId}
+                      people={created.people}
+                      expiresAt={created.setup.expiresAt}
+                      subject={created.subject}
+                      draft={emailDraft}
+                      setDraft={setEmailDraft}
+                    />
+                  ) : created.setup ? (
+                    <>
+                      {created.people
+                        .filter((person) => person.error)
+                        .map((person) => (
+                          <p key={person.email} role="alert" className="text-body-sm text-error">
+                            {person.name} ({person.email}) was not added: {person.error}
+                          </p>
+                        ))}
                     <SetupLinkResult
                       details={created.setup}
                       subject={created.subject}
@@ -265,6 +315,7 @@ export function AddClientButton({ initial, label = "Add Client" }: { initial?: A
                       setEmailDraft={setEmailDraft}
                       send={{ clientId: created.clientId, kind: "welcome" }}
                     />
+                    </>
                   ) : null}
                 </div>
                 <div className="flex flex-wrap items-center justify-end gap-sm border-t border-border px-lg py-lg">
@@ -370,6 +421,65 @@ export function AddClientButton({ initial, label = "Add Client" }: { initial?: A
                       placeholder={testPilot ? "Optional: a placeholder login is used" : undefined}
                     />
                   </label>
+
+                  {!testPilot ? (
+                    <div className="grid gap-sm rounded-card border border-border bg-background px-md py-md sm:col-span-2">
+                      <div>
+                        <p className="text-body-sm text-heading">Additional people</p>
+                        <p className="mt-xs text-body-sm text-muted">
+                          The person above is the signer: only they can confirm and sign. People added here get their
+                          own login and the same welcome email, and can read everything and leave comments.
+                        </p>
+                      </div>
+                      {team.map((row, index) => (
+                        <div key={index} className="grid items-end gap-sm sm:grid-cols-[1fr_1fr_1.4fr_auto]">
+                          <label className={labelClass}>
+                            First name
+                            <input
+                              className={fieldClass}
+                              value={row.first_name}
+                              onChange={(event) => updateTeam(index, "first_name", event.target.value)}
+                            />
+                          </label>
+                          <label className={labelClass}>
+                            Last name
+                            <input
+                              className={fieldClass}
+                              value={row.last_name}
+                              onChange={(event) => updateTeam(index, "last_name", event.target.value)}
+                            />
+                          </label>
+                          <label className={labelClass}>
+                            Email
+                            <input
+                              className={fieldClass}
+                              type="email"
+                              value={row.email}
+                              onChange={(event) => updateTeam(index, "email", event.target.value)}
+                            />
+                          </label>
+                          <button
+                            type="button"
+                            className={secondaryButton}
+                            onClick={() => setTeam((current) => current.filter((_, i) => i !== index))}
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      ))}
+                      {team.length < TEAM_MAX ? (
+                        <div>
+                          <button
+                            type="button"
+                            className={secondaryButton}
+                            onClick={() => setTeam((current) => [...current, { ...emptyTeamRow }])}
+                          >
+                            {team.length === 0 ? "Add a Person" : "Add Another Person"}
+                          </button>
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
 
                   <label className={labelClass}>
                     Company name

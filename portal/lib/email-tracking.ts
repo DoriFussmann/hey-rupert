@@ -3,9 +3,11 @@
 // imports): the admin page loads it in the browser too.
 
 /**
- * Emails that are never tracked: agreements, money and access links.
+ * Emails that are never tracked: agreements, money and a new-password link.
  * Tracking rewrites links and adds a pixel, which doesn't belong in these.
- * Everything else sent to a client is tracked.
+ * Everything else sent to a client is tracked. The welcome emails are
+ * tracked (CEO, 2026-12-16): whether a prospect opened it and clicked the
+ * link is what the Sales Pipeline shows.
  */
 const UNTRACKED_KEYS = new Set([
   "client:statement_of_work_ready",
@@ -14,8 +16,6 @@ const UNTRACKED_KEYS = new Set([
   "nudge:sow",
   "nudge:service_order",
   "nudge:nda",
-  "viewer_welcome",
-  "welcome",
   "password_reset",
 ]);
 
