@@ -76,7 +76,7 @@ export async function extractLines(
   const prompt = await loadPrompt(supabase, "fund_db_reader", { purpose: "Update the DB: read contacts from text", actor });
   if (!prompt.ok) return prompt;
   const properties: Record<string, unknown> = {};
-  for (const column of INPUT_COLUMNS) properties[column] = { type: "string" };
+  for (const column of INPUT_COLUMNS) properties[toolKey(column)] = { type: "string", description: column };
   const result = await callClaudeTool<{ records?: unknown[] }>({
     system: promptSystem(prompt.value),
     messages: [{ role: "user", content: `Database columns: ${INPUT_COLUMNS.join(", ")}\n\nText:\n${text}` }],
@@ -93,7 +93,17 @@ export async function extractLines(
     timeoutMs: 180_000,
   });
   if (!result.ok) return { ok: false, error: `The text could not be read: ${result.reason}` };
-  const lines = (result.input.records ?? []).map((record) => cleanLine(record)).filter((line) => Object.keys(line).length > 0);
+  // Back from tool property names ("Work_Email") to column names ("Work Email").
+  const byKey = new Map(INPUT_COLUMNS.map((column) => [toolKey(column), column]));
+  const lines = (result.input.records ?? [])
+    .map((record) => {
+      const named: Record<string, unknown> = {};
+      if (record && typeof record === "object") {
+        for (const [key, value] of Object.entries(record as Record<string, unknown>)) named[byKey.get(key) ?? key] = value;
+      }
+      return cleanLine(named);
+    })
+    .filter((line) => Object.keys(line).length > 0);
   for (const line of lines) for (const column of DB_COLUMNS) if (!(INPUT_COLUMNS as string[]).includes(column)) delete line[column];
   return { ok: true, lines };
 }
@@ -112,6 +122,11 @@ export type FirmAnswer = { values: LineValues; titles: Record<string, string>; s
 const MULTI: DbColumn[] = ["Stage", "Financing", "Industry", "Vertical", "Geography"];
 
 /** Looks one firm up on the web and returns the fields asked for. Fields it cannot support are left out. */
+/** A column name as a tool property name: the API takes only [a-zA-Z0-9_.-]{1,64}. */
+export function toolKey(column: string) {
+  return column.replace(/[^a-zA-Z0-9_.-]+/g, "_").slice(0, 64);
+}
+
 export async function enrichFirm(
   prompt: ActivePrompt,
   ask: FirmAsk,
@@ -120,10 +135,12 @@ export async function enrichFirm(
   const properties: Record<string, unknown> = {
     source: { type: "string", description: "The page the values came from, e.g. acme.vc/about. Short." },
   };
+  // Tool property names may hold only letters, digits, "_", "." and "-": "Type of Firm" becomes "Type_of_Firm".
   for (const column of ask.fields) {
     const allowed = lists[column];
     const item = allowed?.length ? { type: "string", enum: allowed } : { type: "string" };
-    properties[column] = MULTI.includes(column) ? { type: "array", items: item } : item;
+    const field = MULTI.includes(column) ? { type: "array", items: item } : item;
+    properties[toolKey(column)] = { ...field, description: column };
   }
   if (ask.people.length > 0) {
     properties.titles = {
@@ -159,7 +176,7 @@ export async function enrichFirm(
 
   const values: LineValues = {};
   for (const column of ask.fields) {
-    const raw = result.input[column];
+    const raw = result.input[toolKey(column)];
     const text = Array.isArray(raw) ? raw.filter((item) => typeof item === "string").join("; ") : typeof raw === "string" ? raw : "";
     if (text.trim()) values[column] = text.trim().slice(0, 1000);
   }

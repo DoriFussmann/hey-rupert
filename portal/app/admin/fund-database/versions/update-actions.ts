@@ -226,7 +226,9 @@ export async function saveUpdateLine(
 export async function enrichUpdateStep(
   id: string,
   scope: EnrichScope,
-): Promise<Result<{ remaining: number; filled: number; failed: number }>> {
+  /** Firms that failed earlier in this same run; they stay at the front of the list and are stepped over. */
+  skip = 0,
+): Promise<Result<{ remaining: number; filled: number; failed: number; failedNotes: string[] }>> {
   const access = await requireAdmin();
   if (!access.ok) return access;
   if (!isClaudeConfigured()) return { ok: false, error: "AI is not configured (ANTHROPIC_API_KEY)." };
@@ -239,13 +241,14 @@ export async function enrichUpdateStep(
   if (!index.ok) return index;
 
   const { scans } = scanLines(update.lines, index.index);
-  // A firm already asked about at this scope (or the wider one) is not asked again.
+  // A firm already looked up at this scope (or the wider one) is not asked again. One whose lookup failed is.
   const pending = enrichTargets(scans, scope, UPDATE_AI_LINES).filter((target) => {
     const done = update.enrich[target.key];
-    return !done || (done.scope === "required" && scope === "all");
+    return !done || !done.ok || (done.scope === "required" && scope === "all");
   });
-  const batch = pending.slice(0, ENRICH_BATCH);
-  if (batch.length === 0) return { ok: true, remaining: 0, filled: 0, failed: 0 };
+  // A firm that failed in this run is not retried within the same run: the client passes how many it has asked so far.
+  const batch = pending.slice(skip, skip + ENRICH_BATCH);
+  if (batch.length === 0) return { ok: true, remaining: 0, filled: 0, failed: 0, failedNotes: [] };
 
   // One prompt load (and one use recorded) per request, not per firm.
   const prompt = await loadPrompt(supabase, "fund_db_enrich", { purpose: "Update the DB: enrich firms", actor: access.email });
@@ -255,11 +258,13 @@ export async function enrichUpdateStep(
   const enrich = { ...update.enrich };
   let filled = 0;
   let failed = 0;
+  const failedNotes: string[] = [];
   batch.forEach((target, position) => {
     const answer = answers[position];
     if (!answer.ok) {
       failed += 1;
       enrich[target.key] = { scope, ok: false, note: answer.error.slice(0, 200) };
+      failedNotes.push(`${target.firm["Firm Name"] || target.key}: ${answer.error.slice(0, 120)}`);
       return;
     }
     const source = answer.searched ? `AI · ${answer.answer.source}` : "AI · no web search";
@@ -270,7 +275,7 @@ export async function enrichUpdateStep(
   const { error } = await supabase.from("fund_db_updates").update({ lines, enrich }).eq("id", id).eq("status", "open");
   if (error) return { ok: false, error: `The AI results could not be saved: ${error.message}.` };
   revalidatePath(PAGE);
-  return { ok: true, remaining: pending.length - batch.length, filled, failed };
+  return { ok: true, remaining: Math.max(0, pending.length - skip - batch.length), filled, failed, failedNotes };
 }
 
 export async function discardUpdate(id: string): Promise<Result<object>> {

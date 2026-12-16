@@ -261,37 +261,53 @@ function Review({
   const [showAll, setShowAll] = useState(false);
   const [editing, setEditing] = useState<number | null>(null);
   const [confirming, setConfirming] = useState<"add" | "discard" | null>(null);
+  const [progress, setProgress] = useState<{ label: string; done: number; total: number | null } | null>(null);
+  const [aiResult, setAiResult] = useState<{ kind: "ok" | "error"; text: string; details?: string[] } | null>(null);
   const { counts } = update;
   const lines = showAll ? update.lines : update.lines.slice(0, SHOWN);
 
   async function enrich(scope: EnrichScope) {
     setMessage(null);
+    setAiResult(null);
     let filled = 0;
     let failed = 0;
+    let total: number | null = null;
+    const notes: string[] = [];
+    const label = scope === "all" ? "Enrich All with AI" : "Enrich Required Fields Only with AI";
+    setBusy(`${label}: working…`);
+    setProgress({ label, done: 0, total: null });
     try {
-      // A few firms per request, until none is left.
+      // A few firms per request, until none is left. Failed firms are stepped over, not asked again in this run.
       for (let round = 0; round < 200; round += 1) {
-        setBusy(`Enriching with AI… ${n(filled + failed)} firms done`);
-        const step = await enrichUpdateStep(update.id, scope);
+        const step = await enrichUpdateStep(update.id, scope, failed);
         if (!step.ok) {
-          setMessage({ kind: "error", text: step.error });
+          setAiResult({ kind: "error", text: `Stopped: ${step.error}` });
           return;
         }
         filled += step.filled;
         failed += step.failed;
+        notes.push(...step.failedNotes);
+        if (total === null) total = filled + failed + step.remaining;
+        setProgress({ label, done: filled + failed, total });
         router.refresh();
         if (step.remaining === 0) break;
       }
-      setMessage({
-        kind: failed > 0 ? "error" : "ok",
-        text:
-          filled + failed === 0
-            ? "Nothing for AI to fill."
-            : `AI looked up ${n(filled)} firm${filled === 1 ? "" : "s"}${failed > 0 ? `; ${n(failed)} could not be looked up` : ""}. Check the values before adding.`,
-      });
+      setAiResult(
+        filled + failed === 0
+          ? { kind: "ok", text: "Done. Nothing was left for AI to fill." }
+          : {
+              kind: failed > 0 ? "error" : "ok",
+              text:
+                `Done. AI filled ${n(filled)} of ${n(filled + failed)} firm${filled + failed === 1 ? "" : "s"}` +
+                (failed > 0 ? `; ${n(failed)} failed (run it again to retry them).` : ".") +
+                " Check the values before adding.",
+              details: notes.slice(0, 5),
+            },
+      );
     } catch (err) {
-      setMessage({ kind: "error", text: errorText(err) });
+      setAiResult({ kind: "error", text: `Stopped: ${errorText(err)}` });
     } finally {
+      setProgress(null);
       setBusy(null);
       router.refresh();
     }
@@ -373,6 +389,33 @@ function Review({
             </button>
           )}
         </div>
+        {progress ? (
+          <div role="status" aria-live="polite" className="mt-md flex items-center gap-sm rounded-card border border-border bg-background px-md py-sm">
+            <span aria-hidden className="inline-block h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-muted border-t-transparent" />
+            <span className="text-heading">
+              {progress.label}:{" "}
+              {progress.total === null
+                ? "looking up the first firms…"
+                : `${n(progress.done)} of ${n(progress.total)} firm${progress.total === 1 ? "" : "s"} done`}
+            </span>
+            {progress.total ? (
+              <span className="ml-auto h-1.5 w-40 overflow-hidden rounded-full bg-border">
+                <span className="block h-full bg-success transition-all" style={{ width: `${Math.round((progress.done / progress.total) * 100)}%` }} />
+              </span>
+            ) : null}
+          </div>
+        ) : aiResult ? (
+          <div role={aiResult.kind === "error" ? "alert" : "status"} className={`mt-md rounded-card border px-md py-sm ${aiResult.kind === "ok" ? "border-success text-success" : "border-error text-error"}`}>
+            <p>{aiResult.text}</p>
+            {aiResult.details?.length ? (
+              <ul className="mt-xs list-disc pl-lg text-muted">
+                {aiResult.details.map((detail) => (
+                  <li key={detail}>{detail}</li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
+        ) : null}
         <p className="mt-sm text-muted">
           {counts.toAdd > 0
             ? `Adding makes v${update.next.label} (${update.next.kind.toLowerCase()}: ${counts.toAdd >= 10 ? "10 or more records" : "under 10 records"})${counts.newFirms > 0 ? `, with ${n(counts.newFirms)} new firm${counts.newFirms === 1 ? "" : "s"}` : ""}. Lines that are not ready stay out.`
