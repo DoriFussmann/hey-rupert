@@ -1,5 +1,7 @@
 import { redirect } from "next/navigation";
 import { StatementOfWorkPanel } from "@/app/portal/statement-of-work/statement-of-work-panel";
+import { HowItWorksCard } from "@/app/portal/how-it-works/how-it-works-card";
+import { showHowItWorks } from "@/lib/how-it-works/tour";
 import { getPortalShell } from "@/lib/data";
 import { isSupabaseConfigured } from "@/lib/env";
 import { isEngagementStage } from "@/lib/types";
@@ -20,6 +22,7 @@ export default async function StatementOfWorkPage() {
       content={client?.statement_of_work_content ?? ""}
       acknowledgedAt={client ? (client.sow_confirmed_at ?? null) : undefined}
       readOnly={viewAs}
+      intro={showHowItWorks(client) ? <HowItWorksCard /> : undefined}
     />
   );
 }

@@ -9,6 +9,7 @@ import { countWaitingOnClient } from "@/lib/desk-server";
 import { isServiceRoleConfigured, isSupabaseConfigured } from "@/lib/env";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { getSetupItems } from "@/lib/setup";
+import { showHowItWorks } from "@/lib/how-it-works/tour";
 import type { Client } from "@/lib/types";
 
 export const metadata = {
@@ -71,6 +72,7 @@ export default async function PortalLayout({
                 : null
             }
             deskWaiting={deskWaiting}
+            howItWorks={showHowItWorks(client)}
           />
           <BookCallLink href={bookCallHref(client)} disabled={viewAs} />
         </>

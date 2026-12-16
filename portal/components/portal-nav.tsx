@@ -13,6 +13,7 @@ import {
   onboardingProgress,
   type OnboardingSource,
 } from "@/lib/onboarding";
+import { HOW_IT_WORKS_HREF } from "@/lib/how-it-works/tour";
 import {
   PORTAL_PHASE_HOME,
   currentPortalPhase,
@@ -76,6 +77,7 @@ export function PortalNav({
   setupYourTurn = false,
   checklists,
   deskWaiting = 0,
+  howItWorks = false,
 }: {
   stage?: string;
   onboarding?: OnboardingSource | null;
@@ -86,6 +88,8 @@ export function PortalNav({
   checklists?: ChecklistStatuses | null;
   /** How many Desk items wait on the client. */
   deskWaiting?: number;
+  /** See How It Works: shown until the client confirms the Statement of Work (lib/how-it-works/tour.ts). */
+  howItWorks?: boolean;
 }) {
   const pathname = usePathname();
   const counts = {
@@ -160,6 +164,27 @@ export function PortalNav({
           </Link>
         );
       })}
+      {howItWorks ? (
+        <Link prefetch={false}
+          href={HOW_IT_WORKS_HREF}
+          aria-current={pathInPhase(pathname, [HOW_IT_WORKS_HREF]) ? "page" : undefined}
+          className={`rounded-md px-sm py-sm no-underline transition-colors duration-hover ${
+            pathInPhase(pathname, [HOW_IT_WORKS_HREF])
+              ? "bg-primary-tint text-primary"
+              : "text-secondary hover:bg-background hover:text-heading"
+          }`}
+        >
+          <span className="flex items-center justify-between gap-sm">
+            <span className="text-body-sm">See How It Works</span>
+            <span className="rounded-full border border-[#E0C48F] bg-[#FBF3E2] px-xs text-label uppercase tracking-label text-[#5E3F0E]">
+              Sample
+            </span>
+          </span>
+          <span className={`mt-xs block text-body-sm ${pathInPhase(pathname, [HOW_IT_WORKS_HREF]) ? "text-primary" : "text-muted"}`}>
+            The portal, with a sample company
+          </span>
+        </Link>
+      ) : null}
       <Link prefetch={false}
         href={DESK_HREF}
         aria-current={pathInPhase(pathname, [DESK_HREF]) ? "page" : undefined}

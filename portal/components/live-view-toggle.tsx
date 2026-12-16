@@ -23,8 +23,10 @@ export function liveViewFrom(value: string | string[] | undefined): LiveView {
   return LIVE_VIEWS.find((v) => v.value === asked)?.value ?? "analytics";
 }
 
-export const liveViewPath = (view: LiveView) => `/portal/live-campaign?view=${view}`;
+/** `basePath`: the page the views live on; may already carry a query string (See How It Works). */
+export const liveViewPath = (view: LiveView, basePath = "/portal/live-campaign") =>
+  `${basePath}${basePath.includes("?") ? "&" : "?"}view=${view}`;
 
-export function LiveViewToggle({ view }: { view: LiveView }) {
-  return <LiveViewLinks view={view} views={LIVE_VIEWS.map((v) => ({ value: v.value, label: v.label, href: liveViewPath(v.value) }))} />;
+export function LiveViewToggle({ view, basePath }: { view: LiveView; basePath?: string }) {
+  return <LiveViewLinks view={view} views={LIVE_VIEWS.map((v) => ({ value: v.value, label: v.label, href: liveViewPath(v.value, basePath) }))} />;
 }

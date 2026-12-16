@@ -9,10 +9,13 @@ export function StatementOfWorkPanel({
   content,
   acknowledgedAt,
   readOnly = false,
+  intro,
 }: {
   content: string;
   acknowledgedAt?: string | null;
   readOnly?: boolean;
+  /** Shown above the Statement of Work (the See How It Works card). None by default. */
+  intro?: React.ReactNode;
 }) {
   const frameRef = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState<number | null>(null);
@@ -60,6 +63,7 @@ export function StatementOfWorkPanel({
     >
       <div className="shrink-0 pb-md [&>p]:mb-0">
         <BackLink href="/portal/onboarding" label="Onboarding" />
+        {intro ? <div className="mt-md">{intro}</div> : null}
       </div>
       <h1 className="sr-only">Statement of Work</h1>
       <div
