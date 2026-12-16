@@ -461,3 +461,8 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
 - **Decided (CEO):** every client email from dori@heyrupert.com; every email to the CEO from dori@updates.heyrupert.com to dori@thenightventures.com; keep open and click tracking on client updates; dori@heyrupert.com added to Instantly and to the Rupert campaign (by the CEO).
 - **Decided (Claude):** two optional settings instead of changing what the existing ones mean: `ADMIN_EMAIL_FROM` and `EMAIL_REPLY_TO` (#356). Reply-to stays dori@heyrupert.com so clients never see the thenightventures.com address. Tracked updates and the newsletter moved to dori@heyrupert.com the same day, once the CEO had switched tracking on for heyrupert.com in Resend (CEO: accepts that sign-in and agreement links are tracked too; newsletter moves as well).
 - **Watch:** cold outreach, the newsletter and client email now share dori@heyrupert.com; inbox test sends go to the thenightventures.com address unless a client's test recipient is set.
+
+
+## 2026-12-16 · Letters out of the header nav
+- **Asked (CEO):** remove "Letters" from the nav on the home page and every other page.
+- **Done (Claude):** removed from the header list in `site/src/components/Header.astro` (desktop and mobile menus share it). The `/letters/` page, the footer link and the home page "Read past letters" link stay, so the page is still reachable and linked.
