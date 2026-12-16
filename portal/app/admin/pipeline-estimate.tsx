@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { saveEstimate } from "@/app/admin/pipeline-actions";
 import type { PersonRef } from "@/lib/pipeline/core";
-import { MIN_SCORED, brierText, cleanPercent, scoreSentence, type Score, type Scorecard } from "@/lib/pipeline/estimate";
+import { MIN_SCORED, QUIET_DAYS, brierText, cleanPercent, scoreSentence, type Score, type Scorecard } from "@/lib/pipeline/estimate";
 
 const primary = "rounded-md bg-primary px-md py-sm text-body-sm text-white transition-colors duration-hover hover:bg-primary-hover disabled:opacity-40";
 const secondary = "rounded-md border border-border bg-surface px-md py-sm text-body-sm text-secondary transition-colors duration-hover hover:text-heading disabled:opacity-40";
@@ -205,7 +205,7 @@ export function ScorecardBody({ card }: { card: Scorecard }) {
     <div>
       <div className="mb-md flex flex-wrap items-center justify-between gap-sm">
         <p className="text-body-sm text-muted">
-          Scored on people who signed and paid or were lost, with at least one estimate. The first estimate is the honest test; at least {MIN_SCORED} are needed to judge.
+          Scored on people who signed and paid or were lost. Only estimates made before the onboarding link went out count. Lost means archived, Not a Fit, or no movement for {QUIET_DAYS} days with no next step ahead. At least {MIN_SCORED} are needed to judge.
         </p>
         <div className="inline-flex overflow-hidden rounded-md border border-border" role="group" aria-label="Which estimate to score">
           <button type="button" className={toggle(basis === "first")} aria-pressed={basis === "first"} onClick={() => setBasis("first")}>

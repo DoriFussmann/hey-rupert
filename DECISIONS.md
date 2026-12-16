@@ -506,4 +506,5 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
 ## 2026-12-16 · See How It Works; conversion estimate; Add Client from a prospect
 - **Decided (CEO):** the sample portal must show only what clients really have; the "who" lists stay at fund level; See How It Works is removed for a client once the Statement of Work is confirmed. An estimate of the chance to convert per pipeline person, judged later. Add Client can start from a pipeline person.
 - **Decided (Claude):** the tour renders the real components with sample data, never look-alike pages. It shows only at stage `sow` (a client further along with no confirmation date must not see it). Estimates are scored on the first one, with the latest as a toggle. Add Client fills from the stored brief, with no new AI call.
-- **Open, for the CEO:** whether an estimate entered after the link was sent should count; whether a quiet deal should count as lost after a set time.
+- **Decided (CEO, later the same day):** only estimates made before the onboarding link went out are scored; a deal with no movement for 45 days counts as lost.
+- **Decided (Claude):** "no movement" also needs no next step ahead (an open follow-up due today or later, or an upcoming call), so a deal that is simply waiting for an agreed date is not written off.

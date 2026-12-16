@@ -27,6 +27,8 @@ export type ProspectFacts = {
   archived: boolean;
   /** Set once the prospect became a client: they are that client from then on. */
   clientId: string | null;
+  /** The last time anything changed on the prospect (ISO). */
+  lastMovementAt?: string | null;
 };
 
 export type ClientFacts = {
@@ -35,6 +37,27 @@ export type ClientFacts = {
   archived: boolean;
   service_order_agreed_at?: string | null;
   payment_received_at?: string | null;
+  /** When the onboarding link went out: the client row was created (ISO). */
+  linkSentAt?: string | null;
+  /** The client's last activity (ISO). */
+  lastMovementAt?: string | null;
+};
+
+/** What the pipeline knows about a person besides their own row, keyed by personKey. */
+export type PersonActivity = {
+  /** The newest note or follow-up written for them (ISO). */
+  last?: string | null;
+  /** A next step still ahead: an open follow-up's day or an upcoming call, "YYYY-MM-DD". */
+  nextStepOn?: string | null;
+};
+
+/** A deal with no movement for this many days, and no next step ahead, counts as lost (CEO, 2026-12-16). */
+export const QUIET_DAYS = 45;
+
+export type ScoringOptions = {
+  /** Now (ISO). Without it nobody is judged quiet. */
+  now?: string;
+  activity?: Record<string, PersonActivity>;
 };
 
 export type Outcome = "converted" | "lost" | "open";
@@ -44,8 +67,16 @@ export type PersonEstimates = {
   key: string;
   name: string;
   outcome: Outcome;
+  /** Lost only because nothing moved for QUIET_DAYS. Back to open if something moves. */
+  quiet?: boolean;
   /** Newest first. */
   estimates: Estimate[];
+  /**
+   * The estimates the scorecard may judge: for a client, only those made
+   * before the onboarding link went out (CEO, 2026-12-16: later ones already
+   * know too much). Absent: all of them.
+   */
+  scoring?: Estimate[];
 };
 
 /** A whole number from 0 to 100, or null. */
@@ -106,27 +137,50 @@ export function prospectOutcome(prospect: Pick<ProspectFacts, "status" | "archiv
   return prospect.archived || prospect.status === "not_a_fit" ? "lost" : "open";
 }
 
+/** Quiet: open, nothing moved for QUIET_DAYS, and no next step or call still ahead. */
+export function isQuiet(lastMovementAt: string | null | undefined, activity: PersonActivity | undefined, now: string | undefined): boolean {
+  if (!now) return false;
+  const nowMs = Date.parse(now);
+  const last = Math.max(Date.parse(lastMovementAt ?? "") || 0, Date.parse(activity?.last ?? "") || 0);
+  if (!nowMs || !last) return false;
+  if (activity?.nextStepOn && activity.nextStepOn >= now.slice(0, 10)) return false;
+  return nowMs - last > QUIET_DAYS * 24 * 60 * 60 * 1000;
+}
+
 /**
  * Everyone the facts describe, each with an outcome and their estimates.
  * Prospects that became clients are folded into the client. Estimates on a
- * person with no facts (a test pilot, say) are left out.
+ * person with no facts (a test pilot, say) are left out. With `options.now`,
+ * an open person who went quiet counts as lost.
  */
-export function peopleWithEstimates(estimates: Estimate[], prospects: ProspectFacts[], clients: ClientFacts[]): PersonEstimates[] {
+export function peopleWithEstimates(estimates: Estimate[], prospects: ProspectFacts[], clients: ClientFacts[], options: ScoringOptions = {}): PersonEstimates[] {
   const byPerson = estimatesByPerson(estimates, prospects);
   const people: PersonEstimates[] = [];
   const seen = new Set<string>();
+  const settle = (outcome: Outcome, key: string, lastMovementAt: string | null | undefined) => {
+    const quiet = outcome === "open" && isQuiet(lastMovementAt, options.activity?.[key], options.now);
+    return quiet ? { outcome: "lost" as const, quiet: true } : { outcome };
+  };
   for (const client of clients) {
     const key = `client:${client.id}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    people.push({ key, name: client.name, outcome: clientOutcome(client), estimates: byPerson.get(key) ?? [] });
+    const mine = byPerson.get(key) ?? [];
+    const sent = client.linkSentAt ? Date.parse(client.linkSentAt) : NaN;
+    people.push({
+      key,
+      name: client.name,
+      ...settle(clientOutcome(client), key, client.lastMovementAt),
+      estimates: mine,
+      ...(Number.isNaN(sent) ? {} : { scoring: mine.filter((e) => Date.parse(e.createdAt) < sent) }),
+    });
   }
   for (const prospect of prospects) {
     if (prospect.clientId) continue;
     const key = `prospect:${prospect.id}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    people.push({ key, name: prospect.name, outcome: prospectOutcome(prospect), estimates: byPerson.get(key) ?? [] });
+    people.push({ key, name: prospect.name, ...settle(prospectOutcome(prospect), key, prospect.lastMovementAt), estimates: byPerson.get(key) ?? [] });
   }
   return people;
 }
@@ -174,9 +228,10 @@ const mean = (values: number[]) => (values.length ? values.reduce((sum, v) => su
 
 export function score(people: PersonEstimates[], basis: "first" | "latest"): Score {
   const scored = people
-    .filter((person) => person.outcome !== "open" && person.estimates.length > 0)
-    .map((person) => {
-      const estimate = basis === "first" ? firstEstimate(person.estimates) : currentEstimate(person.estimates);
+    .map((person) => ({ person, judged: person.scoring ?? person.estimates }))
+    .filter(({ person, judged }) => person.outcome !== "open" && judged.length > 0)
+    .map(({ person, judged }) => {
+      const estimate = basis === "first" ? firstEstimate(judged) : currentEstimate(judged);
       return { percent: estimate!.percent, won: person.outcome === "converted" ? 1 : 0 };
     });
   const converted = scored.filter((s) => s.won).length;

@@ -214,17 +214,18 @@ export async function loadEstimates(supabase: ServiceClient): Promise<Result<{ e
     for (let at = 0; at < ids.length; at += 150) {
       const { data: batch, error: prospectError } = await supabase
         .from("prospects")
-        .select("id, name, email, status, archived_at, client_id")
+        .select("id, name, email, status, archived_at, client_id, updated_at")
         .in("id", ids.slice(at, at + 150));
       if (prospectError) return { ok: false, error: prospectError.message };
       rows.push(...(batch ?? []));
     }
-    const prospects = (rows as { id: string; name: string | null; email: string; status: string; archived_at: string | null; client_id: string | null }[]).map((p) => ({
+    const prospects = (rows as { id: string; name: string | null; email: string; status: string; archived_at: string | null; client_id: string | null; updated_at: string | null }[]).map((p) => ({
       id: p.id,
       name: p.name || p.email,
       status: p.status,
       archived: Boolean(p.archived_at),
       clientId: p.client_id,
+      lastMovementAt: p.updated_at,
     }));
     return { ok: true, estimates, prospects };
   } catch (error) {
