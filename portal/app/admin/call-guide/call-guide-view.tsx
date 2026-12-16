@@ -19,6 +19,10 @@ import { saveCallGuide } from "./actions";
 
 type HistoryRow = { version: number; note: string; by: string | null; on: string };
 
+/** The chosen company's block ("This call"). */
+export type LeadBlock = { title: string; content: React.ReactNode };
+const LEAD_ID = "this-call-company";
+
 const fieldClass =
   "mt-sm w-full rounded-md border border-border bg-background px-sm py-sm font-sans text-body-sm normal-case tracking-normal text-body outline-none focus:border-primary";
 const buttonClass =
@@ -46,15 +50,15 @@ export function CallGuideView({
   changedOn,
   changedBy,
   history,
-  aside = null,
+  lead = null,
 }: {
   content: string;
   version: number | null;
   changedOn: string | null;
   changedBy: string | null;
   history: HistoryRow[];
-  /** The chosen company's panel: beside the script on a wide screen, above it on a narrow window or phone. */
-  aside?: React.ReactNode;
+  /** "This call": the chosen company's block, shown above section 1 and first in the section list. */
+  lead?: LeadBlock | null;
 }) {
   const [mode, setMode] = useState<"read" | "edit">("read");
   const guide = useMemo(() => parseCallGuide(content), [content]);
@@ -91,16 +95,17 @@ export function CallGuideView({
           {notes.length} {notes.length === 1 ? "fact is" : "facts are"} still marked CONFIRM in the text. Settle {notes.length === 1 ? "it" : "them"} in Edit before relying on this guide.
         </p>
       ) : null}
-      {mode === "read" ? <ReadView guide={guide} aside={aside} /> : <EditView content={content} history={history} />}
+      {mode === "read" ? <ReadView guide={guide} lead={lead} /> : <EditView content={content} history={history} />}
     </div>
   );
 }
 
-function ReadView({ guide, aside }: { guide: ReturnType<typeof parseCallGuide>; aside: React.ReactNode }) {
+function ReadView({ guide, lead }: { guide: ReturnType<typeof parseCallGuide>; lead: LeadBlock | null }) {
   const [open, setOpen] = useState<Set<string>>(() => new Set(guide.sections.map((section) => section.id)));
-  const [current, setCurrent] = useState<string | null>(guide.sections[0]?.id ?? null);
+  const [current, setCurrent] = useState<string | null>(lead ? LEAD_ID : guide.sections[0]?.id ?? null);
   const [menu, setMenu] = useState(false);
   const sectionRefs = useRef(new Map<string, HTMLElement>());
+  const hasLead = Boolean(lead);
 
   // The section list follows where you are on the page.
   useEffect(() => {
@@ -108,14 +113,14 @@ function ReadView({ guide, aside }: { guide: ReturnType<typeof parseCallGuide>; 
     const observer = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) seen.set(entry.target.id, entry.isIntersecting);
-        const first = guide.sections.find((section) => seen.get(section.id));
-        if (first) setCurrent(first.id);
+        const first = [...(hasLead ? [LEAD_ID] : []), ...guide.sections.map((section) => section.id)].find((id) => seen.get(id));
+        if (first) setCurrent(first);
       },
       { rootMargin: "-80px 0px -60% 0px" },
     );
     sectionRefs.current.forEach((element) => observer.observe(element));
     return () => observer.disconnect();
-  }, [guide]);
+  }, [guide, hasLead]);
 
   function toggle(id: string) {
     setOpen((previous) => {
@@ -138,6 +143,20 @@ function ReadView({ guide, aside }: { guide: ReturnType<typeof parseCallGuide>; 
 
   const list = (
     <ol className="space-y-xs">
+      {lead ? (
+        <li>
+          <button
+            type="button"
+            onClick={() => jump(LEAD_ID)}
+            aria-current={current === LEAD_ID ? "location" : undefined}
+            className={`flex w-full items-baseline justify-between gap-sm rounded-md px-sm py-xs text-left text-body-sm transition-colors duration-hover ${
+              current === LEAD_ID ? "bg-primary-tint text-primary" : "text-secondary hover:bg-background hover:text-heading"
+            }`}
+          >
+            This Call
+          </button>
+        </li>
+      ) : null}
       {guide.sections.map((section) => (
         <li key={section.id}>
           <button
@@ -159,12 +178,8 @@ function ReadView({ guide, aside }: { guide: ReturnType<typeof parseCallGuide>; 
   );
 
   return (
-    // With a company: three columns on a wide screen (sections, script, company);
-    // below that the company sits above the script, so it is the first thing on a phone.
-    <div
-      className={`lg:grid lg:grid-cols-[240px_minmax(0,1fr)] lg:gap-xl ${aside ? "xl:grid-cols-[200px_minmax(0,1fr)_minmax(320px,400px)] xl:gap-lg" : ""}`}
-    >
-      <aside className={`hidden lg:col-start-1 lg:row-start-1 lg:block ${aside ? "lg:row-span-2 xl:row-span-1" : ""}`}>
+    <div className="lg:grid lg:grid-cols-[240px_minmax(0,1fr)] lg:gap-xl">
+      <aside className="hidden lg:block">
         <nav aria-label="Call sections" className="sticky top-20 max-h-[calc(100vh-6rem)] overflow-y-auto rounded-card border border-border bg-surface p-sm">
           {list}
           <button
@@ -177,13 +192,22 @@ function ReadView({ guide, aside }: { guide: ReturnType<typeof parseCallGuide>; 
         </nav>
       </aside>
 
-      {aside ? (
-        <div className="mb-lg min-w-0 lg:col-start-2 lg:row-start-1 lg:mb-0 xl:col-start-3">
-          <div className="xl:sticky xl:top-20 xl:max-h-[calc(100vh-6rem)] xl:overflow-y-auto">{aside}</div>
-        </div>
-      ) : null}
-
-      <div className={`min-w-0 space-y-md lg:col-start-2 ${aside ? "lg:row-start-2 xl:row-start-1" : "lg:row-start-1"}`}>
+      <div className="min-w-0 space-y-md">
+        {lead ? (
+          <section
+            id={LEAD_ID}
+            ref={(element) => {
+              if (element) sectionRefs.current.set(LEAD_ID, element);
+              else sectionRefs.current.delete(LEAD_ID);
+            }}
+            className="scroll-mt-20 rounded-card border border-primary bg-surface"
+          >
+            <h2 className="m-0 px-lg pt-md text-h3 font-light text-heading">
+              <span className="text-muted">This Call:</span> {lead.title}
+            </h2>
+            {lead.content}
+          </section>
+        ) : null}
         {guide.intro ? <MarkdownBody content={guide.intro} emptyLabel="" className="sow-markdown max-w-prose text-body-sm text-muted" /> : null}
         {guide.sections.map((section) => {
           const expanded = open.has(section.id);

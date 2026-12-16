@@ -124,6 +124,8 @@ export type CompanyView = {
   inputs: Omit<PrepInputs, "guideVersion">;
   /** The video link of the next call, when there is one. */
   joinUrl: string | null;
+  /** The next call, or else the last one that took place, in the admin time zone. */
+  callWhen: string | null;
 };
 
 const notesOf = (items: PipelineItem[]) =>
@@ -201,6 +203,7 @@ export async function loadCompany(supabase: ServiceClient, prospectId: string): 
       problems,
       inputs: { briefAt: prospect.brief_at, matchAt: prospect.match_at, facts: facts.map((f) => f.key).filter((key, i, all) => all.indexOf(key) === i).sort(), pipelineAt, callId: latest?.id ?? null },
       joinUrl: next?.video_url ?? null,
+      callWhen: input.nextCall ?? (input.lastCall ? `Last call ${input.lastCall}` : null),
     },
   };
 }
@@ -241,6 +244,9 @@ export async function loadCallPrep(supabase: ServiceClient, prospectId: string):
 }
 
 const PREP_TIMEOUT_MS = 120_000;
+
+/** Another run holds the claim: this start does nothing and the page waits for that run. */
+export const PREP_BUSY = "The talking points are being written. It takes under a minute.";
 
 /** A run whose claim on the row was taken by a newer run: it writes nothing. */
 export const REPLACED = "Another run replaced this one while it was writing. Reload the page to see its talking points.";
@@ -309,7 +315,6 @@ export async function writeCallPrep(supabase: ServiceClient, prospectId: string,
     if (error) return { ok: false, error: prepTableError(error.message, error.code) };
   }
 
-  const busy = "The talking points are being written. It takes under a minute; reload the page to see them.";
   const startedAt = now();
   const staleBefore = new Date(Date.now() - PREP_STALE_MS).toISOString();
   const { data: claimed, error: claimError } = await supabase
@@ -319,7 +324,7 @@ export async function writeCallPrep(supabase: ServiceClient, prospectId: string,
     .or(`status.neq.running,started_at.is.null,started_at.lt."${staleBefore}"`)
     .select("prospect_id");
   if (claimError) return { ok: false, error: prepTableError(claimError.message, claimError.code) };
-  if (!claimed?.length) return { ok: false, error: busy };
+  if (!claimed?.length) return { ok: false, error: PREP_BUSY };
 
   const fail = async (message: string) => {
     await supabase
