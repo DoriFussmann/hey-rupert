@@ -466,3 +466,13 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
 ## 2026-12-16 · Letters out of the header nav
 - **Asked (CEO):** remove "Letters" from the nav on the home page and every other page.
 - **Done (Claude):** removed from the header list in `site/src/components/Header.astro` (desktop and mobile menus share it). The `/letters/` page, the footer link and the home page "Read past letters" link stay, so the page is still reachable and linked.
+
+
+## 2026-12-16 · Call Guide
+- **Asked (CEO):** one admin page to keep open during a sales call: what to say, the questions, answers to common questions and objections; editable with no deploy; readable by another feature as text.
+- **Decided (Claude):** store it in `form_templates` under slug `call_guide` with versions in `form_template_versions`, saved through a new function `call_guide_save_version` locked to that slug. Alternatives rejected: reusing `legal_save_version` (its slug list is fixed in SQL, so it would have meant changing the legal-document function) and `prompt_save_version` (the guard trigger and the prompt registry treat `agent_prompt:` slugs as AI prompts, and the slug had to be exactly `call_guide`).
+- **Decided (Claude):** one markdown text, not a structured form: sections are `## ` headings with an optional "(10 min)" time box, so the other feature gets plain text and the CEO edits one box. Limit 20,000 characters so the seed works whether or not `legal_versions.sql` has widened the version limit.
+- **Decided (Claude):** the link is in the nav's Admin menu (with the other documents), not under Activity, which has a test pinning it at two pages. No link on the prospect page: another builder owns it.
+- **Decided (Claude):** the first draft uses the fees in the default Statement of Work and Service Order ($250 setup, $1,000 a month, month-to-month) and marks them CONFIRM, because the live templates are editable in the database and could differ. Site figures ($250m, 50 clients, 10,000 funds) and the client logos are also marked CONFIRM: `New Build Site.md` says a statistic stays only if it is supportable, and the logos may include Dori's advisory work, not only Rupert clients.
+- **Watch:** the page does not check which version the other feature graded a call against; it reads the active text at the time.
+

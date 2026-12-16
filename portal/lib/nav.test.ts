@@ -28,6 +28,7 @@ test("the admin nav has a Clients button, six groups, and keeps every page it ha
     "/admin/forms/agents",
     "/admin/forms/outreach-styles",
     "/admin/newsletter",
+    "/admin/call-guide",
   ]) {
     assert.ok(paths.has(href), href);
   }
@@ -39,6 +40,7 @@ test("the current page opens its group and highlights its link", () => {
   assert.equal(activeNavGroup("/admin/war-room/timeline"), "activity");
   assert.equal(activeNavGroup("/admin/matching"), "matching");
   assert.equal(activeNavGroup("/admin/forms/nda"), "admin");
+  assert.equal(activeNavGroup("/admin/call-guide"), "admin");
   assert.equal(activeNavGroup("/admin/forms/emails"), "emails");
   assert.equal(activeNavGroup("/admin/nudge"), "emails");
   assert.equal(activeNavGroup("/admin/newsletter"), "newsletter");
