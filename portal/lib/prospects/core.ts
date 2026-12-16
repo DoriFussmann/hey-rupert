@@ -691,30 +691,3 @@ export function raiseStageOf(...texts: (string | null | undefined)[]): string {
   }
   return "";
 }
-
-/** The Add Client form, filled in from what the prospect told us and the brief. */
-export function clientPrefill(prospect: {
-  name: string | null;
-  email: string;
-  company_name: string | null;
-  website: string | null;
-  brief: ProspectBrief | null;
-  match: MatchEstimate | null;
-  outcome_notes: string | null;
-}) {
-  const [first = "", ...rest] = (prospect.name ?? "").trim().split(/\s+/);
-  const b = prospect.brief;
-  const step = (key: string) => prospect.match?.steps.find((s) => s.step === key)?.chosen.join(", ") ?? "";
-  return {
-    first_name: first,
-    last_name: rest.join(" "),
-    email: prospect.email,
-    company_name: prospect.company_name ?? "",
-    company_website: (prospect.website ?? b?.company.website ?? "").replace(/^https?:\/\//i, "").replace(/\/$/, ""),
-    raise_amount: b?.raise.amount ?? "",
-    raise_stage: raiseStageOf(b?.raise.stage, step("stage")),
-    vertical: step("sector"),
-    geography: b?.company.hqCountry || step("geography"),
-    admin_notes: prospect.outcome_notes ? `From the intro call:\n${prospect.outcome_notes}` : "",
-  };
-}

@@ -6,6 +6,7 @@ import { ClientTable } from "@/app/admin/client-table";
 import { Pipeline, pipelineClients } from "@/app/admin/pipeline";
 import { listClients } from "@/lib/data";
 import { isServiceRoleConfigured } from "@/lib/env";
+import { prospectChoices } from "@/lib/prospects/prefill";
 import { listProspects, type ProspectListItem } from "@/lib/prospects/server";
 import { loadNudgeOverview } from "@/lib/nudge-server";
 import type { PipelineItem } from "@/lib/pipeline/core";
@@ -49,7 +50,7 @@ export default async function AdminClientsPage() {
       <PageHeader
         title="Clients & Prospects"
         description="Who to follow up with today, everyone in the pipeline, and every engagement on the books."
-        actions={<AddClientButton />}
+        actions={<AddClientButton choices={prospectChoices(prospects.prospects, Date.now())} />}
       />
       <Pipeline
         prospects={prospects.prospects}

@@ -12,7 +12,6 @@ import {
   checkBack,
   cleanBrief,
   cleanDay,
-  clientPrefill,
   dayIn,
   describeLeadSource,
   estimateMissing,
@@ -250,24 +249,7 @@ test("the prep email has the call, what they told us and the links, and no fund 
   assert.match(bare.text, /No brief: timed out/);
 });
 
-test("Convert to client fills the Add Client form", () => {
-  const form = clientPrefill({
-    name: "Naga Rao Vinnakota",
-    email: "naga@aegis360.space",
-    company_name: "Aegis 360 Inc",
-    website: "https://aegis360.space/",
-    brief: cleanBrief({ raise: { stage: "Seed round", amount: "$9.8M" }, company: { hq_country: "United States" } }, OPTIONS),
-    match: estimate,
-    outcome_notes: "Wants a lead.",
-  });
-  assert.equal(form.first_name, "Naga");
-  assert.equal(form.last_name, "Rao Vinnakota");
-  assert.equal(form.company_website, "aegis360.space");
-  assert.equal(form.raise_stage, "Seed");
-  assert.equal(form.raise_amount, "$9.8M");
-  assert.equal(form.vertical, "Hardware & deep tech");
-  assert.equal(form.geography, "United States");
-  assert.match(form.admin_notes, /Wants a lead/);
+test("raiseStageOf names the form's stage", () => {
   assert.equal(raiseStageOf("pre-seed"), "Pre-seed");
   assert.equal(raiseStageOf("", "Pre-Seed, Seed"), "Seed");
   assert.equal(raiseStageOf("Series A extension"), "Series A");

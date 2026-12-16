@@ -10,6 +10,7 @@ import {
   type SetupLinkDetails,
 } from "@/app/admin/setup-link-result";
 import { TeamWelcome, type TeamWelcomePerson } from "@/app/admin/team-welcome";
+import { choiceLabel, type ProspectChoice } from "@/lib/prospects/prefill";
 import { TEAM_MAX } from "@/lib/welcome-team";
 
 const fieldClass =
@@ -100,7 +101,11 @@ function SowPushStatus({
 export type AddClientPrefill = Partial<Record<TextField, string>>;
 
 /** The Add Client form. With `initial`, it opens filled in (Convert to client on a prospect's page). */
-export function AddClientButton({ initial, label = "Add Client" }: { initial?: AddClientPrefill; label?: string } = {}) {
+export function AddClientButton({
+  initial,
+  label = "Add Client",
+  choices = [],
+}: { initial?: AddClientPrefill; label?: string; choices?: ProspectChoice[] } = {}) {
   const router = useRouter();
   const titleId = useId();
   const [open, setOpen] = useState(false);
@@ -112,6 +117,16 @@ export function AddClientButton({ initial, label = "Add Client" }: { initial?: A
   const [created, setCreated] = useState<Created | null>(null);
   const [emailDraft, setEmailDraft] = useState("");
   const [team, setTeam] = useState<TeamRow[]>([]);
+  const [pickedId, setPickedId] = useState("");
+
+  const picked = choices.find((choice) => choice.id === pickedId) ?? null;
+
+  function pickProspect(id: string) {
+    setPickedId(id);
+    const choice = choices.find((c) => c.id === id);
+    setForm({ ...emptyForm, ...(choice?.form ?? {}) });
+    setTeam(choice ? choice.team.map((row) => ({ ...row })) : []);
+  }
 
   function updateTeam(index: number, field: keyof TeamRow, value: string) {
     setTeam((current) => current.map((row, i) => (i === index ? { ...row, [field]: value } : row)));
@@ -148,6 +163,7 @@ export function AddClientButton({ initial, label = "Add Client" }: { initial?: A
     setCreated(null);
     setEmailDraft("");
     setTeam([]);
+    setPickedId("");
     setError(null);
     setPending(false);
   }
@@ -346,6 +362,26 @@ export function AddClientButton({ initial, label = "Add Client" }: { initial?: A
                 className="flex flex-1 flex-col overflow-hidden"
               >
                 <div className="grid flex-1 content-start gap-lg overflow-y-auto px-lg py-lg sm:grid-cols-2">
+                  {!initial && !testPilot && choices.length > 0 ? (
+                    <div className="sm:col-span-2">
+                      <label className={labelClass}>
+                        Start from a prospect
+                        <Select name="start_from_prospect" value={pickedId} onChange={(event) => pickProspect(event.target.value)}>
+                          <option value="">New person (blank form)</option>
+                          {choices.map((choice) => (
+                            <option key={choice.id} value={choice.id}>
+                              {choiceLabel(choice)}
+                            </option>
+                          ))}
+                        </Select>
+                      </label>
+                      {picked ? (
+                        <p className="mt-xs text-body-sm text-muted">
+                          Filled from {picked.source}. Check each field before you add the client.
+                        </p>
+                      ) : null}
+                    </div>
+                  ) : null}
                   <label className="flex items-start gap-sm rounded-card border border-border bg-background px-md py-md sm:col-span-2">
                     <input
                       type="checkbox"
