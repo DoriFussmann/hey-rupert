@@ -5,13 +5,13 @@ import { formatDate } from "@/lib/format";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { CALL_GUIDE_MIGRATION_MISSING } from "@/lib/call-guide/core";
 import { listFormatters, pickerOptions } from "@/lib/call-guide/company";
-import { prepStatusNow, staleReasons, storedPrep } from "@/lib/call-guide/prep";
+import { autoStart, prepStatusNow, staleReasons, storedPrep } from "@/lib/call-guide/prep";
 import { loadCallPrep, loadCompany, loadPickerProspects } from "@/lib/call-guide/prep-server";
 import { loadCallGuide } from "@/lib/call-guide/server";
 import { STATUS_LABEL, dayIn, formatWhen } from "@/lib/prospects/core";
 import { ADMIN_TIME_ZONE } from "@/lib/prospects/server";
-import { CallGuideView } from "./call-guide-view";
-import { CompanyPanel } from "./company-panel";
+import { CallBlock } from "./call-block";
+import { CallGuideView, type LeadBlock } from "./call-guide-view";
 import { CompanyPicker } from "./company-picker";
 import type { TalkingPointsView } from "./talking-points";
 
@@ -25,7 +25,7 @@ function Notice({ children }: { children: React.ReactNode }) {
   return <p className="max-w-prose rounded-card border border-border bg-surface p-lg text-body-sm text-secondary">{children}</p>;
 }
 
-/** The picker and, when a company is chosen, its panel. Never fails the page: a problem is shown in place. */
+/** The picker and, when a company is chosen, its "This call" block. Never fails the page: a problem is shown in place. */
 /** `guideVersion` comes from the page's own read of the guide: it is read once per request. */
 async function companyParts(supabase: ReturnType<typeof createServiceClient>, chosen: string | null, guideVersion: Promise<number | null>) {
   const [list, company, prep, version] = await Promise.all([
@@ -37,11 +37,12 @@ async function companyParts(supabase: ReturnType<typeof createServiceClient>, ch
   const nowMs = Date.now();
   const options = list.ok ? pickerOptions(list.rows, { nowMs, today: dayIn(ADMIN_TIME_ZONE, nowMs), ...listFormatters(ADMIN_TIME_ZONE) }) : [];
 
-  let panel: React.ReactNode = null;
+  let lead: LeadBlock | null = null;
+  let problem: string | null = null;
   let selectedLabel: string | null = null;
   if (chosen && company) {
     if (!company.ok) {
-      panel = <Notice>{company.error === "Prospect not found." ? "That prospect is not in the database. Pick another company." : company.error}</Notice>;
+      problem = company.error === "Prospect not found." ? "That prospect is not in the database. Pick another company." : company.error;
     } else {
       const c = company.company;
       const p = c.prospect;
@@ -59,20 +60,24 @@ async function companyParts(supabase: ReturnType<typeof createServiceClient>, ch
           written: row?.written_at ? [formatWhen(row.written_at, null, ADMIN_TIME_ZONE), row.written_by ? `by ${row.written_by}` : ""].filter(Boolean).join(" ") : null,
           error: row?.status === "running" ? "it did not finish" : row?.error ?? null,
           stale: points && row ? staleReasons(row.inputs, { ...c.inputs, guideVersion: version }) : [],
+          auto: autoStart(row ? { status: row.status, startedAt: row.started_at, hasPoints: Boolean(points) } : null, nowMs),
         };
       }
-      panel = (
-        <CompanyPanel
-          prospectId={p.id}
-          title={p.name || p.email}
-          subtitle={[p.company_name, STATUS_LABEL[p.status], p.archived_at ? "Archived" : null].filter(Boolean).join(" · ") || null}
-          joinUrl={c.joinUrl}
-          groups={c.groups}
-          notKnown={c.notKnown}
-          problems={c.problems}
-          talking={talking}
-        />
-      );
+      lead = {
+        title: selectedLabel,
+        content: (
+          <CallBlock
+            prospectId={p.id}
+            callWhen={c.callWhen}
+            status={[STATUS_LABEL[p.status], p.archived_at ? "Archived" : null].filter(Boolean).join(" · ") || null}
+            joinUrl={c.joinUrl}
+            groups={c.groups}
+            notKnown={c.notKnown}
+            problems={c.problems}
+            talking={talking}
+          />
+        ),
+      };
     }
   }
 
@@ -82,7 +87,7 @@ async function companyParts(supabase: ReturnType<typeof createServiceClient>, ch
       {!list.ok ? <p className="-mt-md mb-lg text-body-sm text-warning">The company list could not be loaded: {list.error}</p> : null}
     </>
   );
-  return { picker, panel };
+  return { picker, lead, problem };
 }
 
 export default async function CallGuidePage({ searchParams }: { searchParams?: { prospect?: string | string[] } }) {
@@ -96,7 +101,7 @@ export default async function CallGuidePage({ searchParams }: { searchParams?: {
     const raw = Array.isArray(searchParams?.prospect) ? searchParams?.prospect[0] : searchParams?.prospect;
     const chosen = raw && UUID.test(raw) ? raw : null;
     const guideRead = loadCallGuide(supabase);
-    const [loaded, { picker, panel }] = await Promise.all([
+    const [loaded, { picker, lead, problem }] = await Promise.all([
       guideRead,
       companyParts(supabase, chosen, guideRead.then((g) => (g.ok ? g.value.version : null))),
     ]);
@@ -107,7 +112,15 @@ export default async function CallGuidePage({ searchParams }: { searchParams?: {
           {picker}
           <div className="grid gap-lg">
             <Notice>{guideMissing}</Notice>
-            {panel ? <div className="max-w-prose">{panel}</div> : null}
+            {problem ? <Notice>{problem}</Notice> : null}
+            {lead ? (
+              <section className="max-w-prose rounded-card border border-primary bg-surface">
+                <h2 className="m-0 px-lg pt-md text-h3 font-light text-heading">
+                  <span className="text-muted">This Call:</span> {lead.title}
+                </h2>
+                {lead.content}
+              </section>
+            ) : null}
           </div>
         </>
       );
@@ -117,6 +130,7 @@ export default async function CallGuidePage({ searchParams }: { searchParams?: {
       body = (
         <>
           {picker}
+          {problem ? <div className="mb-lg"><Notice>{problem}</Notice></div> : null}
           <CallGuideView
             content={content}
             version={version}
@@ -128,7 +142,7 @@ export default async function CallGuidePage({ searchParams }: { searchParams?: {
               by: entry.createdBy,
               on: entry.createdAt ? formatDate(entry.createdAt) : "",
             }))}
-            aside={panel}
+            lead={lead}
           />
         </>
       );

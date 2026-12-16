@@ -20,6 +20,35 @@ export function prepStatusNow(status: PrepStatus, startedAt: string | null, nowM
   return Number.isNaN(started) || nowMs - started > PREP_STALE_MS ? "failed" : "running";
 }
 
+/**
+ * What the page does with the talking points when a company is chosen
+ * (CEO, 2026-12-16: written on choosing, never rewritten by themselves):
+ *   start  none stored yet, or a run that failed (or died) longer ago than
+ *          the stale limit: write them now, with no button press.
+ *   wait   a run is going (this tab, another tab, a reload mid-run): show
+ *          "Writing…" and check again until it ends.
+ *   none   points are stored (even when the data has changed since: the words
+ *          he is reading must not change under him mid-call), or a run failed
+ *          recently (show the error and Try Again, no retry loop).
+ */
+export type AutoStart = "start" | "wait" | "none";
+
+export function autoStart(row: { status: PrepStatus; startedAt: string | null; hasPoints: boolean } | null, nowMs: number = Date.now()): AutoStart {
+  if (!row) return "start";
+  if (row.hasPoints) return prepStatusNow(row.status, row.startedAt, nowMs) === "running" ? "wait" : "none";
+  const status = prepStatusNow(row.status, row.startedAt, nowMs);
+  if (status === "running") return "wait";
+  if (status === "none") return "start";
+  if (status === "failed") {
+    const started = row.startedAt ? Date.parse(row.startedAt) : NaN;
+    return Number.isNaN(started) || nowMs - started > PREP_STALE_MS ? "start" : "none";
+  }
+  return "none";
+}
+
+/** How often the page checks on a run that is going. */
+export const PREP_POLL_MS = 5_000;
+
 // ---------------------------------------------------------------------------
 // What the AI is given
 

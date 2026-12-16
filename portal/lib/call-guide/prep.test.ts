@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { KnownItem } from "./company.ts";
-import { cleanCallPrep, prepFactLines, prepStatusNow, promisesOutcome, quantities, staleReasons, storedPrep, unsupportedNumbers, type PrepInputs } from "./prep.ts";
+import { autoStart, cleanCallPrep, prepFactLines, prepStatusNow, promisesOutcome, quantities, staleReasons, storedPrep, unsupportedNumbers, type PrepInputs } from "./prep.ts";
 
 // Made-up companies only.
 
@@ -216,4 +216,24 @@ test("stale: says what changed since the points were written", () => {
     "there are new notes or a new follow-up",
   ]);
   assert.deepEqual(staleReasons(null, was), []);
+});
+
+test("auto-write on choosing a company: when to start, wait or leave alone", () => {
+  const now = Date.parse("2026-12-16T18:00:00Z");
+  const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
+  // Nothing stored yet: start.
+  assert.equal(autoStart(null, now), "start");
+  assert.equal(autoStart({ status: "none", startedAt: null, hasPoints: false }, now), "start");
+  // A run is going (this tab, another tab, a reload mid-run): wait for it, also when points exist.
+  assert.equal(autoStart({ status: "running", startedAt: ago(1), hasPoints: false }, now), "wait");
+  assert.equal(autoStart({ status: "running", startedAt: ago(1), hasPoints: true }, now), "wait");
+  // A run that died (running past the stale limit) or failed long ago: start again.
+  assert.equal(autoStart({ status: "running", startedAt: ago(6), hasPoints: false }, now), "start");
+  assert.equal(autoStart({ status: "failed", startedAt: ago(6), hasPoints: false }, now), "start");
+  assert.equal(autoStart({ status: "failed", startedAt: null, hasPoints: false }, now), "start");
+  // Failed just now: show the error and Try Again, no loop.
+  assert.equal(autoStart({ status: "failed", startedAt: ago(1), hasPoints: false }, now), "none");
+  // Done, and done but the data changed since: never rewritten by itself.
+  assert.equal(autoStart({ status: "done", startedAt: ago(60), hasPoints: true }, now), "none");
+  assert.equal(autoStart({ status: "failed", startedAt: ago(60), hasPoints: true }, now), "none");
 });
