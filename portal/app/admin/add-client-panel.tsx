@@ -504,6 +504,11 @@ export function AddClientButton({
                           </button>
                         </div>
                       ))}
+                      {team.some((row) => row.email.trim() && (!row.first_name.trim() || !row.last_name.trim())) ? (
+                        <p className="text-body-sm text-warning">
+                          Only the email is known for some people. Add their first and last name, or remove the row.
+                        </p>
+                      ) : null}
                       {team.length < TEAM_MAX ? (
                         <div>
                           <button

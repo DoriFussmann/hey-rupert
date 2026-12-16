@@ -110,7 +110,7 @@ export function prospectChoices(prospects: readonly ChoiceProspect[], now: numbe
         company: form.company_name || form.company_website,
         stage: STAGE_LABEL[stage],
         form,
-        team: guestRows(guests, p.email),
+        team: guestRows(guests, p.email).slice(0, 8), // Add Client takes at most 8 (TEAM_MAX)
         source: p.brief ? "the booking and Rupert's brief" : "the booking",
       },
     });
