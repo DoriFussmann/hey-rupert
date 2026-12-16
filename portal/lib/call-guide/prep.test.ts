@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { KnownItem } from "./company.ts";
-import { cleanCallPrep, prepFactLines, prepStatusNow, promisesOutcome, staleReasons, storedPrep, unsupportedNumbers, type PrepInputs } from "./prep.ts";
+import { cleanCallPrep, prepFactLines, prepStatusNow, promisesOutcome, quantities, staleReasons, storedPrep, unsupportedNumbers, type PrepInputs } from "./prep.ts";
 
 // Made-up companies only.
 
@@ -55,11 +55,13 @@ test("honesty in code: promises, unknown numbers and reasons with no stored data
     ctx,
   );
   assert.deepEqual(prep.remarks, []);
-  assert.match(prep.remarksNote ?? "", /does not support/);
   assert.deepEqual(prep.reasons, []);
   assert.equal(prep.caution, "They may be past Series A.");
   assert.equal(prep.dropped.length, 4);
   assert.match(prep.dropped[0], /Remark 1: .*35%/);
+  assert.equal(prep.remarksNote, null);
+  assert.equal(prep.remarksRemoved, 1);
+  assert.equal(prep.reasonsRemoved, 3);
   assert.match(prep.dropped[1], /Reason 1: it promised/);
   assert.match(prep.dropped[2], /Reason 2: it promised/);
   assert.match(prep.dropped[3], /Reason 3: it did not rest/);
@@ -88,22 +90,109 @@ test("a malformed answer never throws and gives empty points", () => {
   assert.equal(back?.reasons[0].basis.key, "fact.1");
 });
 
-test("numbers: the same figure written the same way passes; anything else is flagged", () => {
+test("numbers: the same figure passes however it is written; anything else is flagged", () => {
   assert.deepEqual(unsupportedNumbers("Raising $3M with $40k MRR and 12 grocers.", context), []);
   assert.deepEqual(unsupportedNumbers("Raising $3 million.", context), []);
+  assert.deepEqual(unsupportedNumbers("Raising three million with twelve grocers live.", context), []);
   assert.deepEqual(unsupportedNumbers("Raising $5M.", context), ["5m"]);
   assert.deepEqual(unsupportedNumbers("Up 40% this year.", context), ["40%"]);
-  assert.deepEqual(unsupportedNumbers("A B2B tool for Q3, the 2nd round.", context), []);
   assert.deepEqual(unsupportedNumbers("We reach 200 matched investors.", context), []);
-  assert.deepEqual(unsupportedNumbers("We reach 2,000 investors.", context), ["2000"]);
+  assert.deepEqual(unsupportedNumbers("We reach 2,000 investors.", context), ["2,000"]);
+  // Spelled out is a number too.
+  assert.deepEqual(unsupportedNumbers("You're raising two million.", context), ["two million"]);
+  assert.deepEqual(unsupportedNumbers("Twelve investors replied.", "Nothing stored."), ["twelve"]);
+  assert.deepEqual(unsupportedNumbers("You can expect thirty meetings.", context), ["thirty"]);
+  assert.deepEqual(unsupportedNumbers("About a dozen funds and a couple of angels.", "Nothing stored."), ["a dozen", "a couple"]);
+  // A dozen is 12: the 12 grocers stored make it a supported figure.
+  assert.deepEqual(unsupportedNumbers("A dozen grocers use it.", context), []);
+  assert.deepEqual(unsupportedNumbers("Several hundred funds fit.", context), ["several hundred"]);
+  assert.deepEqual(unsupportedNumbers("Several hundred funds fit.", "Several hundred funds in the database."), []);
+  assert.deepEqual(unsupportedNumbers("Twenty-five funds.", "25 funds"), []);
+  assert.deepEqual(unsupportedNumbers("Two hundred and fifty thousand.", "$250,000"), []);
+  // The same figure written another way.
+  for (const said of ["$2.5M", "2.5 million", "$2.5 M", "$2,500,000"]) {
+    for (const stored of ["Raising $2,500,000", "Raising 2.5 million", "Raising $2.5 M", "Raising $2.5M"]) {
+      assert.deepEqual(unsupportedNumbers(`You're raising ${said}.`, stored), [], `${said} vs ${stored}`);
+    }
+  }
+  assert.deepEqual(unsupportedNumbers("A $500K pre-seed.", "Raised 500,000 so far"), []);
+  // Not claims: years, 24/7, ordinals, names, "one" alone.
+  assert.deepEqual(unsupportedNumbers("Founded in 2025, a B2B tool for Q3, the 2nd round, Series A, 24/7 support, one thing.", context), []);
+  assert.deepEqual(quantities("forty percent").numbers.map((q) => [q.value, q.percent]), [[40, true]]);
 });
 
-test("promises: outcome words are caught, plain descriptions are not", () => {
-  assert.ok(promisesOutcome("We guarantee replies."));
-  assert.ok(promisesOutcome("Rupert will get you in front of the right funds."));
-  assert.ok(promisesOutcome("You'll have term sheets by spring."));
-  assert.ok(!promisesOutcome("Rupert writes the emails and you approve each one."));
-  assert.ok(!promisesOutcome("You will see every reply in the portal."));
+test("promises: outcome promises in any form are caught", () => {
+  for (const line of [
+    "We guarantee replies.",
+    "Rupert will get you meetings with the right funds.",
+    "You'll have term sheets by spring.",
+    "We'll introduce you to 40 investors who fit.",
+    "You can expect meetings within two weeks.",
+    "Our clients always raise their round.",
+    "We ensure you land meetings.",
+    "You'll raise your seed fast.",
+    "Rupert lines up investor calls for you.",
+    "We will get you 20 term sheets, guaranteed.",
+    "We guarantee you 50 meetings and $5M.",
+    "You're a fit. We'll get you replies from the best funds.",
+  ]) {
+    assert.ok(promisesOutcome(line), line);
+  }
+});
+
+test("promises: plain descriptions and honest disclaimers are not promises", () => {
+  for (const line of [
+    "Rupert writes the emails and you approve each one.",
+    "You will see every reply in the portal.",
+    "We don't guarantee meetings.",
+    "No promises on outcomes.",
+    "Nobody can promise funding.",
+    "I won't promise you a number.",
+    "We can't guarantee replies, but every email is personal.",
+    "Rupert can get your deck in front of the right funds.",
+  ]) {
+    assert.ok(!promisesOutcome(line), line);
+  }
+});
+
+test("the caution and the note go through the same checks; a broken caution is flagged, not silently dropped", () => {
+  const prep = cleanCallPrep(
+    { industry: { remarks: [], not_supported: "We guarantee you 50 meetings and $5M." }, fit_reasons: [], fit_caution: "We will get you 20 term sheets, guaranteed." },
+    ctx,
+  );
+  assert.equal(prep.caution, null);
+  assert.equal(prep.cautionRemoved, true);
+  assert.match(prep.remarksNote ?? "", /does not support/);
+  assert.ok(!/guarantee/.test(prep.remarksNote ?? ""));
+  assert.deepEqual(prep.dropped.map((d) => d.split(":")[0]), ["Note on the remarks", "Fit caution"]);
+  // A caution with a number not stored is removed too; an honest one stays.
+  assert.equal(cleanCallPrep({ fit_caution: "They want 30 meetings guaranteed." }, ctx).cautionRemoved, true);
+  const honest = cleanCallPrep({ fit_caution: "They asked for a guarantee; we don't guarantee meetings." }, ctx);
+  assert.equal(honest.caution, "They asked for a guarantee; we don't guarantee meetings.");
+  assert.equal(honest.cautionRemoved, false);
+});
+
+test("when every remark or reason is removed, the page is told so, not shown the AI's note", () => {
+  const prep = cleanCallPrep(
+    {
+      industry: { remarks: ["You'll raise your seed fast."], not_supported: "Not enough data." },
+      fit_reasons: [{ say: "We'll introduce you to 40 investors who fit.", data_point_key: "answer:raising" }],
+    },
+    ctx,
+  );
+  assert.deepEqual(prep.remarks, []);
+  assert.equal(prep.remarksRemoved, 1);
+  assert.equal(prep.remarksNote, null);
+  assert.deepEqual(prep.reasons, []);
+  assert.equal(prep.reasonsRemoved, 1);
+  // None returned at all is a different case.
+  const none = cleanCallPrep({ industry: { remarks: [] }, fit_reasons: [] }, ctx);
+  assert.equal(none.reasonsRemoved, 0);
+  assert.equal(none.remarksRemoved, 0);
+  // Points stored before these fields existed read back with zeros.
+  const old = storedPrep({ remarks: [], reasons: [], remarksNote: "x" });
+  assert.equal(old?.remarksRemoved, 0);
+  assert.equal(old?.cautionRemoved, false);
 });
 
 test("a run that never finished counts as failed after 5 minutes", () => {

@@ -1,13 +1,19 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { notKnownYet, pickerOptions, whatWeKnow, type KnowInput, type PickerInput } from "./company.ts";
-import type { MatchEstimate, ProspectBrief } from "../prospects/core.ts";
+import { listFormatters, notKnownYet, pickerOptions, whatWeKnow, type KnowInput, type PickerInput } from "./company.ts";
+import { formatWhen, type MatchEstimate, type ProspectBrief } from "../prospects/core.ts";
 
 // Made-up people and companies only.
 
 const TZ = "America/Los_Angeles";
 const NOW = Date.parse("2026-12-16T18:00:00Z"); // 10:00 PST
-const ctx = { nowMs: NOW, today: "2026-12-16", timeZone: TZ, dayOf: (iso: string) => new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(new Date(iso)) };
+const ctx = { nowMs: NOW, today: "2026-12-16", ...listFormatters(TZ) };
+
+test("the list formatters give the same text as formatWhen, built once", () => {
+  const f = listFormatters(TZ);
+  for (const iso of ["2026-12-16T19:00:00Z", "2026-07-04T03:15:00Z"]) assert.equal(f.when(iso), formatWhen(iso, null, TZ));
+  assert.equal(f.dayOf("2026-12-17T07:30:00Z"), "2026-12-16");
+});
 
 const row = (id: string, extra: Partial<PickerInput> = {}): PickerInput => ({
   id,

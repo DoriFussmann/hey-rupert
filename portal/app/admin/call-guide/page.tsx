@@ -4,9 +4,9 @@ import { isServiceRoleConfigured } from "@/lib/env";
 import { formatDate } from "@/lib/format";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { CALL_GUIDE_MIGRATION_MISSING } from "@/lib/call-guide/core";
-import { pickerOptions } from "@/lib/call-guide/company";
+import { listFormatters, pickerOptions } from "@/lib/call-guide/company";
 import { prepStatusNow, staleReasons, storedPrep } from "@/lib/call-guide/prep";
-import { loadCallPrep, loadCompany, loadGuideForPrep, loadPickerProspects } from "@/lib/call-guide/prep-server";
+import { loadCallPrep, loadCompany, loadPickerProspects } from "@/lib/call-guide/prep-server";
 import { loadCallGuide } from "@/lib/call-guide/server";
 import { STATUS_LABEL, dayIn, formatWhen } from "@/lib/prospects/core";
 import { ADMIN_TIME_ZONE } from "@/lib/prospects/server";
@@ -26,17 +26,16 @@ function Notice({ children }: { children: React.ReactNode }) {
 }
 
 /** The picker and, when a company is chosen, its panel. Never fails the page: a problem is shown in place. */
-async function companyParts(supabase: ReturnType<typeof createServiceClient>, chosen: string | null) {
-  const [list, company, prep, guide] = await Promise.all([
+/** `guideVersion` comes from the page's own read of the guide: it is read once per request. */
+async function companyParts(supabase: ReturnType<typeof createServiceClient>, chosen: string | null, guideVersion: Promise<number | null>) {
+  const [list, company, prep, version] = await Promise.all([
     loadPickerProspects(supabase),
     chosen ? loadCompany(supabase, chosen) : Promise.resolve(null),
     chosen ? loadCallPrep(supabase, chosen) : Promise.resolve(null),
-    chosen ? loadGuideForPrep(supabase) : Promise.resolve(null),
+    guideVersion,
   ]);
   const nowMs = Date.now();
-  const options = list.ok
-    ? pickerOptions(list.rows, { nowMs, today: dayIn(ADMIN_TIME_ZONE, nowMs), timeZone: ADMIN_TIME_ZONE, dayOf: (iso) => dayIn(ADMIN_TIME_ZONE, Date.parse(iso)) })
-    : [];
+  const options = list.ok ? pickerOptions(list.rows, { nowMs, today: dayIn(ADMIN_TIME_ZONE, nowMs), ...listFormatters(ADMIN_TIME_ZONE) }) : [];
 
   let panel: React.ReactNode = null;
   let selectedLabel: string | null = null;
@@ -59,7 +58,7 @@ async function companyParts(supabase: ReturnType<typeof createServiceClient>, ch
           points,
           written: row?.written_at ? [formatWhen(row.written_at, null, ADMIN_TIME_ZONE), row.written_by ? `by ${row.written_by}` : ""].filter(Boolean).join(" ") : null,
           error: row?.status === "running" ? "it did not finish" : row?.error ?? null,
-          stale: points && row ? staleReasons(row.inputs, { ...c.inputs, guideVersion: guide?.version ?? null }) : [],
+          stale: points && row ? staleReasons(row.inputs, { ...c.inputs, guideVersion: version }) : [],
         };
       }
       panel = (
@@ -96,7 +95,11 @@ export default async function CallGuidePage({ searchParams }: { searchParams?: {
     const supabase = createServiceClient();
     const raw = Array.isArray(searchParams?.prospect) ? searchParams?.prospect[0] : searchParams?.prospect;
     const chosen = raw && UUID.test(raw) ? raw : null;
-    const [loaded, { picker, panel }] = await Promise.all([loadCallGuide(supabase), companyParts(supabase, chosen)]);
+    const guideRead = loadCallGuide(supabase);
+    const [loaded, { picker, panel }] = await Promise.all([
+      guideRead,
+      companyParts(supabase, chosen, guideRead.then((g) => (g.ok ? g.value.version : null))),
+    ]);
     const guideMissing = !loaded.ok ? loaded.error : !loaded.value.content ? CALL_GUIDE_MIGRATION_MISSING : null;
     if (guideMissing || !loaded.ok) {
       body = (

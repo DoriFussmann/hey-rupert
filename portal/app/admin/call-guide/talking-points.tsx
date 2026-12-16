@@ -61,6 +61,10 @@ export function TalkingPoints({ prospectId, view }: { prospectId: string; view: 
                   </li>
                 ))}
               </ul>
+            ) : points.remarksRemoved ? (
+              <p className="mt-xs text-body-sm text-warning">
+                The AI&apos;s {points.remarksRemoved === 1 ? "remark broke the rules and was" : "remarks broke the rules and were"} removed (see below). Use what is stored instead.
+              </p>
             ) : (
               <p className="mt-xs text-body-sm text-muted">{points.remarksNote}</p>
             )}
@@ -79,11 +83,21 @@ export function TalkingPoints({ prospectId, view }: { prospectId: string; view: 
                   </li>
                 ))}
               </ol>
+            ) : points.reasonsRemoved ? (
+              <p className="mt-xs text-body-sm text-warning">
+                The AI wrote {points.reasonsRemoved === 1 ? "a reason" : `${points.reasonsRemoved} reasons`}, and the checks removed {points.reasonsRemoved === 1 ? "it" : "all of them"} (see below). Build the case from what is stored.
+              </p>
             ) : (
               <p className="mt-xs text-body-sm text-muted">No strong reason rests on what is stored. Ask the discovery questions first.</p>
             )}
             {!points.guideUsed ? <p className="mt-xs text-body-sm text-warning">The Call Guide was not available, so the reasons rest on the stored data only.</p> : null}
           </div>
+          {points.cautionRemoved ? (
+            <div className="rounded-md border border-warning p-sm">
+              <p className={label}>Fit caution</p>
+              <p className="mt-xs text-body-sm text-body">The AI wrote a caution that broke the rules and was removed; read the stored data yourself.</p>
+            </div>
+          ) : null}
           {points.caution ? (
             <div className="rounded-md border border-warning p-sm">
               <p className={label}>Fit caution</p>
@@ -91,7 +105,14 @@ export function TalkingPoints({ prospectId, view }: { prospectId: string; view: 
             </div>
           ) : null}
           {points.dropped.length ? (
-            <p className="text-body-sm text-muted">Removed by the checks: {points.dropped.join("; ")}.</p>
+            <div className="text-body-sm text-muted">
+              <p>Removed by the checks:</p>
+              <ul className="list-disc pl-lg">
+                {points.dropped.map((line, i) => (
+                  <li key={i}>{line}</li>
+                ))}
+              </ul>
+            </div>
           ) : null}
           {points.basedOn.length ? <p className="text-body-sm text-muted">Based on: {points.basedOn.map((b) => b.label).join(", ")}.</p> : null}
         </>

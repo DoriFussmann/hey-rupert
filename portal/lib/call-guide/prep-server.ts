@@ -38,25 +38,52 @@ function prepTableError(message: string, code?: string) {
 
 const liveCall = (c: Pick<CallRow, "status">) => c.status === "ACCEPTED" || c.status === "PENDING";
 
-/** Every prospect with its next and last call: a light read (no brief) for the picker. */
+/** How far back calls are read for the picker, and the caps that keep the page fast (the id counts listProspects uses). */
+const PICKER_CALL_DAYS = 30;
+const PICKER_CALLS_MAX = 200;
+const PICKER_OTHERS_MAX = 50;
+
+type PickerProspect = Pick<ProspectRow, "id" | "email" | "name" | "company_name" | "status" | "archived_at" | "client_id" | "created_at">;
+type PickerCall = Pick<CallRow, "prospect_id" | "status" | "start_time" | "end_time">;
+const PICKER_PROSPECT_COLUMNS = "id, email, name, company_name, status, archived_at, client_id, created_at";
+
+/**
+ * The picker's rows, a light read (no brief): calls first (still to come and
+ * the last 30 days, newest first, capped), then only the prospects those calls
+ * need, plus the newest open prospects without a recent call (capped).
+ */
 export async function loadPickerProspects(supabase: ServiceClient): Promise<Result<{ rows: PickerInput[] }>> {
-  const { data, error } = await supabase
-    .from("prospects")
-    .select("id, email, name, company_name, status, archived_at, client_id, created_at")
-    .order("created_at", { ascending: false })
-    .limit(300);
-  if (error) return { ok: false, error: tableError(error.message, error.code) };
-  const prospects = (data ?? []) as Pick<ProspectRow, "id" | "email" | "name" | "company_name" | "status" | "archived_at" | "client_id" | "created_at">[];
-  if (!prospects.length) return { ok: true, rows: [] };
-  const { data: calls, error: callError } = await supabase
-    .from("prospect_calls")
-    .select("prospect_id, status, start_time, end_time")
-    .in("prospect_id", prospects.map((p) => p.id))
-    .order("start_time", { ascending: true });
-  if (callError) return { ok: false, error: tableError(callError.message, callError.code) };
-  const byProspect = new Map<string, Pick<CallRow, "prospect_id" | "status" | "start_time" | "end_time">[]>();
-  for (const call of (calls ?? []) as Pick<CallRow, "prospect_id" | "status" | "start_time" | "end_time">[]) {
-    if (call.status === "RESCHEDULED") continue;
+  const since = new Date(Date.now() - PICKER_CALL_DAYS * 86_400_000).toISOString();
+  const [callRead, othersRead] = await Promise.all([
+    supabase
+      .from("prospect_calls")
+      .select("prospect_id, status, start_time, end_time")
+      .gte("start_time", since)
+      .order("start_time", { ascending: false, nullsFirst: false })
+      .limit(PICKER_CALLS_MAX),
+    supabase
+      .from("prospects")
+      .select(PICKER_PROSPECT_COLUMNS)
+      .is("archived_at", null)
+      .is("client_id", null)
+      .neq("status", "not_a_fit")
+      .order("created_at", { ascending: false })
+      .limit(PICKER_OTHERS_MAX),
+  ]);
+  if (callRead.error) return { ok: false, error: tableError(callRead.error.message, callRead.error.code) };
+  if (othersRead.error) return { ok: false, error: tableError(othersRead.error.message, othersRead.error.code) };
+  const calls = ((callRead.data ?? []) as PickerCall[]).filter((call) => call.status !== "RESCHEDULED");
+  const known = new Map(((othersRead.data ?? []) as PickerProspect[]).map((p) => [p.id, p]));
+  const needed = Array.from(new Set(calls.map((call) => call.prospect_id))).filter((id) => !known.has(id)).slice(0, PICKER_CALLS_MAX);
+  if (needed.length) {
+    const { data, error } = await supabase.from("prospects").select(PICKER_PROSPECT_COLUMNS).in("id", needed);
+    if (error) return { ok: false, error: tableError(error.message, error.code) };
+    for (const p of (data ?? []) as PickerProspect[]) known.set(p.id, p);
+  }
+
+  const byProspect = new Map<string, PickerCall[]>();
+  // Oldest first, so the last entry is the latest call.
+  for (const call of [...calls].reverse()) {
     const list = byProspect.get(call.prospect_id);
     if (list) list.push(call);
     else byProspect.set(call.prospect_id, [call]);
@@ -64,7 +91,7 @@ export async function loadPickerProspects(supabase: ServiceClient): Promise<Resu
   const t = Date.now();
   return {
     ok: true,
-    rows: prospects.map((p) => {
+    rows: Array.from(known.values()).map((p) => {
       const mine = byProspect.get(p.id) ?? [];
       const next = mine.filter(liveCall).find((c) => c.start_time && Date.parse(c.end_time ?? c.start_time) > t) ?? null;
       const last = mine[mine.length - 1] ?? null;
@@ -115,8 +142,11 @@ export async function loadCompany(supabase: ServiceClient, prospectId: string): 
   const problems: string[] = [];
 
   const t = Date.now();
-  const shown = c.calls.filter((call) => call.status !== "RESCHEDULED");
-  const latest = shown[0] ?? c.calls[0] ?? null;
+  // Newest first, a call with no start time last (Postgres sorts nulls first in a descending order).
+  const byStart = (a: CallRow, b: CallRow) => (b.start_time ? Date.parse(b.start_time) : -Infinity) - (a.start_time ? Date.parse(a.start_time) : -Infinity) || 0;
+  const all = [...c.calls].sort(byStart);
+  const shown = all.filter((call) => call.status !== "RESCHEDULED");
+  const latest = shown[0] ?? all[0] ?? null;
   const next = [...shown].reverse().find((call) => liveCall(call) && call.start_time && Date.parse(call.end_time ?? call.start_time) > t) ?? null;
   const last = shown.find((call) => call.status === "ACCEPTED" && call.start_time && Date.parse(call.start_time) <= t) ?? null;
 
@@ -211,6 +241,9 @@ export async function loadCallPrep(supabase: ServiceClient, prospectId: string):
 }
 
 const PREP_TIMEOUT_MS = 120_000;
+
+/** A run whose claim on the row was taken by a newer run: it writes nothing. */
+export const REPLACED = "Another run replaced this one while it was writing. Reload the page to see its talking points.";
 
 const PREP_TOOL: ClaudeTool = {
   name: "save_call_prep",
@@ -318,12 +351,14 @@ export async function writeCallPrep(supabase: ServiceClient, prospectId: string,
     const points = cleanCallPrep(result.input, { items, context: `${prepFactLines(company.groups)}\n${guide.text}`, guideUsed: Boolean(guide.text) });
     const inputs: PrepInputs = { ...company.inputs, guideVersion: guide.version };
     const at = now();
-    const { error } = await supabase
+    const { data: written, error } = await supabase
       .from("call_prep")
       .update({ points, status: "done", error: null, written_at: at, written_by: actor, prompt_version: prompt.value.version, inputs, updated_at: at })
       .eq("prospect_id", prospectId)
-      .eq("started_at", startedAt);
+      .eq("started_at", startedAt)
+      .select("prospect_id");
     if (error) return fail(prepTableError(error.message, error.code));
+    if (!written?.length) return { ok: false, error: REPLACED };
     return { ok: true };
   } catch (err) {
     return fail(err instanceof Error ? err.message : "Writing the talking points failed.");

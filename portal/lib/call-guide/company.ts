@@ -10,7 +10,6 @@ import {
   answerText,
   estimateReady,
   filtersLine,
-  formatWhen,
   type FormAnswer,
   type MatchEstimate,
   type ProspectBrief,
@@ -54,7 +53,7 @@ const OUT = new Set(["not_a_fit"]);
  * (newest call or record first). Archived and Not a Fit are left out; a
  * converted prospect only shows while a call is still to come.
  */
-export function pickerOptions(rows: PickerInput[], ctx: { nowMs: number; today: string; timeZone: string; dayOf: (iso: string) => string }): PickerOption[] {
+export function pickerOptions(rows: PickerInput[], ctx: { nowMs: number; today: string; dayOf: (iso: string) => string; when: (iso: string) => string }): PickerOption[] {
   const soon: { option: PickerOption; at: number }[] = [];
   const other: { option: PickerOption; at: number }[] = [];
   for (const row of rows) {
@@ -66,15 +65,35 @@ export function pickerOptions(rows: PickerInput[], ctx: { nowMs: number; today: 
     const today = last?.start && ctx.dayOf(last.start) === ctx.today ? last : null;
     const call = next ?? today;
     if (call?.start) {
-      soon.push({ option: { id: row.id, label, group: "soon", callLabel: formatWhen(call.start, null, ctx.timeZone) }, at: Date.parse(call.start) });
+      soon.push({ option: { id: row.id, label, group: "soon", callLabel: ctx.when(call.start) }, at: Date.parse(call.start) });
     } else {
       const at = Date.parse(row.lastCall?.start ?? "") || Date.parse(row.createdAt) || 0;
-      other.push({ option: { id: row.id, label, group: "other", callLabel: row.lastCall?.start ? formatWhen(row.lastCall.start, null, ctx.timeZone) : null }, at });
+      other.push({ option: { id: row.id, label, group: "other", callLabel: row.lastCall?.start ? ctx.when(row.lastCall.start) : null }, at });
     }
   }
   soon.sort((a, b) => a.at - b.at);
   other.sort((a, b) => b.at - a.at);
   return [...soon, ...other].map((entry) => entry.option);
+}
+
+/**
+ * Formatters for a list: each Intl.DateTimeFormat is built once (building one
+ * per row is slow; see STATUS "Speed"). `when` gives the same text as
+ * formatWhen(start, null, timeZone); `dayOf` gives "YYYY-MM-DD".
+ */
+export function listFormatters(timeZone: string) {
+  const day = new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", timeZone });
+  const time = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone });
+  const zone = new Intl.DateTimeFormat("en-US", { timeZoneName: "short", timeZone });
+  const ymd = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" });
+  return {
+    when: (iso: string) => {
+      const date = new Date(iso);
+      const name = zone.formatToParts(date).find((p) => p.type === "timeZoneName")?.value ?? "";
+      return `${day.format(date)}, ${time.format(date)} ${name}`.trim();
+    },
+    dayOf: (iso: string) => ymd.format(new Date(iso)),
+  };
 }
 
 // ---------------------------------------------------------------------------
