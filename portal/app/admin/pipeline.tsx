@@ -3,6 +3,7 @@ import { ChevronDown } from "@/components/chevron";
 import { StagePill } from "@/components/stage-pill";
 import { NudgeButton } from "@/app/admin/clients/[id]/nudge-button";
 import { FollowUpCell, SnoozeButton, type FollowUpView } from "@/app/admin/pipeline-follow-up";
+import { ChanceCell, type EstimateView } from "@/app/admin/pipeline-estimate";
 import { AddPotentialButton } from "@/app/admin/potential-add";
 import { ProspectRow } from "@/app/admin/prospect-row-actions";
 import {
@@ -19,6 +20,7 @@ import {
   type PipelineItem,
   type PipelineStage,
 } from "@/lib/pipeline/core";
+import { currentEstimate, estimatesByPerson, type Estimate } from "@/lib/pipeline/estimate";
 import { followUpView } from "@/lib/pipeline/view";
 import { nextActionText } from "@/lib/progress";
 import { STATUS_LABEL, dayIn, formatWhen, sourceTag, type SourceTag } from "@/lib/prospects/core";
@@ -45,6 +47,8 @@ type Row = {
   nudge: boolean;
   /** The welcome email, per person it was sent to. Client rows only. */
   welcome: WelcomeLine[];
+  /** The admin's conversion estimate and its history. */
+  estimate: EstimateView;
 };
 
 const clientPerson = (client: Client) => [client.first_name, client.last_name].filter(Boolean).join(" ") || client.founder_name || "";
@@ -54,7 +58,26 @@ export function pipelineClients(clients: Client[]): Client[] {
   return clients.filter((client) => !client.archived_at && !client.is_test_pilot && !isKickoffReady(client));
 }
 
-function buildRows(prospects: ProspectListItem[], clients: Client[], items: PipelineItem[], nudgeable: string[], today: string, welcome: Record<string, WelcomeLine[]>): Row[] {
+const historyFormat = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: ADMIN_TIME_ZONE });
+
+function estimateView(person: EstimateView["person"], who: string, mine: Estimate[]): EstimateView {
+  return {
+    person,
+    who,
+    current: currentEstimate(mine)?.percent ?? null,
+    history: mine.map((e) => ({ id: e.id, percent: e.percent, when: historyFormat.format(new Date(e.createdAt)) })),
+  };
+}
+
+function buildRows(
+  prospects: ProspectListItem[],
+  clients: Client[],
+  items: PipelineItem[],
+  nudgeable: string[],
+  today: string,
+  welcome: Record<string, WelcomeLine[]>,
+  estimates: Map<string, Estimate[]>,
+): Row[] {
   const byPerson = groupByPerson(items);
   const now = Date.now();
   const rows: Row[] = [];
@@ -81,6 +104,7 @@ function buildRows(prospects: ProspectListItem[], clients: Client[], items: Pipe
       prospect: p,
       nudge: false,
       welcome: [],
+      estimate: estimateView(person, p.name || p.email, estimates.get(personKey(person)) ?? []),
     });
   }
   for (const client of pipelineClients(clients)) {
@@ -102,14 +126,15 @@ function buildRows(prospects: ProspectListItem[], clients: Client[], items: Pipe
       client,
       nudge: nudgeable.includes(client.id),
       welcome: welcome[client.id] ?? [],
+      estimate: estimateView(person, who, estimates.get(personKey(person)) ?? []),
     });
   }
   return rows;
 }
 
 const th = "px-lg py-sm font-medium";
-/** Person, Company, Call or Onboarding, Source, Next Step, Follow Up, Actions. */
-const COLUMN_WIDTHS = ["16%", "10%", "15%", "8%", "20%", "15%", "16%"];
+/** Person, Company, Call or Onboarding, Source, Next Step, Chance, Follow Up, Actions. */
+const COLUMN_WIDTHS = ["15%", "10%", "14%", "8%", "18%", "7%", "13%", "15%"];
 const openLink = "rounded-md border border-border bg-surface px-sm py-xs text-body-sm text-secondary no-underline transition-colors duration-hover hover:text-heading";
 
 function PersonCell({ row }: { row: Row }) {
@@ -224,6 +249,9 @@ function PipelineRow({ row }: { row: Row }) {
       <StandsCell row={row} />
       <SourceCell source={row.source} />
       <NextStepCell row={row} />
+      <td className="px-lg py-md">
+        <ChanceCell view={row.estimate} />
+      </td>
       <td className="px-lg py-md">
         <FollowUpCell view={row.view} />
       </td>
@@ -347,8 +375,11 @@ export function Pipeline({
   items,
   nudgeable,
   welcome = {},
+  estimates = [],
+  estimateProspects = [],
   prospectError,
   itemsError,
+  estimatesError,
 }: {
   prospects: ProspectListItem[];
   clients: Client[];
@@ -356,11 +387,15 @@ export function Pipeline({
   nudgeable: string[];
   /** Client id → the welcome email's status per person. */
   welcome?: Record<string, WelcomeLine[]>;
+  /** Conversion estimates, and the prospects they were made on (to follow a prospect who became a client). */
+  estimates?: Estimate[];
+  estimateProspects?: { id: string; clientId: string | null }[];
   prospectError?: string;
   itemsError?: string;
+  estimatesError?: string;
 }) {
   const today = dayIn(ADMIN_TIME_ZONE);
-  const rows = buildRows(prospects, clients, items, nudgeable, today, welcome);
+  const rows = buildRows(prospects, clients, items, nudgeable, today, welcome, estimatesByPerson(estimates, estimateProspects));
   const open = new Set(rows.map((row) => row.key));
   const closed = prospects.filter((p) => !open.has(`prospect:${p.id}`));
 
@@ -378,6 +413,7 @@ export function Pipeline({
           <AddPotentialButton />
         </div>
         {prospectError ? <p className="border-b border-border px-lg py-md text-body-sm text-error">{prospectError}</p> : null}
+        {estimatesError ? <p className="border-b border-border px-lg py-md text-body-sm text-error">{estimatesError}</p> : null}
         {rows.length === 0 ? (
           <p className="px-lg py-lg text-body-sm text-muted">No one in the pipeline right now.</p>
         ) : (
@@ -409,6 +445,7 @@ export function Pipeline({
                           <th className={th}>{stage === "link_sent" ? "Onboarding" : "Call"}</th>
                           <th className={th}>Source</th>
                           <th className={th}>Next Step</th>
+                          <th className={th}>Chance</th>
                           <th className={th}>Follow Up</th>
                           <th className={`${th} text-right`}>Actions</th>
                         </tr>

@@ -1,0 +1,65 @@
+import { ChevronDown } from "@/components/chevron";
+import { ScorecardBody } from "@/app/admin/pipeline-estimate";
+import { MIN_SCORED, peopleWithEstimates, scorecard, type ClientFacts, type Estimate, type ProspectFacts } from "@/lib/pipeline/estimate";
+import type { ProspectListItem } from "@/lib/prospects/server";
+import type { Client } from "@/lib/types";
+
+const clientName = (client: Client) =>
+  [client.first_name, client.last_name].filter(Boolean).join(" ") || client.founder_name || client.company_name || client.email || "Client";
+
+/**
+ * How Good Are My Estimates: the admin's conversion estimates against what
+ * happened. Folded, closed by default, under the Sales Pipeline.
+ */
+export function EstimateScorecard({
+  estimates,
+  estimateProspects,
+  prospects,
+  clients,
+  error,
+}: {
+  estimates: Estimate[];
+  /** The prospects the estimates were made on, archived and converted ones included. */
+  estimateProspects: ProspectFacts[];
+  /** The pipeline's prospects (no client yet). */
+  prospects: ProspectListItem[];
+  clients: Client[];
+  error?: string;
+}) {
+  // Test pilots and match sandboxes are not sales.
+  const clientFacts: ClientFacts[] = clients
+    .filter((client) => !client.is_test_pilot && !client.is_match_sandbox)
+    .map((client) => ({
+      id: client.id,
+      name: clientName(client),
+      archived: Boolean(client.archived_at),
+      service_order_agreed_at: client.service_order_agreed_at ?? null,
+      payment_received_at: client.payment_received_at ?? null,
+    }));
+  const known = new Set(estimateProspects.map((p) => p.id));
+  const prospectFacts: ProspectFacts[] = [
+    ...estimateProspects,
+    ...prospects
+      .filter((p) => !known.has(p.id))
+      .map((p) => ({ id: p.id, name: p.name || p.email, status: p.status, archived: Boolean(p.archived_at), clientId: p.client_id })),
+  ];
+  const card = scorecard(peopleWithEstimates(estimates, prospectFacts, clientFacts));
+
+  return (
+    <details className="group/score mb-lg rounded-card border border-border bg-surface">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-sm px-lg py-md transition-colors duration-hover hover:bg-background">
+        <div>
+          <h2 className="text-h4">How Good Are My Estimates</h2>
+          <p className="text-body-sm text-muted">
+            {card.first.tooFew ? `${card.first.people} of ${MIN_SCORED} closed deals scored so far.` : `${card.first.people} closed deals scored.`} {card.coverage.withEstimate} of{" "}
+            {card.coverage.open} in the pipeline have an estimate.
+          </p>
+        </div>
+        <ChevronDown className="h-4 w-4 transition-transform duration-hover group-open/score:rotate-180" />
+      </summary>
+      <div className="border-t border-border px-lg py-md">
+        {error ? <p className="text-body-sm text-error">{error}</p> : <ScorecardBody card={card} />}
+      </div>
+    </details>
+  );
+}
