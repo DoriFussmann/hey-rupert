@@ -455,3 +455,9 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
 - **Rejected:** follow-up columns on both `prospects` and `clients` (two code paths, no history); reusing `check_back_on` (prospects only); a new status per stage (the outcome form was not being filled in, so a stage that needs logging would be wrong most of the time); auto-sending the nudge (emails real people unseen).
 - **Ideas offered, awaiting a go / no-go:** a form to add a call set by email (S); a no-show or cancelled call sets a follow-up for the next day (S); source through to close on client rows (S to M).
 
+
+## 2026-12-16 · Email senders
+- **Found** (live data, 2026-12-15): Workspace has 14 Rupert inboxes; Instantly had 13 of them, all on "Rupert Outreach December 2026"; the app emailed clients from two addresses (team@heyrupert.com untracked, dori@updates.heyrupert.com tracked) and the admin from team@heyrupert.com.
+- **Decided (CEO):** every client email from dori@heyrupert.com; every email to the CEO from dori@updates.heyrupert.com to dori@thenightventures.com; keep open and click tracking on client updates; dori@heyrupert.com added to Instantly and to the Rupert campaign (by the CEO).
+- **Decided (Claude):** two optional settings instead of changing what the existing ones mean: `ADMIN_EMAIL_FROM` and `EMAIL_REPLY_TO` (#356). Reply-to stays dori@heyrupert.com so clients never see the thenightventures.com address. Tracked updates and the newsletter moved to dori@heyrupert.com the same day, once the CEO had switched tracking on for heyrupert.com in Resend (CEO: accepts that sign-in and agreement links are tracked too; newsletter moves as well).
+- **Watch:** cold outreach, the newsletter and client email now share dori@heyrupert.com; inbox test sends go to the thenightventures.com address unless a client's test recipient is set.
