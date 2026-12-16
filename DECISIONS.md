@@ -508,3 +508,13 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
 - **Decided (Claude):** the tour renders the real components with sample data, never look-alike pages. It shows only at stage `sow` (a client further along with no confirmation date must not see it). Estimates are scored on the first one, with the latest as a toggle. Add Client fills from the stored brief, with no new AI call.
 - **Decided (CEO, later the same day):** only estimates made before the onboarding link went out are scored; a deal with no movement for 45 days counts as lost.
 - **Decided (Claude):** "no movement" also needs no next step ahead (an open follow-up due today or later, or an upcoming call), so a deal that is simply waiting for an agreed date is not written off.
+
+- **Open, for the CEO:** whether an estimate entered after the link was sent should count; whether a quiet deal should count as lost after a set time.
+
+## 2026-12-16 · Soft Launch: the client's email can be edited before release
+- **Decided (CEO):** the email shown by "Release summary + Go Live" must be editable before it is sent.
+- **Decided (Claude):**
+  - Subject and body are edited in the preview; the confirmed text is stored with the release and sent word for word, so a held email goes later as written (its numbers are those of the preview).
+  - Two nullable columns on `soft_launch_reviews` rather than passing the text straight to the send: a held email would otherwise lose the edit silently.
+  - Undo Summary discards the edit: the next preview starts from that day's numbers.
+- **Alternatives rejected:** editing the template in Forms → Emails (changes every client's email, and the numbers are tokens); only the existing note field (adds a paragraph, can't change a line).
