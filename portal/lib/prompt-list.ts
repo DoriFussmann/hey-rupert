@@ -8,6 +8,7 @@ export const PROMPT_GROUPS: PromptGroup[] = ["Prospects", "Intake", "Company and
 export const PROMPT_LIST = [
   { key: "prospect_brief", title: "Prospect Brief (Before a Call)", group: "Prospects" },
   { key: "prospect_follow_up", title: "Prospect Follow-Up Email", group: "Prospects" },
+  { key: "call_review", title: "Call Review (After a Call)", group: "Prospects" },
   { key: "intake_interviewer", title: "Intake Interviewer", group: "Intake" },
   { key: "intake_summary", title: "Intake Summary (Founder Reviews)", group: "Intake" },
   { key: "intake_brief", title: "Intake Brief (For Rupert)", group: "Intake" },
