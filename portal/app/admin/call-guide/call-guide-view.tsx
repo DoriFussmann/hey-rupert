@@ -46,12 +46,15 @@ export function CallGuideView({
   changedOn,
   changedBy,
   history,
+  aside = null,
 }: {
   content: string;
   version: number | null;
   changedOn: string | null;
   changedBy: string | null;
   history: HistoryRow[];
+  /** The chosen company's panel: beside the script on a wide screen, above it on a narrow window or phone. */
+  aside?: React.ReactNode;
 }) {
   const [mode, setMode] = useState<"read" | "edit">("read");
   const guide = useMemo(() => parseCallGuide(content), [content]);
@@ -88,12 +91,12 @@ export function CallGuideView({
           {notes.length} {notes.length === 1 ? "fact is" : "facts are"} still marked CONFIRM in the text. Settle {notes.length === 1 ? "it" : "them"} in Edit before relying on this guide.
         </p>
       ) : null}
-      {mode === "read" ? <ReadView guide={guide} /> : <EditView content={content} history={history} />}
+      {mode === "read" ? <ReadView guide={guide} aside={aside} /> : <EditView content={content} history={history} />}
     </div>
   );
 }
 
-function ReadView({ guide }: { guide: ReturnType<typeof parseCallGuide> }) {
+function ReadView({ guide, aside }: { guide: ReturnType<typeof parseCallGuide>; aside: React.ReactNode }) {
   const [open, setOpen] = useState<Set<string>>(() => new Set(guide.sections.map((section) => section.id)));
   const [current, setCurrent] = useState<string | null>(guide.sections[0]?.id ?? null);
   const [menu, setMenu] = useState(false);
@@ -156,8 +159,12 @@ function ReadView({ guide }: { guide: ReturnType<typeof parseCallGuide> }) {
   );
 
   return (
-    <div className="lg:grid lg:grid-cols-[240px_minmax(0,1fr)] lg:gap-xl">
-      <aside className="hidden lg:block">
+    // With a company: three columns on a wide screen (sections, script, company);
+    // below that the company sits above the script, so it is the first thing on a phone.
+    <div
+      className={`lg:grid lg:grid-cols-[240px_minmax(0,1fr)] lg:gap-xl ${aside ? "xl:grid-cols-[200px_minmax(0,1fr)_minmax(320px,400px)] xl:gap-lg" : ""}`}
+    >
+      <aside className={`hidden lg:col-start-1 lg:row-start-1 lg:block ${aside ? "lg:row-span-2 xl:row-span-1" : ""}`}>
         <nav aria-label="Call sections" className="sticky top-20 max-h-[calc(100vh-6rem)] overflow-y-auto rounded-card border border-border bg-surface p-sm">
           {list}
           <button
@@ -170,7 +177,13 @@ function ReadView({ guide }: { guide: ReturnType<typeof parseCallGuide> }) {
         </nav>
       </aside>
 
-      <div className="min-w-0 space-y-md">
+      {aside ? (
+        <div className="mb-lg min-w-0 lg:col-start-2 lg:row-start-1 lg:mb-0 xl:col-start-3">
+          <div className="xl:sticky xl:top-20 xl:max-h-[calc(100vh-6rem)] xl:overflow-y-auto">{aside}</div>
+        </div>
+      ) : null}
+
+      <div className={`min-w-0 space-y-md lg:col-start-2 ${aside ? "lg:row-start-2 xl:row-start-1" : "lg:row-start-1"}`}>
         {guide.intro ? <MarkdownBody content={guide.intro} emptyLabel="" className="sow-markdown max-w-prose text-body-sm text-muted" /> : null}
         {guide.sections.map((section) => {
           const expanded = open.has(section.id);
