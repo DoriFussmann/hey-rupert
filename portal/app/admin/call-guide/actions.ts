@@ -6,6 +6,7 @@ import { isServiceRoleConfigured } from "@/lib/env";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { callGuideProblems } from "@/lib/call-guide/core";
 import { saveCallGuideVersion } from "@/lib/call-guide/server";
+import { writeCallPrep } from "@/lib/call-guide/prep-server";
 
 export type SaveCallGuideResult = { ok: true; version: number; unchanged: boolean } | { ok: false; error: string };
 
@@ -22,4 +23,18 @@ export async function saveCallGuide(content: string, note = ""): Promise<SaveCal
   if (!saved.ok) return saved;
   revalidatePath("/admin/call-guide");
   return { ok: true, version: saved.value.version, unchanged: saved.value.unchanged };
+}
+
+export type TalkingPointsResult = { ok: true } | { ok: false; error: string };
+
+/** Writes (or rewrites) the talking points for one company. Saved on the page; nothing is sent. */
+export async function writeTalkingPoints(prospectId: string): Promise<TalkingPointsResult> {
+  const { user, role } = await getAuthContext();
+  if (!user || role !== "admin") return { ok: false, error: "You do not have permission to do that." };
+  if (!isServiceRoleConfigured()) return { ok: false, error: "Service role key is not configured." };
+  if (typeof prospectId !== "string" || !/^[0-9a-f-]{36}$/i.test(prospectId)) return { ok: false, error: "Pick a company first." };
+
+  const result = await writeCallPrep(createServiceClient(), prospectId, user.email ?? null);
+  revalidatePath("/admin/call-guide");
+  return result.ok ? { ok: true } : { ok: false, error: result.error };
 }
