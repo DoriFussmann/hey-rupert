@@ -60,10 +60,10 @@ function done<T>(result: { ok: true; value: T } | { ok: false; error: string }) 
 }
 
 /** Release summary + Go Live, with the note as typed: 30 a day from the later of day 11 and the next sending day not loaded yet, and the client's summary (sent now when day 10's sending is done). */
-export async function releaseAndGoLiveAction(clientId: string, note: string, from: string | null) {
+export async function releaseAndGoLiveAction(clientId: string, note: string, from: string | null, edit?: { subject: string; body: string } | null) {
   const access = await softLaunchAccess(clientId);
   if (!access.ok) return access;
-  return done(await releaseAndGoLive(access.supabase, access.clientId, access.by, note, from));
+  return done(await releaseAndGoLive(access.supabase, access.clientId, access.by, note, from, edit ?? undefined));
 }
 
 export async function undoGoLiveAction(clientId: string) {
@@ -90,8 +90,8 @@ export async function previewSoftLaunchEmailAction(clientId: string, note: strin
   if (!access.ok) return access;
   const rendered = await previewClientSummary(access.supabase, access.clientId, note);
   if (!rendered.ok) return { ok: false as const, error: rendered.error };
-  const { to, subject, body, variant, summary, from, final } = rendered.value;
-  return { ok: true as const, value: { to, subject, body, variant, summary, from, final } };
+  const { to, subject, body, variant, summary, from, final, edited } = rendered.value;
+  return { ok: true as const, value: { to, subject, body, variant, summary, from, final, edited } };
 }
 
 /** Saves Rupert's note on a client's plan (a wave, a pause); empty clears it. */

@@ -21,7 +21,10 @@ type Props = {
   summary: { approved: boolean; sent: boolean; effect: string; undoable: boolean; by: string | null; note: string };
 };
 
-type Preview = { to: string; subject: string; body: string; variant: string; summary: string[]; from: string | null; final: boolean };
+type Preview = { to: string; subject: string; body: string; variant: string; summary: string[]; from: string | null; final: boolean; edited?: boolean };
+const SUBJECT_MAX = 200;
+const BODY_MAX = 10000;
+const FIELD = "mt-[2px] block w-full rounded-md border border-border bg-surface px-sm py-xs text-[13px] text-heading";
 
 /**
  * Rupert's one action for a client, "Release summary + Go Live": the preview of the client's email
@@ -34,6 +37,9 @@ export function SoftLaunchControls({ clientId, company, tableReady, testPilot, w
   const [message, setMessage] = useState<{ error: boolean; text: string } | null>(null);
   const [note, setNote] = useState(summary.note);
   const [preview, setPreview] = useState<Preview | null>(null);
+  // The client's email as Rupert words it in the preview: what he confirms is sent word for word.
+  const [subject, setSubject] = useState("");
+  const [body, setBody] = useState("");
 
   const released = goLive.approved && (testPilot || summary.approved || summary.sent);
   const needsSummary = !testPilot && !summary.approved && !summary.sent;
@@ -62,21 +68,33 @@ export function SoftLaunchControls({ clientId, company, tableReady, testPilot, w
     try {
       const result = await previewSoftLaunchEmailAction(clientId, note);
       if (!result.ok) setMessage({ error: true, text: result.error });
-      else setPreview(result.value);
+      else {
+        setPreview(result.value);
+        setSubject(result.value.subject);
+        setBody(result.value.body);
+      }
+    } catch (err) {
+      setMessage({ error: true, text: err instanceof Error ? err.message : String(err) });
     } finally {
       setBusy(false);
     }
   }
+
+  // Editable only in the release's own preview (the summary not released yet).
+  const canEdit = Boolean(preview) && needsSummary;
+  const emailEdited = canEdit && preview !== null && (subject.trim() !== preview.subject.trim() || body.replace(/\r\n/g, "\n").trim() !== preview.body.trim());
+  const emailEmpty = canEdit && (!subject.trim() || !body.trim());
 
   async function release() {
     const parts = [
       goLive.approved ? "" : goLive.effect.replace(/^Approving now: /, "Go Live: "),
       needsSummary ? `Client summary: ${summary.effect.replace(/^Releasing /, "it ")}` : testPilot ? "Test Pilot client: Go Live only, no client email." : "",
       goLive.continuingSent && !goLive.approved ? "The client was already emailed that they continue at 15 a day: tell them about the full pace yourself, separately." : "",
+      emailEdited ? "The client's email goes with your edits, word for word." : "",
     ].filter(Boolean);
     if (!(await askConfirm(`Release summary + Go Live for ${company}? ${parts.join(" ")}`))) return;
     await run(
-      () => releaseAndGoLiveAction(clientId, note, preview?.from ?? goLive.from),
+      () => releaseAndGoLiveAction(clientId, note, preview?.from ?? goLive.from, emailEdited ? { subject, body } : null),
       (value) => {
         const v = value as { sent?: boolean; reason?: string } | undefined;
         return v?.sent ? "Released: Go Live approved and the client summary sent." : `Released.${v?.reason ? ` ${v.reason}` : ""}`;
@@ -133,7 +151,7 @@ export function SoftLaunchControls({ clientId, company, tableReady, testPilot, w
             Release summary + Go Live…
           </button>
         ) : (
-          <button type="button" className={PRIMARY} disabled={busy || !tableReady || Boolean(wait)} title={wait ?? undefined} onClick={release}>
+          <button type="button" className={PRIMARY} disabled={busy || !tableReady || Boolean(wait) || emailEmpty} title={wait ?? (emailEmpty ? "The email needs a subject and a body." : undefined)} onClick={release}>
             {needsSummary ? "Confirm: Release summary + Go Live" : testPilot ? "Approve Go Live" : "Release summary + Go Live"}
           </button>
         )}
@@ -177,9 +195,45 @@ export function SoftLaunchControls({ clientId, company, tableReady, testPilot, w
             <p className="text-[12px] text-secondary">
               Client email · to {preview.to} · {preview.variant === "live" ? "Live at full pace" : "continuing at 15 a day"}
               {preview.final ? "" : " · numbers as of now; final numbers after day 10"}
+              {preview.edited ? " · as you edited it" : ""}
             </p>
-            <p className="mt-xs font-medium text-heading">{preview.subject}</p>
-            <pre className="mt-xs whitespace-pre-wrap font-sans text-[13px] text-[#2D2D2D]">{preview.body}</pre>
+            {canEdit ? (
+              <>
+                <label className="mt-xs block">
+                  <span className="text-[12px] text-secondary">Subject</span>
+                  <input type="text" className={`${FIELD} font-medium`} maxLength={SUBJECT_MAX} value={subject} disabled={busy} onChange={(e) => setSubject(e.target.value)} />
+                </label>
+                <label className="mt-xs block">
+                  <span className="text-[12px] text-secondary">Email (edit anything; lines starting with &ldquo;- &rdquo; become bullets, a web address becomes a link)</span>
+                  <textarea className={`${FIELD} font-sans leading-relaxed`} rows={Math.min(40, Math.max(16, body.split("\n").length + 2))} maxLength={BODY_MAX} value={body} disabled={busy} onChange={(e) => setBody(e.target.value)} />
+                </label>
+                <p className="mt-[2px] flex flex-wrap items-center gap-sm text-[12px] text-secondary">
+                  {emailEdited ? (
+                    <>
+                      <span className="text-warning">Edited: the client gets this text word for word, numbers included. Changing the note or cancelling discards the edits.</span>
+                      <button
+                        type="button"
+                        className={BUTTON}
+                        disabled={busy}
+                        onClick={() => {
+                          setSubject(preview.subject);
+                          setBody(preview.body);
+                        }}
+                      >
+                        Reset to generated
+                      </button>
+                    </>
+                  ) : (
+                    <span>Not edited: the email goes as generated.</span>
+                  )}
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="mt-xs font-medium text-heading">{preview.subject}</p>
+                <pre className="mt-xs whitespace-pre-wrap font-sans text-[13px] text-[#2D2D2D]">{preview.body}</pre>
+              </>
+            )}
           </div>
           <div>
             <p className="text-[12px] text-secondary">

@@ -13,6 +13,7 @@ import {
   adminEmail,
   releasePlan,
   resultsLines,
+  cleanEmailEdit,
   clientEmailDueAtApproval,
   clientEmailValues,
   commitment,
@@ -73,8 +74,13 @@ function asReview(row: Row | null | undefined): SoftLaunchReview {
     gateSentAt: s(row.gate_sent_at),
     clientEmailSentAt: s(row.client_email_sent_at),
     clientEmailVariant: variant,
+    emailSubject: s(row.client_email_subject),
+    emailBody: s(row.client_email_body),
   };
 }
+
+export const SOFT_LAUNCH_EDIT_SQL_MISSING = "Editing the client's email needs portal/supabase/soft_launch_email_edit.sql: run it in the Supabase SQL editor, or release the email as generated.";
+const editColumnsMissing = (message: string) => /client_email_(subject|body)/.test(message);
 
 /** Every review (or one client's). A missing table is said as such: the caller treats it as "nothing approved". */
 async function loadReviews(supabase: ServiceClient, clientId?: string): Promise<Result<Map<string, SoftLaunchReview>>> {
@@ -229,7 +235,8 @@ async function oneRow(supabase: ServiceClient, clientId: string, now = Date.now(
 
 async function upsertReview(supabase: ServiceClient, clientId: string, patch: Row) {
   const { error } = await supabase.from("soft_launch_reviews").upsert({ client_id: clientId, ...patch, updated_at: new Date().toISOString() }, { onConflict: "client_id" });
-  return error ? { ok: false as const, error: tableError(error) } : { ok: true as const };
+  // The edit's columns first: PostgREST names a missing column with the table, which reads as "table missing".
+  return error ? { ok: false as const, error: editColumnsMissing(error.message) ? SOFT_LAUNCH_EDIT_SQL_MISSING : tableError(error) } : { ok: true as const };
 }
 
 /** Writes settings.full_pace_from only while it still holds `expected` (null: not approved), so two clicks can't both win. */
@@ -288,6 +295,8 @@ export async function releaseAndGoLive(
   note: unknown,
   /** The first full-pace day Rupert saw (the preview's, or the page's): refused if it moved since. */
   expectedFrom: unknown,
+  /** The client's email as Rupert edited it in the preview ({ subject, body }); nothing: the generated email. */
+  edit?: unknown,
   now = Date.now(),
 ): Promise<Result<{ from: string | null; sent: boolean; reason?: string }>> {
   const loaded = await oneRow(supabase, clientId, now);
@@ -299,6 +308,9 @@ export async function releaseAndGoLive(
   if (expectedFrom !== shown) return { ok: false, error: `The start day changed (now ${shown ? dayText(shown) : "none"}): preview again.` };
   const at = new Date(now).toISOString();
   const from = plan.goLive ? row.wouldStart : row.fullPaceFrom;
+  // Rupert's wording, saved with the release: a held email (paused, switched off) goes later as he wrote it.
+  const edited = plan.summary ? cleanEmailEdit(edit) : null;
+  if (plan.summary && edit != null && !edited) return { ok: false, error: "The edited email needs a subject and a body." };
   if (plan.goLive) {
     const set = await setFullPaceFrom(supabase, clientId, null, row.wouldStart);
     if (!set.ok) return set;
@@ -306,6 +318,9 @@ export async function releaseAndGoLive(
   const patch: Row = {};
   if (plan.goLive) Object.assign(patch, { go_live_approved_at: at, go_live_approved_by: by, full_pace_from: row.wouldStart });
   if (plan.summary) Object.assign(patch, { summary_approved_at: at, summary_approved_by: by, client_note: cleanNote(note) });
+  // The two columns only when used (an edit, or an older one to clear), so a release without edits needs no SQL.
+  if (edited) Object.assign(patch, { client_email_subject: edited.subject, client_email_body: edited.body });
+  else if (plan.summary && (row.review.emailSubject || row.review.emailBody)) Object.assign(patch, { client_email_subject: null, client_email_body: null });
   const saved = await upsertReview(supabase, clientId, patch);
   if (!saved.ok) {
     if (!plan.goLive) return saved;
@@ -337,6 +352,9 @@ export async function undoSummary(supabase: ServiceClient, clientId: string): Pr
     .select("client_id");
   if (error) return { ok: false, error: tableError(error) };
   if (!data?.length) return { ok: false, error: "The client summary was already sent: it can't be undone." };
+  // Rupert's edit goes with the release it was made for: the next preview starts from the numbers of its day.
+  // Best effort (the columns may not exist): a release always sets or clears them itself.
+  await supabase.from("soft_launch_reviews").update({ client_email_subject: null, client_email_body: null }).eq("client_id", clientId).is("client_email_sent_at", null).is("summary_approved_at", null);
   return { ok: true, value: null };
 }
 
@@ -398,17 +416,20 @@ function renderFrom(row: SoftLaunchRow, client: Row, template: { subject: string
  * Live would start, or its approved day), with the client's own numbers (released replies only) as
  * the summary counts them. Sends nothing.
  */
-export async function previewClientSummary(supabase: ServiceClient, clientId: string, note?: unknown): Promise<Result<Rendered & { summary: string[]; from: string | null; final: boolean }>> {
+export async function previewClientSummary(supabase: ServiceClient, clientId: string, note?: unknown): Promise<Result<Rendered & { summary: string[]; from: string | null; final: boolean; edited: boolean }>> {
   const loaded = await oneRow(supabase, clientId);
   if (!loaded.ok) return loaded;
   const { row } = loaded.value;
   const [client, settings] = await Promise.all([loadClientRow(supabase, clientId), loadEmailSettings(supabase)]);
   const rendered = renderFrom(row, client, settings.templates[SOFT_LAUNCH_SUMMARY_KEY], settings.signature, note === undefined ? row.review.note : cleanNote(note), true);
   if (!rendered.ok) return rendered;
-  const { clientResults, ...email } = rendered.value;
+  const { clientResults, ...generated } = rendered.value;
+  // Released with Rupert's wording: that is the email (as sent, or as it will go).
+  const edited = Boolean((row.review.summaryApprovedAt || row.review.clientEmailSentAt) && row.review.emailSubject && row.review.emailBody);
+  const email = edited ? { ...generated, subject: String(row.review.emailSubject), body: String(row.review.emailBody) } : generated;
   // `from`: the first full-pace day the email names (the release refuses if it moved). `final`: day 10's sending is done.
   const from = row.fullPaceFrom ?? row.wouldStart;
-  return { ok: true, value: { ...email, summary: resultsLines(clientResults).map((l) => l.replace(/^- /, "")), from, final: row.progress.completed >= row.progress.days } };
+  return { ok: true, value: { ...email, summary: resultsLines(clientResults).map((l) => l.replace(/^- /, "")), from, final: row.progress.completed >= row.progress.days, edited } };
 }
 
 /**
@@ -451,7 +472,7 @@ export async function sendClientSummary(
     .eq("client_id", clientId)
     .is("client_email_sent_at", null)
     .not("summary_approved_at", "is", null)
-    .select("client_note");
+    .select("*");
   if (error) return { ok: false, error: tableError(error) };
   if (!claimed?.length) return { ok: true, value: { sent: false, reason: "Already sent, or no longer approved." } };
   const release = () => supabase.from("soft_launch_reviews").update({ client_email_sent_at: null }).eq("client_id", clientId).eq("client_email_sent_at", at);
@@ -462,6 +483,10 @@ export async function sendClientSummary(
     await release();
     return { ok: true, value: { sent: false, reason: rendered.error } };
   }
+  // Rupert's wording from the release's preview, word for word; else the email as generated now.
+  const own = cleanEmailEdit({ subject: (claimed[0] as Row).client_email_subject, body: (claimed[0] as Row).client_email_body });
+  const subject = own?.subject ?? rendered.value.subject;
+  const body = own?.body ?? rendered.value.body;
   let sent: Awaited<ReturnType<typeof sendClientEmail>>;
   try {
     sent = await sendClientEmail(supabase, {
@@ -469,9 +494,9 @@ export async function sendClientSummary(
       kind: mode === "approval" ? "manual" : "automatic",
       templateKey: SOFT_LAUNCH_SUMMARY_KEY,
       to: [rendered.value.to],
-      subject: rendered.value.subject,
-      text: rendered.value.body,
-      html: plainEmailHtml(rendered.value.body),
+      subject,
+      text: body,
+      html: plainEmailHtml(body),
     });
   } catch (err) {
     sent = { ok: false, reason: err instanceof Error ? err.message : String(err) };

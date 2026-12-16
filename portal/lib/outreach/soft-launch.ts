@@ -270,6 +270,9 @@ export type SoftLaunchReview = {
   gateSentAt: string | null;
   clientEmailSentAt: string | null;
   clientEmailVariant: "live" | "continuing" | null;
+  /** Rupert's own wording of the client's email, saved with the release (null: the generated email goes). */
+  emailSubject?: string | null;
+  emailBody?: string | null;
 };
 
 export const EMPTY_REVIEW: SoftLaunchReview = {
@@ -284,6 +287,22 @@ export const EMPTY_REVIEW: SoftLaunchReview = {
 };
 
 export const NOTE_MAX = 1000;
+export const EMAIL_SUBJECT_MAX = 200;
+export const EMAIL_BODY_MAX = 10000;
+
+/**
+ * Rupert's edit of the client's email in the release's preview (CEO, 2026-12-16): the subject and the
+ * body as he left them, sent word for word in place of the generated email. Null: nothing usable was
+ * typed (not text, or an empty subject or body), so the generated email goes. The subject is one line.
+ */
+export function cleanEmailEdit(edit: unknown): { subject: string; body: string } | null {
+  if (!edit || typeof edit !== "object") return null;
+  const e = edit as { subject?: unknown; body?: unknown };
+  if (typeof e.subject !== "string" || typeof e.body !== "string") return null;
+  const subject = e.subject.replace(/\s+/g, " ").trim().slice(0, EMAIL_SUBJECT_MAX);
+  const body = e.body.replace(/\r\n/g, "\n").trim().slice(0, EMAIL_BODY_MAX);
+  return subject && body ? { subject, body } : null;
+}
 
 /**
  * Whether the evening push for `day` has (or may have) run: the presend cron at 01:00 UTC on `day`

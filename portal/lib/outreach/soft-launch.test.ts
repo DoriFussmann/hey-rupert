@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DEFAULT_LIVE_SETTINGS, type LiveSettings } from "./live.ts";
 import {
+  cleanEmailEdit,
+  EMAIL_BODY_MAX,
   adminEmail,
   clientEmailDueAtApproval,
   clientEmailValues,
@@ -298,4 +300,10 @@ test("client email: inbox proof only with a reply", async () => {
   const base = { days: 10, softPace: 15, fullPace: 30, committed: 150, inboxOk: true, copyOk: true, fullDays: 10, note: "", variant: "live" as const, liveFrom: "2026-12-16" };
   assert.match(values({ ...base, results: RESULTS }).soft_launch_tested, /Landing in the inbox: confirmed: 4 investors replied, so the emails are reaching the inbox they read, not spam\./);
   assert.doesNotMatch(values({ ...base, results: { ...RESULTS, replies: 0, interested: 0, questions: 0, passes: 0, meetings: 0 } }).soft_launch_tested, /Landing/);
+});
+
+test("the client's email as Rupert edited it: subject on one line, body trimmed; nothing usable means the generated email", () => {
+  assert.deepEqual(cleanEmailEdit({ subject: "  Your Soft Launch\n is complete ", body: "Hi Liron,\r\n\r\n- 147 sent\n" }), { subject: "Your Soft Launch is complete", body: "Hi Liron,\n\n- 147 sent" });
+  for (const bad of [null, undefined, "text", {}, { subject: "A", body: "   " }, { subject: " ", body: "B" }, { subject: null, body: null }, { subject: 1, body: "B" }]) assert.equal(cleanEmailEdit(bad), null);
+  assert.equal(cleanEmailEdit({ subject: "A", body: "x".repeat(EMAIL_BODY_MAX + 50) })?.body.length, EMAIL_BODY_MAX);
 });
