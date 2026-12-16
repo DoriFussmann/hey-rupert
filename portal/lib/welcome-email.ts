@@ -4,6 +4,7 @@ import { loadEmailSettings } from "@/lib/email-settings";
 import { WELCOME_EMAIL_KEY, renderEmail } from "@/lib/email-templates";
 import { formatDate } from "@/lib/format";
 import { PORTAL_HOST } from "@/lib/portal-url";
+import { personPlaceholders } from "@/lib/welcome-team";
 
 type ServiceClient = ReturnType<typeof createServiceClient>;
 
@@ -25,6 +26,12 @@ export type WelcomeEmail = { subject: string; body: string };
 export async function renderWelcomeEmail(
   supabase: ServiceClient,
   details: WelcomeDetails,
+  /**
+   * "team": the draft for a signer plus colleagues. The fill-ins that differ
+   * per person ({greeting}, {first_name}, {setup_link}, {login_email},
+   * {team_note}) stay as written and are filled in for each person on send.
+   */
+  mode: "one" | "team" = "one",
 ): Promise<WelcomeEmail> {
   const settings = await loadEmailSettings(supabase);
   const template = settings.templates[WELCOME_EMAIL_KEY];
@@ -38,5 +45,7 @@ export async function renderWelcomeEmail(
     login_email: details.email,
     portal_host: PORTAL_HOST,
     signature: settings.signature,
+    team_note: "",
+    ...(mode === "team" ? personPlaceholders() : {}),
   });
 }

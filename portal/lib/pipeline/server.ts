@@ -8,6 +8,7 @@ import {
   type PersonRef,
   type PipelineItem,
 } from "@/lib/pipeline/core";
+import type { WelcomeLogRow } from "@/lib/pipeline/welcome";
 
 // Pipeline entries (notes and follow-ups) in public.pipeline_items. Sends nothing.
 
@@ -142,5 +143,30 @@ export async function followUpAfterLinkSent(supabase: ServiceClient, clientId: s
     if (error) throw new Error(error.message);
   } catch (error) {
     console.error(`Follow-up after the onboarding link not set: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+/**
+ * The welcome emails sent to these clients and their view-only colleagues,
+ * with what Resend has reported about each. Never fails the page: on any
+ * error (the tracking columns missing included) there is simply nothing to show.
+ */
+export async function loadWelcomeLog(supabase: ServiceClient, clientIds: string[]): Promise<WelcomeLogRow[]> {
+  if (clientIds.length === 0) return [];
+  try {
+    const { data, error } = await supabase
+      .from("email_log")
+      .select("client_id, recipients, created_at, delivered_at, open_count, last_opened_at, click_count, first_clicked_at, bounced_at")
+      .in("client_id", clientIds)
+      .in("template_key", ["welcome", "viewer_welcome"])
+      .eq("status", "sent")
+      // Newest first: past the limit it is the oldest emails that are left out.
+      .order("created_at", { ascending: false })
+      .limit(1000)
+      .returns<WelcomeLogRow[]>();
+    if (error) return [];
+    return data ?? [];
+  } catch {
+    return [];
   }
 }

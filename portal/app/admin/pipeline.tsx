@@ -25,6 +25,7 @@ import { STATUS_LABEL, dayIn, formatWhen, sourceTag, type SourceTag } from "@/li
 import { ADMIN_TIME_ZONE, type ProspectListItem } from "@/lib/prospects/server";
 import { isKickoffReady } from "@/lib/service-order";
 import type { Client } from "@/lib/types";
+import { welcomeText, type WelcomeLine } from "@/lib/pipeline/welcome";
 
 type Row = {
   key: string;
@@ -42,6 +43,8 @@ type Row = {
   prospect?: ProspectListItem;
   client?: Client;
   nudge: boolean;
+  /** The welcome email, per person it was sent to. Client rows only. */
+  welcome: WelcomeLine[];
 };
 
 const clientPerson = (client: Client) => [client.first_name, client.last_name].filter(Boolean).join(" ") || client.founder_name || "";
@@ -51,7 +54,7 @@ export function pipelineClients(clients: Client[]): Client[] {
   return clients.filter((client) => !client.archived_at && !client.is_test_pilot && !isKickoffReady(client));
 }
 
-function buildRows(prospects: ProspectListItem[], clients: Client[], items: PipelineItem[], nudgeable: string[], today: string): Row[] {
+function buildRows(prospects: ProspectListItem[], clients: Client[], items: PipelineItem[], nudgeable: string[], today: string, welcome: Record<string, WelcomeLine[]>): Row[] {
   const byPerson = groupByPerson(items);
   const now = Date.now();
   const rows: Row[] = [];
@@ -77,6 +80,7 @@ function buildRows(prospects: ProspectListItem[], clients: Client[], items: Pipe
       callAt: Date.parse(p.nextCall?.start_time ?? "") || 0,
       prospect: p,
       nudge: false,
+      welcome: [],
     });
   }
   for (const client of pipelineClients(clients)) {
@@ -97,6 +101,7 @@ function buildRows(prospects: ProspectListItem[], clients: Client[], items: Pipe
       callAt: 0,
       client,
       nudge: nudgeable.includes(client.id),
+      welcome: welcome[client.id] ?? [],
     });
   }
   return rows;
@@ -122,12 +127,36 @@ function PersonCell({ row }: { row: Row }) {
   );
 }
 
+const WELCOME_TONE: Record<WelcomeLine["state"], string> = {
+  sent: "text-muted",
+  delivered: "text-muted",
+  opened: "text-success",
+  clicked: "text-success",
+  bounced: "text-error",
+};
+
+/** The welcome email per person: delivered, opened, clicked the link. Opens are approximate; clicks are exact. */
+function WelcomeStatus({ lines }: { lines: WelcomeLine[] }) {
+  if (lines.length === 0) return <p className="mt-xs text-body-sm text-muted">Welcome email: not sent from the portal</p>;
+  return (
+    <ul className="mt-xs list-none p-0 text-body-sm" aria-label="Welcome email">
+      {lines.map((line) => (
+        <li key={line.email} className="break-words" title={`${line.email}: ${formatWhen(line.at, null, ADMIN_TIME_ZONE)}`}>
+          <span className="text-muted">{lines.length > 1 ? `${line.email.split("@")[0]}: ` : "Welcome email: "}</span>
+          <span className={WELCOME_TONE[line.state]}>{welcomeText(line)}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function StandsCell({ row }: { row: Row }) {
   if (row.client) {
     return (
       <td className="px-lg py-md">
         <StagePill stage={row.client.stage} />
         <p className="mt-xs text-body-sm text-muted">{nextActionText(row.client)}</p>
+        <WelcomeStatus lines={row.welcome} />
       </td>
     );
   }
@@ -317,6 +346,7 @@ export function Pipeline({
   clients,
   items,
   nudgeable,
+  welcome = {},
   prospectError,
   itemsError,
 }: {
@@ -324,11 +354,13 @@ export function Pipeline({
   clients: Client[];
   items: PipelineItem[];
   nudgeable: string[];
+  /** Client id → the welcome email's status per person. */
+  welcome?: Record<string, WelcomeLine[]>;
   prospectError?: string;
   itemsError?: string;
 }) {
   const today = dayIn(ADMIN_TIME_ZONE);
-  const rows = buildRows(prospects, clients, items, nudgeable, today);
+  const rows = buildRows(prospects, clients, items, nudgeable, today, welcome);
   const open = new Set(rows.map((row) => row.key));
   const closed = prospects.filter((p) => !open.has(`prospect:${p.id}`));
 

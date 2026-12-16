@@ -34,7 +34,9 @@ import {
 import { clientDisplayName } from "@/lib/format";
 import { sendAdminEmail, type EmailResult } from "@/lib/email";
 import { sendClientEmail } from "@/lib/email-log";
-import { withoutBoxMarks } from "@/lib/email-html";
+import { plainEmailHtml, withoutBoxMarks } from "@/lib/email-html";
+import { createViewerLogin } from "@/lib/viewers";
+import { cleanTeam, type TeamPersonInput } from "@/lib/welcome-team";
 import { createPriceInvoice, isStripeConfigured, listInvoicePrices, type InvoicePrice } from "@/lib/stripe";
 import { WELCOME_EMAIL_KEY } from "@/lib/email-templates";
 import { ADMIN_TIME_ZONE, linkProspectToClient } from "@/lib/prospects/server";
@@ -93,6 +95,21 @@ export type CreateClientInput = {
   vertical: string;
   geography: string;
   admin_notes: string;
+  /**
+   * Colleagues who get view-only access beside the signer (the person above,
+   * who alone confirms and signs). Ignored for a test pilot.
+   */
+  team?: TeamPersonInput[];
+};
+
+/** A colleague added with the client: their view-only login, or why it wasn't created. */
+export type CreatedTeamMember = {
+  firstName: string;
+  lastName: string;
+  email: string;
+  /** Their own set-password link; null when the login wasn't created. */
+  setupUrl: string | null;
+  error: string | null;
 };
 
 export type ActionResult =
@@ -126,6 +143,11 @@ export type CreateClientResult =
       welcome: WelcomeEmail | null;
       /** Set when the form asked to push the Statement of Work. */
       sow?: { ok: true } | { ok: false; error: string };
+      /**
+       * The colleagues asked for. When at least one was created, `welcome` is
+       * the team draft: its per-person fill-ins are filled in on send.
+       */
+      team: CreatedTeamMember[];
     }
   | { ok: false; error: string };
 
@@ -267,6 +289,10 @@ export async function createClientRecord(
     return { ok: false, error: "Raise stage must be Pre-seed, Seed, or Series A." };
   }
 
+  // Checked before anything is created: a bad row must not leave a half-made client.
+  const cleanedTeam = cleanTeam(email, testPilot ? [] : input.team);
+  if (!cleanedTeam.ok) return cleanedTeam;
+
   const { supabase } = access;
 
   const existingByEmail = await findClientIdByEmail(supabase, email);
@@ -392,13 +418,28 @@ export async function createClientRecord(
     }
     setupUrl = issued.link.url;
     expiresAt = issued.link.expiresAt;
-    welcome = await renderWelcomeEmail(supabase, {
-      firstName,
-      company: companyName,
-      email,
-      setupUrl,
-      expiresAt,
-    });
+  }
+
+  // Colleagues get view-only logins. One that can't be created (the email
+  // already has a login) is reported and doesn't undo the client.
+  const team: CreatedTeamMember[] = [];
+  for (const person of cleanedTeam.team) {
+    const member = { firstName: person.first_name, lastName: person.last_name, email: person.email };
+    let made: Awaited<ReturnType<typeof createViewerLogin>>;
+    try {
+      made = await createViewerLogin(supabase, userId, member);
+    } catch (err) {
+      made = { ok: false, error: err instanceof Error ? err.message : "Unable to create the login." };
+    }
+    team.push({ ...member, setupUrl: made.ok ? made.url : null, error: made.ok ? null : made.error });
+  }
+
+  if (setupUrl && expiresAt) {
+    welcome = await renderWelcomeEmail(
+      supabase,
+      { firstName, company: companyName, email, setupUrl, expiresAt },
+      team.some((member) => member.setupUrl) ? "team" : "one",
+    );
   }
 
   let sow: { ok: true } | { ok: false; error: string } | undefined;
@@ -425,6 +466,7 @@ export async function createClientRecord(
     expiresAt,
     welcome,
     sow,
+    team,
   };
 }
 
@@ -1714,9 +1756,11 @@ export async function testClaudeConnection(): Promise<
 export type SetupEmailKind = "welcome" | "reset";
 
 /**
- * Sends the welcome or set-password email to the client from the portal's
- * address (EMAIL_FROM), exactly as Rupert edited it, and records it in the
- * client's email history. Never tracked: it carries a one-time login link.
+ * Sends the welcome or set-password email to the client (the welcome from
+ * the tracked sender, the new-password email from the main one), exactly as
+ * Rupert edited it, and records it in the client's email
+ * history. The welcome email is tracked (delivered, opened, clicked); the
+ * new-password email is not.
  * The address is the client's login email on file, never one from the page.
  */
 export async function sendSetupEmail(
@@ -1731,6 +1775,10 @@ export async function sendSetupEmail(
   const text = String(body ?? "").trim().slice(0, 20000);
   if (!cleanSubject || !text) return { ok: false, error: "Write the subject and the email first." };
   if (!/https?:\/\/\S+/.test(text)) return { ok: false, error: "The email has no set-password link. Put it back before sending." };
+  // A team draft that reached this single-person send would go out with its placeholders showing.
+  if (/\{(greeting|first_name|setup_link|login_email|team_note)\}/.test(text)) {
+    return { ok: false, error: "The email still has a placeholder in curly brackets. Replace it before sending." };
+  }
 
   const { data: client, error } = await access.supabase
     .from("clients")
@@ -1748,8 +1796,9 @@ export async function sendSetupEmail(
     templateKey: kind === "welcome" ? WELCOME_EMAIL_KEY : "password_reset",
     to: [to],
     subject: cleanSubject,
-    // Plain text, like every other "your turn" email: it reads as written by a person.
+    // Reads as written by a person: the same words, with the portal link framed.
     text: withoutBoxMarks(text),
+    ...(kind === "welcome" ? { html: plainEmailHtml(text) } : {}),
   });
   revalidatePath(`/admin/clients/${client.id}`);
   return sent.ok ? { ok: true, to } : { ok: false, error: sent.reason };

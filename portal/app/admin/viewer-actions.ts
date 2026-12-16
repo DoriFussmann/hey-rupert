@@ -11,7 +11,7 @@ import { SETUP_LINK_TTL_DAYS } from "@/lib/password-setup";
 import { PORTAL_HOST } from "@/lib/portal-url";
 import { createServiceClient } from "@/lib/supabase/admin";
 import {
-  describeViewerError,
+  createViewerLogin,
   getViewer,
   issueViewerSetupLink,
   type ClientViewer,
@@ -66,50 +66,8 @@ export async function addClientViewer(
   if (clientError) return { ok: false, error: clientError.message };
   if (!client) return { ok: false, error: "Client not found." };
 
-  // Fail before creating a login when the table isn't there yet.
-  const { error: tableError } = await supabase
-    .from("client_viewers")
-    .select("id")
-    .limit(1);
-  if (tableError) return { ok: false, error: describeViewerError(tableError) };
-
-  // No password: nobody can sign in until the viewer sets one via the link.
-  // An email that already has a login (a client, an admin or another
-  // viewer) is refused: one login can't be both.
-  const { data: created, error: createError } =
-    await supabase.auth.admin.createUser({
-      email,
-      email_confirm: true,
-      app_metadata: { role: "viewer" },
-    });
-  if (createError || !created.user) {
-    const message = createError?.message ?? "Unable to create the viewer's login.";
-    return {
-      ok: false,
-      error: /already (been )?registered|already exists/i.test(message)
-        ? "This email already has a Rupert login (a client, an admin or another viewer), so it can't be added as a viewer."
-        : message,
-    };
-  }
-  const viewerId = created.user.id;
-
-  const { error: insertError } = await supabase.from("client_viewers").insert({
-    id: viewerId,
-    client_id: clientId,
-    first_name: firstName,
-    last_name: lastName,
-    email,
-  });
-  if (insertError) {
-    await supabase.auth.admin.deleteUser(viewerId);
-    return { ok: false, error: describeViewerError(insertError) };
-  }
-
-  const issued = await issueViewerSetupLink(supabase, viewerId);
-  if (!issued.ok) {
-    await supabase.auth.admin.deleteUser(viewerId);
-    return issued;
-  }
+  const created = await createViewerLogin(supabase, clientId, { firstName, lastName, email });
+  if (!created.ok) return created;
 
   revalidatePath(`/admin/clients/${clientId}`);
   return { ok: true };
