@@ -115,7 +115,8 @@ There are no site lint, typecheck or test scripts, and no CI build workflow.
   - **portal:**
     - Supabase: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`
     - URLs: `NEXT_PUBLIC_PORTAL_URL`, `NEXT_PUBLIC_LAUNCH_CALL_URL`
-    - Email: `RESEND_API_KEY`, `RESEND_WEBHOOK_SECRET`, `EMAIL_FROM`, `EMAIL_FROM_TRACKED`, `ADMIN_NOTIFY_EMAIL`, `ADMIN_TIME_ZONE`
+    - Email: `RESEND_API_KEY`, `RESEND_WEBHOOK_SECRET`, `EMAIL_FROM`, `EMAIL_FROM_TRACKED`, `ADMIN_NOTIFY_EMAIL`, `ADMIN_EMAIL_FROM`, `EMAIL_REPLY_TO`, `ADMIN_TIME_ZONE`
+    - **Senders (#356, 2026-12-16; `lib/email-from.ts senderFor`, `replyToFor`):** an email whose every recipient is an admin address and that copies no one goes from `ADMIN_EMAIL_FROM` (dori@updates.heyrupert.com) to `ADMIN_NOTIFY_EMAIL` (dori@thenightventures.com). Untracked client emails go from `EMAIL_FROM` (dori@heyrupert.com). Tracked client updates and the newsletter still go from `EMAIL_FROM_TRACKED` (dori@updates.heyrupert.com) until open and click tracking is on for heyrupert.com in Resend. Reply-to on every email is `EMAIL_REPLY_TO` (dori@heyrupert.com), no longer the first admin address. Inbox test sends still go to the first admin address unless the client's `test_recipient` is set.
     - Stripe: `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`
     - AI and data: `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `HUNTER_API_KEY`
     - Outreach and scheduling: `INSTANTLY_API_KEY`, `INSTANTLY_WEBHOOK_SECRET`, `CRON_SECRET`, `CAL_WEBHOOK_SECRET`
