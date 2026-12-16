@@ -152,23 +152,36 @@ function PersonCell({ row }: { row: Row }) {
   );
 }
 
-const WELCOME_TONE: Record<WelcomeLine["state"], string> = {
-  sent: "text-muted",
-  delivered: "text-muted",
-  opened: "text-success",
-  clicked: "text-success",
-  bounced: "text-error",
-};
+/** A green check when the step happened, a faint ring while it hasn't. */
+function Mark({ done, label }: { done: boolean; label: string }) {
+  return (
+    <span className={`inline-flex items-center gap-[3px] whitespace-nowrap ${done ? "text-success" : "text-muted"}`}>
+      <svg aria-hidden="true" viewBox="0 0 12 12" className="h-3 w-3 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+        {done ? <path d="M2.5 6.5l2.5 2.5 4.5-5.5" /> : <circle cx="6" cy="6" r="3.5" strokeWidth="1.2" />}
+      </svg>
+      <span>{label}</span>
+      <span className="sr-only">{done ? ": yes" : ": not yet"}</span>
+    </span>
+  );
+}
 
-/** The welcome email per person: delivered, opened, clicked the link. Opens are approximate; clicks are exact. */
+/** The welcome email per person: Delivered, Opened, Clicked, each with a check once it happened. Opens are approximate; clicks are exact. */
 function WelcomeStatus({ lines }: { lines: WelcomeLine[] }) {
   if (lines.length === 0) return <p className="mt-xs text-body-sm text-muted">Welcome email: not sent from the portal</p>;
   return (
-    <ul className="mt-xs list-none p-0 text-body-sm" aria-label="Welcome email">
+    <ul className="mt-xs list-none space-y-xs p-0 text-body-sm" aria-label="Welcome email">
       {lines.map((line) => (
-        <li key={line.email} className="break-words" title={`${line.email}: ${formatWhen(line.at, null, ADMIN_TIME_ZONE)}`}>
-          <span className="text-muted">{lines.length > 1 ? `${line.email.split("@")[0]}: ` : "Welcome email: "}</span>
-          <span className={WELCOME_TONE[line.state]}>{welcomeText(line)}</span>
+        <li key={line.email} title={`${line.email}: ${welcomeText(line)}, ${formatWhen(line.at, null, ADMIN_TIME_ZONE)}`}>
+          <span className="block break-words text-secondary">{lines.length > 1 ? line.email.split("@")[0] : "Welcome email"}</span>
+          {line.state === "bounced" ? (
+            <span className="text-error">Bounced</span>
+          ) : (
+            <span className="flex flex-wrap gap-x-sm">
+              <Mark done={line.delivered} label="Delivered" />
+              <Mark done={line.opened} label={line.opens > 1 ? `Opened ${line.opens}×` : "Opened"} />
+              <Mark done={line.clicked} label="Clicked" />
+            </span>
+          )}
         </li>
       ))}
     </ul>
