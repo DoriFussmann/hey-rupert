@@ -209,9 +209,17 @@ export async function loadEstimates(supabase: ServiceClient): Promise<Result<{ e
     const estimates = ((data ?? []) as EstimateRow[]).map(toEstimate);
     const ids = Array.from(new Set(estimates.map((e) => e.prospectId).filter((id): id is string => Boolean(id))));
     if (!ids.length) return { ok: true, estimates, prospects: [] };
-    const { data: rows, error: prospectError } = await supabase.from("prospects").select("id, name, email, status, archived_at, client_id").in("id", ids);
-    if (prospectError) return { ok: false, error: prospectError.message };
-    const prospects = ((rows ?? []) as { id: string; name: string | null; email: string; status: string; archived_at: string | null; client_id: string | null }[]).map((p) => ({
+    // In batches: the ids travel in the request address, which has a length limit.
+    const rows: unknown[] = [];
+    for (let at = 0; at < ids.length; at += 150) {
+      const { data: batch, error: prospectError } = await supabase
+        .from("prospects")
+        .select("id, name, email, status, archived_at, client_id")
+        .in("id", ids.slice(at, at + 150));
+      if (prospectError) return { ok: false, error: prospectError.message };
+      rows.push(...(batch ?? []));
+    }
+    const prospects = (rows as { id: string; name: string | null; email: string; status: string; archived_at: string | null; client_id: string | null }[]).map((p) => ({
       id: p.id,
       name: p.name || p.email,
       status: p.status,
