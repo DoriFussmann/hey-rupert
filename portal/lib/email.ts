@@ -1,5 +1,5 @@
 import "server-only";
-import { withSenderName } from "./email-from.ts";
+import { replyToFor, senderFor, withSenderName } from "./email-from.ts";
 import { maskAddresses } from "@/lib/admin-email-text";
 
 // Sends plain-text email through Resend's HTTP API. Email is best effort:
@@ -83,8 +83,17 @@ export async function sendEmail({
     .filter((address) => address && !recipients.includes(address));
 
   const isTracked = tracked && Boolean(trackedSender());
-  const configuredFrom = isTracked ? trackedSender() : process.env.EMAIL_FROM;
-  const from = withSenderName(configuredFrom ?? "", fromName);
+  // An email only to Rupert goes from the admin sender (ADMIN_EMAIL_FROM), when one is set.
+  const configuredFrom = senderFor({
+    recipients,
+    bcc: blindCopies,
+    admins: adminAddresses(),
+    tracked,
+    from: process.env.EMAIL_FROM,
+    trackedFrom: trackedSender(),
+    adminFrom: process.env.ADMIN_EMAIL_FROM,
+  });
+  const from = withSenderName(configuredFrom, fromName);
 
   try {
     const response = await fetch(RESEND_ENDPOINT, {
@@ -97,7 +106,7 @@ export async function sendEmail({
         from,
         to: recipients,
         ...(blindCopies.length > 0 ? { bcc: blindCopies } : {}),
-        reply_to: adminAddresses()[0],
+        reply_to: replyToFor(process.env.EMAIL_REPLY_TO, adminAddresses()),
         subject,
         text,
         ...(html?.trim() ? { html } : {}),
