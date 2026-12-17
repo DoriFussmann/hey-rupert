@@ -26,6 +26,53 @@ export function setupFeeLabel(content: string | null | undefined) {
   return setupFeeOf(content) ?? SETUP_FEE_LABEL;
 }
 
+/**
+ * Normalizes a typed fee ("200", "$1000", "1,000.50") to the document's form
+ * ("$200", "$1,000", "$1,000.50"). Null when it isn't a positive amount.
+ */
+export function feeLabelFromInput(value: string) {
+  const cleaned = value.trim().replace(/[$,\s]/g, "");
+  if (!/^\d+(\.\d{1,2})?$/.test(cleaned)) return null;
+  const amount = Number(cleaned);
+  if (!Number.isFinite(amount) || amount <= 0) return null;
+  const cents = Math.round(amount * 100);
+  return `$${(cents / 100).toLocaleString("en-US", {
+    minimumFractionDigits: cents % 100 ? 2 : 0,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+const AMOUNT = String.raw`\$(?:[0-9][0-9,]*[0-9]|[0-9])(?:\.[0-9]{2})?`;
+
+/**
+ * Rewrites the fees in a Service Order: the Commercial Summary lines
+ * ("**Setup Fee:** $250") and the Section 5 clauses ("**Setup Fee.** $250").
+ * Returns the new text and how many places changed for each fee.
+ */
+export function setServiceOrderFees(
+  content: string,
+  fees: { setup?: string | null; monthly?: string | null },
+) {
+  let setupCount = 0;
+  let monthlyCount = 0;
+  let next = content;
+  if (fees.setup) {
+    const pattern = new RegExp(String.raw`(\*\*Setup Fee[:.]\*\*\s*)${AMOUNT}`, "gi");
+    next = next.replace(pattern, (_m, lead: string) => {
+      setupCount += 1;
+      return `${lead}${fees.setup}`;
+    });
+  }
+  if (fees.monthly) {
+    const pattern = new RegExp(String.raw`(\*\*Monthly Campaign Fee[:.]\*\*\s*)${AMOUNT}`, "gi");
+    next = next.replace(pattern, (_m, lead: string) => {
+      monthlyCount += 1;
+      return `${lead}${fees.monthly}`;
+    });
+  }
+  return { content: next, setupCount, monthlyCount };
+}
+
 /** "$200" → 20000 cents. */
 export function feeCents(label: string | null | undefined) {
   if (!label) return null;

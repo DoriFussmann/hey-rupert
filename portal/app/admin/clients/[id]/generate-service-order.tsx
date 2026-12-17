@@ -16,8 +16,13 @@ import { MarkdownBody } from "@/components/markdown-body";
 import { formatDate, formatDateAtTime } from "@/lib/format";
 import {
   STRIPE_INVOICE_LINK_ERROR,
+  SETUP_FEE_LABEL,
   feeCents,
+  feeLabelFromInput,
+  monthlyFeeOf,
+  setServiceOrderFees,
   setupFeeLabel,
+  setupFeeOf,
   isStripeInvoiceLink,
   mergeServiceOrder,
 } from "@/lib/service-order";
@@ -60,6 +65,66 @@ export function GenerateServiceOrder({
   const [source, setSource] = useState<"client" | "template" | null>(null);
   const [preview, setPreview] = useState<ServiceOrderPreview | null>(null);
   const [overrideMismatch, setOverrideMismatch] = useState(false);
+  // Terms for this client: the fees typed here rewrite this copy of the
+  // Service Order only. The Forms template is not changed.
+  const [setupInput, setSetupInput] = useState("");
+  const [monthlyInput, setMonthlyInput] = useState("");
+  const [termsMessage, setTermsMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
+  const [editingText, setEditingText] = useState(false);
+  const [templateFees, setTemplateFees] = useState<{ setup: string | null; monthly: string | null }>({
+    setup: null,
+    monthly: null,
+  });
+
+  function fillTermInputs(content: string) {
+    setSetupInput((setupFeeOf(content) ?? "").replace("$", ""));
+    setMonthlyInput((monthlyFeeOf(content) ?? "").replace("$", ""));
+  }
+
+  function changeDraft(next: string) {
+    setDraft(next);
+    setPreview(null);
+    setOverrideMismatch(false);
+  }
+
+  function applyTerms(setupRaw: string, monthlyRaw: string) {
+    setTermsMessage(null);
+    const setup = setupRaw.trim() ? feeLabelFromInput(setupRaw) : null;
+    const monthly = monthlyRaw.trim() ? feeLabelFromInput(monthlyRaw) : null;
+    if (setupRaw.trim() && !setup) {
+      setTermsMessage({ kind: "error", text: "Setup Fee: enter an amount, e.g. 200." });
+      return;
+    }
+    if (monthlyRaw.trim() && !monthly) {
+      setTermsMessage({ kind: "error", text: "Monthly Campaign Fee: enter an amount, e.g. 600." });
+      return;
+    }
+    if (!setup && !monthly) {
+      setTermsMessage({ kind: "error", text: "Enter at least one fee." });
+      return;
+    }
+    const out = setServiceOrderFees(draft, { setup, monthly });
+    const missing: string[] = [];
+    if (setup && out.setupCount === 0) missing.push("Setup Fee");
+    if (monthly && out.monthlyCount === 0) missing.push("Monthly Campaign Fee");
+    if (missing.length > 0) {
+      setTermsMessage({
+        kind: "error",
+        text: `Couldn't find the ${missing.join(" or ")} in the text. Change it with Edit Text.`,
+      });
+      return;
+    }
+    changeDraft(out.content);
+    fillTermInputs(out.content);
+    const parts = [
+      setup ? `Setup Fee ${setup} (${out.setupCount} places)` : null,
+      monthly ? `Monthly Campaign Fee ${monthly} (${out.monthlyCount} places)` : null,
+    ].filter(Boolean);
+    setTermsMessage({
+      kind: "ok",
+      text: `Updated in this client's copy: ${parts.join(", ")}. The template is unchanged.`,
+    });
+  }
 
   const activeSend = sends.find((send) => !send.archived_at) ?? null;
   const hasDraft = Boolean(draft.trim());
@@ -114,6 +179,10 @@ export function GenerateServiceOrder({
       setDraft(result.content);
       setSource(result.source ?? "template");
       setPreview(null);
+      fillTermInputs(result.content);
+      setTemplateFees({ setup: setupFeeOf(result.content), monthly: monthlyFeeOf(result.content) });
+      setTermsMessage(null);
+      setEditingText(false);
       const from =
         result.source === "client"
           ? "Loaded this client's own Service Order (custom terms)."
@@ -207,6 +276,8 @@ export function GenerateServiceOrder({
         if (!testPilot) setError(`The client was not emailed. ${result.clientEmail.reason}`);
       }
       setDraft("");
+      setEditingText(false);
+      setTermsMessage(null);
       setPaymentLink("");
       setLinkTouched(false);
       setPreview(null);
@@ -296,6 +367,75 @@ export function GenerateServiceOrder({
               ) : null}
             </FlowPanel>
 
+            {hasDraft && !activeSend ? (
+              <FlowPanel
+                title="Terms for This Client"
+                actions={
+                  <InfoButton title="Terms for This Client">
+                    <p>
+                      Change the fees for this client only. Update Terms rewrites them in the
+                      Commercial Summary and in Sections 5.1 and 5.2 of this copy. The Forms
+                      template stays as it is. Use Edit Text (next to the Service Order text) for
+                      any other change.
+                    </p>
+                  </InfoButton>
+                }
+              >
+                <div className="grid gap-sm sm:grid-cols-2">
+                  <label className="block text-label uppercase tracking-label text-muted">
+                    Setup Fee ($)
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={setupInput}
+                      onChange={(event) => {
+                        setSetupInput(event.target.value);
+                        setTermsMessage(null);
+                      }}
+                      placeholder={(templateFees.setup ?? SETUP_FEE_LABEL).replace("$", "")}
+                      className={`${inputClass} border-border`}
+                    />
+                  </label>
+                  <label className="block text-label uppercase tracking-label text-muted">
+                    Monthly Fee ($)
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={monthlyInput}
+                      onChange={(event) => {
+                        setMonthlyInput(event.target.value);
+                        setTermsMessage(null);
+                      }}
+                      placeholder={(templateFees.monthly ?? "").replace("$", "")}
+                      className={`${inputClass} border-border`}
+                    />
+                  </label>
+                </div>
+                {templateFees.setup || templateFees.monthly ? (
+                  <p className="text-body-sm text-muted">
+                    {source === "client" ? "Loaded with" : "Default"}: {templateFees.setup ?? "—"} setup ·{" "}
+                    {templateFees.monthly ?? "—"} / month
+                  </p>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => applyTerms(setupInput, monthlyInput)}
+                  disabled={pending !== null}
+                  className={secondaryButton}
+                >
+                  Update Terms
+                </button>
+                {termsMessage ? (
+                  <p
+                    role={termsMessage.kind === "error" ? "alert" : undefined}
+                    className={`text-body-sm ${termsMessage.kind === "error" ? "text-error" : "text-success"}`}
+                  >
+                    {termsMessage.text}
+                  </p>
+                ) : null}
+              </FlowPanel>
+            ) : null}
+
             <FlowPanel title="Setup Fee">
               {!testPilot && !activeSend ? (
                 <div>
@@ -375,6 +515,14 @@ export function GenerateServiceOrder({
               </button>
               {showReview && preview ? (
                 <ReviewControls
+                  invoiceFeeFix={
+                    !testPilot &&
+                    preview.invoice.ok &&
+                    feeCents(preview.invoice.amount) !== feeCents(preview.setupFee)
+                      ? preview.invoice.amount
+                      : null
+                  }
+                  onUseInvoiceFee={(amount) => applyTerms(amount, "")}
                   mismatches={mismatches}
                   overrideMismatch={overrideMismatch}
                   onOverride={setOverrideMismatch}
@@ -527,14 +675,46 @@ export function GenerateServiceOrder({
                     ? "Service Order Text — This Client's Custom Version"
                     : "Service Order Text — Template from Forms"
                 }
+                actions={
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (editingText) fillTermInputs(draft);
+                      setEditingText((value) => !value);
+                    }}
+                    className="rounded-md border border-border bg-surface px-md py-xs text-body-sm text-secondary hover:text-heading"
+                  >
+                    {editingText ? "Done Editing" : "Edit Text"}
+                  </button>
+                }
               >
-                <p className="text-body-sm text-muted">
-                  Client fields are filled in when they sign.
-                </p>
-                <MarkdownBody
-                  content={mergeServiceOrder(draft, {})}
-                  emptyLabel="Nothing generated yet."
-                />
+                {editingText ? (
+                  <>
+                    <p className="text-body-sm text-muted">
+                      Edits apply to this client&apos;s copy only, not the Forms template. Markdown:
+                      **bold**, ## headings, - lists. Leave [CLIENT_COMPANY_NAME] and [CLIENT_EMAIL]
+                      as they are; they are filled in when the client signs.
+                    </p>
+                    <textarea
+                      value={draft}
+                      onChange={(event) => changeDraft(event.target.value)}
+                      rows={32}
+                      spellCheck
+                      aria-label="Service Order text"
+                      className="w-full rounded-md border border-border bg-background p-sm font-mono text-body-sm text-body outline-none focus:border-primary"
+                    />
+                  </>
+                ) : (
+                  <>
+                    <p className="text-body-sm text-muted">
+                      Client fields are filled in when they sign.
+                    </p>
+                    <MarkdownBody
+                      content={mergeServiceOrder(draft, {})}
+                      emptyLabel="Nothing generated yet."
+                    />
+                  </>
+                )}
               </FlowPanel>
             ) : activeSend ? (
               <FlowPanel
@@ -586,6 +766,8 @@ function previewMismatches(preview: ServiceOrderPreview, testPilot: boolean) {
 }
 
 function ReviewControls({
+  invoiceFeeFix,
+  onUseInvoiceFee,
   mismatches,
   overrideMismatch,
   onOverride,
@@ -593,6 +775,8 @@ function ReviewControls({
   pending,
   onSend,
 }: {
+  invoiceFeeFix: string | null;
+  onUseInvoiceFee: (amount: string) => void;
   mismatches: string[];
   overrideMismatch: boolean;
   onOverride: (value: boolean) => void;
@@ -609,6 +793,15 @@ function ReviewControls({
               <li key={m}>{m}</li>
             ))}
           </ul>
+          {invoiceFeeFix ? (
+            <button
+              type="button"
+              onClick={() => onUseInvoiceFee(invoiceFeeFix)}
+              className="mt-sm rounded-md border border-border bg-surface px-md py-xs text-body-sm text-heading hover:text-primary"
+            >
+              Set the Setup Fee in the text to {invoiceFeeFix}
+            </button>
+          ) : null}
           <label className="mt-sm flex items-center gap-sm text-body">
             <input
               type="checkbox"
