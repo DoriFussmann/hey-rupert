@@ -15,6 +15,8 @@ import { followUpView } from "@/lib/pipeline/view";
 import { formatDay } from "@/lib/pipeline/core";
 import { analysisStatusNow, factViews, reviewState, storedReview, wordCount } from "@/lib/prospects/call-review";
 import { loadTranscripts } from "@/lib/prospects/call-review-server";
+import { meetStatus, type MeetStatusView } from "@/lib/calls/meet";
+import { lastAccessFailure, loadFetchRows, meetConnection } from "@/lib/calls/meet-server";
 import { CallTranscript, type TranscriptView } from "./call-transcript";
 import { PrepBrief, PrepEmail, type PanelProspect } from "./prospect-panel";
 
@@ -116,6 +118,25 @@ export default async function ProspectPage({ params }: { params: { id: string } 
       followUpSet: state.followUp ? { text: state.followUp.text, day: formatDay(state.followUp.dueOn, today), when: when(state.followUp.at) ?? "" } : null,
       promisesNoted: state.promisesNoted ? when(state.promisesNoted.at) : null,
     };
+  };
+  // Google Meet fetch state for the calls still without a transcript.
+  const waiting = pastCalls.filter((c) => !byCall.has(c.id));
+  const connection = meetConnection();
+  const [fetchRows, accessFailedAt] =
+    waiting.length && connection.connected ? await Promise.all([loadFetchRows(supabase, waiting.map((c) => c.id)), lastAccessFailure(supabase)]) : [null, null];
+  const meetView = (call: CallRow): MeetStatusView | null => {
+    if (byCall.has(call.id)) return null;
+    const row = fetchRows?.get(call.id) ?? null;
+    return meetStatus(call, {
+      connected: connection.connected,
+      missing: connection.missing,
+      problem: connection.problem,
+      row,
+      now: Date.now(),
+      checkedText: when(row?.last_attempt_at ?? null),
+      trackingOff: connection.connected && !fetchRows,
+      accessFailedText: when(accessFailedAt),
+    });
   };
   const openFollowUpNow = followUp.dueOn ? { text: followUp.nextStep, day: formatDay(followUp.dueOn, today) } : null;
 
@@ -240,6 +261,7 @@ export default async function ProspectPage({ params }: { params: { id: string } 
                 today={today}
                 transcript={transcriptView(call.id)}
                 openFollowUp={openFollowUpNow}
+                meet={meetView(call)}
               />
             ))
           ) : (

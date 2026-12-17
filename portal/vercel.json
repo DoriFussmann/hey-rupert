@@ -36,6 +36,14 @@
     {
       "path": "/api/cron/soft-launch",
       "schedule": "15 22 * * 1-5"
+    },
+    {
+      "path": "/api/cron/meet-transcripts",
+      "schedule": "*/30 13-23 * * *"
+    },
+    {
+      "path": "/api/cron/meet-transcripts",
+      "schedule": "*/30 0-4 * * *"
     }
   ]
 }

@@ -4,8 +4,9 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { askConfirm } from "@/components/confirm-dialog";
 import { formatDay } from "@/lib/pipeline/core";
+import type { MeetStatusView } from "@/lib/calls/meet";
 import { FACT_LABEL, type AnalysisStatus, type CallReview, type FactDecision, type FactView, type Quoted } from "@/lib/prospects/call-review";
-import { addPromisesNote, analyzeCallTranscript, decideCallFacts, saveCallTranscript, setFollowUpFromCall } from "./transcript-actions";
+import { addPromisesNote, analyzeCallTranscript, checkMeetTranscript, decideCallFacts, saveCallTranscript, setFollowUpFromCall } from "./transcript-actions";
 
 /** One saved transcript as the page shows it. Dates arrive formatted from the server. */
 export type TranscriptView = {
@@ -33,6 +34,8 @@ export type CallTranscriptProps = {
   transcript: TranscriptView | null;
   /** The person's open follow-up, which "Set as Follow-Up" replaces. */
   openFollowUp: { text: string; day: string } | null;
+  /** Google Meet fetch state, for a call with no transcript yet. */
+  meet?: MeetStatusView | null;
 };
 
 const card = "rounded-card border border-border bg-surface px-lg py-md";
@@ -65,7 +68,7 @@ function QuotedList({ items }: { items: Quoted[] }) {
   );
 }
 
-export function CallTranscript({ prospectId, callId, callWhen, today, transcript, openFollowUp }: CallTranscriptProps) {
+export function CallTranscript({ prospectId, callId, callWhen, today, transcript, openFollowUp, meet }: CallTranscriptProps) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [busy, setBusy] = useState<string | null>(null);
@@ -116,12 +119,37 @@ export function CallTranscript({ prospectId, callId, callWhen, today, transcript
     });
   }
 
+  function checkNow() {
+    run("meet", async () => {
+      const r = await checkMeetTranscript(prospectId, callId);
+      if (!r.ok) {
+        setError(r.error);
+        return null;
+      }
+      if (!r.transcriptId) return r.message;
+      setEditing(false);
+      // Fetched and saved first, then reviewed, as after a paste.
+      return analyze(r.transcriptId);
+    });
+  }
+
   return (
     <section className={card}>
       <div className="flex flex-wrap items-baseline justify-between gap-sm">
         <h2 className="text-h4">Call Transcript</h2>
         <span className="text-body-sm text-muted">{callWhen}</span>
       </div>
+
+      {!transcript && meet ? (
+        <div className="mt-sm flex flex-wrap items-center gap-sm">
+          <p className={`mr-auto text-body-sm ${meet.kind === "access_failed" ? "text-error" : meet.kind === "not_found" ? "text-warning" : "text-muted"}`}>{meet.text}</p>
+          {meet.kind === "waiting" || meet.kind === "not_found" || meet.kind === "access_failed" ? (
+            <button type="button" className={small} disabled={pending} onClick={checkNow}>
+              {busy === "meet" ? "Checking…" : "Check Now"}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
 
       {transcript ? (
         <div className="mt-sm flex flex-wrap items-center gap-sm">

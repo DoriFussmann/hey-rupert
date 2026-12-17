@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { getAuthContext } from "@/lib/auth";
 import { isServiceRoleConfigured } from "@/lib/env";
+import { checkMeetCall } from "@/lib/calls/meet-server";
 import { analyzeTranscript, decideFacts, followUpFromCall, notePromises, saveTranscript, type FactChoice } from "@/lib/prospects/call-review-server";
 import { createServiceClient } from "@/lib/supabase/admin";
 
@@ -76,4 +77,21 @@ export async function addPromisesNote(prospectId: string, transcriptId: string):
   const result = await notePromises(a.supabase, transcriptId, a.email);
   if (result.ok) refresh(prospectId);
   return result;
+}
+
+/**
+ * Check Now: looks for this call's transcript in Google Meet (the scheduled fetch, for one call).
+ * When one is saved, the page starts its review the same way as after a paste.
+ */
+export async function checkMeetTranscript(prospectId: string, callId: string): Promise<Result<{ transcriptId: string | null; message: string }>> {
+  const a = await access();
+  if (!a.ok) return a;
+  if (!validId(prospectId) || !validId(callId)) return { ok: false, error: "Unknown call." };
+  const { data: call } = await a.supabase.from("prospect_calls").select("prospect_id").eq("id", callId).maybeSingle<{ prospect_id: string }>();
+  if (!call || call.prospect_id !== prospectId) return { ok: false, error: "Unknown call." };
+  const result = await checkMeetCall(a.supabase, callId);
+  revalidatePath(`/admin/prospects/${prospectId}`);
+  if (!result.ok) return result;
+  if (result.status === "saved") return { ok: true, transcriptId: result.transcriptId, message: "Transcript fetched from Google Meet." };
+  return { ok: true, transcriptId: null, message: result.message };
 }
