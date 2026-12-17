@@ -16,7 +16,7 @@ import { formatDay } from "@/lib/pipeline/core";
 import { analysisStatusNow, factViews, reviewState, storedReview, wordCount } from "@/lib/prospects/call-review";
 import { loadTranscripts } from "@/lib/prospects/call-review-server";
 import { meetStatus, type MeetStatusView } from "@/lib/calls/meet";
-import { loadFetchRows, meetConnection } from "@/lib/calls/meet-server";
+import { lastAccessFailure, loadFetchRows, meetConnection } from "@/lib/calls/meet-server";
 import { CallTranscript, type TranscriptView } from "./call-transcript";
 import { PrepBrief, PrepEmail, type PanelProspect } from "./prospect-panel";
 
@@ -122,7 +122,8 @@ export default async function ProspectPage({ params }: { params: { id: string } 
   // Google Meet fetch state for the calls still without a transcript.
   const waiting = pastCalls.filter((c) => !byCall.has(c.id));
   const connection = meetConnection();
-  const fetchRows = waiting.length && connection.connected ? await loadFetchRows(supabase, waiting.map((c) => c.id)) : null;
+  const [fetchRows, accessFailedAt] =
+    waiting.length && connection.connected ? await Promise.all([loadFetchRows(supabase, waiting.map((c) => c.id)), lastAccessFailure(supabase)]) : [null, null];
   const meetView = (call: CallRow): MeetStatusView | null => {
     if (byCall.has(call.id)) return null;
     const row = fetchRows?.get(call.id) ?? null;
@@ -134,6 +135,7 @@ export default async function ProspectPage({ params }: { params: { id: string } 
       now: Date.now(),
       checkedText: when(row?.last_attempt_at ?? null),
       trackingOff: connection.connected && !fetchRows,
+      accessFailedText: when(accessFailedAt),
     });
   };
   const openFollowUpNow = followUp.dueOn ? { text: followUp.nextStep, day: formatDay(followUp.dueOn, today) } : null;

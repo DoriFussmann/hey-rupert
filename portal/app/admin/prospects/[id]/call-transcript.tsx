@@ -142,8 +142,8 @@ export function CallTranscript({ prospectId, callId, callWhen, today, transcript
 
       {!transcript && meet ? (
         <div className="mt-sm flex flex-wrap items-center gap-sm">
-          <p className={`mr-auto text-body-sm ${meet.kind === "not_found" ? "text-warning" : "text-muted"}`}>{meet.text}</p>
-          {meet.kind === "waiting" || meet.kind === "not_found" ? (
+          <p className={`mr-auto text-body-sm ${meet.kind === "access_failed" ? "text-error" : meet.kind === "not_found" ? "text-warning" : "text-muted"}`}>{meet.text}</p>
+          {meet.kind === "waiting" || meet.kind === "not_found" || meet.kind === "access_failed" ? (
             <button type="button" className={small} disabled={pending} onClick={checkNow}>
               {busy === "meet" ? "Checking…" : "Check Now"}
             </button>

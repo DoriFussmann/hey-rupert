@@ -4,7 +4,10 @@ import { speakerStats } from "../prospects/call-review.ts";
 import {
   FETCH_MAX_AGE_MS,
   MAX_FAILED_ATTEMPTS,
+  NOT_READY_REASON,
   UNKNOWN_SPEAKER,
+  dueOrder,
+  recordOfDocId,
   buildTranscript,
   conferenceFilter,
   fetchDecision,
@@ -44,24 +47,35 @@ test("parseMeetCode reads meet.google.com links, with or without a query, and no
 
 test("conferenceFilter asks for the code around the call's start and refuses anything that isn't a code", () => {
   const start = Date.parse("2026-12-01T17:00:00Z");
-  assert.equal(conferenceFilter("abc-defg-hij", start), 'space.meeting_code = "abc-defg-hij" AND start_time >= "2026-12-01T16:30:00.000Z" AND start_time <= "2026-12-01T20:00:00.000Z"');
+  assert.equal(conferenceFilter("abc-defg-hij", start), 'space.meeting_code = "abc-defg-hij" AND start_time >= "2026-12-01T16:40:00.000Z" AND start_time <= "2026-12-01T18:00:00.000Z"');
   assert.throws(() => conferenceFilter('abc" OR 1=1', start));
 });
 
-test("pickConferenceRecord: inside the window, a record with a transcript first, then the closest start", () => {
+test("pickConferenceRecord: closest start within -20..+60 min, transcript or not; claimed and sibling conferences left out", () => {
   const start = Date.parse("2026-12-01T17:00:00Z");
-  const rec = (name: string, at: string, transcripts = 0) => ({ name, startTime: at, transcripts: Array.from({ length: transcripts }, (_, i) => ({ name: `${name}/transcripts/t${i}` })) });
+  const rec = (name: string, at: string) => ({ name, startTime: at });
   // A reused link: last week's meeting and tomorrow's are outside the window.
-  assert.equal(pickConferenceRecord([rec("conferenceRecords/old", "2026-11-24T17:00:00Z", 1), rec("conferenceRecords/next", "2026-12-02T17:00:00Z", 1)], start), null);
-  // The call ran twice: closest start wins when both or neither have transcripts.
-  assert.equal(pickConferenceRecord([rec("conferenceRecords/a", "2026-12-01T17:40:00Z"), rec("conferenceRecords/b", "2026-12-01T17:02:00Z")], start)?.name, "conferenceRecords/b");
-  // A record with a transcript beats a closer one without.
-  assert.equal(pickConferenceRecord([rec("conferenceRecords/a", "2026-12-01T17:40:00Z", 1), rec("conferenceRecords/b", "2026-12-01T17:02:00Z")], start)?.name, "conferenceRecords/a");
-  // Edges: 30 minutes early is in, 31 is out; 3 h late is in.
-  assert.equal(pickConferenceRecord([rec("conferenceRecords/e", "2026-12-01T16:30:00Z")], start)?.name, "conferenceRecords/e");
-  assert.equal(pickConferenceRecord([rec("conferenceRecords/e", "2026-12-01T16:29:00Z")], start), null);
-  assert.equal(pickConferenceRecord([rec("conferenceRecords/l", "2026-12-01T20:00:00Z")], start)?.name, "conferenceRecords/l");
+  assert.equal(pickConferenceRecord([rec("conferenceRecords/old", "2026-11-24T17:00:00Z"), rec("conferenceRecords/next", "2026-12-02T17:00:00Z")], start), null);
+  // Closest start wins, whatever has a transcript (transcripts aren't even looked at).
+  const a = { ...rec("conferenceRecords/a", "2026-12-01T17:40:00Z"), transcripts: [{ name: "t" }] };
+  assert.equal(pickConferenceRecord([a, rec("conferenceRecords/b", "2026-12-01T17:02:00Z")], start)?.name, "conferenceRecords/b");
+  // Edges.
+  assert.equal(pickConferenceRecord([rec("conferenceRecords/e", "2026-12-01T16:40:00Z")], start)?.name, "conferenceRecords/e");
+  assert.equal(pickConferenceRecord([rec("conferenceRecords/e", "2026-12-01T16:39:00Z")], start), null);
+  assert.equal(pickConferenceRecord([rec("conferenceRecords/l", "2026-12-01T18:00:00Z")], start)?.name, "conferenceRecords/l");
+  assert.equal(pickConferenceRecord([rec("conferenceRecords/l", "2026-12-01T18:01:00Z")], start), null);
   assert.equal(pickConferenceRecord([{ name: "conferenceRecords/x" }], start), null);
+  // Two calls on one link, 10:00 (A) and 10:30 (B): B's conference is never A's.
+  const callA = Date.parse("2026-12-01T10:00:00Z");
+  const callB = Date.parse("2026-12-01T10:30:00Z");
+  const recs = [rec("conferenceRecords/ra", "2026-12-01T10:01:00Z"), rec("conferenceRecords/rb", "2026-12-01T10:31:00Z")];
+  assert.equal(pickConferenceRecord(recs, callA, { siblings: [callB] })?.name, "conferenceRecords/ra");
+  assert.equal(pickConferenceRecord(recs, callB, { siblings: [callA] })?.name, "conferenceRecords/rb");
+  assert.equal(pickConferenceRecord([recs[1]], callA, { siblings: [callB] }), null);
+  // Already saved for another call.
+  assert.equal(pickConferenceRecord(recs, callA, { claimed: new Set(["conferenceRecords/ra"]) })?.name, "conferenceRecords/rb");
+  assert.equal(recordOfDocId("conferenceRecords/ra/transcripts/t1"), "conferenceRecords/ra");
+  assert.equal(recordOfDocId("conferenceRecords/ra"), "conferenceRecords/ra");
 });
 
 test("speakerName keeps a name the review reads back, and falls back to Unknown speaker", () => {
@@ -159,7 +173,7 @@ const call = (over: Partial<FetchCall> = {}): FetchCall => ({
 test("fetchDecision: which calls to try", () => {
   const ctx = { hasTranscript: false, row: null, now: NOW };
   assert.deepEqual(fetchDecision(call(), ctx), { due: true, code: "abc-defg-hij" });
-  for (const status of ["CANCELLED", "REJECTED", "RESCHEDULED"]) assert.deepEqual(fetchDecision(call({ status }), ctx), { due: false, why: "cancelled" });
+  for (const status of ["CANCELLED", "REJECTED", "RESCHEDULED", "PENDING"]) assert.deepEqual(fetchDecision(call({ status }), ctx), { due: false, why: "cancelled" });
   assert.deepEqual(fetchDecision(call({ video_url: "https://zoom.us/j/1" }), ctx), { due: false, why: "no_link" });
   assert.deepEqual(fetchDecision(call(), { ...ctx, hasTranscript: true }), { due: false, why: "has_transcript" });
   // Ended 5 minutes ago: wait; 10 minutes: go.
@@ -174,6 +188,10 @@ test("fetchDecision: which calls to try", () => {
   assert.deepEqual(fetchDecision(call({ start_time: old, end_time: old }), ctx), { due: false, why: "too_old" });
   const gaveUp = { attempts: 8, last_attempt_at: null, last_result: "x", gave_up_at: "2026-12-17T17:00:00Z" };
   assert.deepEqual(fetchDecision(call(), { ...ctx, row: gaveUp }), { due: false, why: "gave_up" });
+  // Without the attempts table: only calls that ended in the last 2 days.
+  const threeDays = new Date(NOW - 3 * 24 * 3_600_000).toISOString();
+  assert.deepEqual(fetchDecision(call({ start_time: threeDays, end_time: threeDays }), { ...ctx, untracked: true }), { due: false, why: "untracked_old" });
+  assert.equal(fetchDecision(call(), { ...ctx, untracked: true }).due, true);
   // Check Now skips the wait and the give-up, not the rest.
   assert.equal(fetchDecision(call({ end_time: "2026-12-17T17:58:00Z" }), { ...ctx, force: true }).due, true);
   assert.equal(fetchDecision(call(), { ...ctx, row: gaveUp, force: true }).due, true);
@@ -188,8 +206,25 @@ test("nextFetchRow: not ready isn't counted; give up after the limit or at once 
   assert.deepEqual(nextFetchRow(null, { kind: "not_ready", reason: "writing" }, at), { attempts: 0, last_attempt_at: at, last_result: "Not ready: writing", gave_up_at: null });
   const seven = { attempts: MAX_FAILED_ATTEMPTS - 1, last_attempt_at: null, last_result: null, gave_up_at: null };
   assert.deepEqual(nextFetchRow(seven, { kind: "not_found", reason: "none" }, at), { attempts: MAX_FAILED_ATTEMPTS, last_attempt_at: at, last_result: "none", gave_up_at: at });
-  assert.equal(nextFetchRow(seven, { kind: "error", reason: "503" }, at)?.gave_up_at, null);
+  // Errors count too, so a call that always errors stops after the limit.
+  assert.equal(nextFetchRow({ ...seven, attempts: 6 }, { kind: "error", reason: "503" }, at)?.gave_up_at, null);
+  assert.deepEqual(nextFetchRow(seven, { kind: "error", reason: "503" }, at), { attempts: MAX_FAILED_ATTEMPTS, last_attempt_at: at, last_result: "Error: 503", gave_up_at: at });
+  // Not ready for more than 3 days after the call: give up, saying why.
+  const end2 = Date.parse(at) - 3 * 24 * 3_600_000 - 60_000;
+  assert.deepEqual(nextFetchRow(null, { kind: "not_ready", reason: "writing" }, at, end2), { attempts: 0, last_attempt_at: at, last_result: NOT_READY_REASON, gave_up_at: at });
+  assert.equal(nextFetchRow(null, { kind: "not_ready", reason: "writing" }, at, end2 + 2 * 60_000)?.gave_up_at, null);
   assert.equal(nextFetchRow(null, { kind: "not_found", reason: "empty", permanent: true }, at)?.gave_up_at, at);
+});
+
+test("dueOrder: never tried first (oldest call first), then the longest since the last try", () => {
+  const c = (id: string, start: string) => ({ id, start_time: start });
+  const due = [c("old-recent", "2026-12-01T10:00:00Z"), c("new-never", "2026-12-16T10:00:00Z"), c("mid-long-ago", "2026-12-10T10:00:00Z"), c("older-never", "2026-12-15T10:00:00Z")];
+  const rows = new Map([
+    ["old-recent", { attempts: 1, last_attempt_at: "2026-12-17T17:30:00Z", last_result: null, gave_up_at: null }],
+    ["mid-long-ago", { attempts: 1, last_attempt_at: "2026-12-17T09:00:00Z", last_result: null, gave_up_at: null }],
+  ]);
+  assert.deepEqual(dueOrder(due, rows).map((x) => x.id), ["older-never", "new-never", "mid-long-ago", "old-recent"]);
+  assert.deepEqual(dueOrder(due, null).map((x) => x.id), ["old-recent", "mid-long-ago", "older-never", "new-never"]);
 });
 
 test("meetStatus: what the admin sees on a call with no transcript", () => {
@@ -206,4 +241,8 @@ test("meetStatus: what the admin sees on a call with no transcript", () => {
   assert.equal(meetStatus(call(), { ...base, row: { attempts: 8, last_attempt_at: "x", last_result: "No conference.", gave_up_at: "x" } }).text, "Not found in Google Meet: No conference.");
   const old = new Date(NOW - FETCH_MAX_AGE_MS - 60_000).toISOString();
   assert.equal(meetStatus(call({ start_time: old, end_time: old }), base).kind, "not_found");
+  assert.deepEqual(meetStatus(call(), { ...base, accessFailedText: "Dec 17, 9:40 AM" }), {
+    kind: "access_failed",
+    text: "Google Meet access failed at Dec 17, 9:40 AM: check the service account and the Admin console grant.",
+  });
 });

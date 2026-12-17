@@ -39,7 +39,11 @@
     },
     {
       "path": "/api/cron/meet-transcripts",
-      "schedule": "10,40 0-4,13-23 * * *"
+      "schedule": "*/30 13-23 * * *"
+    },
+    {
+      "path": "/api/cron/meet-transcripts",
+      "schedule": "*/30 0-4 * * *"
     }
   ]
 }

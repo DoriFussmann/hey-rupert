@@ -1,5 +1,4 @@
 import "server-only";
-import { PORTAL_URL } from "@/lib/portal-url";
 import { analyzeTranscript } from "@/lib/prospects/call-review-server";
 import type { createServiceClient } from "@/lib/supabase/admin";
 import { checkOneCall, runMeetFetch, type MeetCall, type MeetStore, type RunSummary } from "./meet-fetch";
@@ -28,7 +27,8 @@ export function supabaseMeetStore(supabase: ServiceClient): MeetStore {
         .from("prospect_calls")
         .select(CALL_FIELDS)
         .ilike("video_url", "%meet.google.com/%")
-        .not("status", "in", "(CANCELLED,REJECTED,RESCHEDULED)")
+        // The page's rule: only accepted calls get a transcript card.
+        .eq("status", "ACCEPTED")
         .gte("start_time", sinceIso)
         .lte("start_time", untilIso)
         .order("start_time", { ascending: true })
@@ -61,6 +61,17 @@ export function supabaseMeetStore(supabase: ServiceClient): MeetStore {
       }
       return map;
     },
+    async claimedDocIds(recordNames) {
+      const names = recordNames.filter((n) => /^conferenceRecords\/[A-Za-z0-9_-]{1,200}(\/transcripts\/[A-Za-z0-9_-]{1,200})?$/.test(n));
+      if (!names.length) return new Set();
+      const { data, error } = await supabase
+        .from("call_transcripts")
+        .select("external_doc_id")
+        .eq("source", "google_meet")
+        .or(names.flatMap((n) => [`external_doc_id.eq.${n}`, `external_doc_id.like.${n}/*`]).join(","));
+      if (error) throw new Error(`Could not read call transcripts: ${error.message}`);
+      return new Set(((data ?? []) as { external_doc_id: string | null }[]).map((r) => r.external_doc_id).filter((d): d is string => Boolean(d)));
+    },
     async saveFetchRow(callId, row) {
       const { error } = await supabase.from("call_transcript_fetches").upsert({ prospect_call_id: callId, ...row }, { onConflict: "prospect_call_id" });
       if (error && !missingTable(error)) throw new Error(`Could not save call_transcript_fetches: ${error.message}`);
@@ -90,64 +101,91 @@ export function meetConnection(): { connected: boolean; missing: string[]; probl
   return config.ok ? { connected: true, missing: [], problem: null } : { connected: false, missing: config.missing, problem: config.problem };
 }
 
-/**
- * Starts the call review of a fetched transcript in its own request (it takes a minute or two),
- * without waiting for it. Best effort: the next scheduled run starts any that didn't.
- */
-async function kickReview(transcriptId: string): Promise<void> {
-  const secret = process.env.CRON_SECRET;
-  if (!secret) return;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 3000);
-  try {
-    await fetch(`${PORTAL_URL}/api/cron/meet-transcripts?review=${encodeURIComponent(transcriptId)}`, {
-      headers: { authorization: `Bearer ${secret}` },
-      signal: controller.signal,
-      cache: "no-store",
-    });
-  } catch {
-    // Aborted after the request went out (the review keeps running there), or it didn't start.
-  } finally {
-    clearTimeout(timer);
-  }
-}
+/** A fetched transcript's review is restarted by a later run at most this many times. */
+export const MAX_REVIEW_STARTS = 3;
 
-/** Fetched transcripts of the last two days whose review never started (a kick that didn't land). */
-async function reviewsNotStarted(supabase: ServiceClient): Promise<string[]> {
+/**
+ * Fetched transcripts of the last two days whose review never started (the run that saved them
+ * ended before it), each restarted at most 3 times (counted in call_transcript_fetches.review_starts).
+ * None without that table.
+ */
+async function reviewsNotStarted(supabase: ServiceClient): Promise<{ id: string; callId: string; starts: number }[]> {
   const since = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString();
   const { data } = await supabase
     .from("call_transcripts")
-    .select("id")
+    .select("id, prospect_call_id")
     .eq("source", "google_meet")
     .eq("analysis_status", "none")
-    .lt("created_at", new Date(Date.now() - 5 * 60 * 1000).toISOString())
+    .lt("created_at", new Date(Date.now() - 10 * 60 * 1000).toISOString())
     .gte("created_at", since)
-    .limit(3);
-  return ((data ?? []) as { id: string }[]).map((r) => r.id);
+    .limit(10);
+  const rows = (data ?? []) as { id: string; prospect_call_id: string }[];
+  if (!rows.length) return [];
+  const { data: counts, error } = await supabase.from("call_transcript_fetches").select("prospect_call_id, review_starts").in("prospect_call_id", rows.map((r) => r.prospect_call_id));
+  if (error) return [];
+  const starts = new Map(((counts ?? []) as { prospect_call_id: string; review_starts: number | null }[]).map((c) => [c.prospect_call_id, c.review_starts ?? 0]));
+  return rows
+    .map((r) => ({ id: r.id, callId: r.prospect_call_id, starts: starts.get(r.prospect_call_id) ?? 0 }))
+    .filter((r) => r.starts < MAX_REVIEW_STARTS)
+    .slice(0, 3);
 }
 
-export type MeetRunResult = (RunSummary & { reviewsStarted: number }) | { connected: false; missing: string[]; problem: string | null; note: string };
+export type ReviewOutcome = { transcriptId: string; ok: boolean; error?: string };
 
-/** The scheduled run. Off (nothing fails) when the GOOGLE_MEET_* variables aren't set. */
-export async function fetchMeetTranscripts(supabase: ServiceClient, { limit = 5, budgetMs = 60_000 }: { limit?: number; budgetMs?: number } = {}): Promise<MeetRunResult> {
+/** Runs the review of fetched transcripts, side by side (each up to 240 s). Logs the outcome, never the text. */
+async function runReviews(supabase: ServiceClient, ids: string[]): Promise<ReviewOutcome[]> {
+  return Promise.all(
+    ids.map(async (transcriptId) => {
+      try {
+        const result = await analyzeTranscript(supabase, transcriptId, MEET_ACTOR);
+        if (!result.ok) console.error(`[meet-transcripts] review of ${transcriptId} failed: ${result.error.slice(0, 200)}`);
+        return result.ok ? { transcriptId, ok: true } : { transcriptId, ok: false, error: result.error.slice(0, 200) };
+      } catch (err) {
+        const error = err instanceof Error ? err.message.slice(0, 200) : "The review failed.";
+        console.error(`[meet-transcripts] review of ${transcriptId} failed: ${error}`);
+        return { transcriptId, ok: false, error };
+      }
+    }),
+  );
+}
+
+export type MeetRunResult =
+  | (RunSummary & { reviews: ReviewOutcome[] })
+  | { connected: false; missing: string[]; problem: string | null; note: string; errors: string[] };
+
+/**
+ * The scheduled run. Off (nothing fails) when the GOOGLE_MEET_* variables aren't set. No Google
+ * request starts after `deadlineMs` from now; then the reviews of what was saved run in the same
+ * invocation (awaited, so their outcome is logged with the run).
+ */
+export async function fetchMeetTranscripts(
+  supabase: ServiceClient,
+  { limit = 5, budgetMs = 60_000, deadlineMs = 240_000 }: { limit?: number; budgetMs?: number; deadlineMs?: number } = {},
+): Promise<MeetRunResult> {
   const config = meetConfig();
-  if (!config.ok) return { connected: false, missing: config.missing, problem: config.problem, note: "Google Meet not connected: nothing fetched." };
-  const client = createMeetClient(config.config);
-  const summary = await runMeetFetch(client, supabaseMeetStore(supabase), { limit, budgetMs });
-  const toReview = Array.from(new Set([...summary.saved, ...(await reviewsNotStarted(supabase))]));
-  for (const id of toReview) await kickReview(id);
-  return { ...summary, reviewsStarted: toReview.length };
+  if (!config.ok) return { connected: false, missing: config.missing, problem: config.problem, note: "Google Meet not connected: nothing fetched.", errors: [] };
+  const client = createMeetClient(config.config, { deadline: Date.now() + deadlineMs });
+  const store = supabaseMeetStore(supabase);
+  const summary = await runMeetFetch(client, store, { limit, budgetMs });
+  const restart = summary.tracking ? await reviewsNotStarted(supabase) : [];
+  for (const r of restart) {
+    await supabase.from("call_transcript_fetches").upsert({ prospect_call_id: r.callId, review_starts: r.starts + 1 }, { onConflict: "prospect_call_id" });
+  }
+  const ids = Array.from(new Set([...summary.saved, ...restart.map((r) => r.id)]));
+  const reviews = await runReviews(supabase, ids);
+  for (const r of reviews) if (!r.ok) summary.errors.push(`Review failed: ${r.error ?? "unknown"}`);
+  return { ...summary, reviews };
 }
 
-/** Runs the review of a fetched transcript (the kicked request). Only for Meet transcripts with no review yet; its own run guard holds. */
-export async function reviewFetchedTranscript(supabase: ServiceClient, transcriptId: string): Promise<{ ok: boolean; error?: string; skipped?: string }> {
-  const { data, error } = await supabase.from("call_transcripts").select("id, source, analysis_status").eq("id", transcriptId).maybeSingle<{ id: string; source: string; analysis_status: string }>();
-  if (error) return { ok: false, error: error.message };
-  if (!data) return { ok: false, error: "Unknown transcript." };
-  if (data.source !== "google_meet") return { ok: true, skipped: "not a Google Meet transcript" };
-  if (data.analysis_status !== "none") return { ok: true, skipped: `review already ${data.analysis_status}` };
-  const result = await analyzeTranscript(supabase, transcriptId, MEET_ACTOR);
-  return result.ok ? { ok: true } : { ok: false, error: result.error };
+/** The latest scheduled run's Google refusal, if the latest run was refused (for the prospect page). */
+export async function lastAccessFailure(supabase: ServiceClient): Promise<string | null> {
+  const { data, error } = await supabase.from("cron_runs").select("started_at, detail").eq("job", "meet-transcripts").order("started_at", { ascending: false }).limit(1);
+  if (error) return null;
+  const detail = ((data ?? [])[0] as { detail?: { authFailedAt?: unknown; clipped?: unknown } } | undefined)?.detail;
+  if (typeof detail?.authFailedAt === "string") return detail.authFailedAt;
+  // A long result is stored clipped (lib/cron-log.ts).
+  const clipped = typeof detail?.clipped === "string" ? /"authFailedAt":"([^"]{10,40})"/.exec(detail.clipped) : null;
+  return clipped ? clipped[1] : null;
 }
 
 export type CheckNowResult =
@@ -159,6 +197,7 @@ const WHY: Record<string, string> = {
   cancelled: "This call was cancelled or moved.",
   no_link: "This call has no Google Meet link.",
   not_ended: "This call hasn't started yet.",
+  untracked_old: "Not tried.",
   has_transcript: "This call already has a transcript.",
   too_old: "More than 29 days after the call: Google has deleted the transcript.",
   no_time: "This call has no time.",
@@ -173,7 +212,7 @@ export async function checkMeetCall(supabase: ServiceClient, callId: string): Pr
   if (error) return { ok: false, error: error.message };
   if (!data) return { ok: false, error: "Unknown call." };
   try {
-    const { outcome, why } = await checkOneCall(createMeetClient(config.config), supabaseMeetStore(supabase), data, Date.now());
+    const { outcome, why } = await checkOneCall(createMeetClient(config.config, { deadline: Date.now() + 120_000 }), supabaseMeetStore(supabase), data, Date.now());
     if (!outcome) return { ok: true, status: "not_due", message: WHY[why ?? ""] ?? "Nothing to check." };
     return describe(outcome);
   } catch (err) {

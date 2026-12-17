@@ -26,11 +26,15 @@ export const FETCH_AFTER_END_MS = 10 * MINUTE;
 export const FETCH_MAX_AGE_MS = 29 * DAY;
 /** A call with no end time is taken to last this long. */
 export const DEFAULT_CALL_MS = 60 * MINUTE;
-/** Tries that found nothing (no conference, no transcript) before giving up. "Not ready yet" doesn't count. */
+/** Tries that found nothing (no conference, no transcript) or failed (Google error) before giving up. "Not ready yet" doesn't count. */
 export const MAX_FAILED_ATTEMPTS = 8;
-/** The conference that is the call started between 30 minutes before and 3 hours after the booked start. */
-export const MATCH_BEFORE_MS = 30 * MINUTE;
-export const MATCH_AFTER_MS = 3 * 60 * MINUTE;
+/** "Not ready yet" this long after the call: give up (Meet writes the file within minutes to hours). */
+export const NOT_READY_GIVE_UP_MS = 3 * DAY;
+/** Without the attempts table, only calls that ended this recently are tried (so an empty call isn't tried for 29 days). */
+export const UNTRACKED_MAX_AGE_MS = 2 * DAY;
+/** The conference that is the call started between 20 minutes before and 60 minutes after the booked start. */
+export const MATCH_BEFORE_MS = 20 * MINUTE;
+export const MATCH_AFTER_MS = 60 * MINUTE;
 
 // ---------------------------------------------------------------------------
 // The meeting code
@@ -84,24 +88,28 @@ export function conferenceFilter(code: string, callStartMs: number): string {
 
 /**
  * Which conference record is the call, when a link was reused or the call ran twice: one that
- * started from 30 minutes before to 3 hours after the booked start; among those, one with a
- * transcript first, then the closest start. Null when none fits.
+ * started from 20 minutes before to 60 minutes after the booked start, the closest start first
+ * (whether or not it has a transcript). Left out: a record already saved for another call
+ * (`claimed`: record names), and one whose start is closer to another call booked on the same
+ * link (`siblings`: those calls' start times). Null when none fits.
  */
-export function pickConferenceRecord(
-  records: (MeetConferenceRecord & { transcripts?: MeetTranscript[] })[],
+export function pickConferenceRecord<R extends MeetConferenceRecord>(
+  records: R[],
   callStartMs: number,
-): (MeetConferenceRecord & { transcripts?: MeetTranscript[] }) | null {
+  options: { claimed?: Set<string>; siblings?: number[] } = {},
+): R | null {
+  const siblings = options.siblings ?? [];
   const fits = records
     .map((record) => ({ record, start: ms(record.startTime) }))
-    .filter((r): r is { record: (typeof records)[number]; start: number } => r.start != null && r.start >= callStartMs - MATCH_BEFORE_MS && r.start <= callStartMs + MATCH_AFTER_MS);
-  fits.sort((a, b) => {
-    const ta = a.record.transcripts?.length ? 0 : 1;
-    const tb = b.record.transcripts?.length ? 0 : 1;
-    if (ta !== tb) return ta - tb;
-    return Math.abs(a.start - callStartMs) - Math.abs(b.start - callStartMs);
-  });
+    .filter((r): r is { record: R; start: number } => r.start != null && r.start >= callStartMs - MATCH_BEFORE_MS && r.start <= callStartMs + MATCH_AFTER_MS)
+    .filter((r) => !options.claimed?.has(r.record.name))
+    .filter((r) => !siblings.some((other) => Math.abs(r.start - other) < Math.abs(r.start - callStartMs)));
+  fits.sort((a, b) => Math.abs(a.start - callStartMs) - Math.abs(b.start - callStartMs) || a.start - b.start);
   return fits[0]?.record ?? null;
 }
+
+/** The conference record a stored external_doc_id belongs to ("conferenceRecords/x" or "conferenceRecords/x/transcripts/y"). */
+export const recordOfDocId = (docId: string) => docId.split("/").slice(0, 2).join("/");
 
 // ---------------------------------------------------------------------------
 // The transcript text
@@ -199,9 +207,10 @@ export type FetchRow = { attempts: number; last_attempt_at: string | null; last_
 
 export type FetchDecision =
   | { due: true; code: string }
-  | { due: false; why: "cancelled" | "no_link" | "not_ended" | "has_transcript" | "gave_up" | "too_old" | "no_time" };
+  | { due: false; why: "cancelled" | "no_link" | "not_ended" | "has_transcript" | "gave_up" | "too_old" | "no_time" | "untracked_old" };
 
-const NOT_HELD = new Set(["CANCELLED", "REJECTED", "RESCHEDULED"]);
+/** Only calls the prospect page shows a transcript card for: accepted (the page's rule). */
+export const isHeldCall = (status: string) => String(status).toUpperCase() === "ACCEPTED";
 
 /** The call's end (booked end, or start + 1 hour), ms. */
 export function callEndMs(call: Pick<FetchCall, "start_time" | "end_time">): number | null {
@@ -212,12 +221,13 @@ export function callEndMs(call: Pick<FetchCall, "start_time" | "end_time">): num
 }
 
 /**
- * Whether to look for this call's transcript now: held (not cancelled, rejected or moved), a Meet
- * link, ended 10 minutes to 29 days ago, no transcript yet (a pasted one always wins), not given
- * up. `force` (Check Now) skips the 10-minute wait and the give-up, never the rest.
+ * Whether to look for this call's transcript now: accepted, a Meet link, ended 10 minutes to 29
+ * days ago, no transcript yet (a pasted one always wins), not given up. Without the attempts table
+ * (`untracked`) only calls that ended in the last 2 days. `force` (Check Now) skips the 10-minute
+ * wait, the give-up and the 2-day limit, never the rest.
  */
-export function fetchDecision(call: FetchCall, ctx: { hasTranscript: boolean; row: FetchRow | null; now: number; force?: boolean }): FetchDecision {
-  if (NOT_HELD.has(String(call.status).toUpperCase())) return { due: false, why: "cancelled" };
+export function fetchDecision(call: FetchCall, ctx: { hasTranscript: boolean; row: FetchRow | null; now: number; force?: boolean; untracked?: boolean }): FetchDecision {
+  if (!isHeldCall(call.status)) return { due: false, why: "cancelled" };
   const code = parseMeetCode(call.video_url);
   if (!code) return { due: false, why: "no_link" };
   if (ctx.hasTranscript) return { due: false, why: "has_transcript" };
@@ -228,6 +238,7 @@ export function fetchDecision(call: FetchCall, ctx: { hasTranscript: boolean; ro
   if (!ctx.force) {
     if (ctx.now - end < FETCH_AFTER_END_MS) return { due: false, why: "not_ended" };
     if (ctx.row?.gave_up_at) return { due: false, why: "gave_up" };
+    if (ctx.untracked && ctx.now - end > UNTRACKED_MAX_AGE_MS) return { due: false, why: "untracked_old" };
   } else if (ctx.now < start) {
     return { due: false, why: "not_ended" };
   }
@@ -244,18 +255,33 @@ export type FetchOutcome =
   | { kind: "not_found"; reason: string; permanent?: boolean }
   | { kind: "error"; reason: string };
 
-/** The attempt row after a try. Null: leave it as it is (saved, or a transcript was already there). */
-export function nextFetchRow(row: FetchRow | null, outcome: FetchOutcome, at: string): FetchRow | null {
+export const NOT_READY_REASON = "Still not ready in Google Meet 3 days after the call.";
+
+/**
+ * The attempt row after a try. Null: leave it as it is (saved, or a transcript was already there).
+ * Gives up after 8 tries that found nothing or failed, at once on a permanent problem, and when
+ * "not ready" goes on more than 3 days after the call (`endMs`), each with its reason.
+ */
+export function nextFetchRow(row: FetchRow | null, outcome: FetchOutcome, at: string, endMs?: number | null): FetchRow | null {
   if (outcome.kind === "saved" || outcome.kind === "has_transcript") return null;
   const attempts = (row?.attempts ?? 0) + (outcome.kind === "not_ready" ? 0 : 1);
-  const giveUp = outcome.kind === "not_found" && (outcome.permanent || attempts >= MAX_FAILED_ATTEMPTS);
   const reason = outcome.reason.slice(0, 300);
-  return {
-    attempts,
-    last_attempt_at: at,
-    last_result: outcome.kind === "not_ready" ? `Not ready: ${reason}` : outcome.kind === "error" ? `Error: ${reason}` : reason,
-    gave_up_at: giveUp ? at : (row?.gave_up_at ?? null),
+  let last = outcome.kind === "not_ready" ? `Not ready: ${reason}` : outcome.kind === "error" ? `Error: ${reason}` : reason;
+  let giveUp = (outcome.kind === "not_found" && outcome.permanent) || (outcome.kind !== "not_ready" && attempts >= MAX_FAILED_ATTEMPTS);
+  if (outcome.kind === "not_ready" && endMs != null && Date.parse(at) - endMs > NOT_READY_GIVE_UP_MS) {
+    giveUp = true;
+    last = NOT_READY_REASON;
+  }
+  return { attempts, last_attempt_at: at, last_result: last, gave_up_at: giveUp ? at : (row?.gave_up_at ?? null) };
+}
+
+/** The order calls are tried in: never tried first (oldest call first), then the longest since the last try. */
+export function dueOrder<C extends Pick<FetchCall, "id" | "start_time">>(due: C[], rows: Map<string, FetchRow> | null): C[] {
+  const last = (c: C) => {
+    const at = ms(rows?.get(c.id)?.last_attempt_at);
+    return at == null ? Number.NEGATIVE_INFINITY : at;
   };
+  return [...due].sort((a, b) => last(a) - last(b) || (ms(a.start_time) ?? 0) - (ms(b.start_time) ?? 0));
 }
 
 // ---------------------------------------------------------------------------
@@ -263,13 +289,24 @@ export function nextFetchRow(row: FetchRow | null, outcome: FetchOutcome, at: st
 
 export type MeetStatusView =
   | { kind: "not_connected"; text: string }
+  | { kind: "access_failed"; text: string }
   | { kind: "no_link"; text: string }
   | { kind: "waiting"; text: string }
   | { kind: "not_found"; text: string };
 
 export function meetStatus(
   call: FetchCall,
-  ctx: { connected: boolean; missing: string[]; problem?: string | null; row: FetchRow | null; now: number; checkedText: string | null; trackingOff?: boolean },
+  ctx: {
+    connected: boolean;
+    missing: string[];
+    problem?: string | null;
+    row: FetchRow | null;
+    now: number;
+    checkedText: string | null;
+    trackingOff?: boolean;
+    /** When the latest scheduled run was refused by Google (formatted), or null. */
+    accessFailedText?: string | null;
+  },
 ): MeetStatusView {
   if (!parseMeetCode(call.video_url)) return { kind: "no_link", text: "This call has no Google Meet link, so its transcript can't be fetched: paste it." };
   if (!ctx.connected) {
@@ -277,6 +314,7 @@ export function meetStatus(
     return { kind: "not_connected", text: `Google Meet not connected. ${fix}` };
   }
   const end = callEndMs(call);
+  if (ctx.accessFailedText) return { kind: "access_failed", text: `Google Meet access failed at ${ctx.accessFailedText}: check the service account and the Admin console grant.` };
   if (ctx.row?.gave_up_at) return { kind: "not_found", text: `Not found in Google Meet: ${ctx.row.last_result ?? "nothing found"}` };
   if (end != null && ctx.now - end > FETCH_MAX_AGE_MS) return { kind: "not_found", text: `Not found in Google Meet: ${TOO_OLD_REASON}` };
   const checked = ctx.checkedText ? `checked ${ctx.checkedText}` : ctx.trackingOff ? "checks not tracked yet" : "not checked yet";

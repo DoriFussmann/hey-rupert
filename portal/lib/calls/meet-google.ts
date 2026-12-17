@@ -53,6 +53,8 @@ export function meetConfig(env: Record<string, string | undefined> = process.env
 
 /** A Meet setup or permission problem: the whole run stops, no call is marked. */
 export class MeetAuthError extends Error {}
+/** The run's deadline passed: no further Google request starts, in-flight ones are aborted. Nothing is marked. */
+export class MeetDeadlineError extends Error {}
 /** Any other failed request (status and Google's error code only, never the body text). */
 export class MeetRequestError extends Error {
   readonly status: number;
@@ -76,12 +78,17 @@ export function signAssertion(config: MeetConfig, nowMs: number): string {
 
 type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
-async function timedFetch(fetchImpl: FetchLike, url: string, init: RequestInit): Promise<Response> {
+/** One request, aborted after 15 s or at the run's deadline, whichever comes first; none starts after the deadline. */
+async function timedFetch(fetchImpl: FetchLike, url: string, init: RequestInit, clock: () => number, deadline: number): Promise<Response> {
+  const left = deadline - clock();
+  if (left <= 0) throw new MeetDeadlineError("The run's time is up.");
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const byDeadline = left < REQUEST_TIMEOUT_MS;
+  const timer = setTimeout(() => controller.abort(), Math.min(REQUEST_TIMEOUT_MS, left));
   try {
     return await fetchImpl(url, { ...init, signal: controller.signal, cache: "no-store" });
   } catch {
+    if (controller.signal.aborted && byDeadline) throw new MeetDeadlineError("The run's time is up.");
     throw new MeetRequestError(controller.signal.aborted ? "Google did not answer in time." : "Could not reach Google.", 0);
   } finally {
     clearTimeout(timer);
@@ -110,20 +117,21 @@ export type MeetClient = {
 const RECORD_NAME = /^conferenceRecords\/[A-Za-z0-9_-]{1,200}$/;
 const TRANSCRIPT_NAME = /^conferenceRecords\/[A-Za-z0-9_-]{1,200}\/transcripts\/[A-Za-z0-9_-]{1,200}$/;
 
-/** A Meet API client for one run: the token is fetched once and kept until a minute before it expires. */
-export function createMeetClient(config: MeetConfig, options: { fetch?: FetchLike; now?: () => number } = {}): MeetClient {
+/**
+ * A Meet API client for one run: the token is fetched once and kept until a minute before it
+ * expires. `deadline` (ms): no request starts after it and one in flight is aborted at it.
+ */
+export function createMeetClient(config: MeetConfig, options: { fetch?: FetchLike; now?: () => number; deadline?: number } = {}): MeetClient {
   const fetchImpl: FetchLike = options.fetch ?? ((input, init) => fetch(input, init));
   const clock = options.now ?? Date.now;
+  const deadline = options.deadline ?? Number.POSITIVE_INFINITY;
   let token: { value: string; until: number } | null = null;
 
   async function accessToken(): Promise<string> {
     if (token && clock() < token.until) return token.value;
     const body = new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: signAssertion(config, clock()) });
-    const res = await timedFetch(fetchImpl, TOKEN_URL, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: body.toString() });
-    if (!res.ok) {
-      const code = await errorCode(res);
-      throw new MeetAuthError(`Google refused the service account token (${res.status}${code ? ` ${code}` : ""}). Check the key and the domain-wide delegation for ${MEET_SCOPE}.`);
-    }
+    const res = await timedFetch(fetchImpl, TOKEN_URL, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: body.toString() }, clock, deadline);
+    if (!res.ok) throw new MeetAuthError(`Google refused the service account token (${res.status}). Check the key and the domain-wide delegation for ${MEET_SCOPE}.`);
     const data = (await res.json().catch(() => null)) as { access_token?: unknown; expires_in?: unknown } | null;
     if (!data || typeof data.access_token !== "string" || !data.access_token) throw new MeetAuthError("Google's token answer had no access token.");
     const life = typeof data.expires_in === "number" && data.expires_in > 0 ? data.expires_in : 3600;
@@ -131,22 +139,28 @@ export function createMeetClient(config: MeetConfig, options: { fetch?: FetchLik
     return token.value;
   }
 
-  async function get<T>(path: string, params: Record<string, string>): Promise<T> {
+  /**
+   * `resource`: a list under one conference (its transcripts, entries, participants). A 403 there
+   * is about that meeting only and is that call's error; a 401, or a 403 on the conference list
+   * itself, is a setup problem that stops the run.
+   */
+  async function get<T>(path: string, params: Record<string, string>, resource: boolean): Promise<T> {
     const url = `${MEET_API}/${path}?${new URLSearchParams(params).toString()}`;
-    const res = await timedFetch(fetchImpl, url, { headers: { authorization: `Bearer ${await accessToken()}` } });
+    const res = await timedFetch(fetchImpl, url, { headers: { authorization: `Bearer ${await accessToken()}` } }, clock, deadline);
     if (!res.ok) {
       const code = await errorCode(res);
-      if (res.status === 401 || res.status === 403) throw new MeetAuthError(`Google Meet refused the request (${res.status}${code ? ` ${code}` : ""}). Check the domain-wide delegation and that the account can read its meetings.`);
+      if (res.status === 401 || (res.status === 403 && !resource)) throw new MeetAuthError(`Google Meet refused the request (${res.status}). Check the domain-wide delegation and that the account can read its meetings.`);
+      if (res.status === 403) throw new MeetRequestError("No access to this meeting's transcript (403).", 403);
       throw new MeetRequestError(`Google Meet answered ${res.status}${code ? ` ${code}` : ""}.`, res.status);
     }
     return (await res.json()) as T;
   }
 
-  async function all<T>(path: string, key: string, params: Record<string, string>): Promise<T[]> {
+  async function all<T>(path: string, key: string, params: Record<string, string>, resource = true): Promise<T[]> {
     const items: T[] = [];
     let pageToken = "";
     for (let page = 0; page < MAX_PAGES; page += 1) {
-      const data = await get<Record<string, unknown>>(path, pageToken ? { ...params, pageToken } : params);
+      const data = await get<Record<string, unknown>>(path, pageToken ? { ...params, pageToken } : params, resource);
       const list = data?.[key];
       if (Array.isArray(list)) items.push(...(list as T[]));
       pageToken = typeof data?.nextPageToken === "string" ? data.nextPageToken : "";
@@ -161,7 +175,7 @@ export function createMeetClient(config: MeetConfig, options: { fetch?: FetchLik
   };
 
   return {
-    listConferenceRecords: (code, callStartMs) => all<MeetConferenceRecord>("conferenceRecords", "conferenceRecords", { filter: conferenceFilter(code, callStartMs), pageSize: "100" }),
+    listConferenceRecords: (code, callStartMs) => all<MeetConferenceRecord>("conferenceRecords", "conferenceRecords", { filter: conferenceFilter(code, callStartMs), pageSize: "100" }, false),
     listTranscripts: (recordName) => all<MeetTranscript>(`${record(recordName)}/transcripts`, "transcripts", { pageSize: "100" }),
     listEntries: (transcriptName) => {
       if (!TRANSCRIPT_NAME.test(transcriptName)) throw new MeetRequestError("Unexpected transcript name.", 0);
