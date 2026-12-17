@@ -4,6 +4,7 @@ import { isClaudeConfigured } from "@/lib/anthropic";
 import { UPDATE_AI_LINES, type ColumnMap } from "@/lib/fund-db/intake";
 import { enrichTargets, nextVersion, scanLines, type EnrichScope, type UpdateLine } from "@/lib/fund-db/scan";
 import { loadIndex } from "@/lib/fund-db/store-server";
+import { hasRecordType } from "@/lib/fund-db/schema";
 import type { UpdateView } from "@/lib/fund-db/view";
 import type { createServiceClient } from "@/lib/supabase/admin";
 
@@ -28,8 +29,9 @@ export async function loadOpenUpdate(
   const lines = (data.lines ?? []) as UpdateLine[];
   const enrich = (data.enrich ?? {}) as Record<string, { scope: EnrichScope; ok: boolean }>;
   const { scans, counts } = scanLines(lines, index.index);
+  const layered = hasRecordType(index.index.header);
   const pending = (scope: EnrichScope) =>
-    enrichTargets(scans, scope, UPDATE_AI_LINES).filter((target) => {
+    enrichTargets(scans, scope, UPDATE_AI_LINES, layered).filter((target) => {
       const done = enrich[target.key];
       return !done || (done.scope === "required" && scope === "all");
     }).length;
@@ -42,6 +44,7 @@ export async function loadOpenUpdate(
       inputName: String(data.input_name),
       source: String(data.source),
       baseLabel,
+      layered,
       map: { used: map.used ?? [], ignored: map.ignored ?? [], reader: map.reader === "ai" ? "ai" : "table" },
       counts,
       next: nextVersion(baseLabel, counts.toAdd),

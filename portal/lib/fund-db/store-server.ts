@@ -1,7 +1,7 @@
 import "server-only";
 
 import { DB_VERSIONS, DB_VERSION_FOLDER, dbVersionPath, type DbVersion } from "@/lib/fund-db-versions";
-import { buildOverview, type DbOverview } from "@/lib/fund-db/overview";
+import { OVERVIEW_SHAPE, buildOverview, type DbOverview } from "@/lib/fund-db/overview";
 import { buildIndex, type DbIndex } from "@/lib/fund-db/scan";
 import { DB_SHEET, readSheet, type DbTable } from "@/lib/fund-db/workbook";
 import { FUND_DB_BUCKET } from "@/lib/match/shared";
@@ -101,7 +101,8 @@ export async function loadOverview(supabase: ServiceClient, label: string): Prom
   if (data) {
     try {
       const overview = JSON.parse(await data.text()) as DbOverview;
-      if (overview.label === label && Array.isArray(overview.groups) && Array.isArray(overview.bySize)) return { ok: true, overview };
+      // An overview counted before the shape changed (v11's funds and deals) is counted again.
+      if (overview.label === label && overview.shape === OVERVIEW_SHAPE && Array.isArray(overview.groups)) return { ok: true, overview };
     } catch {
       // Unreadable: counted again below.
     }

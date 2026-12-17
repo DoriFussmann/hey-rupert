@@ -5,11 +5,17 @@
 import {
   ADDITIONAL,
   CARRIED_COLUMNS,
+  CONTACT_ROW,
   FIRM_COLUMNS,
+  FUND_COLUMNS,
   KEY_COLUMNS,
   LIST_COLUMNS,
   MULTI_COLUMNS,
+  OVERVIEW_NAME,
+  OVERVIEW_ROW,
   PERSON_COLUMNS,
+  RECOMMENDED_FUND,
+  RECORD_TYPE,
   REQUIRED_NEW_FIRM,
   type DbColumn,
   type LineValues,
@@ -17,6 +23,7 @@ import {
   domainOf,
   emailDomain,
   firmNameKey,
+  hasRecordType,
   isEmail,
   isFirmId,
   looseKey,
@@ -31,8 +38,23 @@ import type { DbTable } from "./workbook.ts";
 
 export type IndexFirm = { id: string; name: string; domain: string; values: LineValues };
 
+/** The firm-level columns: shared ones (on every row) and, from v11, the fund's own (Overview row only). */
+const FIRM_LEVEL: readonly DbColumn[] = [...FIRM_COLUMNS, ...FUND_COLUMNS];
+
+/** Whether a workbook row is a fund's Overview row (v11 on). */
+export function isOverviewRow(row: string[], recordTypeIndex: number | undefined) {
+  return recordTypeIndex !== undefined && row[recordTypeIndex] === OVERVIEW_ROW;
+}
+
 export type DbHealth = {
+  /** Every row of the workbook: contacts and, from v11, Overview rows. The version's record count. */
   records: number;
+  /** Contact rows (records without Overview rows). */
+  contacts: number;
+  /** Overview rows: one per fund from v11, 0 before. */
+  overviews: number;
+  /** Firms with no Overview row, in a workbook that has them. */
+  firmsWithoutOverview: number;
   firms: number;
   columns: number;
   /** Key columns the workbook's header lacks. Not empty = the version can't be updated. */
@@ -84,6 +106,9 @@ export function buildIndex(label: string, table: DbTable): DbIndex {
   const lists = new Map<DbColumn, Set<string>>(LIST_COLUMNS.map((column) => [column, new Set<string>()]));
   const health: DbHealth = {
     records: table.rows.length,
+    contacts: 0,
+    overviews: 0,
+    firmsWithoutOverview: 0,
     firms: 0,
     columns: table.header.length,
     missingColumns: KEY_COLUMNS.filter((column) => !at.has(column)),
@@ -94,7 +119,29 @@ export function buildIndex(label: string, table: DbTable): DbIndex {
     firmsMissingRequired: 0,
   };
 
+  const recordType = at.get(RECORD_TYPE);
+  const withOverview = new Set<string>();
+  const firmValues = (row: string[]) => {
+    const values: LineValues = {};
+    for (const column of FIRM_LEVEL) {
+      const value = cell(row, column);
+      if (value) values[column] = value;
+    }
+    return values;
+  };
   for (const row of table.rows) {
+    const firmId = cell(row, "FirmID");
+    if (isOverviewRow(row, recordType)) {
+      // The fund's Overview row is the source of its fields, wherever it sits.
+      health.overviews += 1;
+      if (firmId) {
+        withOverview.add(firmId);
+        const values = firmValues(row);
+        firms.set(firmId, { id: firmId, name: values["Firm Name"] ?? "", domain: domainOf(values.Website ?? ""), values });
+      }
+      continue;
+    }
+    health.contacts += 1;
     const email = cell(row, "Work Email").toLowerCase();
     if (!email) health.noEmail += 1;
     else if (emails.has(email)) health.duplicateEmails += 1;
@@ -102,23 +149,21 @@ export function buildIndex(label: string, table: DbTable): DbIndex {
     if (!cell(row, "First Name")) health.noFirstName += 1;
     if (cell(row, "Contact Status")) health.blocked += 1;
 
-    const firmId = cell(row, "FirmID");
     people.push(personKey(firmId, cell(row, "First Name"), cell(row, "Last Name")));
     if (firmId && !firms.has(firmId)) {
-      const values: LineValues = {};
-      for (const column of FIRM_COLUMNS) {
-        const value = cell(row, column);
-        if (value) values[column] = value;
-      }
+      const values = firmValues(row);
       firms.set(firmId, { id: firmId, name: values["Firm Name"] ?? "", domain: domainOf(values.Website ?? ""), values });
-      for (const column of LIST_COLUMNS) {
-        const value = values[column];
-        if (!value) continue;
-        for (const token of MULTI_COLUMNS.includes(column) ? splitStored(value) : [value]) lists.get(column)!.add(token);
-      }
+    }
+  }
+  for (const firm of Array.from(firms.values())) {
+    for (const column of LIST_COLUMNS) {
+      const value = firm.values[column];
+      if (!value) continue;
+      for (const token of MULTI_COLUMNS.includes(column) ? splitStored(value) : [value]) lists.get(column)!.add(token);
     }
   }
   health.firms = firms.size;
+  if (recordType !== undefined) health.firmsWithoutOverview = firms.size - withOverview.size;
   for (const firm of Array.from(firms.values())) if (missingFirmFields(firm.values).length > 0) health.firmsMissingRequired += 1;
 
   const listObject: ValueLists = {};
@@ -178,7 +223,7 @@ export function scanLines(lines: UpdateLine[], index: DbIndex): { scans: LineSca
   const drafts = lines.map((line) => {
     const values: LineValues = {};
     const unknown: string[] = [];
-    for (const column of [...FIRM_COLUMNS, ...PERSON_COLUMNS, ...CARRIED_COLUMNS]) {
+    for (const column of [...FIRM_LEVEL, ...PERSON_COLUMNS, ...CARRIED_COLUMNS]) {
       const raw = line.values[column];
       if (!raw) continue;
       const result = standardize(column, column === "Website" ? websiteValue(raw) : raw, index.lists);
@@ -250,7 +295,7 @@ export function scanLines(lines: UpdateLine[], index: DbIndex): { scans: LineSca
     if (draft.existing) return;
     const key = draft.groupKey || `line-${position}`;
     const merged = groups.get(key) ?? {};
-    for (const column of FIRM_COLUMNS) if (!merged[column] && draft.values[column]) merged[column] = draft.values[column];
+    for (const column of FIRM_LEVEL) if (!merged[column] && draft.values[column]) merged[column] = draft.values[column];
     groups.set(key, merged);
   });
 
@@ -263,7 +308,7 @@ export function scanLines(lines: UpdateLine[], index: DbIndex): { scans: LineSca
     const firmValues = draft.existing ? draft.existing.values : (groups.get(key) ?? {});
     const resolved: LineValues = {};
     for (const column of [...PERSON_COLUMNS, ...CARRIED_COLUMNS]) if (draft.values[column]) resolved[column] = draft.values[column];
-    for (const column of FIRM_COLUMNS) if (firmValues[column]) resolved[column] = firmValues[column];
+    for (const column of FIRM_LEVEL) if (firmValues[column]) resolved[column] = firmValues[column];
 
     const email = resolved["Work Email"] ?? "";
     const missingRequired: string[] = [];
@@ -311,7 +356,7 @@ export function scanLines(lines: UpdateLine[], index: DbIndex): { scans: LineSca
       resolved,
       missingRequired,
       // A firm already in the database keeps its own fields, so the line's firm values are not judged.
-      unknown: draft.existing ? draft.unknown.filter((item) => !FIRM_COLUMNS.some((column) => item.startsWith(`${column}:`))) : draft.unknown,
+      unknown: draft.existing ? draft.unknown.filter((item) => !FIRM_LEVEL.some((column) => item.startsWith(`${column}:`))) : draft.unknown,
       missingAdditional,
       possibleDuplicate,
       firmNote: draft.firmNote,
@@ -339,13 +384,18 @@ export function firmPrefix(source: string): string {
   return letters.length >= 2 ? letters : "NEW";
 }
 
-/** The records to append, aligned to the header, and the firms created. */
+/**
+ * The records to append, aligned to the header, and the firms created. In a
+ * v11 workbook (Record Type column) a new firm gets its Overview row first,
+ * holding the fund's own fields; its contacts carry the shared firm fields.
+ */
 export function buildRows(
   scans: LineScan[],
   index: DbIndex,
   version: string,
   source: string,
-): { rows: string[][]; newFirms: number } {
+): { rows: string[][]; newFirms: number; overviews: number } {
+  const layered = hasRecordType(index.header);
   const prefix = firmPrefix(source);
   const pattern = new RegExp(`^${prefix}-(\\d+)$`);
   let last = 0;
@@ -355,19 +405,46 @@ export function buildRows(
   }
   const ids = new Map<string, string>();
   const rows: string[][] = [];
+  let overviews = 0;
+  const changedIn = `v${version}`;
   for (const scan of scans) {
     if (!scan.included) continue;
     let firmId: string;
     if (scan.firm.kind === "existing") firmId = scan.firm.id;
     else {
-      firmId = ids.get(scan.firm.key) ?? scan.firm.id ?? `${prefix}-${String((last += 1)).padStart(4, "0")}`;
+      const known = ids.get(scan.firm.key);
+      firmId = known ?? scan.firm.id ?? `${prefix}-${String((last += 1)).padStart(4, "0")}`;
       ids.set(scan.firm.key, firmId);
+      if (layered && !known) {
+        const fund: LineValues = { FirmID: firmId, Source: scan.resolved.Source || source, "Changed In": changedIn };
+        for (const column of FIRM_LEVEL) if (scan.resolved[column]) fund[column] = scan.resolved[column];
+        Object.assign(fund, { "First Name": OVERVIEW_NAME, Title: OVERVIEW_NAME, [RECORD_TYPE]: OVERVIEW_ROW, "Contact Status": "Not a contact" });
+        rows.push(index.header.map((column) => fund[column as DbColumn] ?? ""));
+        overviews += 1;
+      }
     }
     // A Source the upload brought for the line wins over the update's.
-    const values: LineValues = { ...scan.resolved, FirmID: firmId, Source: scan.resolved.Source || source, "Changed In": `v${version}` };
+    const values: LineValues = { ...scan.resolved, FirmID: firmId, Source: scan.resolved.Source || source, "Changed In": changedIn };
+    if (layered) {
+      // The fund's own fields stay on its Overview row.
+      for (const column of FUND_COLUMNS) delete values[column];
+      values[RECORD_TYPE] = CONTACT_ROW;
+    }
     rows.push(index.header.map((column) => values[column as DbColumn] ?? ""));
   }
-  return { rows, newFirms: ids.size };
+  return { rows, newFirms: ids.size, overviews };
+}
+
+/** Appended rows that lack what every row needs: a contact needs email, first name, firm and FirmID; an Overview row a firm and FirmID. */
+export function rowsMissingKey(header: string[], rows: string[][]): number {
+  const at = (column: string) => header.indexOf(column);
+  const recordType = at(RECORD_TYPE);
+  const contactKeys = [at("FirmID"), at("Firm Name"), at("First Name"), at("Work Email")];
+  const fundKeys = [at("FirmID"), at("Firm Name")];
+  return rows.filter((row) => {
+    const keys = recordType >= 0 && row[recordType] === OVERVIEW_ROW ? fundKeys : contactKeys;
+    return keys.some((column) => column < 0 || !row[column]);
+  }).length;
 }
 
 /**
@@ -408,7 +485,7 @@ export type EnrichTarget = {
   people: { line: number; email: string; name: string }[];
 };
 
-const FIRM_EXTRAS: DbColumn[] = ["Industry", "Vertical", "Year Founded", "HQ City", "HQ Country", "Region"];
+const FIRM_EXTRAS: DbColumn[] = ["Industry", "Vertical", "Year Founded", "HQ City", "Region"];
 
 /**
  * The firms worth asking AI about. "required": what a new firm needs to
@@ -416,7 +493,7 @@ const FIRM_EXTRAS: DbColumn[] = ["Industry", "Vertical", "Year Founded", "HQ Cit
  * have none. Lines that are duplicates, or lack an email or first name, are
  * not helped by AI and are left out. Stops once `maxLines` lines are covered.
  */
-export function enrichTargets(scans: LineScan[], scope: EnrichScope, maxLines: number): EnrichTarget[] {
+export function enrichTargets(scans: LineScan[], scope: EnrichScope, maxLines: number, fundFields = false): EnrichTarget[] {
   const groups = new Map<string, LineScan[]>();
   for (const scan of scans) {
     if (scan.status === "in_db" || scan.status === "repeated") continue;
@@ -431,18 +508,27 @@ export function enrichTargets(scans: LineScan[], scope: EnrichScope, maxLines: n
     if (members[0].firm.kind === "new") {
       const identified = Boolean(firm["Firm Name"] || firm.Website || emailDomain(firm["Work Email"] ?? ""));
       if (!identified) continue;
-      for (const column of ["Firm Name", "Website", "Type of Firm", "Stage", "Financing", "Geography"] as DbColumn[]) {
+      for (const column of ["Firm Name", "Website", "Type of Firm", "Stage", "Financing", "Geography", "HQ Country"] as DbColumn[]) {
         // An individual angel has no firm website to find.
         if (column === "Website" && firm["Type of Firm"] === "Individual Angel") continue;
         if (!firm[column]) fields.push(column);
       }
       if (!firm.Industry && !firm.Vertical) fields.push("Industry");
-      if (scope === "all") for (const column of FIRM_EXTRAS) if (!firm[column] && !fields.includes(column)) fields.push(column);
+      if (scope === "all") {
+        for (const column of FIRM_EXTRAS) if (!firm[column] && !fields.includes(column)) fields.push(column);
+        // The fund's own fields go on its Overview row, so they are asked for only where the workbook has one.
+        if (fundFields) for (const column of RECOMMENDED_FUND) if (!firm[column] && !fields.includes(column)) fields.push(column);
+      }
     }
     const people =
       scope === "all"
         ? members
-            .filter((scan) => !scan.resolved.Title && scan.resolved["Work Email"] && scan.resolved["First Name"])
+            .filter(
+              (scan) =>
+                (!scan.resolved.Title || (fundFields && !scan.resolved["Contact LinkedIn"])) &&
+                scan.resolved["Work Email"] &&
+                scan.resolved["First Name"],
+            )
             .map((scan) => ({
               line: scan.index,
               email: scan.resolved["Work Email"]!,
@@ -464,7 +550,7 @@ export function enrichTargets(scans: LineScan[], scope: EnrichScope, maxLines: n
 export function applyEnrichment(
   lines: UpdateLine[],
   target: EnrichTarget,
-  answer: { values: LineValues; titles: Record<string, string>; source: string },
+  answer: { values: LineValues; titles: Record<string, string>; linkedins?: Record<string, string>; source: string },
 ): UpdateLine[] {
   const next = lines.map((line) => ({ ...line, values: { ...line.values }, ai: { ...(line.ai ?? {}) } }));
   const first = next[target.lines[0]];
@@ -478,10 +564,15 @@ export function applyEnrichment(
   }
   for (const person of target.people) {
     const title = answer.titles[person.email.toLowerCase()];
+    const linkedin = answer.linkedins?.[person.email.toLowerCase()];
     const line = next[person.line];
     if (title && line && !line.values.Title) {
       line.values.Title = title;
       line.ai.Title = answer.source;
+    }
+    if (linkedin && line && !line.values["Contact LinkedIn"]) {
+      line.values["Contact LinkedIn"] = linkedin;
+      line.ai["Contact LinkedIn"] = answer.source;
     }
   }
   return next;

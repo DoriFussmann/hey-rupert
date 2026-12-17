@@ -3,7 +3,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { loadDbOverview } from "@/app/admin/fund-database/versions/update-actions";
-import type { DbOverview as Overview, OverviewRow } from "@/lib/fund-db/overview";
+import type { DealRow, DbOverview as Overview, OverviewRow } from "@/lib/fund-db/overview";
 
 type Measure = "firms" | "contacts";
 
@@ -163,11 +163,25 @@ export function DbOverview({ latest }: { latest: string }) {
                     </p>
                   ) : (
                     <>
-                      <div className="grid grid-cols-2 gap-md lg:grid-cols-4">
-                        <Tile label="Contacts" value={n(overview.records)} sub={`${n(overview.matchable)} matchable`} />
-                        <Tile label="Firms" value={n(overview.firms)} sub={`${overview.contactsPerFirm.average} contacts per firm`} />
-                        <Tile label="Blocked" value={n(overview.blocked)} sub={`${percent(overview.blocked, overview.records)} of contacts`} />
-                        <Tile label="No Email" value={n(overview.noEmail)} sub={`${percent(overview.noEmail, overview.records)} of contacts`} />
+                      <div className="grid grid-cols-2 gap-md lg:grid-cols-3">
+                        <Tile
+                          label="Funds"
+                          value={n(overview.firms)}
+                          sub={overview.overviews > 0 ? `${n(overview.overviews)} with an Overview row` : `${overview.contactsPerFirm.average} contacts per firm`}
+                        />
+                        <Tile label="Contacts" value={n(overview.contacts)} sub={`${n(overview.matchable)} matchable`} />
+                        <Tile
+                          label="Funds Without Contacts"
+                          value={n(overview.firmsWithoutContacts)}
+                          sub={`${percent(overview.firmsWithoutContacts, overview.firms)} of funds`}
+                        />
+                        <Tile
+                          label="Funds With Deals"
+                          value={n(overview.deals.funds)}
+                          sub={`${n(overview.deals.total)} deals listed, ${percent(overview.deals.funds, overview.firms)} of funds`}
+                        />
+                        <Tile label="Blocked" value={n(overview.blocked)} sub={`${percent(overview.blocked, overview.contacts)} of contacts`} />
+                        <Tile label="No Email" value={n(overview.noEmail)} sub={`${percent(overview.noEmail, overview.contacts)} of contacts`} />
                       </div>
 
                       <div className="mt-md grid gap-md lg:grid-cols-2">
@@ -186,22 +200,29 @@ export function DbOverview({ latest }: { latest: string }) {
                             <Bars rows={group.rows} measure={measure} more={group.more} />
                           </Card>
                         ))}
-                        <Card title="How Complete the Records Are" note="Share of contacts with each field filled." wide>
-                          <ul className="grid gap-x-lg gap-y-xs sm:grid-cols-2 lg:grid-cols-3">
-                            {overview.coverage.map((item) => (
-                              <li
-                                key={item.field}
-                                className="grid grid-cols-[minmax(0,8rem)_1fr_3rem] items-center gap-sm text-body-sm"
-                                title={`${item.field}: ${n(item.filled)} of ${n(overview.records)} contacts`}
-                              >
-                                <span className="truncate text-secondary">{item.field}</span>
-                                <span className="h-2 rounded-full bg-border/60">
-                                  <span className="block h-2 rounded-full bg-primary" style={{ width: `${overview.records ? (item.filled / overview.records) * 100 : 0}%` }} />
-                                </span>
-                                <span className="text-right font-mono text-heading">{percent(item.filled, overview.records)}</span>
-                              </li>
-                            ))}
-                          </ul>
+                        {overview.deals.total > 0 ? (
+                          <>
+                            <Card
+                              title="Deals by Round"
+                              note={`${n(overview.deals.total)} deals at ${n(overview.deals.funds)} funds; ${n(overview.deals.lead)} led, ${n(overview.deals.followOn)} follow-ons. Firms counts funds, Contacts counts deals.`}
+                            >
+                              <DealBars rows={overview.deals.byRound} measure={measure} />
+                            </Card>
+                            <Card title="Deals by Year" note="When the round was announced.">
+                              <DealBars rows={overview.deals.byYear} measure={measure} ordered />
+                            </Card>
+                            <Card title="Funds by Number of Deals" note="Funds with at least one deal listed.">
+                              <DealBars rows={overview.deals.byCount} measure={measure} ordered />
+                            </Card>
+                          </>
+                        ) : null}
+                        {overview.fundCoverage.length > 0 ? (
+                          <Card title="How Complete the Funds Are" note="Share of funds with each fund field filled." wide>
+                            <Coverage items={overview.fundCoverage} whole={overview.firms} unit="funds" />
+                          </Card>
+                        ) : null}
+                        <Card title="How Complete the Contacts Are" note="Share of contacts with each field filled." wide>
+                          <Coverage items={overview.coverage} whole={overview.contacts} unit="contacts" />
                         </Card>
                       </div>
                     </>
@@ -214,6 +235,33 @@ export function DbOverview({ latest }: { latest: string }) {
         : null}
     </>
   );
+}
+
+/** Share of a whole with each field filled, three columns. */
+function Coverage({ items, whole, unit }: { items: { field: string; filled: number }[]; whole: number; unit: string }) {
+  return (
+    <ul className="grid gap-x-lg gap-y-xs sm:grid-cols-2 lg:grid-cols-3">
+      {items.map((item) => (
+        <li
+          key={item.field}
+          className="grid grid-cols-[minmax(0,8rem)_1fr_3rem] items-center gap-sm text-body-sm"
+          title={`${item.field}: ${n(item.filled)} of ${n(whole)} ${unit}`}
+        >
+          <span className="truncate text-secondary">{item.field}</span>
+          <span className="h-2 rounded-full bg-border/60">
+            <span className="block h-2 rounded-full bg-primary" style={{ width: `${whole ? (item.filled / whole) * 100 : 0}%` }} />
+          </span>
+          <span className="text-right font-mono text-heading">{percent(item.filled, whole)}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Deals counts drawn like the other bars: Firms counts funds, Contacts counts deals. */
+function DealBars({ rows, measure, ordered }: { rows: DealRow[]; measure: Measure; ordered?: boolean }) {
+  const mapped = rows.map((row) => ({ label: row.label, firms: row.funds, contacts: row.deals }));
+  return ordered ? <SizeBars rows={mapped} measure={measure} /> : <Bars rows={mapped} measure={measure} />;
 }
 
 /** Like Bars, but in the order given. */

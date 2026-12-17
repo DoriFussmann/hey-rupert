@@ -6,8 +6,10 @@ import { loadPrompt } from "@/lib/prompts-server";
 import type { createServiceClient } from "@/lib/supabase/admin";
 import { cleanLine } from "@/lib/fund-db/intake";
 import {
+  APP_COLUMNS,
   DB_COLUMNS,
   FIRM_COLUMNS,
+  FUND_COLUMNS,
   PERSON_COLUMNS,
   type DbColumn,
   type HeaderTarget,
@@ -22,7 +24,8 @@ import {
 
 type ServiceClient = ReturnType<typeof createServiceClient>;
 
-const INPUT_COLUMNS = [...FIRM_COLUMNS, ...PERSON_COLUMNS];
+/** Columns an upload may bring: the firm's, the fund's own (not the app's checks) and the person's. */
+const INPUT_COLUMNS: DbColumn[] = [...FIRM_COLUMNS, ...FUND_COLUMNS.filter((column) => !APP_COLUMNS.includes(column)), ...PERSON_COLUMNS];
 
 /** Which schema column each unrecognised header means. Same length as `headers`; null = none. */
 export async function mapHeaders(supabase: ServiceClient, actor: string | null, headers: string[], sample: string[][]): Promise<(HeaderTarget | null)[]> {
@@ -117,9 +120,26 @@ export type FirmAsk = {
   people: { email: string; name: string }[];
 };
 
-export type FirmAnswer = { values: LineValues; titles: Record<string, string>; source: string };
+export type FirmAnswer = { values: LineValues; titles: Record<string, string>; linkedins: Record<string, string>; source: string };
 
 const MULTI: DbColumn[] = ["Stage", "Financing", "Industry", "Vertical", "Geography"];
+
+/**
+ * What each field means, sent with the request (fixed in code, so it holds
+ * whatever the managed prompt says). The fund's own fields are new in v11.
+ */
+const FIELD_HELP: Partial<Record<DbColumn, string>> = {
+  "HQ Country": "The country of the firm's headquarters.",
+  "HQ City": "The city of the firm's headquarters.",
+  Region: "Where the firm is based: North America, Europe, Asia, Middle East/Africa or Latin America.",
+  "Fund Description": "One or two plain sentences: what the firm invests in, at what stage, where. From its own site.",
+  Deals: 'Its most recent investments a source names, newest first, up to 8, each "Mon YYYY, $Xm Round, Company" ' +
+    '(leave out the date or amount when not given), separated by "; ". Add " (lead)" when it led the round.',
+  LinkedIn: "The firm's LinkedIn company page URL, only if you found it.",
+  "Leads Rounds": "Yes when the firm says it leads rounds or is reported leading them, No when it says it does not.",
+  "Cheque Min (GBP)": "Its smallest typical cheque, in British pounds, digits only (convert at today's rate). Only if stated.",
+  "Cheque Max (GBP)": "Its largest typical cheque, in British pounds, digits only (convert at today's rate). Only if stated.",
+};
 
 /** Looks one firm up on the web and returns the fields asked for. Fields it cannot support are left out. */
 /** A column name as a tool property name: the API takes only [a-zA-Z0-9_.-]{1,64}. */
@@ -139,13 +159,22 @@ export async function enrichFirm(
   for (const column of ask.fields) {
     const allowed = lists[column];
     const item = allowed?.length ? { type: "string", enum: allowed } : { type: "string" };
-    const field = MULTI.includes(column) ? { type: "array", items: item } : item;
-    properties[toolKey(column)] = { ...field, description: column };
+    const enumerated = column === "Leads Rounds" ? { type: "string", enum: ["Yes", "No"] } : item;
+    const field = MULTI.includes(column) ? { type: "array", items: enumerated } : enumerated;
+    properties[toolKey(column)] = { ...field, description: FIELD_HELP[column] ? `${column}: ${FIELD_HELP[column]}` : column };
   }
   if (ask.people.length > 0) {
     properties.titles = {
       type: "array",
-      items: { type: "object", properties: { email: { type: "string" }, title: { type: "string" } }, required: ["email", "title"] },
+      items: {
+        type: "object",
+        properties: {
+          email: { type: "string" },
+          title: { type: "string" },
+          linkedin: { type: "string", description: "The person's LinkedIn profile URL, only if a page shows it. Never guess one." },
+        },
+        required: ["email"],
+      },
     };
   }
   const known = Object.entries(ask.firm)
@@ -159,7 +188,7 @@ export async function enrichFirm(
         text:
           `Firm:\n${known || "(nothing known)"}\n\nFields wanted: ${ask.fields.join(", ") || "none"}` +
           (ask.people.length > 0
-            ? `\n\nTitles wanted for:\n${ask.people.map((person) => `- ${person.name} <${person.email}>`).join("\n")}`
+            ? `\n\nTitles (and LinkedIn profiles) wanted for:\n${ask.people.map((person) => `- ${person.name} <${person.email}>`).join("\n")}`
             : ""),
       },
     ],
@@ -169,7 +198,7 @@ export async function enrichFirm(
       input_schema: { type: "object", properties, required: ["source"] },
     },
     serverTools: [webSearchTool(3)],
-    maxTokens: 3000,
+    maxTokens: 4000,
     timeoutMs: 150_000,
   });
   if (!result.ok) return { ok: false, error: result.reason };
@@ -181,13 +210,22 @@ export async function enrichFirm(
     if (text.trim()) values[column] = text.trim().slice(0, 1000);
   }
   const titles: Record<string, string> = {};
+  const linkedins: Record<string, string> = {};
   if (Array.isArray(result.input.titles)) {
-    for (const item of result.input.titles as { email?: unknown; title?: unknown }[]) {
-      if (typeof item?.email === "string" && typeof item?.title === "string" && item.title.trim()) {
-        titles[item.email.trim().toLowerCase()] = item.title.trim().slice(0, 200);
-      }
+    for (const item of result.input.titles as { email?: unknown; title?: unknown; linkedin?: unknown }[]) {
+      if (typeof item?.email !== "string") continue;
+      const email = item.email.trim().toLowerCase();
+      if (typeof item.title === "string" && item.title.trim()) titles[email] = item.title.trim().slice(0, 200);
+      if (typeof item.linkedin === "string" && isLinkedInProfile(item.linkedin)) linkedins[email] = item.linkedin.trim().slice(0, 300);
     }
   }
+  // A firm page URL that is not LinkedIn's is not kept as one.
+  if (values.LinkedIn && !/^https?:\/\/([a-z]+\.)?linkedin\.com\/(company|school|showcase)\//i.test(values.LinkedIn)) delete values.LinkedIn;
   const source = typeof result.input.source === "string" ? result.input.source.trim().slice(0, 200) : "";
-  return { ok: true, answer: { values, titles, source: source || "AI" }, searched: !result.serverToolsSkipped };
+  return { ok: true, answer: { values, titles, linkedins, source: source || "AI" }, searched: !result.serverToolsSkipped };
+}
+
+/** A LinkedIn person profile address. */
+export function isLinkedInProfile(value: string) {
+  return /^https?:\/\/([a-z]+\.)?linkedin\.com\/in\/[^\s/]+\/?$/i.test(value.trim());
 }
