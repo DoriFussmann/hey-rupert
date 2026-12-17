@@ -527,3 +527,7 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
 ## 2026-12-17 · Service Order: SOW fee differences don't block custom terms
 - **Decided (CEO):** the push warning for Skeepy (SOW $250/$1,000 vs Service Order $200/$600) was noise; fix it.
 - **Decided (Claude):** with custom terms, SOW differences are shown as information, not a mismatch; the invoice check stays blocking. Without custom terms the SOW check still blocks, since there a difference is likely a mistake.
+
+## 2026-12-17 · Reply brief v2: the recommendation as a suggestion (#368)
+- **Decided (CEO):** the recommendation reads as Rupert's view ("I'd…", "I would suggest…"), casual, for CEOs: no directives, nothing obvious. The brief needs only who was emailed and who replied, not every contact at the fund.
+- **Decided (Claude):** the label stays in the input as a hint, not a rule; research facts are limited to the fund and those two people; the prompt moved to v2 only because the live text was still the v1 default.
