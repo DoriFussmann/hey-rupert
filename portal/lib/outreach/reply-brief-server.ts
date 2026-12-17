@@ -32,7 +32,7 @@ const BRIEF_TOOL: ClaudeTool = {
     properties: {
       fund_brief: { type: "string", description: "Three to five short plain lines about the fund." },
       contact_brief: { type: "string", description: "Two to four short plain lines about the person who replied." },
-      recommendation: { type: "string", description: "What the founder should do now and why, two to four sentences." },
+      recommendation: { type: "string", description: "Rupert's suggestion to the founder, in the first person (\"I'd…\"), two or three casual sentences." },
       suggested_reply: { type: "string", description: "The email the founder could send, or empty when no answer is recommended." },
     },
     required: ["fund_brief", "contact_brief", "recommendation", "suggested_reply"],
@@ -83,21 +83,30 @@ export async function briefReply(supabase: ServiceClient, id: string, options: {
   const sender = contacts.find((c) => c.email === senderEmail);
   const senderName = str(reply.sender_name, 200) || sender?.name || "";
   const sent = emailed ? emailsSentSoFar(asCoreEmails(emailed.emails), Number(emailed.last_step) || 1) : [];
-  const researched = ((research.data ?? []) as Record<string, unknown>[]).flatMap((row) =>
-    asQuickFacts(row.facts).map((fact) => `${fact.about === "person" ? `About ${str(row.person_key, 200).split("|")[1] || "a contact"}` : "About the fund"}: ${fact.fact}${fact.url ? ` (${fact.url})` : ""}`),
+  // Only the two people this reply is about: the one Rupert emailed and the one who answered.
+  const leadEmail = str(reply.lead_email, 320).trim().toLowerCase();
+  const people = new Set([leadEmail, senderEmail].filter(Boolean));
+  const emailedContact = contacts.find((c) => c.email === leadEmail);
+  const researched = ((research.data ?? []) as Record<string, unknown>[]).flatMap((row) => {
+    const personEmail = (str(row.person_key, 400).split("|")[1] ?? "").trim().toLowerCase();
+    return asQuickFacts(row.facts)
+      .filter((fact) => fact.about !== "person" || people.has(personEmail))
+      .map((fact) => `${fact.about === "person" ? `About ${personEmail || "a contact"}` : "About the fund"}: ${fact.fact}${fact.url ? ` (${fact.url})` : ""}`);
+  });
+  const knownFacts = [emailedContact, sender && sender !== emailedContact ? sender : undefined].flatMap((c) =>
+    c ? c.facts.map((fact) => `About ${c.name || c.email}: ${fact}`) : [],
   );
 
   const text = [
     `The founder's company: ${str(client.data?.company_name, 200) || "(unknown)"}`,
     `The fund: ${str(reply.fund_name, 300) || "(unknown)"}${emailed?.fund_type ? ` (${str(emailed.fund_type, 60)})` : ""}`,
-    `Rupert emailed: ${str(reply.person_name, 200) || str(reply.lead_email, 320)} <${str(reply.lead_email, 320)}>`,
-    `The reply came from: ${senderName || "(name unknown)"} <${senderEmail}>${sender?.title ? `, ${sender.title}` : ""}${senderEmail !== str(reply.lead_email, 320).trim().toLowerCase() ? " (not the person Rupert emailed)" : ""}`,
+    `Rupert emailed: ${str(reply.person_name, 200) || str(reply.lead_email, 320)} <${str(reply.lead_email, 320)}>${emailedContact?.title ? `, ${emailedContact.title}` : ""}`,
+    `The reply came from: ${senderName || "(name unknown)"} <${senderEmail}>${sender?.title ? `, ${sender.title}` : ""}${senderEmail !== leadEmail ? " (not the person Rupert emailed)" : ""}`,
     reply.label ? `Rupert's label for the reply: ${str(reply.label, 40)}` : "",
     "",
-    "Contacts Rupert has at this fund:",
-    ...(contacts.length ? contacts.map((c) => `- ${c.name}${c.title ? `, ${c.title}` : ""} <${c.email}>${c.facts.length ? `: ${c.facts.join("; ")}` : ""}`) : ["- (none on record)"]),
-    "",
-    researched.length ? `Facts already researched:\n${researched.map((fact) => `- ${fact}`).join("\n")}` : "No facts researched yet: search for the fund and the person.",
+    knownFacts.length || researched.length
+      ? `Facts already researched:\n${[...knownFacts, ...researched].map((fact) => `- ${fact}`).join("\n")}`
+      : "No facts researched yet: search for the fund and the person who replied.",
     "",
     "THE EMAIL(S) RUPERT SENT, in the founder's name:",
     ...(sent.length ? sent.map((email, index) => `--- Email ${index + 1}${email.subject ? `, subject: ${email.subject}` : ""}\n${email.body.trim()}`) : ["(not on record)"]),
