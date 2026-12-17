@@ -23,7 +23,9 @@ keywords:
   - gust startup fundraising platform
   - capital raising services
 draft: false
-internalLinks: []
+internalLinks:
+  - slug: startup-fundraising-consultant
+    anchor: fundraising consultant
 externalLinks:
   - label: "Gust Pricing 2026: Launch $450–$3,500 — Who Should Buy"
     url: "https://startupik.com/gust-angel-investing-platform-for-startup-funding/"
@@ -80,7 +82,7 @@ The **Gust startup fundraising platform** lets founders create a startup profile
 
 ## A Database Is Not an Outreach Strategy
 
-A placement agent, a fundraising consultant, an investor database, and a managed outreach service are not interchangeable. They each solve a distinct problem, and confusing them is one of the most common mistakes first-time founders make when they start planning a raise.
+A placement agent, a [fundraising consultant](/articles/startup-fundraising-consultant/), an investor database, and a managed outreach service are not interchangeable. They each solve a distinct problem, and confusing them is one of the most common mistakes first-time founders make when they start planning a raise.
 
 A placement agent provides access and introductions, typically working under their own name and charging a retainer plus a percentage of whatever they help close. A fundraising consultant advises on positioning, materials, and strategy; the founder generally runs the actual outreach. A software platform — whether a database, a CRM, or an application tool — gives you data and infrastructure; every judgment call and every email is still yours. A managed service takes the execution work off the founder's plate: it researches, writes, sends, and follows up, while the founder retains all the relationships.
 
