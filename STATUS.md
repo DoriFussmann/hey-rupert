@@ -3,6 +3,11 @@
 Maintained by Claude at the end of every working session. Framework: "Operating Framework" doc in the Night Ventures Claude project.
 Last updated: 2026-12-16 (See How It Works, branch `feat-tour`; conversion estimate #361; Add Client from a prospect #360; signer plus viewers and welcome tracking #359; Call Guide company panel and talking points, branch `call-guide-company`; Call Guide, branch `call-guide`; Call Transcripts, branch `call-transcripts`, stacked on it). Before that: 2026-12-15 (Sales Pipeline and Follow Up Today, branch `pipeline-follow-ups`). Before that: 2026-12-14 (Update the DB; Database Versions Controls #337, #339, #346). Before that: 2026-12-14 (portal speed: #334, #335, #336). Before that: 2026-12-13 Potential Prospects to Follow Up panel (#333; a call set by email added by hand). Before that: 2026-12-11 recurring-jobs review (#320, #321, #322). Earlier history: git log.
 
+## Reply brief v2 (CEO, 2026-12-17, #368, live; prompt v2 saved via `portal/supabase/reply_brief_v2.sql` 2026-12-17)
+- "Rupert's Recommendation" is written in Rupert's first person ("I'd…"), two or three casual sentences, no obvious advice, no orders; the suggested reply carries it out.
+- The brief's input names only the person emailed and the one who replied (titles, their facts); the full list of fund contacts is no longer sent.
+- Redraft on a released reply changes what the client sees at once.
+
 ## Service Order: per-client terms and text (CEO, 2026-12-16, branch `service-order-terms`; no database change)
 - **What:** on `/admin/clients/[id]`, after Generate Service Order, a **Terms for This Client** panel takes a Setup Fee and a Monthly Fee. **Update Terms** rewrites them in this client's copy only: the Commercial Summary lines and Sections 5.1 and 5.2 (`setServiceOrderFees`, `lib/service-order.ts`). The Forms template is not changed. **Edit Text** on the Service Order text panel turns it into a markdown editor for any other change.
 - **Invoice check:** if the Stripe invoice amount differs from the Setup Fee in the text, the review offers "Set the Setup Fee in the text to $X".
