@@ -523,3 +523,7 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
 - **Decided (CEO):** a Service Order's fees can be set per client (e.g. 20% off setup = $200, 40% off monthly = $600) and its text edited, for that client's copy only; the default stays the default.
 - **Decided (Claude):** fee inputs rewrite the four fee places (summary + 5.1 + 5.2) by pattern, so the existing fee reads (portal Pay button, onboarding, reminders, invoice check) pick up the new amounts with no other change. Free text editing in the same draft; no new table: the edited draft is what is pushed, as before.
 - **Alternatives rejected:** fee columns on `clients` with tokens in the template (needs a migration and a template change for every client); editing the Forms template per client (changes it for everyone).
+
+## 2026-12-17 · Service Order: SOW fee differences don't block custom terms
+- **Decided (CEO):** the push warning for Skeepy (SOW $250/$1,000 vs Service Order $200/$600) was noise; fix it.
+- **Decided (Claude):** with custom terms, SOW differences are shown as information, not a mismatch; the invoice check stays blocking. Without custom terms the SOW check still blocks, since there a difference is likely a mistake.

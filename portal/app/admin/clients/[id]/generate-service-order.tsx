@@ -133,7 +133,14 @@ export function GenerateServiceOrder({
     ? true
     : isStripeInvoiceLink(paymentLink);
   const canReview = hasDraft && linkValid && !activeSend && pending === null;
-  const mismatches = preview ? previewMismatches(preview, testPilot) : [];
+  // Custom terms for this client (fees set with Update Terms, or the client's
+  // own Service Order): a different fee from the Statement of Work is on
+  // purpose, since the Service Order replaces it. Shown, not blocking.
+  const customTerms =
+    source === "client" ||
+    (hasDraft &&
+      (setupFeeOf(draft) !== templateFees.setup || monthlyFeeOf(draft) !== templateFees.monthly));
+  const mismatches = preview ? previewMismatches(preview, testPilot, customTerms) : [];
   const canSend =
     canReview && preview !== null && (mismatches.length === 0 || overrideMismatch);
   const archivedCount = sends.filter((send) => send.archived_at).length;
@@ -237,7 +244,7 @@ export function GenerateServiceOrder({
         setPending(null);
         return;
       }
-      const found = checked.preview ? previewMismatches(checked.preview, testPilot) : [];
+      const found = checked.preview ? previewMismatches(checked.preview, testPilot, customTerms) : [];
       if (!checked.preview || found.length > 0) {
         setPreview(checked.preview ?? null);
         setError("Not pushed: the Service Order doesn't match the client record. Check the review below.");
@@ -624,6 +631,7 @@ export function GenerateServiceOrder({
                 paymentLink={paymentLink}
                 testPilot={testPilot}
                 source={source}
+                customTerms={customTerms}
               />
             ) : null}
 
@@ -744,14 +752,18 @@ export function GenerateServiceOrder({
   );
 }
 
-function previewMismatches(preview: ServiceOrderPreview, testPilot: boolean) {
+function previewMismatches(
+  preview: ServiceOrderPreview,
+  testPilot: boolean,
+  customTerms: boolean,
+) {
   const out: string[] = [];
   if (!preview.setupFee) out.push("The Service Order doesn't state a Setup Fee.");
   if (!preview.monthlyFee) out.push("The Service Order doesn't state a Monthly Campaign Fee.");
-  if (preview.sowSetupFee && preview.setupFee && preview.sowSetupFee !== preview.setupFee) {
+  if (!customTerms && preview.sowSetupFee && preview.setupFee && preview.sowSetupFee !== preview.setupFee) {
     out.push(`Setup Fee is ${preview.setupFee} here but ${preview.sowSetupFee} in the Statement of Work.`);
   }
-  if (preview.sowMonthlyFee && preview.monthlyFee && preview.sowMonthlyFee !== preview.monthlyFee) {
+  if (!customTerms && preview.sowMonthlyFee && preview.monthlyFee && preview.sowMonthlyFee !== preview.monthlyFee) {
     out.push(`Monthly fee is ${preview.monthlyFee} here but ${preview.sowMonthlyFee} in the Statement of Work.`);
   }
   if (!testPilot && preview.invoice.ok) {
@@ -825,17 +837,27 @@ function ReviewPanel({
   paymentLink,
   testPilot,
   source,
+  customTerms,
 }: {
   preview: ServiceOrderPreview;
   draft: string;
   paymentLink: string;
   testPilot: boolean;
   source: "client" | "template" | null;
+  customTerms: boolean;
 }) {
   const row = "grid gap-x-lg gap-y-xs sm:grid-cols-[12rem_1fr]";
   const ok = (good: boolean) => (good ? "text-success" : "text-error");
-  const setupMatchesSow = !preview.sowSetupFee || preview.sowSetupFee === preview.setupFee;
-  const monthlyMatchesSow = !preview.sowMonthlyFee || preview.sowMonthlyFee === preview.monthlyFee;
+  const setupMatchesSow =
+    customTerms || !preview.sowSetupFee || preview.sowSetupFee === preview.setupFee;
+  const monthlyMatchesSow =
+    customTerms || !preview.sowMonthlyFee || preview.sowMonthlyFee === preview.monthlyFee;
+  const sowNote = (fee: string | null, sowFee: string | null) =>
+    !sowFee
+      ? ""
+      : customTerms && fee && sowFee !== fee
+        ? ` · SOW said ${sowFee}; this Service Order sets ${fee} (replaces the SOW)`
+        : ` · SOW: ${sowFee}`;
 
   return (
     <FlowPanel title="Review Before Pushing">
@@ -849,14 +871,14 @@ function ReviewPanel({
           <span className="text-muted">Setup Fee</span>
           <span className={ok(Boolean(preview.setupFee) && setupMatchesSow)}>
             {preview.setupFee ?? "not stated"}
-            {preview.sowSetupFee ? ` · SOW: ${preview.sowSetupFee}` : ""}
+            {sowNote(preview.setupFee, preview.sowSetupFee)}
           </span>
         </div>
         <div className={row}>
           <span className="text-muted">Monthly Campaign Fee</span>
           <span className={ok(Boolean(preview.monthlyFee) && monthlyMatchesSow)}>
             {preview.monthlyFee ?? "not stated"}
-            {preview.sowMonthlyFee ? ` · SOW: ${preview.sowMonthlyFee}` : ""}
+            {sowNote(preview.monthlyFee, preview.sowMonthlyFee)}
           </span>
         </div>
         {!testPilot ? (
