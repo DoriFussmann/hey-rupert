@@ -63,24 +63,53 @@ async function get(path: string, params: Record<string, string>) {
   }
 }
 
+/** The useful raw fields of Hunter's verifier answer (match/verify.ts MailboxDetails). */
+export type VerifierDetails = {
+  result: string | null;
+  regexp: boolean | null;
+  gibberish: boolean | null;
+  mx_records: boolean | null;
+  smtp_server: boolean | null;
+  smtp_check: boolean | null;
+  accept_all: boolean | null;
+  block: boolean | null;
+  sources: number | null;
+};
+
+/** Reads the raw fields defensively: a field Hunter didn't send is null. */
+export function verifierDetails(data: Record<string, unknown>): VerifierDetails {
+  const bool = (v: unknown) => (typeof v === "boolean" ? v : null);
+  return {
+    result: typeof data.result === "string" ? data.result : null,
+    regexp: bool(data.regexp),
+    gibberish: bool(data.gibberish),
+    mx_records: bool(data.mx_records),
+    smtp_server: bool(data.smtp_server),
+    smtp_check: bool(data.smtp_check),
+    accept_all: bool(data.accept_all),
+    block: bool(data.block),
+    sources: Array.isArray(data.sources) ? data.sources.length : null,
+  };
+}
+
 /** Whether a mailbox accepts mail. One Hunter verification credit. */
 export async function verifyEmail(
   email: string,
-): Promise<HunterResult<{ status: MailboxStatus; score: number | null }>> {
+): Promise<HunterResult<{ status: MailboxStatus; score: number | null; details: VerifierDetails | null }>> {
   for (let poll = 0; poll <= MAX_POLLS; poll += 1) {
     const result = await get("email-verifier", { email });
     if (!result.ok) return { ok: false, reason: result.reason };
     if (result.status === 202) continue;
     if (result.status === 222) {
-      return { ok: true, value: { status: "unknown", score: null } };
+      return { ok: true, value: { status: "unknown", score: null, details: null } };
     }
-    const data = (result.data ?? {}) as { status?: unknown; score?: unknown };
+    const data = (result.data ?? {}) as { status?: unknown; score?: unknown } & Record<string, unknown>;
     const status = MAILBOX_STATUSES.has(data.status as MailboxStatus)
       ? (data.status as MailboxStatus)
       : "unknown";
     return {
       ok: true,
-      value: { status, score: typeof data.score === "number" ? data.score : null },
+      value: { status, score: typeof data.score === "number" ? data.score : null, details: verifierDetails(data) },
     };
   }
   return { ok: false, reason: "Hunter was still checking this address. Try again later." };

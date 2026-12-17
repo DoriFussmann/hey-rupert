@@ -26,8 +26,11 @@ export type BounceRecord = {
   passed?: string;
   /** While a run handles it (note CLAIM_NOTE): when it was claimed, and the record it replaced. */
   claimed_at?: string;
-  /** The fund's mail server rejects this inbox (domainRejectsInbox): no Swap, the fund is set aside. */
+  /** The fund's domain refuses our senders (firm-block.ts, shared by every client): no Swap, the fund is set aside for every client. */
   blocked?: boolean;
+  /** Instantly's bounce type ("hard" / "soft") and reason ("invalid_recipient", "policy_blocked"; often absent), from the webhook. */
+  bounce_type?: string;
+  reason?: string;
   prev_action?: "new_address" | "removed";
   note: string;
 };
@@ -53,34 +56,8 @@ export function needsRecovery(
   return m.bounce.action === "new_address" && (m.bounce.new_email ?? "").trim().toLowerCase() === m.person.email.trim().toLowerCase();
 }
 
-/** Bounces at one domain, with nothing ever delivered there, before Rupert treats it as rejecting this inbox. */
-export const DOMAIN_BLOCK_BOUNCES = 2;
-
 /** More bounces than this in one day for one client: no more same-day Swaps (they wait for the next morning). */
 export const SAME_DAY_SWAP_BOUNCE_LIMIT = 3;
-
-/**
- * The fund's mail server rejects mail from this client's inbox: at least DOMAIN_BLOCK_BOUNCES bounces
- * at the domain and not one email there opened or replied to. Then no Swap goes there: it would
- * bounce too (two funds did this on Dec 3, 2026: 22 bounces in a row). Checked per client, since a
- * block is against the sender.
- */
-export function domainRejectsInbox(
-  messages: { person: { email: string }; bounced_at?: string | null; bounce?: BounceRecord | null; opened_at?: string | null; replied_at?: string | null }[],
-  domain: string,
-) {
-  const d = domain.trim().toLowerCase();
-  if (!d) return false;
-  const at = (email: string | undefined) => domainOf(email ?? "") === d;
-  let bounces = 0;
-  for (const m of messages) {
-    const here = at(m.person.email) || at(m.bounce?.email);
-    if (!here) continue;
-    if (m.opened_at || m.replied_at) return false;
-    if (m.bounced_at || m.bounce) bounces += 1;
-  }
-  return bounces >= DOMAIN_BLOCK_BOUNCES;
-}
 
 /** The note on a bounce record while one run is handling it. */
 export const CLAIM_NOTE = "Being handled.";
@@ -177,7 +154,7 @@ export function bounceComment(bounce: BounceRecord | null | undefined, options: 
     return people ? `Swapped: ${bounce.replaced_by}.` : `${checked}Swapped with another partner at ${fund}.`;
   }
   if (bounce.blocked) {
-    return people ? `${fund}'s mail server rejects this inbox: no more emails there.` : `${fund}'s mail server isn't accepting these emails, so we've stopped sending there.`;
+    return people ? `${fund}'s mail server refuses mail from our senders: no more emails there.` : `${fund}'s mail server isn't accepting these emails, so we've stopped sending there.`;
   }
   return people ? "No other contact at this fund to Swap in." : `${checked}No one else at ${fund} to Swap in.`;
 }
@@ -208,7 +185,7 @@ export function bounceEmail(input: {
   const lagText = Number.isFinite(lag) && lag >= 0 ? (lag < 120 ? `${lag}s later` : `${Math.round(lag / 60)} min later`) : "";
   const step = message.last_step && message.last_step > 1 ? `Follow-up ${message.last_step - 1}` : "First email";
   const did = record.blocked
-    ? `${input.message.fund_name}'s mail server rejects mail from this inbox: every email there bounced and none was opened. No Swap; every unsent contact at ${input.message.fund_name} is set aside. Worth checking the inbox's reputation if more funds do this.`
+    ? `${input.message.fund_name}'s domain refuses mail from our senders: nothing was ever delivered there, for any client. No Swap; every client's unsent contacts there are set aside, and leads loaded but not sent yet are removed from Instantly.`
     : record.action === "new_address"
       ? `${input.lookupNote} It goes out first in the next batch, and the fund database is corrected for every client.`
       : record.replaced_by
@@ -220,6 +197,7 @@ export function bounceEmail(input: {
     `Investor: ${message.person.name}, ${message.fund_name} <${input.bouncedEmail}>`,
     `${step} sent ${etTime(message.sent_at)} ET${lagText ? ` · bounced ${lagText}` : ""}.`,
     `${CHECK_NAME}: ${record.passed ?? "no check on record."}`,
+    ...(record.bounce_type || record.reason ? [`Bounce: ${[record.bounce_type, record.reason].filter(Boolean).join(", ")}.`] : []),
     `What Rupert did: ${did}`,
     `Client sees: "${bounceComment(record, { people: false, fund: message.fund_name })}"`,
     `Analytics: ${input.portalUrl}/admin/clients/${input.clientId}/analytics#who-we-sent-to\nClient: ${input.portalUrl}/admin/clients/${input.clientId}`,

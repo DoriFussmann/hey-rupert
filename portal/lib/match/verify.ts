@@ -193,6 +193,21 @@ export type MailboxStep = {
   summary: string;
   /** Hunter's most likely address, looked up when the mailbox is bad. */
   suggestedEmail: string;
+  /** Hunter's verifier answer in full (kept for bounce reviews; no verdict reads it). */
+  details?: MailboxDetails;
+};
+
+/** The useful raw fields of Hunter's Email Verifier answer. */
+export type MailboxDetails = {
+  result: string | null;
+  regexp: boolean | null;
+  gibberish: boolean | null;
+  mx_records: boolean | null;
+  smtp_server: boolean | null;
+  smtp_check: boolean | null;
+  accept_all: boolean | null;
+  block: boolean | null;
+  sources: number | null;
 };
 
 /** The firm's address format, seen in other published addresses at the domain (pre-send check). */

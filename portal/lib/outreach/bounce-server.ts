@@ -10,7 +10,6 @@ import {
   CLAIM_NOTE,
   correctionsToApply,
   domainOf,
-  domainRejectsInbox,
   needsRecovery,
   passedText,
   splitName,
@@ -18,6 +17,7 @@ import {
   type AddressCorrection,
   type BounceRecord,
 } from "@/lib/outreach/bounce";
+import { enforceBlock, loadFirmBlocks } from "@/lib/outreach/firm-block-server";
 import { PORTAL_URL } from "@/lib/portal-url";
 import type { createServiceClient } from "@/lib/supabase/admin";
 
@@ -130,20 +130,21 @@ export async function saveAddressCorrection(
   return applyAddressCorrections(supabase, { firmIds: [input.firmId] });
 }
 
-/** Every unsent contact of the client at a fund whose mail server rejects this inbox: set aside, never sent. */
-async function setFundAside(supabase: ServiceClient, clientId: string, firmId: string, domain: string) {
-  await supabase
-    .from("outreach_messages")
-    .update({
-      slot: "reserve",
-      send_check: "fail",
-      send_check_at: new Date().toISOString(),
-      send_check_note: `Blocked: ${domain} rejects mail from this inbox (every email there bounced). Not sent.`,
-    })
-    .eq("client_id", clientId)
-    .eq("firm_id", firmId)
-    .is("pushed_at", null)
-    .is("bounce", null);
+/** Instantly's bounce type and reason for an address, from the webhook's latest email_bounced event (often no reason). */
+async function bounceWhy(supabase: ServiceClient, email: string): Promise<{ bounce_type?: string; reason?: string }> {
+  const { data } = await supabase
+    .from("outreach_events")
+    .select("type:payload->>bounce_type, reason:payload->>bounce_reason")
+    .eq("event_type", "email_bounced")
+    .eq("lead_email", email.trim().toLowerCase())
+    .order("received_at", { ascending: false })
+    .limit(1);
+  const row = (data?.[0] ?? {}) as { type?: unknown; reason?: unknown };
+  const text = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 300) : undefined);
+  const out: { bounce_type?: string; reason?: string } = {};
+  if (text(row.type)) out.bounce_type = text(row.type);
+  if (text(row.reason)) out.reason = text(row.reason);
+  return out;
 }
 
 /**
@@ -151,14 +152,15 @@ async function setFundAside(supabase: ServiceClient, clientId: string, firmId: s
  * order (so it goes out as the fund's first contact, first in line), and is checked before it is
  * added, as always. Returns its name.
  */
-async function swapIn(supabase: ServiceClient, bounced: OutreachMessageView, messages: OutreachMessageView[]): Promise<string | null> {
+async function swapIn(supabase: ServiceClient, bounced: OutreachMessageView, messages: OutreachMessageView[], blocked: ReadonlySet<string> = new Set()): Promise<string | null> {
   // Already Swapped (a run that died before writing its record): reuse it.
   // Not one that has bounced itself: when two contacts were Swapped for each other in turn (A caught by
   // the check, B bounced, A back in), A's bounce found B as its "Swap" and reported a Swap that never happened.
   const existing = messages.find((m) => m.replaces_message_id === bounced.id && m.slot === "active" && !m.bounced_at && !m.bounce);
   if (existing) return existing.person.name;
   const reserve = messages
-    .filter((m) => m.firm_id === bounced.firm_id && m.slot === "reserve" && m.id !== bounced.id && m.send_check !== "fail" && !m.pushed_at && writtenFor(m))
+    // Never into a domain that refuses our senders.
+    .filter((m) => m.firm_id === bounced.firm_id && m.slot === "reserve" && m.id !== bounced.id && m.send_check !== "fail" && !m.pushed_at && writtenFor(m) && !blocked.has(domainOf(m.person.email)))
     .sort((a, b) => a.position - b.position)[0];
   if (!reserve) return null;
   const { data, error } = await supabase
@@ -227,10 +229,16 @@ export async function recoverBounce(
   const steps = await storedSteps(supabase, message.firm_id, bounced);
   const passed = second ? `New address from Hunter's lookup (${message.bounce?.note ?? ""}).` : passedText(steps, message.send_check_note);
   const followUp = (message.last_step ?? 1) > 1;
-  // The fund's mail server rejecting this inbox: no lookup, no Swap (they'd bounce too).
-  const blocked = domainRejectsInbox(messages.map((m) => (m.id === message.id ? { ...m, bounced_at: m.bounced_at ?? at } : m)), domainOf(bounced));
+  const why = await bounceWhy(supabase, bounced).catch(() => ({}) as { bounce_type?: string; reason?: string });
+  // The shared firm block (firm-block.ts), with this bounce counted: a domain that refuses our
+  // senders gets no lookup and no Swap (they'd bounce too). Unreadable: not blocked (logged).
+  const domain = domainOf(bounced);
+  const firm = await loadFirmBlocks(supabase, { fresh: true, extra: [{ email: bounced, at, reason: why.reason ?? null }] }).catch((err) => ({ ok: false as const, error: err instanceof Error ? err.message : String(err) }));
+  if (!firm.ok) console.error(`Firm block not read for ${bounced}: ${firm.error}`);
+  const blockedSet = new Set(firm.ok ? Array.from(firm.value.values()).filter((b) => b.blocked).map((b) => b.domain) : []);
+  const blocked = blockedSet.has(domain);
   const found = blocked
-    ? { email: null, note: `${domainOf(bounced)} rejects mail from this inbox.` }
+    ? { email: null, note: `${domain} refuses mail from our senders.` }
     : second
     ? { email: null, note: "The corrected address bounced too." }
     : followUp
@@ -240,7 +248,7 @@ export async function recoverBounce(
   let record: BounceRecord;
   const now = new Date().toISOString();
   if (found.email) {
-    record = { email: bounced, at, action: "new_address", new_email: found.email, passed, note: found.note };
+    record = { email: bounced, at, action: "new_address", new_email: found.email, passed, ...why, note: found.note };
     const { error } = await supabase
       .from("outreach_messages")
       .update({
@@ -269,8 +277,9 @@ export async function recoverBounce(
       clientId,
     });
   } else {
-    const swapped = blocked ? null : await swapIn(supabase, message, messages);
-    if (blocked) await setFundAside(supabase, clientId, message.firm_id, domainOf(bounced));
+    const swapped = blocked ? null : await swapIn(supabase, message, messages, blockedSet);
+    // Every client: unsent contacts at the domain set aside, loaded-but-never-sent leads pulled from Instantly.
+    const enforced = blocked ? await enforceBlock(supabase, [domain]).catch((err) => ({ setAside: 0, pulled: 0, errors: [err instanceof Error ? err.message : String(err)] })) : null;
     record = {
       email: bounced,
       at,
@@ -278,7 +287,10 @@ export async function recoverBounce(
       ...(swapped ? { replaced_by: swapped } : {}),
       ...(blocked ? { blocked: true } : {}),
       passed,
-      note: blocked ? `${domainOf(bounced)} rejects mail from this inbox (every email there bounced, none opened): no Swap, the fund is set aside.` : found.note,
+      ...why,
+      note: blocked
+        ? `${domain} refuses mail from our senders (nothing ever delivered there, any client): no Swap; ${enforced?.setAside ?? 0} unsent contacts set aside and ${enforced?.pulled ?? 0} loaded leads removed from Instantly, every client.${enforced?.errors.length ? ` ${enforced.errors.length} not removed: ${enforced.errors.slice(0, 2).join("; ")}` : ""}`.slice(0, 600)
+        : found.note,
     };
     await supabase.from("outreach_messages").update({ bounce: record }).eq("id", message.id);
     await supabase.from("contact_corrections").upsert(

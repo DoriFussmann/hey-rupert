@@ -49,7 +49,10 @@ import {
 import { isTestPilot } from "@/lib/outreach/live-server";
 import { loadSendDays } from "@/lib/outreach/sending-days-server";
 import { applyAddressCorrections, hunterAddress, recoverBounce, saveAddressCorrection } from "@/lib/outreach/bounce-server";
-import { domainOf, domainRejectsInbox, needsRecovery, validButFormatDiffers } from "@/lib/outreach/bounce";
+import { domainOf, needsRecovery, validButFormatDiffers } from "@/lib/outreach/bounce";
+import { blockedFor } from "@/lib/outreach/firm-block";
+import { enforceBlock, loadBlockedDomains, setDomainAside } from "@/lib/outreach/firm-block-server";
+import { noteMailServers } from "@/lib/outreach/mail-server-server";
 import { PORTAL_URL } from "@/lib/portal-url";
 import type { createServiceClient } from "@/lib/supabase/admin";
 
@@ -153,7 +156,7 @@ async function loadDelivery(supabase: ServiceClient, emails: string[]): Promise<
  */
 export async function recordDeliveryEvent(
   supabase: ServiceClient,
-  input: { email: string; firmId: string; eventType: string; at: string },
+  input: { email: string; firmId: string; eventType: string; at: string; bounceType?: string | null; bounceReason?: string | null },
 ) {
   const key = emailKey(input.email);
   if (!key) return;
@@ -166,9 +169,12 @@ export async function recordDeliveryEvent(
           ? "bounced_at"
           : null;
   if (!column) return;
-  const { error } = await supabase
-    .from("contact_delivery")
-    .upsert({ email_key: key, firm_id: input.firmId, [column]: input.at, updated_at: new Date().toISOString() }, { onConflict: "email_key" });
+  const row: Record<string, string | null> = { email_key: key, firm_id: input.firmId, [column]: input.at, updated_at: new Date().toISOString() };
+  // A bounce keeps Instantly's type and reason (supabase/bounce_firm_block.sql); until those columns
+  // exist the write is retried without them.
+  const why = column === "bounced_at" ? { bounce_type: input.bounceType?.trim().slice(0, 40) || null, bounce_reason: input.bounceReason?.trim().slice(0, 300) || null } : null;
+  let { error } = await supabase.from("contact_delivery").upsert(why ? { ...row, ...why } : row, { onConflict: "email_key" });
+  if (error && why && /bounce_(type|reason)/.test(error.message)) ({ error } = await supabase.from("contact_delivery").upsert(row, { onConflict: "email_key" }));
   if (error) console.error(`Delivery not recorded for ${key}: ${error.message}`);
 }
 
@@ -313,7 +319,8 @@ async function mailboxStep(email: string): Promise<{ step: MailboxStep; hunter: 
   if (!isHunterConfigured()) return { error: "Hunter is not set up (HUNTER_API_KEY)." };
   const verified = await verifyEmail(email);
   if (!verified.ok) return { error: verified.reason };
-  return { step: { result: verified.value.status, score: verified.value.score, summary: `Hunter: ${verified.value.status}.`, suggestedEmail: "" }, hunter: 1 };
+  const details = verified.value.details;
+  return { step: { result: verified.value.status, score: verified.value.score, summary: `Hunter: ${verified.value.status}.`, suggestedEmail: "", ...(details ? { details } : {}) }, hunter: 1 };
 }
 
 type Checked = { pass: boolean; reason: string; how: ContactOutcome["how"]; cost: Partial<CheckCost>; error?: string };
@@ -462,10 +469,18 @@ async function replace(
   outcomes: ContactOutcome[],
   costs: Partial<CheckCost>[],
   taken: Set<string>,
+  /** Domains that refuse our senders (firm-block.ts), any client: never Swapped into. */
+  blocked: ReadonlySet<string> = new Set(),
 ): Promise<string | null> {
   await supabase.from("outreach_messages").update({ slot: "reserve" }).eq("id", failed.id);
+  // The failed contact's own domain refuses our senders: no Swap there, the fund is set aside (every client).
+  const failedDomain = domainOf(failed.person.email);
+  if (blocked.has(failedDomain)) {
+    await setDomainAside(supabase, failedDomain);
+    return null;
+  }
   const reserves = messages
-    .filter((m) => m.firm_id === failed.firm_id && m.slot === "reserve" && m.id !== failed.id && m.send_check !== "fail" && !m.pushed_at && writtenFor(m))
+    .filter((m) => m.firm_id === failed.firm_id && m.slot === "reserve" && m.id !== failed.id && m.send_check !== "fail" && !m.pushed_at && writtenFor(m) && !blocked.has(domainOf(m.person.email)))
     .sort((a, b) => a.position - b.position)
     .slice(0, REPLACEMENT_TRIES);
   for (const reserve of reserves) {
@@ -546,6 +561,10 @@ async function checkCampaign(
 
   // The Soft Launch counts Send Days (CEO, 2026-12-10): the client's holds, read once for every round.
   const holds = await loadSendDays(supabase, clientId, { ...row, settings }, now);
+  // Fund domains that refuse our senders, shared by every client (firm-block.ts): read once, fresh.
+  const firm = await loadBlockedDomains(supabase, { fresh: true });
+  if (firm.error) outcome.errors.push(firm.error);
+  const blocked = firm.blocked;
   for (let round = 0; round < 4; round += 1) {
     const loaded = await loadOutreachMessages(supabase, clientId);
     if (!loaded.ok) {
@@ -576,7 +595,7 @@ async function checkCampaign(
       if (!proof.ok) outcome.errors.push(proof.error);
       else {
         for (const m of walk.passed) {
-          const reason = heldPassFailure({ delivery: proof.value.get(emailKey(m.person.email)) ?? null, decision: decisionMap.get(m.person_key)?.decision ?? null, now });
+          const reason = heldPassFailure({ delivery: proof.value.get(emailKey(m.person.email)) ?? null, decision: decisionMap.get(m.person_key)?.decision ?? null, now }) ?? blockedFor(m.person.email, blocked);
           if (reason) heldFails.set(m.id, reason);
         }
       }
@@ -597,7 +616,9 @@ async function checkCampaign(
       break;
     }
     const ctx = { checks: checks.value, delivery: delivery.value, decisions: decisionMap, prompt, now, clientId };
-    const check = async (m: OutreachMessageView) => blockedCheck(m, messages) ?? settle(supabase, m, ctx);
+    const check = async (m: OutreachMessageView) => blockedCheck(m, blocked) ?? settle(supabase, m, ctx);
+    // Each fund domain's mail server (flag only; never fails a contact or this check).
+    await noteMailServers(supabase, toCheck.map((m) => domainOf(m.person.email)));
 
     await mapLimit(toCheck, CONCURRENCY, async (m) => {
       const held = heldFails.get(m.id);
@@ -618,7 +639,7 @@ async function checkCampaign(
       const entry: ContactOutcome = { fund: m.fund_name, person: m.person.name, email: m.person.email, pass: result.pass, reason: result.reason, how: result.how };
       if (!result.pass) {
         const turn = (fundLocks.get(m.firm_id) ?? Promise.resolve()).then(() =>
-          replace(supabase, m, messages.filter((r) => !taken.has(r.id)), check, outcome.outcomes, costs, taken),
+          replace(supabase, m, messages.filter((r) => !taken.has(r.id)), check, outcome.outcomes, costs, taken, blocked),
         );
         fundLocks.set(m.firm_id, turn.catch(() => null));
         const by = await turn;
@@ -645,11 +666,10 @@ async function checkCampaign(
 }
 
 
-/** A contact at a fund whose mail server rejects this client's inbox (bounce.ts domainRejectsInbox): never sent. */
-function blockedCheck(m: OutreachMessageView, messages: OutreachMessageView[]): Checked | null {
-  const domain = domainOf(m.person.email);
-  if (!domainRejectsInbox(messages, domain)) return null;
-  return { pass: false, reason: `Blocked: ${domain} rejects mail from this inbox (every email there bounced). Not sent.`, how: "reused", cost: {} };
+/** A contact at a fund domain that refuses our senders (firm-block.ts, shared by every client): never sent. */
+function blockedCheck(m: OutreachMessageView, blocked: ReadonlySet<string>): Checked | null {
+  const reason = blockedFor(m.person.email, blocked);
+  return reason ? { pass: false, reason, how: "reused", cost: {} } : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -693,7 +713,9 @@ export async function checkSwaps(supabase: ServiceClient, clientId: string): Pro
   ]);
   if (!checks.ok || !delivery.ok) return { checked: 0, passed: 0, errors: [!checks.ok ? checks.error : (delivery as { error: string }).error] };
   const ctx = { checks: checks.value, delivery: delivery.value, decisions: decisions.ok ? decisions.value : new Map(), prompt, now: Date.now(), clientId };
-  const check = async (m: OutreachMessageView) => blockedCheck(m, messages) ?? settle(supabase, m, ctx);
+  const { blocked, error: blockError } = await loadBlockedDomains(supabase, { fresh: true });
+  if (blockError) errors.push(blockError);
+  const check = async (m: OutreachMessageView) => blockedCheck(m, blocked) ?? settle(supabase, m, ctx);
   const outcomes: ContactOutcome[] = [];
   const costs: Partial<CheckCost>[] = [];
   const taken = new Set<string>(swaps.map((m) => m.id));
@@ -708,7 +730,7 @@ export async function checkSwaps(supabase: ServiceClient, clientId: string): Pro
     }
     await saveVerdict(supabase, m.id, result.pass, result.reason);
     if (result.pass) passed += 1;
-    else if (await replace(supabase, m, messages, check, outcomes, costs, taken)) passed += 1;
+    else if (await replace(supabase, m, messages, check, outcomes, costs, taken, blocked)) passed += 1;
   }
   const cost = costs.reduce<CheckCost>((sum, c) => addCost(sum, c), { ...ZERO_COST });
   if (cost.usd || cost.hunter) console.log(`Swap check ${clientId}: $${cost.usd.toFixed(2)}, ${cost.hunter} Hunter credits, ${outcomes.length} replacement tries`);
@@ -731,6 +753,15 @@ export async function checkPresend(
   const started = Date.now();
   const now = options.now ?? started;
   const delivered = await markDelivered(supabase, now);
+  // The nightly run: every domain that refuses our senders, acted on for every client (unsent contacts
+  // set aside, loaded-but-never-sent leads pulled from Instantly). Covers blocks from before this rule.
+  if (!options.clientId) {
+    const firm = await loadBlockedDomains(supabase, { fresh: true });
+    if (firm.blocked.size) {
+      const done = await enforceBlock(supabase, firm.blocked);
+      if (done.setAside || done.pulled || done.errors.length) console.log(`Firm block: ${done.setAside} set aside, ${done.pulled} pulled from Instantly, ${done.errors.length} errors.`);
+    }
+  }
 
   // The evening run: only campaigns Rupert has activated (live), and not paused.
   // A client who approved the launch but isn't activated yet is checked once, when
@@ -983,8 +1014,13 @@ export async function runCheckStage(
     if (p.ok) prompt = p.value;
   }
   const ctx = { checks: checks.value, delivery: delivery.value, decisions: decisionMap, prompt, now, clientId };
+  const firm = await loadBlockedDomains(supabase);
+  if (firm.error) errors.push(firm.error);
+  const blocked = firm.blocked;
+  // Each fund domain's mail server, for the leads the web stage looks at (flag only).
+  if (stage === "web") await noteMailServers(supabase, leads.map((l) => domainOf(byId.get(l.messageId)?.person.email ?? "")));
   // A Swap's replacement goes through the whole chain, as in the nightly run.
-  const fullCheck = async (m: OutreachMessageView) => blockedCheck(m, messages) ?? settle(supabase, m, ctx);
+  const fullCheck = async (m: OutreachMessageView) => blockedCheck(m, blocked) ?? settle(supabase, m, ctx);
   const fundLocks = new Map<string, Promise<unknown>>();
   const taken = new Set<string>();
 
@@ -996,11 +1032,12 @@ export async function runCheckStage(
     const stored = ctx.checks.get(`${m.firm_id}|${emailKey(m.person.email)}`) ?? null;
 
     if (stage === "web") {
-      const blocked = blockedCheck(m, messages);
+      const blockedHere = blockedCheck(m, blocked);
       const decision = webStageDecision({
         sendCheck: m.send_check,
-        heldFail: m.send_check === "pass" ? heldPassFailure({ delivery: ctx.delivery.get(emailKey(m.person.email)) ?? null, decision: decisionMap.get(m.person_key)?.decision ?? null, now }) : null,
-        blocked: blocked?.reason ?? null,
+        // A pass held since: the cheap re-check, and a domain that has refused our senders since.
+        heldFail: m.send_check === "pass" ? heldPassFailure({ delivery: ctx.delivery.get(emailKey(m.person.email)) ?? null, decision: decisionMap.get(m.person_key)?.decision ?? null, now }) ?? blockedHere?.reason ?? null : null,
+        blocked: blockedHere?.reason ?? null,
         verdict: presendVerdict({ delivery: ctx.delivery.get(emailKey(m.person.email)) ?? null, check: stored, decision: decisionMap.get(m.person_key)?.decision ?? null, now }),
       });
       if (decision.kind === "pass") {
@@ -1080,7 +1117,7 @@ export async function runCheckStage(
               delivery: freshProof?.ok ? freshProof.value.get(emailKey(freshEmail)) ?? null : null,
               decision: (freshDecisions?.ok ? freshDecisions.value : decisionMap).get(m.person_key)?.decision ?? null,
               now: Date.now(),
-            })
+            }) ?? blockedFor(freshEmail, blocked)
           : null,
     });
     if (swapGate.kind === "gone") return { messageId: m.id, outcome: "gone", reason: swapGate.reason, how: "swap", cost: {} };
@@ -1088,7 +1125,7 @@ export async function runCheckStage(
     await saveVerdict(supabase, m.id, false, reason);
     const outcomes: ContactOutcome[] = [];
     const costs: Partial<CheckCost>[] = [];
-    const turn = (fundLocks.get(m.firm_id) ?? Promise.resolve()).then(() => replace(supabase, m, messages.filter((r) => !taken.has(r.id)), fullCheck, outcomes, costs, taken));
+    const turn = (fundLocks.get(m.firm_id) ?? Promise.resolve()).then(() => replace(supabase, m, messages.filter((r) => !taken.has(r.id)), fullCheck, outcomes, costs, taken, blocked));
     fundLocks.set(m.firm_id, turn.catch(() => null));
     const by = await turn;
     const cost = costs.reduce<CheckCost>((sum, c) => addCost(sum, c), { ...ZERO_COST });

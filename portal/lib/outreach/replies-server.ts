@@ -125,7 +125,9 @@ export async function handleInstantlyEvent(supabase: ServiceClient, payload: Rec
 
   // Proof from a real send, per address (never a test run's redirected address).
   if (message && !aliasId && !stray && message.person.email.trim().toLowerCase() === leadEmail) {
-    await recordDeliveryEvent(supabase, { email: leadEmail, firmId: message.firm_id, eventType, at });
+    // A bounce keeps Instantly's type ("hard"/"soft") and reason ("invalid_recipient", "policy_blocked"; often absent).
+    const bounce = eventType === "email_bounced" ? { bounceType: str(payload.bounce_type, 40) || null, bounceReason: str(payload.bounce_reason, 300) || null } : {};
+    await recordDeliveryEvent(supabase, { email: leadEmail, firmId: message.firm_id, eventType, at, ...bounce });
   }
 
   const patch = stray ? null : deliveryPatch(eventType, at, step);

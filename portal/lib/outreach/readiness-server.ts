@@ -14,6 +14,10 @@ import { heldPassFailure, spareFor, targetSendDay, type DeliveryProof } from "@/
 import { loadDecisions } from "@/lib/match/corrections-server";
 import { emailKey } from "@/lib/match/verify";
 import { classifyLeadsDetailed, runCheckStage, type StageLead, type StageResult } from "@/lib/outreach/presend-server";
+import { blockedFor, bounceSplit } from "@/lib/outreach/firm-block";
+import { loadBlockedDomains } from "@/lib/outreach/firm-block-server";
+import { cachedMailServers } from "@/lib/outreach/mail-server-server";
+import { domainOf } from "@/lib/outreach/bounce";
 import { PORTAL_URL } from "@/lib/portal-url";
 import { compareCampaignCopy, isWarning, warningEmails, type EmailCompare } from "@/lib/outreach/copy-diff";
 import { asSourceBucket, BUCKET_LABEL, SOURCE_BUCKETS, type SourceBucket } from "@/lib/outreach/source-copy";
@@ -756,7 +760,7 @@ async function clientStep(supabase: ServiceClient, n: number, ctx: Context, shar
     case 14: {
       // The step's colour is the last 7 days (is it happening now); the since-launch rate sits beside it.
       const cells = await warRoomCells(shared, ctx.client.id);
-      return stamp(cells.bounce, bounceKpis(cells.bounce.detail, cells.delivery.detail));
+      return stamp(cells.bounce, { ...bounceKpis(cells.bounce.detail, cells.delivery.detail), split: await recentBounceSplit(supabase, ctx) });
     }
     case 15:
       return campaignStep(ctx, shared);
@@ -766,6 +770,39 @@ async function clientStep(supabase: ServiceClient, n: number, ctx: Context, shar
       return landedStep(ctx, stored);
     default:
       throw new Error(`Step ${n} has no per-client run.`);
+  }
+}
+
+/**
+ * Step 14: the client's bounces of the last 7 days, split by cause (firm-block.ts classifyBounce): the
+ * firm refused us (its domain is blocked, or a policy reason), the address was wrong (an address
+ * reason, or the recovery found a new address), or not known. Null when it can't be read.
+ */
+async function recentBounceSplit(supabase: ServiceClient, ctx: Context): Promise<{ firm: number; address: number; unknown: number } | null> {
+  try {
+    const since = ctx.now - 7 * 86_400_000;
+    const messages = await ctx.messages();
+    const recent = messages.filter((m) => {
+      const at = Date.parse(m.bounce?.at ?? m.bounced_at ?? "");
+      return Number.isFinite(at) && at >= since;
+    });
+    const { data } = await supabase
+      .from("outreach_events")
+      .select("lead_email, reason:payload->>bounce_reason")
+      .eq("client_id", ctx.client.id)
+      .eq("event_type", "email_bounced")
+      .gte("received_at", new Date(since).toISOString());
+    const reasons = new Map(((data ?? []) as Row[]).filter((r) => r.reason).map((r) => [String(r.lead_email).toLowerCase(), String(r.reason)]));
+    const { blocked } = await loadBlockedDomains(supabase);
+    return bounceSplit(
+      recent.map((m) => {
+        const email = (m.bounce?.email ?? m.person.email).trim().toLowerCase();
+        return { email, reason: (m.bounce as { reason?: string } | null | undefined)?.reason ?? reasons.get(email) ?? null, action: m.bounce?.action ?? null };
+      }),
+      blocked,
+    );
+  } catch {
+    return null;
   }
 }
 
@@ -1593,6 +1630,8 @@ async function topUpReplacements(
   if (error) return { added: 0, exhausted, error };
   const taken = new Set(leads.map((l) => l.messageId));
   const choices = await planChoices(supabase, weekStart, week);
+  // Fund domains that refuse our senders (shared by every client): never a replacement.
+  const firm = await loadBlockedDomains(supabase);
   let added = 0;
   for (const client of clients) {
     if (exhausted[client.id]) continue;
@@ -1604,7 +1643,7 @@ async function topUpReplacements(
     let pairs: ReturnType<typeof pickReplacements<OutreachMessageView>>["pairs"];
     try {
       const [messages, d] = await Promise.all([ctx.messages(), ctx.data()]);
-      const pick = pickReplacements({ queue: queueFor(messages, ctx, d), taken, takenEmails: new Set(rows.map((r) => r.email.trim().toLowerCase()).filter(Boolean)), need });
+      const pick = pickReplacements({ queue: queueFor(messages, ctx, d), taken, takenEmails: new Set(rows.map((r) => r.email.trim().toLowerCase()).filter(Boolean)), need, blockedDomains: firm.blocked });
       if (pick.exhausted) exhausted[client.id] = true;
       pairs = pick.pairs;
       // A ceiling per client per week, so a streak of failing replacements can't work through the whole
@@ -1821,14 +1860,15 @@ async function weekSelection(supabase: ServiceClient, ctx: Context, stored: Reco
   const already = messages.filter((m) => m.pushed_at && (listed.has(m.id) || (m.replaces_message_id && listed.has(m.replaces_message_id)))).length;
   const queue = dripQueue(messages, { delayDays: d.settings.wave2_delay_days, releasedEarly: Boolean(ctx.client.campaign.wave2_pushed_at), limit: 0 });
   // The cheap re-check the nightly walk gives held passes (bounced since, or removed), with the same data.
-  const [proof, decisions] = await Promise.all([deliveryProof(supabase, queue.map((m) => m.person.email)), loadDecisions(supabase, ctx.client.id)]);
+  const [proof, decisions, firm] = await Promise.all([deliveryProof(supabase, queue.map((m) => m.person.email)), loadDecisions(supabase, ctx.client.id), loadBlockedDomains(supabase)]);
   const decisionMap = decisions.ok ? decisions.value : new Map<string, { decision: "keep" | "remove" }>();
   const now = Date.now();
   const pick = selectWeekLeads({
     queue,
     listed,
     limit: planned,
-    recheck: (m) => heldPassFailure({ delivery: proof.get(emailKey(m.person.email)) ?? null, decision: decisionMap.get(m.person_key)?.decision ?? null, now }),
+    // ... and a domain that refuses our senders (shared by every client): not pushed.
+    recheck: (m) => heldPassFailure({ delivery: proof.get(emailKey(m.person.email)) ?? null, decision: decisionMap.get(m.person_key)?.decision ?? null, now }) ?? blockedFor(m.person.email, firm.blocked),
   });
   const label = (m: OutreachMessageView) => {
     const bucket = asSourceBucket(m.bucket);
@@ -2022,10 +2062,22 @@ export async function loadGuidedView(supabase: ServiceClient, weekStart: string)
       }
     }
   }
+  // Each lead's fund domain: its security gateway (cached MX, flag only) and whether it refuses our senders.
+  const leadDomains = Array.from(new Set(leads.leads.flatMap((l) => [l.email, l.replacement?.email ?? ""]).map((e) => domainOf(e ?? "")).filter(Boolean)));
+  const firm = await loadBlockedDomains(supabase);
+  const servers = await cachedMailServers(supabase, [...leadDomains, ...Array.from(firm.blocked)]).catch(() => new Map());
+  const gateways: Record<string, string> = {};
+  for (const [domain, server] of Array.from(servers)) if (server.gateway) gateways[domain] = server.gateway;
+  const blockedList = Array.from(firm.blocks.values())
+    .filter((b) => b.blocked)
+    .map((b) => ({ domain: b.domain, bounces: b.bounces.length }))
+    .sort((a, b) => b.bounces - a.bounces || a.domain.localeCompare(b.domain));
   return {
     weekStart,
     flow,
     pushPreview,
+    /** Fund domains: security gateway by domain (flag only), and the domains that refuse our senders (every client) with their bounce counts. */
+    mail: { gateways, blocked: blockedList },
     weekResults: week.ok ? week.value.results : {},
     /** War Room → This Week's choices for the week (client id → day → sending): they win over step 3's. */
     thisWeek,

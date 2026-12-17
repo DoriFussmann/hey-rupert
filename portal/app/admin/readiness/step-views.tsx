@@ -179,11 +179,15 @@ export function StepView({
                 <th className={th}>Client</th>
                 <th className={thr}>Last 7 Days</th>
                 <th className={thr}>Since Launch</th>
+                <th className={thr} title="Last 7 days' bounces by cause">Firm Refused Us</th>
+                <th className={thr}>Wrong Address</th>
+                <th className={thr}>Unknown</th>
               </tr>
             </thead>
             <tbody>
               {rows.map(({ c, r }) => {
-                const stored = (r?.data ?? {}) as { recent?: BounceKpi; total?: BounceKpi };
+                const stored = (r?.data ?? {}) as { recent?: BounceKpi; total?: BounceKpi; split?: { firm: number; address: number; unknown: number } | null };
+                const split = stored.split;
                 // A result stored before the two rates existed: the 7-day rate is read from its text, and
                 // the since-launch rate needs a Refresh.
                 const old = r != null && !("recent" in stored) && !("total" in stored);
@@ -199,11 +203,39 @@ export function StepView({
                     </td>
                     <td className={`${td} text-right`}>{r ? kpi(d.recent) : "—"}</td>
                     <td className={`${td} text-right`}>{!r ? "—" : old ? <span className="text-secondary">Loading…</span> : kpi(d.total)}</td>
+                    <td className={num}>{split ? split.firm : "—"}</td>
+                    <td className={num}>{split ? split.address : "—"}</td>
+                    <td className={num}>{split ? split.unknown : "—"}</td>
                   </tr>
                 );
               })}
             </tbody>
           </table>
+          {view.mail?.blocked.length ? (
+            <div className="mt-md">
+              <p className="text-label uppercase tracking-label text-secondary">Funds that refuse our mail (every client)</p>
+              <p className="mt-[2px] text-[12px] text-secondary">Nothing was ever delivered there, and the bounces point at the firm, not the address. No email goes there until something is delivered.</p>
+              <table className="mt-xs w-full border-collapse text-[13px]">
+                <thead>
+                  <tr>
+                    <th className={th}>Domain</th>
+                    <th className={thr}>Bounces</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {view.mail.blocked.map((b) => (
+                    <tr key={b.domain}>
+                      <td className={`${td} font-mono text-[12px]`}>
+                        {b.domain}
+                        {view.mail.gateways[b.domain] ? <span className="ml-xs text-secondary">· {view.mail.gateways[b.domain]}</span> : null}
+                      </td>
+                      <td className={num}>{b.bounces}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
         </Frame>
       );
     }
