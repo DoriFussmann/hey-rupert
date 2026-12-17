@@ -518,3 +518,8 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
   - Two nullable columns on `soft_launch_reviews` rather than passing the text straight to the send: a held email would otherwise lose the edit silently.
   - Undo Summary discards the edit: the next preview starts from that day's numbers.
 - **Alternatives rejected:** editing the template in Forms → Emails (changes every client's email, and the numbers are tokens); only the existing note field (adds a paragraph, can't change a line).
+
+## 2026-12-16 · Service Order: per-client fees and text
+- **Decided (CEO):** a Service Order's fees can be set per client (e.g. 20% off setup = $200, 40% off monthly = $600) and its text edited, for that client's copy only; the default stays the default.
+- **Decided (Claude):** fee inputs rewrite the four fee places (summary + 5.1 + 5.2) by pattern, so the existing fee reads (portal Pay button, onboarding, reminders, invoice check) pick up the new amounts with no other change. Free text editing in the same draft; no new table: the edited draft is what is pushed, as before.
+- **Alternatives rejected:** fee columns on `clients` with tokens in the template (needs a migration and a template change for every client); editing the Forms template per client (changes it for everyone).
