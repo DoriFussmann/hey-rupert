@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { createContext, useContext, useState, type ReactNode } from "react";
 import { StateIcon } from "@/app/admin/war-room/state-icon";
 import {
   costOf,
@@ -75,6 +75,32 @@ function Clip({ text, className = "" }: { text: string; className?: string }) {
   );
 }
 
+/** Fund domains for the lead cells: security gateway by domain (flag only), and the domains that refuse our senders. */
+type MailInfo = { gateways: Record<string, string>; blocked: Set<string> };
+const MailContext = createContext<MailInfo>({ gateways: {}, blocked: new Set() });
+const mailOf = (view: GuidedView): MailInfo => ({ gateways: view.mail?.gateways ?? {}, blocked: new Set((view.mail?.blocked ?? []).map((b) => b.domain)) });
+const domainOfEmail = (email: string) => email.trim().toLowerCase().split("@")[1] ?? "";
+
+/** The fund under a lead's name, with its gateway tag ("Mimecast"), and a line when its domain refuses our senders. */
+function FundLine({ fund, email }: { fund: string; email: string }) {
+  const { gateways, blocked } = useContext(MailContext);
+  const domain = domainOfEmail(email);
+  const gateway = gateways[domain];
+  return (
+    <>
+      <span className="flex min-w-0 items-center gap-xs">
+        <Clip text={fund} className="text-[12px] text-secondary" />
+        {gateway ? (
+          <span className="shrink-0 rounded-sm border border-border px-[4px] text-[10px] uppercase tracking-label text-secondary" title={`${domain} receives mail through ${gateway} (a security gateway). Flag only.`}>
+            {gateway}
+          </span>
+        ) : null}
+      </span>
+      {blocked.has(domain) ? <Clip text={`Blocked: ${domain} refuses our mail`} className="text-[12px] text-error" /> : null}
+    </>
+  );
+}
+
 const swapLabel = (how: string) => `Verified · ${how === "hunter" ? "Hunter" : how === "web" ? "web" : "Swap"}`;
 
 /** A lead's own line, then the person a Swap brought in at the same fund (struck through when the lead was Swapped out). */
@@ -87,7 +113,7 @@ function LeadLine({ l, p, label }: { l: LeadRow; p: LeadProgress | null; label?:
         <span className="font-mono text-[12px] text-secondary">{label ?? l.position + 1}</span>
         <span className="min-w-0">
           <Clip text={l.person} className={failed ? "text-secondary line-through" : "text-heading"} />
-          <Clip text={l.fund} className="text-[12px] text-secondary" />
+          <FundLine fund={l.fund} email={l.email} />
         </span>
         <Clip text={l.email} className={`font-mono text-[12px] ${failed ? "text-secondary line-through" : ""}`} />
         <span className="min-w-0">{p ? <Status p={p} /> : verifiedLabel(l, Date.now())}</span>
@@ -100,7 +126,7 @@ function LeadLine({ l, p, label }: { l: LeadRow; p: LeadProgress | null; label?:
           </span>
           <span className="min-w-0">
             <Clip text={r.person} className="text-heading" />
-            <Clip text={l.fund} className="text-[12px] text-secondary" />
+            <FundLine fund={l.fund} email={r.email} />
           </span>
           <Clip text={r.email} className="font-mono text-[12px]" />
           <span className="min-w-0">
@@ -303,6 +329,7 @@ export function VerifyTables({ view }: { view: GuidedView }) {
   const allDone = summaries.every((x) => x.sum.done || x.rows.length === 0);
   if (!view.leads.length) return <p className="text-body-sm text-secondary">No lead list yet: confirm the lead list first.</p>;
   return (
+    <MailContext.Provider value={mailOf(view)}>
     <div className="grid gap-sm">
       {summaries.map(({ c, rows, sum }) => {
         const progress = (l: LeadRow) => leadProgress(l, now && now.clientId === c.id ? { ids: now.ids, stage: now.stage } : null, verifiedLabel(l, Date.now()));
@@ -344,6 +371,7 @@ export function VerifyTables({ view }: { view: GuidedView }) {
         Cost so far: <span className="font-mono">${cost.usd.toFixed(2)}</span>, <span className="font-mono">{cost.searches}</span> searches, <span className="font-mono">{cost.hunter}</span> Hunter credits.
       </p>
     </div>
+    </MailContext.Provider>
   );
 }
 
@@ -393,6 +421,7 @@ export function ReplaceTables({ view }: { view: GuidedView }) {
   const std = "border-t border-border px-sm py-xs text-right font-mono text-[13px] text-heading";
   const shortCell = (n: number, acc: boolean) => (n > 0 ? <span className={acc ? "text-[#7A4E10]" : "text-error"}>{n}{acc ? " accepted" : ""}</span> : n);
   return (
+    <MailContext.Provider value={mailOf(view)}>
     <div className="grid gap-sm">
       <table className="w-full border-collapse text-[13px]">
         <thead>
@@ -469,5 +498,6 @@ export function ReplaceTables({ view }: { view: GuidedView }) {
         Replacements cost so far: <span className="font-mono">${cost.usd.toFixed(2)}</span>, <span className="font-mono">{cost.searches}</span> searches, <span className="font-mono">{cost.hunter}</span> Hunter credits.
       </p>
     </div>
+    </MailContext.Provider>
   );
 }

@@ -23,7 +23,8 @@ async function call<T>(method: "GET" | "POST" | "PATCH" | "DELETE", path: string
   try {
     const response = await fetch(`${BASE}${path}`, {
       method,
-      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+      // No Content-Type without a body: a JSON content type with an empty body is refused (400) on DELETE.
+      headers: body === undefined ? { Authorization: `Bearer ${key}` } : { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(TIMEOUT_MS),
       cache: "no-store",
@@ -163,6 +164,17 @@ export type AddLeadsResponse = {
  */
 export function addLeads(campaignId: string, leads: LeadInput[], options: { skipIfInCampaign?: boolean } = {}) {
   return call<AddLeadsResponse>("POST", "/leads/add", { campaign_id: campaignId, leads, skip_if_in_campaign: Boolean(options.skipIfInCampaign) });
+}
+
+/**
+ * Removes one lead from Instantly (DELETE /leads/{id}, no body): a loaded lead that must never be sent
+ * (its fund's domain refuses our senders). A 404 means it is already gone: treated as done.
+ */
+export async function deleteLead(id: string): Promise<InstantlyResult<{ deleted: boolean; alreadyGone: boolean }>> {
+  const result = await call<unknown>("DELETE", `/leads/${encodeURIComponent(id)}`);
+  if (result.ok) return { ok: true, value: { deleted: true, alreadyGone: false } };
+  if (result.status === 404) return { ok: true, value: { deleted: false, alreadyGone: true } };
+  return result;
 }
 
 export function createWebhook(body: { target_hook_url: string; event_type: string; campaign: string; name: string; headers: Record<string, string> }) {

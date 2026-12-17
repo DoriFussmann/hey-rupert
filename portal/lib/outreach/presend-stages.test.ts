@@ -30,7 +30,7 @@ test("web stage: a lead with a valid pass is never checked again", () => {
 
 test("web stage: the cheap fails go straight to the Swap stage; the rest get the search or Hunter's lookup", () => {
   assert.deepEqual(webStageDecision({ sendCheck: "pass", heldFail: "An earlier email to this address bounced.", blocked: null, verdict: verdict({}) }), { kind: "swap", reason: "An earlier email to this address bounced." });
-  assert.deepEqual(webStageDecision({ sendCheck: null, heldFail: null, blocked: "Blocked: x.vc rejects mail from this inbox.", verdict: verdict({}) }), { kind: "swap", reason: "Blocked: x.vc rejects mail from this inbox." });
+  assert.deepEqual(webStageDecision({ sendCheck: null, heldFail: null, blocked: "Blocked: x.vc refuses mail from our senders.", verdict: verdict({}) }), { kind: "swap", reason: "Blocked: x.vc refuses mail from our senders." });
   assert.deepEqual(webStageDecision({ sendCheck: null, heldFail: null, blocked: null, verdict: verdict({ decision: "remove" }) }), { kind: "swap", reason: "Removed by Rupert." });
   // Hunter valid but the firm's format differs: Hunter's lookup, in the Hunter stage.
   const differs = check({ public: notFound, role: role("confirmed"), pattern: pattern("differs"), mailbox: mailbox("valid") });
@@ -64,19 +64,28 @@ test("the nightly run's functions are unchanged (the staged check only adds code
   const PINNED: Record<string, string> = {
     settle: "3bae436d8e9b3b7a636b0a7a039c28ea116d1d8228bf2c4956d797a6e07272fe",
     lookupInFirmFormat: "5df2e69879e7dae455363a1a43e70a0006eb74e86e6c8e96217e83957002087e",
-    replace: "debf17808a9746c2c287d7f869e25edaf71ab3528806e0fb08c6ee714a402a13",
+    // Changed on purpose 2026-12-17 (bounce-firm-block): never Swaps into a domain that refuses our
+    // senders (shared firm block); a failed contact at such a domain sets the domain aside instead.
+    replace: "3d3f010c3a95ce94236e15eee73443cc84d4f9f1a8e612da5f9f48fa73435526",
     // Changed on purpose 2026-12-06 (pace-first-10-days): its week is now the client's Soft Launch block
     // (paceWeekOf: first 10 sending days at 15), one line; nothing else in the body moved.
     // Changed on purpose 2026-12-10 (send-days): the client's Send Day holds are read once before the
     // rounds (loadSendDays) and passed to paceWeekOf; nothing else in the body moved.
-    checkCampaign: "95632fa65e0f469e3f0d9cc527777aebf7b510789a09846b637ab4978b994bd2",
-    checkPresend: "7373b9c737b1c8f31de749eff0663a0e0ea62fdb4911a4f0777e00a97ff005f0",
+    // Changed on purpose 2026-12-17 (bounce-firm-block): reads the shared firm block once, fails held
+    // passes at a blocked domain, passes the block to replace, and (once, after the rounds, at most 5 s) records each checked domain's mail server.
+    checkCampaign: "43fb7ee494f2f2e2925862c6c95962f4ffa63fcf439060cb26b851f2e440eadc",
+    // Changed on purpose 2026-12-17 (bounce-firm-block): the nightly run (no client) enforces every
+    // blocked domain first (unsent contacts set aside, loaded-but-unsent leads pulled from Instantly).
+    checkPresend: "9a058a1e0f93974674f9c84b45d1aedbb5e0ed5e2648373c724b3e8d3c225748",
     saveVerdict: "806d3579009e8444527c97f10f8c9000432155b28ec59c68f5be14dc954a93e3",
-    blockedCheck: "a5bf1f7403d8e75ae81a9710e1a3ce62dbfe94207dc1318fd03f321139db45aa",
+    // Changed on purpose 2026-12-17 (bounce-firm-block): the shared firm block replaces the per-client one.
+    blockedCheck: "868168ba9525f3d6910fbd00cac763e587b8491a02a154e552a06985b4c9e2d6",
     webStep: "4af3d3ca5f229455ca745e3e0c223f2c1da69388ed9262c872a6e674318b6e93",
-    mailboxStep: "e1b2c9d6e44b7d3e5dfa7169178dd9a3e47729a697ba7f9fb1d5aabe898ff879",
+    // Changed on purpose 2026-12-17 (bounce-firm-block): keeps Hunter's full verifier answer (details); no verdict change.
+    mailboxStep: "0e5155a5c2dbed387b15cdc168509ad5bc4e62b8266c96d8044ba86ed1b0ad09",
     recoverPendingBounces: "d6cfe99838ffb4fd3f4c7608b2f5f6fb8ab57d50ea713b756e0d0804f0d53ef6",
-    checkSwaps: "3b9e0225afb5704b591083388b1c6c0c66e6d25bc9338a32cb35ed7462f15ab6",
+    // Changed on purpose 2026-12-17 (bounce-firm-block): the shared firm block, also passed to replace.
+    checkSwaps: "680b4f56c823596004d2a752e030906713a145bcda3bf36ff587ec6292777645",
   };
   const src = readFileSync(new URL("./presend-server.ts", import.meta.url), "utf8");
   for (const [name, hash] of Object.entries(PINNED)) {

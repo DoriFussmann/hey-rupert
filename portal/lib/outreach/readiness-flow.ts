@@ -1339,6 +1339,8 @@ export function pickReplacements<T extends { id: string; pushed_at?: string | nu
   takenEmails?: ReadonlySet<string>;
   /** The failed leads to replace, in order (LeadPrep.need). */
   need: string[];
+  /** Fund domains that refuse our senders (firm-block.ts): never taken. */
+  blockedDomains?: ReadonlySet<string>;
 }): { pairs: { replaces: string; lead: T }[]; exhausted: boolean } {
   const pairs: { replaces: string; lead: T }[] = [];
   const used = new Set<string>();
@@ -1348,6 +1350,7 @@ export function pickReplacements<T extends { id: string; pushed_at?: string | nu
     if (m.replaces_message_id && input.taken.has(m.replaces_message_id)) continue;
     const email = m.person?.email.trim().toLowerCase() ?? "";
     if (email && input.takenEmails?.has(email)) continue;
+    if (email && input.blockedDomains?.has(email.split("@")[1] ?? "")) continue;
     used.add(m.id);
     pairs.push({ replaces: input.need[pairs.length], lead: m });
   }

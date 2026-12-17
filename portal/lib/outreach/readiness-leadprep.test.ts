@@ -130,6 +130,9 @@ test("replacement selection: queue order, skipping the list, Instantly, Swaps of
   assert.deepEqual(short.pairs.map((p) => p.lead.id), ["only"]);
   assert.equal(short.exhausted, true);
   assert.deepEqual(pickReplacements({ queue, taken, need: [] }), { pairs: [], exhausted: false });
+  // A fund domain that refuses our senders (shared firm block) is never a replacement.
+  const blocked = pickReplacements({ queue: [q("a", { email: "a@Accel.com" }), q("b")], taken, need: ["F1"], blockedDomains: new Set(["accel.com"]) });
+  assert.deepEqual(blocked.pairs.map((p) => p.lead.id), ["b"]);
 });
 
 test("stops at Target: only the places the target still needs are replaced", () => {
