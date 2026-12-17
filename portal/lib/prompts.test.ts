@@ -208,11 +208,16 @@ test("the live migration starts the reply triage prompt from exactly the registr
   assert.ok(sql.includes(`$rupert_prompt$${prompt.defaultText}$rupert_prompt$`), "text differs from the registry");
 });
 
-test("the reply gate migration starts the reply brief prompt from exactly the registry's text", () => {
-  const sql = read("supabase/reply_gate.sql");
+test("the reply brief v2 migration moves the prompt to exactly the registry's text, only from reply_gate.sql's", () => {
+  const sql = read("supabase/reply_brief_v2.sql");
+  const gate = read("supabase/reply_gate.sql");
+  const tag = "$rupert_prompt$";
   const prompt = PROMPTS.find((item) => item.key === "reply_brief")!;
   assert.ok(sql.includes(`'${prompt.slug}'`), prompt.slug);
-  assert.ok(sql.includes(`$rupert_prompt$${prompt.defaultText}$rupert_prompt$`), "text differs from the registry");
+  assert.ok(sql.includes(`v_new text := ${tag}${prompt.defaultText}${tag}`), "text differs from the registry");
+  const old = sql.slice(sql.indexOf(`v_old text := ${tag}`) + `v_old text := ${tag}`.length, sql.indexOf(`${tag};\n  v_new`));
+  assert.ok(old.length > 500 && gate.includes(`${tag}${old}${tag}`), "the old default is not reply_gate.sql's text");
+  assert.match(sql, /btrim\(v_active\) = btrim\(v_old\)/);
 });
 
 test("the newsletter flow migration seeds the two new prompts and moves the changed ones only from their old default", () => {
