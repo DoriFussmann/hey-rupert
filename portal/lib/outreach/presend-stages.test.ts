@@ -72,8 +72,8 @@ test("the nightly run's functions are unchanged (the staged check only adds code
     // Changed on purpose 2026-12-10 (send-days): the client's Send Day holds are read once before the
     // rounds (loadSendDays) and passed to paceWeekOf; nothing else in the body moved.
     // Changed on purpose 2026-12-17 (bounce-firm-block): reads the shared firm block once, fails held
-    // passes at a blocked domain, passes the block to replace, and records each checked domain's mail server.
-    checkCampaign: "0bfd32ad826181a21bb4d0f61accf070b30bb21959b05ce7306fe76e7f5bf5a0",
+    // passes at a blocked domain, passes the block to replace, and (once, after the rounds, at most 5 s) records each checked domain's mail server.
+    checkCampaign: "43fb7ee494f2f2e2925862c6c95962f4ffa63fcf439060cb26b851f2e440eadc",
     // Changed on purpose 2026-12-17 (bounce-firm-block): the nightly run (no client) enforces every
     // blocked domain first (unsent contacts set aside, loaded-but-unsent leads pulled from Instantly).
     checkPresend: "9a058a1e0f93974674f9c84b45d1aedbb5e0ed5e2648373c724b3e8d3c225748",

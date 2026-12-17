@@ -15,11 +15,32 @@
 //     page showed that exact address (public "found") or Hunter rated it valid.
 //   - BLOCKED: nothing delivered there AND (a strong firm-level bounce OR two firm-level bounces).
 //     Unblocked as soon as anything is delivered there, for any client.
+//   - A FOLLOW-UP bounce (the first email arrived, the mailbox closed since) proves the domain
+//     accepts our mail: it counts as delivered and is address-level.
+//   - Soft bounces are ignored; free-mail domains (gmail.com...) are never judged as a firm.
+//   - A manual override per domain (mail_servers.block_override): "allow" never blocks, "block" always does.
 
 import { domainOf } from "./bounce.ts";
 
 /** Firm-level bounces (not strong) at a domain with nothing delivered, before it is blocked. */
 export const FIRM_BLOCK_BOUNCES = 2;
+
+/** Personal mail providers: a bounce there says nothing about a firm. Never judged. */
+export const FREE_MAIL_DOMAINS: ReadonlySet<string> = new Set([
+  "gmail.com",
+  "googlemail.com",
+  "outlook.com",
+  "hotmail.com",
+  "live.com",
+  "yahoo.com",
+  "icloud.com",
+  "me.com",
+  "aol.com",
+  "proton.me",
+  "protonmail.com",
+]);
+
+export type BlockOverride = "allow" | "block";
 
 /** Bounce reasons that point at the address, not the firm (Instantly's `bounce_reason`, or an SMTP text). */
 const ADDRESS_REASON =
@@ -45,13 +66,21 @@ export type DeliveryFact = {
   replied_at?: string | null;
   bounced_at?: string | null;
   bounce_reason?: string | null;
+  /** "hard" / "soft" from Instantly; a soft bounce is ignored. */
+  bounce_type?: string | null;
 };
 
 /** A stored Web & Hunter Check (contact_checks): the address checked and its two strong signals. */
 export type CheckFact = { email: string; public?: string | null; mailbox?: string | null };
 
 /** A bounce record on a campaign contact (outreach_messages.bounce), any client. */
-export type BounceRecordFact = { email: string; action?: string | null; reason?: string | null };
+export type BounceRecordFact = {
+  email: string;
+  action?: string | null;
+  reason?: string | null;
+  /** The bounce was on a follow-up (record's follow_up, or the contact's last_step > 1): the first email arrived. */
+  followUp?: boolean;
+};
 
 export type DomainBounce = {
   email: string;
@@ -64,6 +93,8 @@ export type DomainBounce = {
 export type FirmBlock = {
   domain: string;
   blocked: boolean;
+  /** Set by hand (mail_servers.block_override). */
+  override?: BlockOverride | null;
   /** Addresses at the domain delivered or replied to (any client). */
   delivered: number;
   /** Every bounced address at the domain. */
@@ -83,11 +114,12 @@ export function isStrongCheck(check: CheckFact | undefined) {
 }
 
 /** The verdict for one domain from its bounces and how many addresses were delivered there. */
-export function firmBlockVerdict(domain: string, delivered: number, bounces: DomainBounce[]): FirmBlock {
+export function firmBlockVerdict(domain: string, delivered: number, bounces: DomainBounce[], override: BlockOverride | null = null): FirmBlock {
   const firm = bounces.filter((b) => !b.addressLevel);
   const strong = firm.filter((b) => b.strong).length;
-  const blocked = delivered === 0 && (strong >= 1 || firm.length >= FIRM_BLOCK_BOUNCES);
-  return { domain, blocked, delivered, bounces, firmBounces: firm.length, strongBounces: strong };
+  const ruled = !FREE_MAIL_DOMAINS.has(domain) && delivered === 0 && (strong >= 1 || firm.length >= FIRM_BLOCK_BOUNCES);
+  const blocked = override === "block" ? true : override === "allow" ? false : ruled;
+  return { domain, blocked, override, delivered, bounces, firmBounces: firm.length, strongBounces: strong };
 }
 
 /**
@@ -101,6 +133,10 @@ export function firmBlocks(input: {
   checks?: CheckFact[];
   records?: BounceRecordFact[];
   eventReasons?: ReadonlyMap<string, string>;
+  /** Addresses Rupert corrected (contact_corrections.email_key with a new address): address-level. */
+  corrected?: Iterable<string>;
+  /** Manual overrides by domain (mail_servers.block_override). */
+  overrides?: ReadonlyMap<string, BlockOverride>;
 }): Map<string, FirmBlock> {
   const key = (e: string | null | undefined) => (e ?? "").trim().toLowerCase();
   const checks = new Map<string, CheckFact>();
@@ -110,12 +146,14 @@ export function firmBlocks(input: {
     // Several checks of one address (two funds): any strong one counts.
     if (!checks.has(k) || isStrongCheck(c)) checks.set(k, c);
   }
-  const newAddress = new Set<string>();
+  const newAddress = new Set<string>(Array.from(input.corrected ?? []).map(key).filter(Boolean));
+  const followUp = new Set<string>();
   const recordReason = new Map<string, string>();
   for (const r of input.records ?? []) {
     const k = key(r.email);
     if (!k) continue;
     if (r.action === "new_address") newAddress.add(k);
+    if (r.followUp) followUp.add(k);
     if (r.reason) recordReason.set(k, r.reason);
   }
   const delivered = new Map<string, Set<string>>();
@@ -126,18 +164,24 @@ export function firmBlocks(input: {
     const domain = domainOf(k);
     if (!domain || seen.has(k)) continue;
     seen.add(k);
-    if (isDelivered(row)) {
+    // A follow-up bounce: the first email was delivered there.
+    if (isDelivered(row) || followUp.has(k)) {
       if (!delivered.has(domain)) delivered.set(domain, new Set());
       delivered.get(domain)!.add(k);
     }
     if (!row.bounced_at) continue;
+    if ((row.bounce_type ?? "").trim().toLowerCase() === "soft") continue;
     const reason = row.bounce_reason?.trim() || recordReason.get(k) || input.eventReasons?.get(k) || null;
     const list = bounces.get(domain) ?? [];
-    list.push({ email: k, reason, addressLevel: newAddress.has(k) || bounceReasonKind(reason) === "address", strong: isStrongCheck(checks.get(k)) });
+    list.push({ email: k, reason, addressLevel: newAddress.has(k) || followUp.has(k) || bounceReasonKind(reason) === "address", strong: isStrongCheck(checks.get(k)) });
     bounces.set(domain, list);
   }
   const out = new Map<string, FirmBlock>();
-  for (const [domain, list] of Array.from(bounces)) out.set(domain, firmBlockVerdict(domain, delivered.get(domain)?.size ?? 0, list));
+  for (const [domain, list] of Array.from(bounces)) out.set(domain, firmBlockVerdict(domain, delivered.get(domain)?.size ?? 0, list, input.overrides?.get(domain) ?? null));
+  // A domain blocked by hand with no bounce on record.
+  for (const [domain, o] of Array.from(input.overrides ?? new Map<string, BlockOverride>())) {
+    if (o === "block" && !out.has(domain)) out.set(domain, firmBlockVerdict(domain, delivered.get(domain)?.size ?? 0, [], o));
+  }
   return out;
 }
 

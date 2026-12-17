@@ -21,6 +21,14 @@ create table if not exists public.mail_servers (
 );
 alter table public.mail_servers enable row level security;
 
+-- 3) A manual override of the firm block per domain: 'allow' = never blocked, 'block' = always
+--    blocked (even with a delivery or no bounce on record), null = the rule decides. Set in SQL, e.g.
+--    insert into public.mail_servers (domain, block_override) values ('bvp.com', 'allow')
+--      on conflict (domain) do update set block_override = excluded.block_override;
+alter table public.mail_servers
+  add column if not exists block_override text check (block_override in ('allow', 'block'));
+
 -- Rollback:
+-- alter table public.mail_servers drop column if exists block_override;
 -- drop table if exists public.mail_servers;
 -- alter table public.contact_delivery drop column if exists bounce_reason, drop column if exists bounce_type;

@@ -61,7 +61,8 @@ export async function lookupMailServers(supabase: ServiceClient, domains: string
       break;
     }
     for (const row of data ?? []) {
-      if (!mailServerFresh(row.checked_at ? String(row.checked_at) : null, now)) continue;
+      // A row with no provider (no MX found, or one added by hand for block_override) is looked up again.
+      if (!row.provider || !mailServerFresh(row.checked_at ? String(row.checked_at) : null, now)) continue;
       fresh.add(String(row.domain));
       out.set(String(row.domain), { domain: String(row.domain), mx: (row.mx as string[] | null) ?? [], provider: row.provider ? String(row.provider) : null, gateway: row.gateway ? String(row.gateway) : null });
     }
@@ -92,7 +93,16 @@ export async function lookupMailServers(supabase: ServiceClient, domains: string
   return out;
 }
 
-/** lookupMailServers that never throws (the callers are the nightly check and Weekly Readiness). */
-export async function noteMailServers(supabase: ServiceClient, domains: string[]): Promise<void> {
-  await lookupMailServers(supabase, domains).catch((err) => console.error(`Mail server lookup failed: ${err instanceof Error ? err.message : String(err)}`));
+/**
+ * lookupMailServers that never throws and waits at most `capMs` (the callers are the nightly check
+ * and Weekly Readiness: a flag must not eat their time budget). Lookups still running carry on.
+ */
+export async function noteMailServers(supabase: ServiceClient, domains: string[], capMs = 5_000): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const lookup = lookupMailServers(supabase, domains).then(
+    () => undefined,
+    (err) => console.error(`Mail server lookup failed: ${err instanceof Error ? err.message : String(err)}`),
+  );
+  await Promise.race([lookup, new Promise<void>((resolve) => (timer = setTimeout(resolve, capMs)))]);
+  if (timer) clearTimeout(timer);
 }

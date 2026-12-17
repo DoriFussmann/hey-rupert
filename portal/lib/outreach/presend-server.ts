@@ -617,8 +617,6 @@ async function checkCampaign(
     }
     const ctx = { checks: checks.value, delivery: delivery.value, decisions: decisionMap, prompt, now, clientId };
     const check = async (m: OutreachMessageView) => blockedCheck(m, blocked) ?? settle(supabase, m, ctx);
-    // Each fund domain's mail server (flag only; never fails a contact or this check).
-    await noteMailServers(supabase, toCheck.map((m) => domainOf(m.person.email)));
 
     await mapLimit(toCheck, CONCURRENCY, async (m) => {
       const held = heldFails.get(m.id);
@@ -649,6 +647,9 @@ async function checkCampaign(
     });
     if (outcome.outOfTime || outcome.errors.some((e) => /not set up|isn't set up/.test(e))) break;
   }
+
+  // Each checked fund domain's mail server, once per campaign (flag only; never fails a contact; waits at most 5 s).
+  await noteMailServers(supabase, outcome.outcomes.map((o) => domainOf(o.email)));
 
   // Final count of contacts ready for the day.
   const final = await loadOutreachMessages(supabase, clientId);

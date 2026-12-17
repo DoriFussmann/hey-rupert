@@ -233,7 +233,7 @@ export async function recoverBounce(
   // The shared firm block (firm-block.ts), with this bounce counted: a domain that refuses our
   // senders gets no lookup and no Swap (they'd bounce too). Unreadable: not blocked (logged).
   const domain = domainOf(bounced);
-  const firm = await loadFirmBlocks(supabase, { fresh: true, extra: [{ email: bounced, at, reason: why.reason ?? null }] }).catch((err) => ({ ok: false as const, error: err instanceof Error ? err.message : String(err) }));
+  const firm = await loadFirmBlocks(supabase, { fresh: true, extra: [{ email: bounced, at, reason: why.reason ?? null, followUp }] }).catch((err) => ({ ok: false as const, error: err instanceof Error ? err.message : String(err) }));
   if (!firm.ok) console.error(`Firm block not read for ${bounced}: ${firm.error}`);
   const blockedSet = new Set(firm.ok ? Array.from(firm.value.values()).filter((b) => b.blocked).map((b) => b.domain) : []);
   const blocked = blockedSet.has(domain);
@@ -248,7 +248,7 @@ export async function recoverBounce(
   let record: BounceRecord;
   const now = new Date().toISOString();
   if (found.email) {
-    record = { email: bounced, at, action: "new_address", new_email: found.email, passed, ...why, note: found.note };
+    record = { email: bounced, at, action: "new_address", new_email: found.email, passed, ...why, ...(followUp ? { follow_up: true } : {}), note: found.note };
     const { error } = await supabase
       .from("outreach_messages")
       .update({
@@ -288,6 +288,7 @@ export async function recoverBounce(
       ...(blocked ? { blocked: true } : {}),
       passed,
       ...why,
+      ...(followUp ? { follow_up: true } : {}),
       note: blocked
         ? `${domain} refuses mail from our senders (nothing ever delivered there, any client): no Swap; ${enforced?.setAside ?? 0} unsent contacts set aside and ${enforced?.pulled ?? 0} loaded leads removed from Instantly, every client.${enforced?.errors.length ? ` ${enforced.errors.length} not removed: ${enforced.errors.slice(0, 2).join("; ")}` : ""}`.slice(0, 600)
         : found.note,

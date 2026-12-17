@@ -31,6 +31,8 @@ export type BounceRecord = {
   /** Instantly's bounce type ("hard" / "soft") and reason ("invalid_recipient", "policy_blocked"; often absent), from the webhook. */
   bounce_type?: string;
   reason?: string;
+  /** The bounce was on a follow-up: the first email arrived, so the domain accepts our mail (firm-block.ts). */
+  follow_up?: boolean;
   prev_action?: "new_address" | "removed";
   note: string;
 };

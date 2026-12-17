@@ -123,3 +123,37 @@ test("blockedFor, step 14's split and the leads to pull", () => {
   const pulled = leadsToPull([m("cbiggio@accel.com"), m("a@accel.com", { first_sent_at: T }), m("b@accel.com", { pushed_at: null }), m("c@x.vc"), m("d@accel.com", { replied_at: T })], blocked);
   assert.deepEqual(pulled.map((x) => x.person.email), ["cbiggio@accel.com"]);
 });
+
+test("firm block: a follow-up bounce proves delivery and is address-level", () => {
+  const rows = [bounced("a@bvp.com"), bounced("b@bvp.com"), bounced("c@bvp.com")];
+  assert.equal(blockedDomains(firmBlocks({ delivery: rows })).has("bvp.com"), true);
+  const blocks = firmBlocks({ delivery: rows, records: [{ email: "c@bvp.com", action: "removed", followUp: true }] });
+  assert.equal(blockedDomains(blocks).has("bvp.com"), false);
+  assert.equal(blocks.get("bvp.com")!.delivered, 1);
+  assert.equal(blocks.get("bvp.com")!.firmBounces, 2);
+});
+
+test("firm block: soft bounces are ignored", () => {
+  const soft = (email: string): DeliveryFact => ({ ...bounced(email), bounce_type: "soft" });
+  assert.equal(blockedDomains(firmBlocks({ delivery: [soft("a@x.vc"), soft("b@x.vc")] })).size, 0);
+  assert.equal(blockedDomains(firmBlocks({ delivery: [soft("a@x.vc"), bounced("b@x.vc"), { ...bounced("c@x.vc"), bounce_type: "hard" }] })).has("x.vc"), true);
+});
+
+test("firm block: free-mail domains are never blocked", () => {
+  const rows = [bounced("a@gmail.com"), bounced("b@gmail.com"), bounced("c@protonmail.com")];
+  assert.equal(blockedDomains(firmBlocks({ delivery: rows, checks: [hunterValid("c@protonmail.com")] })).size, 0);
+});
+
+test("firm block: manual overrides", () => {
+  const rows = [bounced("a@bvp.com"), bounced("b@bvp.com")];
+  assert.equal(blockedDomains(firmBlocks({ delivery: rows, overrides: new Map([["bvp.com", "allow" as const]]) })).has("bvp.com"), false);
+  // "block" holds even with a delivery, and with no bounce on record.
+  const blocked = blockedDomains(firmBlocks({ delivery: [delivered("a@x.vc")], overrides: new Map([["x.vc", "block" as const], ["y.vc", "block" as const]]) }));
+  assert.deepEqual(Array.from(blocked).sort(), ["x.vc", "y.vc"]);
+});
+
+test("firm block: an address Rupert corrected is address-level", () => {
+  const rows = [bounced("old@x.vc"), bounced("b@x.vc")];
+  assert.equal(blockedDomains(firmBlocks({ delivery: rows })).has("x.vc"), true);
+  assert.equal(blockedDomains(firmBlocks({ delivery: rows, corrected: ["OLD@x.vc"] })).has("x.vc"), false);
+});
