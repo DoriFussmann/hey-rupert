@@ -6,6 +6,7 @@ Last updated: 2026-12-16 (See How It Works, branch `feat-tour`; conversion estim
 ## Service Order: per-client terms and text (CEO, 2026-12-16, branch `service-order-terms`; no database change)
 - **What:** on `/admin/clients/[id]`, after Generate Service Order, a **Terms for This Client** panel takes a Setup Fee and a Monthly Fee. **Update Terms** rewrites them in this client's copy only: the Commercial Summary lines and Sections 5.1 and 5.2 (`setServiceOrderFees`, `lib/service-order.ts`). The Forms template is not changed. **Edit Text** on the Service Order text panel turns it into a markdown editor for any other change.
 - **Invoice check:** if the Stripe invoice amount differs from the Setup Fee in the text, the review offers "Set the Setup Fee in the text to $X".
+- **SOW check (#369, 2026-12-17):** with custom terms (fees changed from the template, or the client's own Service Order), a fee that differs from the Statement of Work no longer blocks Push; the review shows "SOW said $250; this Service Order sets $200 (replaces the SOW)". Without custom terms it still blocks. The invoice-vs-Setup-Fee check always blocks.
 - **What is stored:** the edited text is what Push sends (`service_order_sends.content`, `clients.service_order_content`), as before; `legalStamp` records it as customized from the active template version.
 - **Checked:** type-check, lint, tests (new `lib/service-order-terms.test.ts`). Production build not run here (Google Fonts blocked in the sandbox); Vercel preview builds it.
 
