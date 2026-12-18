@@ -300,15 +300,19 @@ export async function importRecheck(input: { kind: ImportKind; records: ImportRe
 export async function importStage(input: {
   kind: ImportKind;
   source: string;
-  rows: { record: ImportRecord; differentFund?: boolean; firmId?: string | null }[];
+  rows: { record: ImportRecord; source?: string | null; differentFund?: boolean; firmId?: string | null }[];
 }): Promise<Result<{ results: { ok: boolean; message: string }[] }>> {
   const access = await admin();
   if (!access.ok) return access;
-  if (!String(input.source ?? "").trim()) return { ok: false, error: "Say where the data came from (Source)." };
   const results: { ok: boolean; message: string }[] = [];
   for (const row of (input.rows ?? []).slice(0, MAX_RECORDS)) {
+    const source = String(row.source ?? "").trim() || String(input.source ?? "").trim();
+    if (!source) {
+      results.push({ ok: false, message: "Say where it came from (Source)." });
+      continue;
+    }
     try {
-      const result = await stageImported(access.rpc, access.email, input.kind, row.record as Record<string, unknown>, String(input.source).trim(), {
+      const result = await stageImported(access.rpc, access.email, input.kind, row.record as Record<string, unknown>, source, {
         differentFund: row.differentFund,
         firmId: row.firmId ?? null,
       });

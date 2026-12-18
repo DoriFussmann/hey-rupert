@@ -26,6 +26,7 @@ const FIELD_HELP: Record<string, string> = {
   "Firm Website": "The person's firm's website, or the domain of their work email when nothing else gives it.",
   FirmID: "Only when the input gives a Rupert FirmID (F01234, RUP-…).",
   "Work Email": "The person's own email address.",
+  Source: "Where this record came from, only when the input says so (a Source column, or a line such as “Source: …”). Never made up.",
 };
 
 function schema(kind: ImportKind): Record<string, unknown> {
@@ -48,6 +49,7 @@ function schema(kind: ImportKind): Record<string, unknown> {
                 type: "array",
                 items: { type: "object", properties: { name: { type: "string" }, lead: { type: "boolean" }, followOn: { type: "boolean" } }, required: ["name"] },
               },
+              Source: { type: "string", description: FIELD_HELP.Source },
             },
             required: ["Company Name"],
           },
@@ -57,7 +59,7 @@ function schema(kind: ImportKind): Record<string, unknown> {
     };
   }
   const properties: Record<string, unknown> = {};
-  for (const field of IMPORT_FIELDS[kind]) properties[field] = FIELD_HELP[field] ? { type: "string", description: FIELD_HELP[field] } : { type: "string" };
+  for (const field of [...IMPORT_FIELDS[kind], "Source"]) properties[field] = FIELD_HELP[field] ? { type: "string", description: FIELD_HELP[field] } : { type: "string" };
   return { type: "object", properties: { records: { type: "array", items: { type: "object", properties } } }, required: ["records"] };
 }
 
