@@ -191,3 +191,103 @@ export async function fillCompany(rpc: Rpc, prompt: ActivePrompt, by: string, in
   });
   return { key, name, ok: true, filled: Object.keys(values), note: source };
 }
+
+// ---------------------------------------------------------------------------
+// Fill With AI inside the Add forms: suggestions for empty form fields only.
+// Nothing is staged here; the person sees the form filled and stages it.
+
+/** Firm form fields (workbook headers) the AI may fill. */
+export const FORM_FIRM_FIELDS = [
+  "Website", "Type of Firm", "Stage", "Financing", "Geography", "HQ Country", "HQ City", "Region", "Industry (self-declared)",
+  "Vertical (self-declared)", "LinkedIn", "Cheque Min (GBP)", "Cheque Max (GBP)", "Leads Rounds", "Fund Description",
+];
+
+export async function suggestFirm(prompt: ActivePrompt, lists: ValueLists, fields: Record<string, string>) {
+  const wanted = FORM_FIRM_FIELDS.filter((header) => !fields[header]?.trim());
+  const known: Record<string, string> = {};
+  for (const [header, value] of Object.entries(fields)) if (value?.trim()) known[v11(header)] = value.trim();
+  if (!wanted.length) return { ok: true as const, values: {}, source: "Nothing to fill." };
+  const answer = await enrichFirm(prompt, { firm: known, fields: wanted.map(v11), people: [] }, lists);
+  if (!answer.ok) return { ok: false as const, error: answer.error };
+  const values: Record<string, string> = {};
+  for (const header of wanted) {
+    const raw = answer.answer.values[v11(header)];
+    if (!raw) continue;
+    const value = header === "Website" ? websiteValue(raw) : standardize(v11(header), raw, lists).value;
+    if (!value) continue;
+    if (header.startsWith("Cheque") && !/^\d+$/.test(value.replace(/[,\s]/g, ""))) continue;
+    values[header] = header.startsWith("Cheque") ? value.replace(/[,\s]/g, "") : value;
+  }
+  return { ok: true as const, values, source: answer.searched ? answer.answer.source : "no web search" };
+}
+
+export async function suggestContact(prompt: ActivePrompt, lists: ValueLists, input: { firm: Record<string, string>; name: string; email: string | null }) {
+  const key = (input.email ?? "").trim().toLowerCase() || "the-person";
+  const known: Record<string, string> = {};
+  for (const [header, value] of Object.entries(input.firm)) if (value?.trim()) known[v11(header)] = value.trim();
+  const answer = await enrichFirm(prompt, { firm: known, fields: [], people: [{ email: key, name: input.name }] }, lists);
+  if (!answer.ok) return { ok: false as const, error: answer.error };
+  const values: Record<string, string> = {};
+  if (answer.answer.titles[key]) values.Title = answer.answer.titles[key];
+  if (answer.answer.linkedins[key]) values["Contact LinkedIn"] = answer.answer.linkedins[key];
+  return { ok: true as const, values, source: answer.searched ? answer.answer.source : "no web search" };
+}
+
+export type DealSuggestion = {
+  "Company Website"?: string;
+  "Round Type"?: string;
+  Date?: string;
+  Amount?: string;
+  Currency?: string;
+  Investors?: { name: string; lead: boolean }[];
+};
+
+export async function suggestDeal(prompt: ActivePrompt, hints: Record<string, string>) {
+  const known = Object.entries(hints)
+    .filter(([, value]) => value?.trim())
+    .map(([key, value]) => `${key}: ${value.trim()}`)
+    .join("\n");
+  const result = await callClaudeAgent<Record<string, unknown>>({
+    system: promptSystem(prompt),
+    content: [{ type: "text", text: `The round to find:\n${known}` }],
+    tool: {
+      name: "funding_round",
+      description: "The funding round, with where it came from.",
+      input_schema: {
+        type: "object",
+        properties: {
+          source: { type: "string" },
+          company_website: { type: "string" },
+          round_type: { type: "string" },
+          date: { type: "string", description: "YYYY-MM-DD, YYYY-MM or YYYY." },
+          amount: { type: "string", description: "Plain number." },
+          currency: { type: "string", description: "ISO code." },
+          investors: { type: "array", items: { type: "object", properties: { name: { type: "string" }, lead: { type: "boolean" } }, required: ["name"] } },
+        },
+        required: ["source"],
+      },
+    },
+    serverTools: [webSearchTool(4)],
+    maxTokens: 3000,
+    timeoutMs: 150_000,
+  });
+  if (!result.ok) return { ok: false as const, error: result.reason };
+  const text = (key: string) => (typeof result.input[key] === "string" ? String(result.input[key]).trim().slice(0, 300) : "");
+  const values: DealSuggestion = {};
+  if (text("company_website")) values["Company Website"] = text("company_website");
+  if (text("round_type")) values["Round Type"] = text("round_type");
+  if (/^\d{4}(-\d{2}){0,2}$/.test(text("date"))) values.Date = text("date");
+  if (/^\d+(\.\d+)?$/.test(text("amount").replace(/[,\s]/g, ""))) values.Amount = text("amount").replace(/[,\s]/g, "");
+  if (/^[A-Za-z]{3}$/.test(text("currency"))) values.Currency = text("currency").toUpperCase();
+  if (Array.isArray(result.input.investors)) {
+    values.Investors = (result.input.investors as { name?: unknown; lead?: unknown }[])
+      .filter((investor) => typeof investor?.name === "string" && investor.name.trim())
+      .slice(0, 30)
+      .map((investor) => ({ name: String(investor.name).trim().slice(0, 200), lead: investor.lead === true }));
+  }
+  return { ok: true as const, values, source: text("source") || (result.serverToolsSkipped ? "no web search" : "web") };
+}
+
+export async function loadFormPrompt(supabase: ServiceClient, key: "fund_db_enrich" | "fdb_deal_research", actor: string) {
+  return loadPrompt(supabase, key, { purpose: "Funds Database: Fill With AI on an Add form", actor });
+}

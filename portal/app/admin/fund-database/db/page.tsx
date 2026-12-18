@@ -2,7 +2,7 @@ import Link from "next/link";
 import { PageHeader } from "@/components/page-header";
 import { requireAdmin } from "@/lib/auth";
 import { isServiceRoleConfigured } from "@/lib/env";
-import { fdbRead, pickFilters, PAGE_SIZE } from "@/lib/fdb/read-server";
+import { fdbRead, formLists, pickFilters, PAGE_SIZE } from "@/lib/fdb/read-server";
 import { loadStaging } from "@/lib/fdb/staging-server";
 import { FDB_SQL_NOTE, errorText } from "@/lib/fdb/server";
 import { createServiceClient } from "@/lib/supabase/admin";
@@ -301,7 +301,7 @@ export default async function FundsDatabasePage({ searchParams }: { searchParams
           </>
         );
       } else if (tab === "add") {
-        body = <AddPanel kind={one(searchParams, "kind")} />;
+        body = <AddPanel kind={one(searchParams, "kind")} lists={await formLists(supabase)} />;
       } else if (tab === "staged") {
         body = <PublishPanel batches={staging.batches} latest={staging.versions[0]?.version ?? null} publishing={staging.publishing?.version ?? null} />;
       } else if (tab === "review") {
