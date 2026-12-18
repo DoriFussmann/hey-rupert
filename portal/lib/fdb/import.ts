@@ -19,7 +19,7 @@ export const IMPORT_FIELDS: Record<Exclude<ImportKind, "deal">, readonly string[
   ],
 };
 
-export type ImportInvestor = { name: string; lead?: boolean; followOn?: boolean };
+export type ImportInvestor = { name: string; lead?: boolean; followOn?: boolean; /** A firm picked by hand in the preview. */ firmId?: string | null };
 export type DealRecord = {
   "Company Name"?: string;
   "Company Website"?: string;
@@ -28,6 +28,7 @@ export type DealRecord = {
   Amount?: string;
   Currency?: string;
   Investors?: ImportInvestor[];
+  Source?: string;
 };
 export type ImportRecord = Record<string, string> | DealRecord;
 

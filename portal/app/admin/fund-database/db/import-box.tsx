@@ -3,14 +3,22 @@
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { importPieces, importReadPiece, importRecheck, importStage } from "@/app/admin/fund-database/db/actions";
+import { FirmPicker } from "@/app/admin/fund-database/db/pickers";
 import { buttonClass, card, inputClass, primaryClass, td, th } from "@/app/admin/fund-database/db/ui";
-import { recordLabel, type ImportCheck, type ImportKind, type ImportRecord, type ImportStatus } from "@/lib/fdb/import";
+import { recordLabel, type DealRecord, type ImportCheck, type ImportKind, type ImportRecord, type ImportStatus } from "@/lib/fdb/import";
 
 // Add › From a File or Text: drop a spreadsheet or paste text; the AI reads it
 // into records, each is checked against the database, the person fixes or
 // unticks rows, then the ticked ones are staged through the normal flows.
 
-type Row = { record: ImportRecord; check: ImportCheck; ticked: boolean; result?: { ok: boolean; message: string } };
+// source: the Source the AI read for this record (a Source column, "Source: …"); empty = the box's.
+type Row = { record: ImportRecord; source: string; check: ImportCheck; ticked: boolean; result?: { ok: boolean; message: string } };
+
+/** Takes the AI's Source out of the record (it is not a field of the record). */
+function split(record: ImportRecord): { record: ImportRecord; source: string } {
+  const { Source, ...rest } = record as Record<string, unknown>;
+  return { record: rest as ImportRecord, source: typeof Source === "string" ? Source.trim() : "" };
+}
 
 const STATUS_LABEL: Record<ImportStatus, string> = {
   new: "New",
@@ -53,6 +61,8 @@ export function ImportBox({ kind }: { kind: ImportKind }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
+  // Names of firms picked by hand, by FirmID, for display.
+  const [names, setNames] = useState<Record<string, string>>({});
 
   async function read() {
     setError(null);
@@ -75,12 +85,16 @@ export function ImportBox({ kind }: { kind: ImportKind }) {
         setError(result.error);
         break;
       }
-      result.records.forEach((record, position) => {
+      result.records.forEach((raw, position) => {
         const check = result.checks[position];
-        collected.push({ record, check, ticked: check.status === "new" || check.status === "update" });
+        const { record, source: found } = split(raw);
+        collected.push({ record, source: found, check, ticked: check.status === "new" || check.status === "update" });
       });
       setRows([...collected]);
     }
+    // The box takes the first Source the AI read, when it is empty.
+    const firstSource = collected.find((row) => row.source)?.source;
+    if (firstSource) setSource((current) => current.trim() || firstSource);
     setBusy(null);
     if (!collected.length) setError((current) => current ?? `The AI found no ${NOUN[kind]} in it.`);
   }
@@ -89,6 +103,32 @@ export function ImportBox({ kind }: { kind: ImportKind }) {
     // "Industry or Vertical" is typed into Industry.
     const key = field === "Industry or Vertical" ? "Industry (self-declared)" : field;
     setRows((list) => list.map((row, position) => (position === index ? { ...row, record: { ...row.record, [key]: value } as ImportRecord } : row)));
+  }
+
+  /** Changes one record (a firm picked by hand) and checks it again. */
+  async function changeRecord(index: number, record: ImportRecord) {
+    setRows((list) => list.map((row, position) => (position === index ? { ...row, record, result: undefined } : row)));
+    setBusy("Checking again…");
+    const result = await importRecheck({ kind, records: [record] });
+    setBusy(null);
+    if (!result.ok) return setError(result.error);
+    const check = result.checks[0];
+    setRows((list) => list.map((row, position) => (position === index ? { ...row, check, ticked: check.status === "new" || check.status === "update" } : row)));
+  }
+
+  function pickFirm(index: number, firm: { id: string; name: string } | null) {
+    if (firm) setNames((current) => ({ ...current, [firm.id]: firm.name }));
+    const record = { ...(rows[index].record as Record<string, string>) };
+    if (firm) record.FirmID = firm.id;
+    else delete record.FirmID;
+    void changeRecord(index, record);
+  }
+
+  function pickInvestor(index: number, investor: number, firm: { id: string; name: string } | null) {
+    if (firm) setNames((current) => ({ ...current, [firm.id]: firm.name }));
+    const deal = rows[index].record as DealRecord;
+    const investors = (deal.Investors ?? []).map((entry, position) => (position === investor ? { ...entry, firmId: firm?.id ?? null } : entry));
+    void changeRecord(index, { ...deal, Investors: investors });
   }
 
   async function recheck() {
@@ -109,7 +149,7 @@ export function ImportBox({ kind }: { kind: ImportKind }) {
       const result = await importStage({
         kind,
         source,
-        rows: group.map(({ row }) => ({ record: row.record, differentFund: row.check.status === "name match", firmId: row.check.firmId ?? null })),
+        rows: group.map(({ row }) => ({ record: row.record, source: row.source || null, differentFund: row.check.status === "name match", firmId: row.check.firmId ?? null })),
       });
       if (!result.ok) {
         setError(result.error);
@@ -124,7 +164,9 @@ export function ImportBox({ kind }: { kind: ImportKind }) {
     router.refresh();
   }
 
-  const ticked = rows.filter((row) => row.ticked && stageable(row) && !row.result?.ok).length;
+  const chosen = rows.filter((row) => row.ticked && stageable(row) && !row.result?.ok);
+  const ticked = chosen.length;
+  const needSource = !source.trim() && chosen.some((row) => !row.source);
   const counts = rows.reduce<Record<string, number>>((acc, row) => ({ ...acc, [row.check.status]: (acc[row.check.status] ?? 0) + 1 }), {});
 
   if (!open) {
@@ -207,7 +249,7 @@ export function ImportBox({ kind }: { kind: ImportKind }) {
       </div>
       <div className="mt-md flex flex-wrap items-end gap-md">
         <label className="flex min-w-[18rem] flex-col gap-xs text-body-sm text-secondary">
-          Source <span className="text-label text-muted">Where it came from; written on every new row</span>
+          Source <span className="text-label text-muted">Where it came from. Filled from the input when it says; a row&apos;s own Source wins.</span>
           <input className={inputClass} value={source} onChange={(event) => setSource(event.target.value)} placeholder="e.g. Client landscapes (client name), Dec 2026" />
         </label>
         <button type="button" className={primaryClass} disabled={!!busy || (!file && !text.trim())} onClick={() => void read()}>
@@ -235,6 +277,7 @@ export function ImportBox({ kind }: { kind: ImportKind }) {
                   <th className={th}>Record</th>
                   <th className={th}>Check</th>
                   <th className={th}>Missing (Type Them In)</th>
+                  <th className={th}>{kind === "firm" ? "Same As a Firm in the Database" : kind === "contact" ? "Their Firm" : "Link Investors to Firms"}</th>
                 </tr>
               </thead>
               <tbody>
@@ -261,6 +304,7 @@ export function ImportBox({ kind }: { kind: ImportKind }) {
                           {note}
                         </span>
                       ))}
+                      {row.source ? <span className="block text-label text-muted">Source: {row.source}</span> : null}
                       {row.result ? <span className={`block text-label ${row.result.ok ? "text-success" : "text-error"}`}>{row.result.message}</span> : null}
                     </td>
                     <td className={td}>
@@ -275,13 +319,38 @@ export function ImportBox({ kind }: { kind: ImportKind }) {
                         </label>
                       ))}
                     </td>
+                    <td className={`${td} min-w-[16rem]`}>
+                      {row.result?.ok ? null : kind === "deal" ? (
+                        ((row.record as DealRecord).Investors ?? []).map((investor, position) => (
+                          <div key={position} className="mb-xs">
+                            <span className="block text-label text-muted">{investor.name}</span>
+                            <FirmPicker
+                              value={investor.firmId ? { id: investor.firmId, name: names[investor.firmId] ?? investor.firmId } : null}
+                              onChange={(firm) => pickInvestor(index, position, firm)}
+                              placeholder="Pick its firm (optional)…"
+                            />
+                          </div>
+                        ))
+                      ) : (
+                        <>
+                          <FirmPicker
+                            value={(row.record as Record<string, string>).FirmID ? { id: (row.record as Record<string, string>).FirmID, name: names[(row.record as Record<string, string>).FirmID] ?? "" } : null}
+                            onChange={(firm) => pickFirm(index, firm)}
+                            placeholder={kind === "firm" ? "It is this firm…" : "Pick their firm…"}
+                          />
+                          <span className="mt-xs block text-label text-muted">
+                            {kind === "firm" ? "Pick one if this is a firm already in the database: it is updated instead." : "Pick one if the firm wasn't found, or is the wrong one."}
+                          </span>
+                        </>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
           <div className="mt-md flex flex-wrap items-center gap-sm">
-            <button type="button" className={primaryClass} disabled={!!busy || !ticked || !source.trim()} onClick={() => void stage()}>
+            <button type="button" className={primaryClass} disabled={!!busy || !ticked || needSource} onClick={() => void stage()}>
               Stage {ticked} Ticked
             </button>
             {rows.some((row) => row.check.status === "missing" || row.check.status === "blocked") ? (
@@ -289,7 +358,7 @@ export function ImportBox({ kind }: { kind: ImportKind }) {
                 Check Again
               </button>
             ) : null}
-            {!source.trim() ? <span className="text-label text-muted">Fill in Source to stage.</span> : null}
+            {needSource ? <span className="text-label text-muted">Fill in Source to stage: the input didn&apos;t say where it came from.</span> : null}
           </div>
           <p className="mt-xs text-label text-muted">
             Staged records go into the database at the next Publish. Records found in the database only fill their empty fields; different values go to Review.

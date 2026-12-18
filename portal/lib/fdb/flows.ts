@@ -351,6 +351,12 @@ const filled = (value: unknown) => clean(value) !== null;
 
 /** A firm record: new, an update of a firm found, a name to confirm, or missing required fields. */
 export async function checkFirm(rpc: Rpc, fields: Record<string, string | null | undefined>): Promise<ImportCheck> {
+  if (clean(fields.FirmID)) {
+    const picked = (await findFirm(rpc, { firmId: fields.FirmID })).find((entry) => entry.matchedBy === "FirmID");
+    if (!picked) return { status: "blocked", missing: [], found: null, notes: [`FirmID ${fields.FirmID} isn't in the database.`] };
+    if (picked.staged) return { status: "blocked", missing: [], found: `${picked.name} (${picked.id}): staged, publish first`, notes: [], firmId: picked.id };
+    return { status: "update", missing: [], found: `${picked.name} (${picked.id}), picked by hand`, notes: ["Only its empty fields are filled; different values go to Review."], firmId: picked.id };
+  }
   const missing = firmMissing(fields);
   const found = await findFirm(rpc, { website: clean(fields.Website), name: clean(fields["Firm Name"]), country: clean(fields["HQ Country"]) });
   const strong = found.find((entry) => entry.matchedBy !== "Firm Name (check by hand)");
@@ -430,6 +436,11 @@ export async function checkDeal(rpc: Rpc, record: DealRecord): Promise<ImportChe
     if (rounds.length) status = "update";
   }
   for (const investor of investors) {
+    if (clean(investor.firmId)) {
+      const picked = (await findFirm(rpc, { firmId: investor.firmId })).find((entry) => entry.matchedBy === "FirmID");
+      notes.push(picked ? `${investor.name}: ${picked.id} (${picked.name}, picked)${investor.lead ? " (lead)" : ""}` : `${investor.name}: FirmID ${investor.firmId} not found, kept name only`);
+      continue;
+    }
     const exact = (await findFirm(rpc, { name: clean(investor.name) })).filter((entry) => !entry.staged && entry.name.toLowerCase() === String(investor.name).trim().toLowerCase());
     notes.push(exact.length === 1 ? `${investor.name}: ${exact[0].id}${investor.lead ? " (lead)" : ""}` : `${investor.name}: name only${exact.length > 1 ? ` (${exact.length} firms share the name)` : ""}${investor.lead ? " (lead)" : ""}`);
   }
@@ -446,7 +457,8 @@ export async function stageImported(
   options: { differentFund?: boolean; firmId?: string | null } = {},
 ): Promise<FlowResult> {
   if (kind === "firm") {
-    const fields = record as Record<string, string>;
+    const { FirmID: picked, ...fields } = record as Record<string, string>;
+    if (clean(picked)) return updateFirm(rpc, by, { firmId: String(picked), fields, source, asEdit: false, note: "Import" });
     const found = await findFirm(rpc, { website: clean(fields.Website), name: clean(fields["Firm Name"]), country: clean(fields["HQ Country"]) });
     const strong = found.find((entry) => entry.matchedBy !== "Firm Name (check by hand)" && !entry.staged);
     if (strong) return updateFirm(rpc, by, { firmId: strong.id, fields, source, asEdit: false, note: "Import" });
@@ -461,7 +473,7 @@ export async function stageImported(
   return addDeal(rpc, by, {
     company: { name: String(deal["Company Name"] ?? ""), website: deal["Company Website"] ?? null },
     round: { type: String(deal["Round Type"] ?? ""), date: date.date, precision: (date.precision as "Day" | "Month" | "Year" | null) ?? null, amount: readAmount(deal.Amount), currency: deal.Currency ?? null },
-    investors: (deal.Investors ?? []).map((investor) => ({ name: investor.name, lead: !!investor.lead, followOn: !!investor.followOn })),
+    investors: (deal.Investors ?? []).map((investor) => ({ firmId: clean(investor.firmId), name: investor.name, lead: !!investor.lead, followOn: !!investor.followOn })),
     source,
   });
 }
