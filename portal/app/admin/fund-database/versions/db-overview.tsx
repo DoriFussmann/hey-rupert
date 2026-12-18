@@ -3,22 +3,20 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { loadDbOverview } from "@/app/admin/fund-database/versions/update-actions";
-import type { DealRow, DbOverview as Overview, OverviewRow } from "@/lib/fund-db/overview";
+import { overviewMarkdown, wholePercent, type DealRow, type DbOverview as Overview, type OverviewRow } from "@/lib/fund-db/overview";
 
 type Measure = "firms" | "contacts";
+/** What a bar's percent is a share of: all funds or all contacts (deals: funds with deals, all deals). */
+type Totals = { firms: number; contacts: number };
 
 function n(value: number) {
   return value.toLocaleString("en-US");
 }
 
-function percent(part: number, whole: number) {
-  if (!whole) return "0%";
-  const share = (part / whole) * 100;
-  return `${share > 0 && share < 1 ? "<1" : share > 99 && share < 100 ? ">99" : Math.round(share)}%`;
-}
+const percent = wholePercent;
 
 /** One row per value: its name, a bar to the largest value's scale, and the count. One hue: the bars show size only. */
-function Bars({ rows, measure, more, plain }: { rows: OverviewRow[]; measure: Measure; more?: number; plain?: boolean }) {
+function Bars({ rows, measure, totals, more, plain }: { rows: OverviewRow[]; measure: Measure; totals: Totals; more?: number; plain?: boolean }) {
   const sorted = [...rows].sort((a, b) => b[measure] - a[measure]);
   const top = Math.max(1, ...sorted.map((row) => row[measure]));
   return (
@@ -27,14 +25,14 @@ function Bars({ rows, measure, more, plain }: { rows: OverviewRow[]; measure: Me
         {sorted.map((row) => (
           <li
             key={row.label}
-            className="grid grid-cols-[minmax(0,11rem)_1fr_4.5rem] items-center gap-sm text-body-sm"
+            className="grid grid-cols-[minmax(0,11rem)_1fr_7rem] items-center gap-sm text-body-sm"
             title={plain ? `${row.label}: ${n(row.contacts)} contacts` : `${row.label}: ${n(row.firms)} firms, ${n(row.contacts)} contacts`}
           >
             <span className="truncate text-secondary">{row.label}</span>
             <span className="h-2 rounded-full bg-border/60">
               <span className="block h-2 rounded-full bg-primary" style={{ width: `${Math.max(1, (row[measure] / top) * 100)}%` }} />
             </span>
-            <span className="text-right font-mono text-heading">{n(row[measure])}</span>
+            <Count value={row[measure]} whole={totals[measure]} />
           </li>
         ))}
       </ul>
@@ -45,7 +43,7 @@ function Bars({ rows, measure, more, plain }: { rows: OverviewRow[]; measure: Me
 
 function Card({ title, note, children, wide }: { title: string; note?: string; children: React.ReactNode; wide?: boolean }) {
   return (
-    <section className={`rounded-card border border-border bg-surface px-lg py-md ${wide ? "lg:col-span-2" : ""}`}>
+    <section className={`rounded-card border border-border bg-surface px-lg py-md ${wide ? "lg:col-span-2 2xl:col-span-3" : ""}`}>
       <h4 className="text-body-sm font-medium text-heading">{title}</h4>
       {note ? <p className="mb-sm text-body-sm text-muted">{note}</p> : <div className="mb-sm" />}
       {children}
@@ -113,6 +111,21 @@ export function DbOverview({ latest }: { latest: string }) {
     </button>
   );
 
+  // Percents are shares of all funds or all contacts; for deals, of funds with deals or of all deals.
+  const all: Totals = { firms: overview?.firms ?? 0, contacts: overview?.contacts ?? overview?.records ?? 0 };
+  const deals: Totals = { firms: overview?.deals?.funds ?? 0, contacts: overview?.deals?.total ?? 0 };
+
+  function download() {
+    if (!overview) return;
+    const blob = new Blob([overviewMarkdown(overview)], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `DB Overview v${overview.label}.md`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
   return (
     <>
       <button
@@ -129,7 +142,7 @@ export function DbOverview({ latest }: { latest: string }) {
                 role="dialog"
                 aria-modal="true"
                 aria-labelledby={titleId}
-                className="my-lg w-full max-w-5xl rounded-card border border-border bg-background text-left shadow-lg"
+                className="my-lg w-full max-w-[96rem] rounded-card border border-border bg-background text-left shadow-lg"
                 onClick={(event) => event.stopPropagation()}
               >
                 <div className="flex flex-wrap items-center justify-between gap-sm border-b border-border px-lg py-md">
@@ -141,6 +154,14 @@ export function DbOverview({ latest }: { latest: string }) {
                       {toggle("firms", "Firms")}
                       {toggle("contacts", "Contacts")}
                     </div>
+                    <button
+                      type="button"
+                      onClick={download}
+                      disabled={!overview}
+                      className="rounded-md border border-border bg-surface px-md py-xs text-body-sm text-secondary hover:text-heading disabled:opacity-40"
+                    >
+                      Download .md
+                    </button>
                     <button
                       ref={closeRef}
                       type="button"
@@ -163,7 +184,7 @@ export function DbOverview({ latest }: { latest: string }) {
                     </p>
                   ) : (
                     <>
-                      <div className="grid grid-cols-2 gap-md lg:grid-cols-3">
+                      <div className="grid grid-cols-2 gap-md lg:grid-cols-3 2xl:grid-cols-6">
                         <Tile
                           label="Funds"
                           value={n(overview.firms)}
@@ -184,20 +205,20 @@ export function DbOverview({ latest }: { latest: string }) {
                         <Tile label="No Email" value={n(overview.noEmail)} sub={`${percent(overview.noEmail, overview.contacts)} of contacts`} />
                       </div>
 
-                      <div className="mt-md grid gap-md lg:grid-cols-2">
+                      <div className="mt-md grid gap-md lg:grid-cols-2 2xl:grid-cols-3">
                         <Card
                           title="Firms by Number of Contacts"
                           note={`Half the firms have ${n(overview.contactsPerFirm.median)} or fewer; the largest has ${n(overview.contactsPerFirm.largest)}.`}
                         >
                           {/* Size bands keep their order: they are a scale, not a ranking. */}
-                          <SizeBars rows={overview.bySize} measure={measure} />
+                          <SizeBars rows={overview.bySize} measure={measure} totals={all} />
                         </Card>
                         <Card title="Firms With the Most Contacts" note="The ten largest.">
-                          <Bars rows={overview.largestFirms.map((firm) => ({ label: firm.name, firms: firm.contacts, contacts: firm.contacts }))} measure="contacts" plain />
+                          <Bars rows={overview.largestFirms.map((firm) => ({ label: firm.name, firms: firm.contacts, contacts: firm.contacts }))} measure="contacts" totals={all} plain />
                         </Card>
                         {overview.groups.map((group) => (
                           <Card key={group.column} title={group.title} note={group.note}>
-                            <Bars rows={group.rows} measure={measure} more={group.more} />
+                            <Bars rows={group.rows} measure={measure} totals={all} more={group.more} />
                           </Card>
                         ))}
                         {overview.deals.total > 0 ? (
@@ -206,13 +227,13 @@ export function DbOverview({ latest }: { latest: string }) {
                               title="Deals by Round"
                               note={`${n(overview.deals.total)} deals at ${n(overview.deals.funds)} funds; ${n(overview.deals.lead)} led, ${n(overview.deals.followOn)} follow-ons. Firms counts funds, Contacts counts deals.`}
                             >
-                              <DealBars rows={overview.deals.byRound} measure={measure} />
+                              <DealBars rows={overview.deals.byRound} measure={measure} totals={deals} />
                             </Card>
                             <Card title="Deals by Year" note="When the round was announced.">
-                              <DealBars rows={overview.deals.byYear} measure={measure} ordered />
+                              <DealBars rows={overview.deals.byYear} measure={measure} totals={deals} ordered />
                             </Card>
                             <Card title="Funds by Number of Deals" note="Funds with at least one deal listed.">
-                              <DealBars rows={overview.deals.byCount} measure={measure} ordered />
+                              <DealBars rows={overview.deals.byCount} measure={measure} totals={deals} ordered />
                             </Card>
                           </>
                         ) : null}
@@ -259,27 +280,36 @@ function Coverage({ items, whole, unit }: { items: { field: string; filled: numb
 }
 
 /** Deals counts drawn like the other bars: Firms counts funds, Contacts counts deals. */
-function DealBars({ rows, measure, ordered }: { rows: DealRow[]; measure: Measure; ordered?: boolean }) {
+function DealBars({ rows, measure, totals, ordered }: { rows: DealRow[]; measure: Measure; totals: Totals; ordered?: boolean }) {
   const mapped = rows.map((row) => ({ label: row.label, firms: row.funds, contacts: row.deals }));
-  return ordered ? <SizeBars rows={mapped} measure={measure} /> : <Bars rows={mapped} measure={measure} />;
+  return ordered ? <SizeBars rows={mapped} measure={measure} totals={totals} /> : <Bars rows={mapped} measure={measure} totals={totals} />;
+}
+
+/** A count and its share of the whole, rounded: "1,234 · 43%". */
+function Count({ value, whole }: { value: number; whole: number }) {
+  return (
+    <span className="whitespace-nowrap text-right font-mono text-heading">
+      {n(value)} <span className="text-muted">{percent(value, whole)}</span>
+    </span>
+  );
 }
 
 /** Like Bars, but in the order given. */
-function SizeBars({ rows, measure }: { rows: OverviewRow[]; measure: Measure }) {
+function SizeBars({ rows, measure, totals }: { rows: OverviewRow[]; measure: Measure; totals: Totals }) {
   const top = Math.max(1, ...rows.map((row) => row[measure]));
   return (
     <ul className="space-y-xs">
       {rows.map((row) => (
         <li
           key={row.label}
-          className="grid grid-cols-[minmax(0,11rem)_1fr_4.5rem] items-center gap-sm text-body-sm"
+          className="grid grid-cols-[minmax(0,11rem)_1fr_7rem] items-center gap-sm text-body-sm"
           title={`${row.label}: ${n(row.firms)} firms, ${n(row.contacts)} contacts`}
         >
           <span className="truncate text-secondary">{row.label}</span>
           <span className="h-2 rounded-full bg-border/60">
             <span className="block h-2 rounded-full bg-primary" style={{ width: `${Math.max(1, (row[measure] / top) * 100)}%` }} />
           </span>
-          <span className="text-right font-mono text-heading">{n(row[measure])}</span>
+          <Count value={row[measure]} whole={totals[measure]} />
         </li>
       ))}
     </ul>

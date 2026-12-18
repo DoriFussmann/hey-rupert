@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readIntake, tableToLines, textToTable } from "./intake.ts";
 import { compareVersions, describeComparison, isLaterVersion, versionLabelOfFile } from "./compare.ts";
-import { buildOverview, readDeal } from "./overview.ts";
+import { buildOverview, overviewMarkdown, readDeal, wholePercent } from "./overview.ts";
 import {
   applyEnrichment,
   buildIndex,
@@ -487,4 +487,18 @@ test("a file offered as a new version is compared with the latest, so nothing go
   const same = compareVersions(base, base);
   assert.equal(same.contactsUnchanged, 2);
   assert.equal(same.contactsChanged + same.emailsLost.count + same.firmsLost.count + same.noEmailLost, 0);
+});
+
+test("the overview downloads as Markdown, with whole-number shares", () => {
+  assert.equal(wholePercent(433, 1000), "43%");
+  assert.equal(wholePercent(1, 1000), "<1%");
+  assert.equal(wholePercent(999, 1000), ">99%");
+  assert.equal(wholePercent(1, 0), "0%");
+  const markdown = overviewMarkdown(buildOverview("11", v11Table));
+  assert.match(markdown, /^# DB Overview: v11/);
+  assert.match(markdown, /\| Funds without contacts \| 1 \| 50% \|/);
+  assert.match(markdown, /### Deals by Round/);
+  assert.match(markdown, /\| Seed \| 1 \| 100% \| 2 \| 67% \|/);
+  assert.match(markdown, /## How Complete the Funds Are/);
+  assert.match(markdown, /## By Website Check/);
 });
