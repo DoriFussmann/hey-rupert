@@ -1,0 +1,330 @@
+// The add and edit flows of the Guide's section 8, as staged batches. Each flow
+// finds before it creates; nothing here writes to the master tables: the rows
+// go to fdb_staged and are applied by Publish (fdb_apply_batch), which fills
+// empty fields only and sends different values to Review. Pure apart from the
+// Rpc.
+
+import { domainOf } from "../fund-db/schema.ts";
+import type { Rpc } from "./engine.ts";
+import { TABS, columnName } from "./tabs.ts";
+
+export type Found = { id: string; name: string; matchedBy: string; staged: boolean; [key: string]: unknown };
+export type FlowResult = { ok: true; batchId: string; ids: Record<string, string> } | { ok: false; error: string; found?: Found[] };
+type StagedRow = { tab: string; action: "insert" | "update" | "link" | "merge"; mode?: "fill" | "set"; target_key?: string; values: Record<string, string | null>; note?: string };
+
+const clean = (value: unknown) => {
+  const text = typeof value === "string" ? value.trim() : value == null ? "" : String(value).trim();
+  return text === "" ? null : text;
+};
+
+const FIRMS = TABS.find((tab) => tab.name === "Firms")!;
+const CONTACTS = TABS.find((tab) => tab.name === "Contacts")!;
+const COMPANIES = TABS.find((tab) => tab.name === "Companies")!;
+
+/** Firm columns a person may type: not the ID, derived, audit or system columns. */
+export const FIRM_EDITABLE = FIRMS.headers.filter(
+  (header) => header !== "FirmID" && header !== "Source" && header !== "Changed In" && !FIRMS.derived.includes(header) && !FIRMS.audit.includes(header) && header !== "Website Domain",
+);
+export const CONTACT_EDITABLE = CONTACTS.headers.filter(
+  (header) => !["ContactID", "FirmID", "Source", "Changed In", "Is Partner"].includes(header) && !CONTACTS.audit.includes(header),
+);
+export const COMPANY_EDITABLE = COMPANIES.headers.filter((header) => !["CompanyID", "Source", "Name Variants"].includes(header) && !COMPANIES.derived.includes(header));
+
+export const FIRM_REQUIRED = ["Firm Name", "Website", "Type of Firm", "Stage", "HQ Country"] as const;
+export const CONTACT_REQUIRED = ["First Name", "Last Name", "Title", "Work Email"] as const;
+
+/** Partner-level titles: partner, general partner, managing director, founder (Guide 5.2, to be tightened). */
+export function isPartnerTitle(title: string | null): boolean {
+  if (!title) return false;
+  return /\b(general partner|managing partner|founding partner|partner|managing director|co-?founder|founder|gp)\b/i.test(title) && !/\b(assistant|associate to|analyst)\b/i.test(title);
+}
+
+function valuesOf(headers: readonly string[], input: Record<string, string | null | undefined>): Record<string, string | null> {
+  const out: Record<string, string | null> = {};
+  for (const header of headers) {
+    const value = clean(input[header]);
+    if (value !== null) out[columnName(header)] = value;
+  }
+  return out;
+}
+
+async function stage(rpc: Rpc, kind: string, title: string, source: string, by: string, rows: StagedRow[], clientRef?: string | null) {
+  return String(await rpc("fdb_stage", { p_kind: kind, p_title: title, p_source: source, p_client_ref: clientRef ?? null, p_by: by, p_rows: rows }));
+}
+
+export async function findFirm(rpc: Rpc, input: { firmId?: string | null; website?: string | null; name?: string | null; country?: string | null }) {
+  const domain = input.website ? domainOf(input.website) || null : null;
+  return (await rpc("fdb_find_firm", { p_firm_id: clean(input.firmId), p_domain: domain, p_name: clean(input.name), p_country: clean(input.country) })) as Found[];
+}
+
+/**
+ * 8.1 Add a firm. Found by FirmID, domain or name + country = not added (the
+ * caller offers an update). A name-only match is shown but may be overridden
+ * with `confirmNew`. `link` names name-only round-investor rows to link.
+ */
+export async function addFirm(
+  rpc: Rpc,
+  by: string,
+  input: { fields: Record<string, string | null | undefined>; source: string; confirmNew?: boolean; link?: number[]; clientRef?: string | null },
+): Promise<FlowResult> {
+  const fields = input.fields;
+  const missing = FIRM_REQUIRED.filter((header) => !clean(fields[header]) && !(header === "Website" && fields["Type of Firm"] === "Individual Angel"));
+  if (missing.length) return { ok: false, error: `Required: ${missing.join(", ")}.` };
+  if (!clean(input.source)) return { ok: false, error: "Required: Source (where the firm came from)." };
+  const found = await findFirm(rpc, { website: clean(fields.Website), name: clean(fields["Firm Name"]), country: clean(fields["HQ Country"]) });
+  const strong = found.filter((entry) => entry.matchedBy !== "Firm Name (check by hand)");
+  if (strong.length || (found.length && !input.confirmNew)) {
+    return { ok: false, error: strong.length ? "This firm is already in the database: update it instead." : "A firm with this name exists. Check it is a different fund, then confirm.", found };
+  }
+  const id = String(await rpc("fdb_next_id", { p_series: "F" }));
+  const values = { ...valuesOf(FIRM_EDITABLE, fields), firm_id: id, source: clean(input.source) };
+  const domain = clean(fields.Website) ? domainOf(String(fields.Website)) : "";
+  if (domain) values.website_domain = domain;
+  const rows: StagedRow[] = [{ tab: "fdb_firms", action: "insert", values }];
+  for (const rowId of input.link ?? []) rows.push({ tab: "fdb_round_investors", action: "link", target_key: String(rowId), values: { firm_id: id } });
+  const batchId = await stage(rpc, "add_firm", `Add firm ${values.firm_name} (${id})`, String(input.source), by, rows, input.clientRef);
+  return { ok: true, batchId, ids: { firm: id } };
+}
+
+/** 8.4 Update fields of an existing firm. `asEdit`: a person's edit wins (logged); else fill empty only. */
+export async function updateFirm(
+  rpc: Rpc,
+  by: string,
+  input: { firmId: string; fields: Record<string, string | null | undefined>; source: string; asEdit: boolean; note?: string },
+): Promise<FlowResult> {
+  const values = valuesOf(FIRM_EDITABLE, input.fields);
+  if (input.fields.Website && domainOf(String(input.fields.Website))) values.website_domain = domainOf(String(input.fields.Website));
+  if (!Object.keys(values).length) return { ok: false, error: "No field to change." };
+  const batchId = await stage(rpc, "edit", `${input.asEdit ? "Edit" : "Update"} firm ${input.firmId}: ${Object.keys(values).join(", ")}`, input.source, by, [
+    { tab: "fdb_firms", action: "update", mode: input.asEdit ? "set" : "fill", target_key: input.firmId, values, note: input.note },
+  ]);
+  return { ok: true, batchId, ids: { firm: input.firmId } };
+}
+
+/** 8.2 Add a contact. The firm must exist (or be staged). Found by email or name + firm = update (fill). */
+export async function addContact(
+  rpc: Rpc,
+  by: string,
+  input: { firmId: string; fields: Record<string, string | null | undefined>; source: string; clientRef?: string | null },
+): Promise<FlowResult> {
+  const firmId = clean(input.firmId);
+  if (!firmId) return { ok: false, error: "Pick the contact's firm first." };
+  const firm = (await findFirm(rpc, { firmId })).find((entry) => entry.matchedBy === "FirmID");
+  if (!firm) return { ok: false, error: `Firm ${firmId} is not in the database. Add the firm first.` };
+  const fields = input.fields;
+  const email = clean(fields["Work Email"])?.toLowerCase() ?? null;
+  if (email && !/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(email)) return { ok: false, error: "Work Email doesn't look like an email address." };
+  const found = (await rpc("fdb_find_contact", { p_email: email, p_first: clean(fields["First Name"]), p_last: clean(fields["Last Name"]), p_firm_id: firmId })) as Found[];
+  const values = valuesOf(CONTACT_EDITABLE, fields);
+  if (email) values.work_email = email;
+  if (found.length) {
+    const existing = found[0];
+    if (existing.staged) return { ok: false, error: "This person is already staged; publish first.", found };
+    const batchId = await stage(rpc, "add_contact", `Update contact ${existing.id} (found by ${existing.matchedBy})`, input.source, by, [
+      { tab: "fdb_contacts", action: "update", mode: "fill", target_key: existing.id, values, note: "Found when adding; different values go to Review" },
+    ], input.clientRef);
+    return { ok: true, batchId, ids: { contact: existing.id, updated: "yes" } };
+  }
+  const missing = CONTACT_REQUIRED.filter((header) => !clean(fields[header]));
+  if (missing.length) return { ok: false, error: `Required: ${missing.join(", ")}.` };
+  if (!clean(input.source)) return { ok: false, error: "Required: Source." };
+  const id = String(await rpc("fdb_next_id", { p_series: "P" }));
+  values.contact_id = id;
+  values.firm_id = firmId;
+  values.source = clean(input.source);
+  if (isPartnerTitle(values.title)) values.is_partner = "Yes";
+  const batchId = await stage(rpc, "add_contact", `Add contact ${[values.first_name, values.last_name].join(" ")} at ${firm.name} (${id})`, input.source, by, [
+    { tab: "fdb_contacts", action: "insert", values },
+  ], input.clientRef);
+  return { ok: true, batchId, ids: { contact: id } };
+}
+
+export type DealInvestor = { name: string; firmId?: string | null; lead?: boolean; followOn?: boolean; partnerContactId?: string | null };
+export type DealInput = {
+  company: { name: string; website?: string | null; companyId?: string | null; fields?: Record<string, string | null | undefined> };
+  round: { type: string; date?: string | null; precision?: "Day" | "Month" | "Year" | null; amount?: string | null; currency?: string | null };
+  investors: DealInvestor[];
+  source: string;
+  clientRef?: string | null;
+};
+
+/** Normalises a typed date to YYYY-MM-DD with its precision. "2026-03" = Month, "2026" = Year. */
+export function readDate(text: string | null | undefined, precision?: string | null): { date: string | null; precision: string | null } {
+  const value = clean(text);
+  if (!value) return { date: null, precision: null };
+  if (/^\d{4}$/.test(value)) return { date: `${value}-01-01`, precision: "Year" };
+  if (/^\d{4}-\d{2}$/.test(value)) return { date: `${value}-01`, precision: "Month" };
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    if (precision === "Month") return { date: `${value.slice(0, 7)}-01`, precision: "Month" };
+    if (precision === "Year") return { date: `${value.slice(0, 4)}-01-01`, precision: "Year" };
+    return { date: value, precision: "Day" };
+  }
+  return { date: null, precision: null };
+}
+
+/** Amounts as plain numbers: "2.5M" → "2500000", "750k" → "750000". */
+export function readAmount(text: string | null | undefined): string | null {
+  const value = clean(text)?.replace(/[,\s£$€]/g, "").toLowerCase();
+  if (!value) return null;
+  const match = value.match(/^(\d+(?:\.\d+)?)(k|m|bn|b)?$/);
+  if (!match) return null;
+  const scale = match[2] === "k" ? 1e3 : match[2] === "m" ? 1e6 : match[2] === "b" || match[2] === "bn" ? 1e9 : 1;
+  return String(Math.round(Number(match[1]) * scale));
+}
+
+/** 8.3 Add a deal: company → round → investors, each found before it is created. */
+export async function addDeal(rpc: Rpc, by: string, input: DealInput): Promise<FlowResult & { notes?: string[] }> {
+  const notes: string[] = [];
+  const companyName = clean(input.company.name);
+  const roundType = clean(input.round.type);
+  if (!companyName || !roundType) return { ok: false, error: "Required: company name and round type." };
+  if (!clean(input.source)) return { ok: false, error: "Required: Source (where the deal was found)." };
+  const date = readDate(input.round.date, input.round.precision);
+  if (clean(input.round.date) && !date.date) return { ok: false, error: "Date must be YYYY-MM-DD, YYYY-MM or YYYY." };
+  const amount = readAmount(input.round.amount);
+  if (clean(input.round.amount) && !amount) return { ok: false, error: "Amount must be a number, e.g. 2500000 or 2.5M." };
+  const currency = clean(input.round.currency)?.toUpperCase() ?? null;
+  if (amount && !currency) return { ok: false, error: "Give the amount's currency." };
+  const investors = input.investors.filter((investor) => clean(investor.name) || clean(investor.firmId));
+  if (!investors.length) return { ok: false, error: "Add at least one investor." };
+
+  const rows: StagedRow[] = [];
+  const ids: Record<string, string> = {};
+
+  // 1. Company.
+  const domain = input.company.website ? domainOf(input.company.website) || null : null;
+  let companyId = clean(input.company.companyId);
+  let canonical = companyName;
+  if (!companyId) {
+    const found = (await rpc("fdb_find_company", { p_domain: domain, p_name: companyName })) as (Found & { variants: string | null })[];
+    if (found.length) {
+      companyId = found[0].id;
+      canonical = found[0].name;
+      notes.push(`Company found by ${found[0].matchedBy}: ${found[0].name} (${companyId}).`);
+      const variants = (found[0].variants ?? found[0].name).split(";").map((part) => part.trim()).filter(Boolean);
+      if (!variants.some((variant) => variant.toLowerCase() === companyName.toLowerCase()) && !found[0].staged) {
+        rows.push({ tab: "fdb_companies", action: "update", mode: "set", target_key: companyId, values: { name_variants: [...variants, companyName].join("; ") }, note: "New spelling" });
+        notes.push(`“${companyName}” added to its Name Variants.`);
+      }
+      const fill = valuesOf(COMPANY_EDITABLE, input.company.fields ?? {});
+      if (domain) fill.website_domain = domain;
+      delete fill.company_name;
+      if (Object.keys(fill).length && !found[0].staged) rows.push({ tab: "fdb_companies", action: "update", mode: "fill", target_key: companyId, values: fill });
+    } else {
+      companyId = String(await rpc("fdb_next_id", { p_series: "C" }));
+      rows.push({
+        tab: "fdb_companies",
+        action: "insert",
+        values: { ...valuesOf(COMPANY_EDITABLE, input.company.fields ?? {}), company_id: companyId, company_name: companyName, name_variants: companyName, website_domain: domain, source: clean(input.source) },
+      });
+      notes.push(`New company ${companyName} (${companyId}).`);
+    }
+  }
+  ids.company = companyId;
+
+  // 2. Round.
+  const roundFound = (await rpc("fdb_find_round", { p_company_id: companyId, p_round_type: roundType, p_date: date.date, p_precision: date.precision })) as (Found & { date: string | null; amount: string | null })[];
+  const fx = amount && currency ? ((await rpc("fdb_fx", {})) as Record<string, number>) : {};
+  const amountGbp = amount && currency && fx[currency] ? String(Math.round(Number(amount) * fx[currency])) : null;
+  if (amount && currency && !fx[currency]) notes.push(`No GBP rate known for ${currency}: Amount (GBP) left empty.`);
+  let roundId: string;
+  if (roundFound.length) {
+    roundId = roundFound[0].id;
+    notes.push(`Round found (${roundFound[0].matchedBy}): ${roundId}. Empty date and amount are filled; nothing else changes.`);
+    const fill: Record<string, string | null> = {};
+    if (date.date) Object.assign(fill, { date: date.date, date_precision: date.precision });
+    if (amount) Object.assign(fill, { amount, currency, amount_gbp: amountGbp });
+    if (Object.keys(fill).length && !roundFound[0].staged) {
+      // Date and its precision travel together: only when the round has no date.
+      if (roundFound[0].date) {
+        delete fill.date;
+        delete fill.date_precision;
+      }
+      if (roundFound[0].amount) {
+        delete fill.amount;
+        delete fill.currency;
+        delete fill.amount_gbp;
+      }
+      if (Object.keys(fill).length) rows.push({ tab: "fdb_rounds", action: "update", mode: "fill", target_key: roundId, values: fill });
+    }
+  } else {
+    roundId = String(await rpc("fdb_next_id", { p_series: "R" }));
+    rows.push({
+      tab: "fdb_rounds",
+      action: "insert",
+      values: { round_id: roundId, company_id: companyId, company_name: canonical, date: date.date, date_precision: date.precision, round_type: roundType, amount, currency: amount ? currency : null, amount_gbp: amountGbp, source: clean(input.source) },
+    });
+    notes.push(`New round ${roundType} (${roundId}).`);
+  }
+  ids.round = roundId;
+
+  // 3. Investors.
+  const seen = new Set<string>();
+  for (const investor of investors) {
+    let firmId = clean(investor.firmId);
+    let firmName = clean(investor.name) ?? "";
+    if (!firmId) {
+      // Published firms only: a staged firm could still be discarded.
+      const found = (await findFirm(rpc, { name: firmName })).filter((entry) => !entry.staged);
+      const exact = found.filter((entry) => entry.name.toLowerCase() === firmName.toLowerCase());
+      if (exact.length === 1) {
+        firmId = exact[0].id;
+        notes.push(`${firmName}: linked to ${firmId} (exact name, one firm).`);
+      } else if (exact.length > 1) {
+        notes.push(`${firmName}: ${exact.length} firms share this name, so it is kept name only. Pick the FirmID to link it.`);
+      } else {
+        notes.push(`${firmName}: not in the database, kept name only.`);
+      }
+    } else {
+      const firm = (await findFirm(rpc, { firmId })).find((entry) => entry.matchedBy === "FirmID");
+      if (!firm) return { ok: false, error: `Firm ${firmId} is not in the database.` };
+      firmName = firm.name;
+    }
+    const key = firmId ?? `name:${firmName.toLowerCase()}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    rows.push({
+      tab: "fdb_round_investors",
+      action: "insert",
+      values: {
+        round_id: roundId,
+        company_name: canonical,
+        firm_id: firmId,
+        firm_name: firmName,
+        lead: investor.lead ? "Yes" : null,
+        follow_on: investor.followOn ? "Yes" : null,
+        partner_contact_id: clean(investor.partnerContactId),
+        source: clean(input.source),
+        linked_by: firmId ? (clean(investor.firmId) ? "FirmID (picked)" : "Exact name, one fund") : "Not in the database (name only)",
+      },
+    });
+  }
+  const batchId = await stage(rpc, "add_deal", `Add deal ${canonical} ${roundType}${date.date ? ` ${date.date.slice(0, date.precision === "Year" ? 4 : 7)}` : ""}`, input.source, by, rows, input.clientRef);
+  return { ok: true, batchId, ids, notes };
+}
+
+/** 8.5 Merge two firms that are the same fund: `from` is merged into `into` at the next publish. */
+export async function mergeFirms(rpc: Rpc, by: string, input: { from: string; into: string; reason: string }): Promise<FlowResult> {
+  const from = clean(input.from);
+  const into = clean(input.into);
+  if (!from || !into || from === into) return { ok: false, error: "Pick two different firms." };
+  if (!clean(input.reason)) return { ok: false, error: "Say how you checked they are the same fund." };
+  const a = (await findFirm(rpc, { firmId: from })).find((entry) => entry.matchedBy === "FirmID" && !entry.staged);
+  const b = (await findFirm(rpc, { firmId: into })).find((entry) => entry.matchedBy === "FirmID" && !entry.staged);
+  if (!a || !b) return { ok: false, error: "Both firms must be in the database (published)." };
+  const batchId = await stage(rpc, "merge", `Merge ${a.name} (${from}) into ${b.name} (${into})`, `Merge by ${by}`, by, [
+    { tab: "fdb_firms", action: "merge", target_key: from, values: { survivor: into }, note: clean(input.reason) ?? undefined },
+  ]);
+  return { ok: true, batchId, ids: { firm: into } };
+}
+
+/** Link name-only round-investor rows to a firm. */
+export async function linkInvestors(rpc: Rpc, by: string, input: { firmId: string; rows: number[] }): Promise<FlowResult> {
+  const firm = (await findFirm(rpc, { firmId: input.firmId })).find((entry) => entry.matchedBy === "FirmID");
+  if (!firm) return { ok: false, error: "Unknown firm." };
+  const rows = [...new Set(input.rows.filter((id) => Number.isInteger(id) && id > 0))];
+  if (!rows.length) return { ok: false, error: "Pick at least one name-only row." };
+  const batchId = await stage(rpc, "link", `Link ${rows.length} name-only investor row${rows.length === 1 ? "" : "s"} to ${firm.name} (${firm.id})`, `Linked by ${by}`, by,
+    rows.map((id) => ({ tab: "fdb_round_investors", action: "link" as const, target_key: String(id), values: { firm_id: firm.id } })));
+  return { ok: true, batchId, ids: { firm: firm.id } };
+}
