@@ -420,3 +420,84 @@ export const FIRM_DETAIL: [keyof DirFirm, string][] = [
   ["linkedin", "LinkedIn"],
   ["source", "Source"],
 ];
+
+// ---------------------------------------------------------------------------
+// Rounds: a company's round, with every fund in the database that took part.
+// The same round is listed under each of its investors; here it is one row.
+
+export type RoundInvestor = { firmId: string; fund: string; fundType: string; fundHq: string; lead: boolean; followOn: boolean };
+
+export type DealRound = {
+  key: string;
+  company: string;
+  round: string;
+  roundText: string;
+  when: number;
+  date: string;
+  amount: string;
+  currency: string;
+  millions: number | null;
+  investors: RoundInvestor[];
+};
+
+const companyKey = (company: string) => fold(company).replace(/[^a-z0-9]/g, "");
+
+/**
+ * One row per company and round. Deals of one company and round in the same
+ * year are one round; an undated deal joins the company's only dated round of
+ * that kind, if there is just one. The round keeps the most precise date and
+ * the first amount given.
+ */
+export function groupRounds(deals: Deal[]): DealRound[] {
+  const rounds = new Map<string, DealRound>();
+  const add = (key: string, deal: Deal) => {
+    const round = rounds.get(key) ?? {
+      key,
+      company: deal.company,
+      round: deal.round,
+      roundText: deal.roundText,
+      when: deal.when,
+      date: deal.date,
+      amount: deal.amount,
+      currency: deal.currency,
+      millions: deal.millions,
+      investors: [],
+    };
+    if (deal.when % 100 > 0 && round.when % 100 === 0) Object.assign(round, { when: deal.when, date: deal.date });
+    if (!round.amount && deal.amount) Object.assign(round, { amount: deal.amount, currency: deal.currency, millions: deal.millions });
+    if (!round.roundText && deal.roundText) round.roundText = deal.roundText;
+    const already = round.investors.find((investor) => investor.firmId === deal.firmId);
+    if (already) {
+      already.lead ||= deal.lead;
+      already.followOn ||= deal.followOn;
+    } else {
+      round.investors.push({
+        firmId: deal.firmId,
+        fund: deal.fund,
+        fundType: deal.fundType,
+        fundHq: deal.fundHq,
+        lead: deal.lead,
+        followOn: deal.followOn,
+      });
+    }
+    rounds.set(key, round);
+  };
+  // Rounds are told apart by their series letter (C, D… are one group in the charts, not here).
+  const exact = (deal: Deal) => deal.roundText.match(/series ([a-k])\b/i)?.[1].toUpperCase() ?? deal.round;
+  const base = (deal: Deal) => `${companyKey(deal.company)}|${exact(deal)}`;
+  const years = new Map<string, Set<string>>();
+  for (const deal of deals.filter((item) => item.when > 0)) {
+    const key = `${base(deal)}|${Math.floor(deal.when / 100)}`;
+    years.set(base(deal), (years.get(base(deal)) ?? new Set<string>()).add(key));
+    add(key, deal);
+  }
+  for (const deal of deals.filter((item) => item.when === 0)) {
+    const matches = Array.from(years.get(base(deal)) ?? []);
+    add(matches.length === 1 ? matches[0] : `${base(deal)}|-`, deal);
+  }
+  for (const round of Array.from(rounds.values())) {
+    // Leads first, then by name.
+    round.investors.sort((a, b) => Number(b.lead) - Number(a.lead) || a.fund.localeCompare(b.fund, "en"));
+  }
+  return Array.from(rounds.values()).sort((a, b) => b.when - a.when || a.company.localeCompare(b.company, "en"));
+}

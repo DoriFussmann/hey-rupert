@@ -12,7 +12,15 @@ import {
   searchDbFirms,
   suggestDb,
 } from "@/app/admin/fund-database/versions/update-actions";
-import { FIRM_DETAIL, fold, type Deal, type DirContact, type DirFirm, type DirectoryFacets } from "@/lib/fund-db/directory";
+import {
+  FIRM_DETAIL,
+  fold,
+  type DealRound,
+  type DirContact,
+  type DirFirm,
+  type DirectoryFacets,
+  type RoundInvestor,
+} from "@/lib/fund-db/directory";
 import { splitStored } from "@/lib/fund-db/schema";
 
 function n(value: number) {
@@ -252,7 +260,7 @@ export function FirmDetail({ firmId, onClose }: { firmId: string; onClose: () =>
   const [data, setData] = useState<{
     firm: DirFirm;
     contacts: DirContact[];
-    deals: Deal[];
+    rounds: DealRound[];
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -313,11 +321,11 @@ export function FirmDetail({ firmId, onClose }: { firmId: string; onClose: () =>
               </div>
             ))}
           </dl>
-          <h5 className="mt-md text-body-sm font-medium text-heading">Deals ({n(data.deals.length)})</h5>
-          {data.deals.length === 0 ? (
+          <h5 className="mt-md text-body-sm font-medium text-heading">Deals ({n(data.rounds.length)})</h5>
+          {data.rounds.length === 0 ? (
             <p className="text-body-sm text-muted">None listed.</p>
           ) : (
-            <DealTable deals={data.deals} withFund={false} />
+            <RoundTable rounds={data.rounds} current={firmId} />
           )}
           <h5 className="mt-md text-body-sm font-medium text-heading">Contacts ({n(data.contacts.length)})</h5>
           {data.contacts.length === 0 ? (
@@ -447,35 +455,56 @@ export function ContactSearch({ onOpen }: { onOpen: (firmId: string) => void }) 
 // ---------------------------------------------------------------------------
 // Deals
 
-function DealTable({ deals, withFund, onOpen }: { deals: Deal[]; withFund: boolean; onOpen?: (firmId: string) => void }) {
+/** A fund's part in a round: its name (opens the fund), and whether it led or followed on. */
+function Investor({ investor, current, onOpen }: { investor: RoundInvestor; current?: string; onOpen?: (firmId: string) => void }) {
+  const tags = [investor.lead ? "lead" : "", investor.followOn ? "follow-on" : ""].filter(Boolean).join(", ");
+  const name =
+    investor.firmId === current || !onOpen ? (
+      <span className={investor.firmId === current ? "font-medium text-heading" : "text-heading"}>{investor.fund}</span>
+    ) : (
+      <button type="button" onClick={() => onOpen(investor.firmId)} className="text-left text-primary hover:underline">
+        {investor.fund}
+      </button>
+    );
+  return (
+    <span className="whitespace-nowrap">
+      {name}
+      {tags ? <span className="text-muted"> ({tags})</span> : null}
+    </span>
+  );
+}
+
+/** One row per round: the company and round first, then every fund in the database that took part. */
+function RoundTable({ rounds, current, onOpen }: { rounds: DealRound[]; current?: string; onOpen?: (firmId: string) => void }) {
   return (
     <div className="mt-xs overflow-x-auto">
       <table className="w-full text-body-sm">
         <thead>
           <tr className="border-b border-border">
             <th className={th}>Date</th>
-            {withFund ? <th className={th}>Fund</th> : null}
             <th className={th}>Company</th>
             <th className={th}>Round</th>
             <th className={`${th} text-right`}>Amount</th>
-            <th className={th}>Role</th>
+            <th className={th}>Investors in the Database</th>
           </tr>
         </thead>
         <tbody>
-          {deals.map((deal, index) => (
-            <tr key={`${deal.firmId}-${deal.company}-${index}`} className="border-b border-border/60">
-              <td className={`${td} whitespace-nowrap text-secondary`}>{deal.date || "No date"}</td>
-              {withFund ? (
-                <td className={td}>
-                  <button type="button" onClick={() => onOpen?.(deal.firmId)} className="text-left text-primary hover:underline">
-                    {deal.fund}
-                  </button>
-                </td>
-              ) : null}
-              <td className={`${td} text-heading`}>{deal.company}</td>
-              <td className={`${td} text-secondary`}>{deal.roundText || deal.round}</td>
-              <td className={`${td} text-right font-mono`}>{deal.amount}</td>
-              <td className={`${td} text-secondary`}>{deal.lead ? "Led" : deal.followOn ? "Follow-on" : ""}</td>
+          {rounds.map((round) => (
+            <tr key={round.key} className="border-b border-border/60">
+              <td className={`${td} whitespace-nowrap text-secondary`}>{round.date || "No date"}</td>
+              <td className={`${td} font-medium text-heading`}>{round.company}</td>
+              <td className={`${td} whitespace-nowrap text-secondary`}>{round.roundText || round.round}</td>
+              <td className={`${td} whitespace-nowrap text-right font-mono`}>{round.amount}</td>
+              <td className={td}>
+                <span className="flex flex-wrap gap-x-sm gap-y-2xs">
+                  {round.investors.map((investor, index) => (
+                    <span key={investor.firmId}>
+                      <Investor investor={investor} current={current} onOpen={onOpen} />
+                      {index < round.investors.length - 1 ? <span className="text-muted">,</span> : null}
+                    </span>
+                  ))}
+                </span>
+              </td>
             </tr>
           ))}
         </tbody>
@@ -502,7 +531,7 @@ const money = (currency: string, millions: number) =>
       : `${currency}${millions.toFixed(1)}m`;
 
 export function DealsTab({ onOpen }: { onOpen: (firmId: string) => void }) {
-  const [deals, setDeals] = useState<Deal[] | null>(null);
+  const [rounds, setRounds] = useState<DealRound[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [round, setRound] = useState("");
@@ -518,7 +547,7 @@ export function DealsTab({ onOpen }: { onOpen: (firmId: string) => void }) {
     let live = true;
     loadDbDeals().then((result) => {
       if (!live) return;
-      if (result.ok) setDeals(result.deals);
+      if (result.ok) setRounds(result.rounds);
       else setError(result.error);
     });
     return () => {
@@ -526,24 +555,25 @@ export function DealsTab({ onOpen }: { onOpen: (firmId: string) => void }) {
     };
   }, []);
 
-  const all = useMemo(() => deals ?? [], [deals]);
+  const all = useMemo(() => rounds ?? [], [rounds]);
   const options = useMemo(() => {
     const count = (values: string[]) => {
       const map = new Map<string, number>();
       for (const value of values) if (value) map.set(value, (map.get(value) ?? 0) + 1);
       return map;
     };
-    const rounds = count(all.map((deal) => deal.round));
-    const years = count(all.map((deal) => (deal.when ? String(Math.floor(deal.when / 100)) : "")));
-    const types = count(all.map((deal) => deal.fundType));
-    const hqs = count(all.map((deal) => deal.fundHq));
-    const currencies = count(all.map((deal) => deal.currency));
+    const kinds = count(all.map((item) => item.round));
+    const years = count(all.map((item) => (item.when ? String(Math.floor(item.when / 100)) : "")));
+    // A round counts once for each fund type or HQ country among its investors.
+    const types = count(all.flatMap((item) => Array.from(new Set(item.investors.map((investor) => investor.fundType)))));
+    const hqs = count(all.flatMap((item) => Array.from(new Set(item.investors.map((investor) => investor.fundHq)))));
+    const currencies = count(all.map((item) => item.currency));
     const list = (map: Map<string, number>, order?: (a: string, b: string) => number) =>
       Array.from(map.entries())
         .sort(order ? (a, b) => order(a[0], b[0]) : (a, b) => b[1] - a[1])
         .map(([value, total]) => ({ value, label: `${value} (${n(total)})` }));
     return {
-      rounds: list(rounds, (a, b) => ROUND_ORDER.indexOf(a) - ROUND_ORDER.indexOf(b)),
+      rounds: list(kinds, (a, b) => ROUND_ORDER.indexOf(a) - ROUND_ORDER.indexOf(b)),
       years: list(years, (a, b) => b.localeCompare(a)),
       types: list(types),
       hqs: list(hqs),
@@ -551,7 +581,10 @@ export function DealsTab({ onOpen }: { onOpen: (firmId: string) => void }) {
     };
   }, [all]);
 
-  const names = useMemo(() => Array.from(new Set(all.flatMap((deal) => [deal.fund, deal.company]))).filter(Boolean), [all]);
+  const names = useMemo(
+    () => Array.from(new Set(all.flatMap((item) => [item.company, ...item.investors.map((investor) => investor.fund)]))).filter(Boolean),
+    [all],
+  );
   const suggestNames = useMemo(
     () => async (q: string) => {
       const wanted = fold(q);
@@ -563,68 +596,65 @@ export function DealsTab({ onOpen }: { onOpen: (firmId: string) => void }) {
     [names],
   );
 
+  // A fund filter keeps the rounds where one of the investors fits it; that investor is what Most Active counts.
+  const fits = (investor: RoundInvestor) => (!fundType || investor.fundType === fundType) && (!fundHq || investor.fundHq === fundHq);
   const filtered = useMemo(() => {
     const wanted = fold(query);
-    return all.filter((deal) => {
-      if (wanted && !fold(deal.company).includes(wanted) && !fold(deal.fund).includes(wanted)) return false;
-      if (round && deal.round !== round) return false;
-      if (year && String(Math.floor(deal.when / 100)) !== year) return false;
-      if (role === "lead" && !deal.lead) return false;
-      if (role === "new" && deal.followOn) return false;
-      if (fundType && deal.fundType !== fundType) return false;
-      if (fundHq && deal.fundHq !== fundHq) return false;
+    return all.filter((item) => {
+      if (wanted && !fold(item.company).includes(wanted) && !item.investors.some((investor) => fold(investor.fund).includes(wanted)))
+        return false;
+      if (round && item.round !== round) return false;
+      if (year && String(Math.floor(item.when / 100)) !== year) return false;
+      const fitting = item.investors.filter(fits);
+      if (fitting.length === 0) return false;
+      if (role === "lead" && !fitting.some((investor) => investor.lead)) return false;
+      if (role === "new" && fitting.every((investor) => investor.followOn)) return false;
       return true;
     });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [all, query, round, year, role, fundType, fundHq]);
 
-  // Most active funds over the window, counted from the filtered deals.
+  // Most active funds over the period, counted from the rounds shown.
   const active = useMemo(() => {
-    const latest = Math.max(0, ...all.map((deal) => deal.when).filter((when) => when % 100 > 0));
+    const latest = Math.max(0, ...all.map((item) => item.when).filter((when) => when % 100 > 0));
     const span = period === "all" ? Infinity : Number(period);
-    const funds = new Map<
-      string,
-      {
-        firmId: string;
-        fund: string;
-        deals: number;
-        led: number;
-        rounds: Map<string, number>;
+    const funds = new Map<string, { firmId: string; fund: string; deals: number; led: number; rounds: Map<string, number> }>();
+    for (const item of filtered) {
+      if (span !== Infinity && (!item.when || months(latest) - months(item.when) >= span)) continue;
+      for (const investor of item.investors.filter(fits)) {
+        if (role === "lead" && !investor.lead) continue;
+        if (role === "new" && investor.followOn) continue;
+        const entry = funds.get(investor.firmId) ?? {
+          firmId: investor.firmId,
+          fund: investor.fund,
+          deals: 0,
+          led: 0,
+          rounds: new Map<string, number>(),
+        };
+        entry.deals += 1;
+        if (investor.lead) entry.led += 1;
+        entry.rounds.set(item.round, (entry.rounds.get(item.round) ?? 0) + 1);
+        funds.set(investor.firmId, entry);
       }
-    >();
-    for (const deal of filtered) {
-      if (span !== Infinity && (!deal.when || months(latest) - months(deal.when) >= span)) continue;
-      const entry = funds.get(deal.firmId) ?? {
-        firmId: deal.firmId,
-        fund: deal.fund,
-        deals: 0,
-        led: 0,
-        rounds: new Map<string, number>(),
-      };
-      entry.deals += 1;
-      if (deal.lead) entry.led += 1;
-      entry.rounds.set(deal.round, (entry.rounds.get(deal.round) ?? 0) + 1);
-      funds.set(deal.firmId, entry);
     }
     return {
       latest,
       rows: Array.from(funds.values())
         .sort((a, b) => b.deals - a.deals || b.led - a.led || a.fund.localeCompare(b.fund, "en"))
         .slice(0, 20)
-        .map((entry) => ({
-          ...entry,
-          usual: Array.from(entry.rounds.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] ?? "",
-        })),
+        .map((entry) => ({ ...entry, usual: Array.from(entry.rounds.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] ?? "" })),
     };
-  }, [filtered, period, all]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filtered, period, all, role]);
 
-  // Typical round size per round, in one currency, from the filtered deals that give an amount.
+  // Typical round size per round, in one currency: each round once, whatever the number of investors.
   const sizes = useMemo(() => {
     const byRound = new Map<string, number[]>();
-    for (const deal of filtered) {
-      if (deal.millions === null || deal.currency !== currency) continue;
-      const list = byRound.get(deal.round) ?? [];
-      list.push(deal.millions);
-      byRound.set(deal.round, list);
+    for (const item of filtered) {
+      if (item.millions === null || item.currency !== currency) continue;
+      const list = byRound.get(item.round) ?? [];
+      list.push(item.millions);
+      byRound.set(item.round, list);
     }
     return Array.from(byRound.entries())
       .sort((a, b) => ROUND_ORDER.indexOf(a[0]) - ROUND_ORDER.indexOf(b[0]))
@@ -646,7 +676,7 @@ export function DealsTab({ onOpen }: { onOpen: (firmId: string) => void }) {
         {error}
       </p>
     );
-  if (!deals)
+  if (!rounds)
     return (
       <p role="status" className="text-body-sm text-muted">
         Loading deals… the first time takes up to a minute.
@@ -662,7 +692,8 @@ export function DealsTab({ onOpen }: { onOpen: (firmId: string) => void }) {
       <section className="rounded-card border border-border bg-surface px-lg py-md">
         <h4 className="text-body-sm font-medium text-heading">Find a Deal</h4>
         <p className="mb-sm text-body-sm text-muted">
-          By company or fund. The filters also apply to Most Active Funds and Round Sizes below.
+          One row per company and round, with every fund in the database that took part (leads first). Search by company or fund; the
+          filters also apply to Most Active Funds and Round Sizes below.
         </p>
         <SuggestBox
           value={query}
@@ -690,8 +721,8 @@ export function DealsTab({ onOpen }: { onOpen: (firmId: string) => void }) {
           <Filter label="Fund HQ Country" value={fundHq} onChange={setFundHq} options={options.hqs} />
         </div>
         <div className="mt-sm">
-          <Shown total={filtered.length} shown={Math.min(shown, filtered.length)} busy={false} unit="deals" />
-          {filtered.length > 0 ? <DealTable deals={filtered.slice(0, shown)} withFund onOpen={onOpen} /> : null}
+          <Shown total={filtered.length} shown={Math.min(shown, filtered.length)} busy={false} unit="rounds" />
+          {filtered.length > 0 ? <RoundTable rounds={filtered.slice(0, shown)} onOpen={onOpen} /> : null}
           {filtered.length > shown ? (
             <button
               type="button"
@@ -760,8 +791,8 @@ export function DealsTab({ onOpen }: { onOpen: (firmId: string) => void }) {
             </select>
           </div>
           <p className="mb-sm text-body-sm text-muted">
-            The middle round size and the middle half of rounds, from deals that give an amount in this currency. Pick a year above to see
-            one year.
+            The middle round size and the middle half of rounds, from rounds that give an amount in this currency (each round once). Pick a
+            year above to see one year.
           </p>
           {sizes.length === 0 ? (
             <p className="text-body-sm text-muted">No amounts in this currency for these filters.</p>

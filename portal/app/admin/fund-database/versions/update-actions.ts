@@ -37,11 +37,12 @@ import { loadDirectory, loadIndex, loadOverview, loadVersionTable, loadVersions,
 import {
   directoryDeals,
   directoryFacets,
+  groupRounds,
   searchContacts,
   searchFirms,
   suggest,
   type ContactFilters,
-  type Deal,
+  type DealRound,
   type DirContact,
   type DirFirm,
   type DirectoryFacets,
@@ -486,8 +487,8 @@ export async function suggestDb(input: { kind: "firms" | "contacts"; query: stri
   return { ok: true, names: suggest(loaded.directory, input?.kind === "contacts" ? "contacts" : "firms", text(input?.query, 100)) };
 }
 
-/** A fund with all its contacts and deals. */
-export async function loadDbFirm(firmId: string): Promise<Result<{ firm: DirFirm; contacts: DirContact[]; deals: Deal[] }>> {
+/** A fund with all its contacts, and the rounds it took part in with their other investors. */
+export async function loadDbFirm(firmId: string): Promise<Result<{ firm: DirFirm; contacts: DirContact[]; rounds: DealRound[] }>> {
   const loaded = await latestDirectory();
   if (!loaded.ok) return loaded;
   const id = text(firmId, 60);
@@ -497,13 +498,13 @@ export async function loadDbFirm(firmId: string): Promise<Result<{ firm: DirFirm
     ok: true,
     firm,
     contacts: loaded.directory.contacts.filter((contact) => contact.firmId === id),
-    deals: directoryDeals({ ...loaded.directory, firms: [firm] }),
+    rounds: groupRounds(directoryDeals(loaded.directory)).filter((round) => round.investors.some((investor) => investor.firmId === id)),
   };
 }
 
-/** Every deal of the latest version, newest first. */
-export async function loadDbDeals(): Promise<Result<{ deals: Deal[] }>> {
+/** Every round of the latest version, one row per company and round with all its investors, newest first. */
+export async function loadDbDeals(): Promise<Result<{ rounds: DealRound[] }>> {
   const loaded = await latestDirectory();
   if (!loaded.ok) return loaded;
-  return { ok: true, deals: directoryDeals(loaded.directory) };
+  return { ok: true, rounds: groupRounds(directoryDeals(loaded.directory)) };
 }

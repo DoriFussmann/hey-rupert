@@ -20,6 +20,12 @@ Last updated: 2026-12-17 (Fund Database v11 schema and Add a Version From a File
   - **Deals:** Find a Deal, by company or fund with suggestions, filtered by round, year, role (led, not a follow-on), fund type and fund HQ country. Also Most Active Funds (last 12 or 24 months up to the newest deal, or all; deals, led, usual round) and Round Sizes (typical amount and the middle half, per round and per currency, following the filters), plus the deal charts.
   - **How it works:** search runs on a per-version directory (`lib/fund-db/directory.ts`) stored at `versions/directory/v<label>.json`, about 20 MB for v11, built on the first search and kept in the warm server's memory. Deals are read into date, amount and currency, round and company (`parseDeal`).
   - **Checked:** 1,262 tests, lint, build, and search and deal parsing run on the real v11: 8,641 funds, 56,692 contacts, 3,435 deals (2,170 dated, 1,698 with an amount; $ 1,421, € 217, £ 53). Not seen in a browser.
+- **Follow-up (same day, branch `deal-rounds`):** deals are shown by round. Each row is one company and round, then every fund in the database that took part, leads first, each tagged lead or follow-on, and each name opens the fund (`groupRounds`).
+  - **What counts as one round:** the same company and round in the same year. Series C, D and so on are told apart. An undated listing joins that company's only dated round of the same kind.
+  - **Effect on v11:** 3,435 listings become 1,710 rounds, 612 of them with 2 or more investors.
+  - **Round Sizes** counts each round once, not once per investor.
+  - **A fund's page** lists its rounds with the other investors.
+  - **Checked:** 1,263 tests, lint, build.
 - **Open:** matching still reads the live Oct 31 upload; using v11 for matching is a separate step. Anything that counts or emails contacts from a v11 file must skip Overview rows.
 
 ## Google Meet transcripts, fetched automatically (CEO, 2026-12-17, branch `meet-fetch`; run `portal/supabase/call_transcript_fetches.sql` BEFORE the deploy)
