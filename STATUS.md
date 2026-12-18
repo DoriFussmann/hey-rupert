@@ -61,6 +61,11 @@ Last updated: 2026-12-17 (Funds Database v13 as tables in the portal, branch `fd
 - **Storage:** `call_transcript_fetches` (one row per call tried: attempts, last_attempt_at, last_result, gave_up_at, review_starts). Without it the fetch still works (calls of the last 2 days only, no review restarts) and says so in its log. Rollback: `drop table public.call_transcript_fetches`.
 - **Checked:** type-check, lint, tests (22 new), production build (mocked fonts); the cron route answers "not connected" with no Google env vars (local `next start`). **No real Google call made (no credentials in the sandbox); not seen in a signed-in browser.**
 
+## Reply brief v3 (CEO, 2026-12-18, #379, live; prompt v3 saved via `portal/supabase/reply_brief_v3.sql` 2026-12-18)
+- When an investor says the company isn't a fit, the recommendation adds why Rupert reached out, naming the specific reason (loose stage/sector definitions said plainly; thin evidence said honestly). Skipped for passes on the company itself.
+- The brief's input gains "Why Rupert chose this fund" (`lib/outreach/reply-why*.ts`): Final Roster source, Dry Match criteria, competitors/comparables backed (with rounds from `fund_investments`), founder-named, Fund Database profile (8s cap on the snapshot load), website check (skipped when stale), notes on hand-added funds.
+- Quirk: `fund_investments.announced_on` exists live but not in any repo migration; the brief doesn't use it.
+
 ## Reply brief v2 (CEO, 2026-12-17, #368, live; prompt v2 saved via `portal/supabase/reply_brief_v2.sql` 2026-12-17)
 - "Rupert's Recommendation" is written in Rupert's first person ("I'd…"), two or three casual sentences, no obvious advice, no orders; the suggested reply carries it out.
 - The brief's input names only the person emailed and the one who replied (titles, their facts); the full list of fund contacts is no longer sent.
