@@ -6,6 +6,7 @@ import { asCoreEmails, asQuickFacts } from "@/lib/outreach/core";
 import { emailSender, emailsSentSoFar, suggestsRelease } from "@/lib/outreach/live";
 import { labelReply } from "@/lib/outreach/reply-label-server";
 import { syncFundStop } from "@/lib/outreach/fund-stop-server";
+import { whyChosen } from "@/lib/outreach/reply-why-server";
 import { promptSystem } from "@/lib/prompts";
 import { loadPrompt } from "@/lib/prompts-server";
 
@@ -32,7 +33,7 @@ const BRIEF_TOOL: ClaudeTool = {
     properties: {
       fund_brief: { type: "string", description: "Three to five short plain lines about the fund." },
       contact_brief: { type: "string", description: "Two to four short plain lines about the person who replied." },
-      recommendation: { type: "string", description: "Rupert's suggestion to the founder, in the first person (\"I'd…\"), two or three casual sentences." },
+      recommendation: { type: "string", description: "Rupert's suggestion to the founder, in the first person (\"I'd…\"), two or three casual sentences; when the investor says it is not a fit, one or two more on why Rupert reached out." },
       suggested_reply: { type: "string", description: "The email the founder could send, or empty when no answer is recommended." },
     },
     required: ["fund_brief", "contact_brief", "recommendation", "suggested_reply"],
@@ -69,12 +70,13 @@ export async function briefReply(supabase: ServiceClient, id: string, options: {
   // Marks the draft as running (Redraft included), so another request waits for it instead of starting its own.
   await supabase.from("outreach_replies").update({ brief_started_at: new Date().toISOString(), brief_error: null }).eq("id", id);
 
-  const [client, firmRows, research] = await Promise.all([
+  const [client, firmRows, research, why] = await Promise.all([
     supabase.from("clients").select("company_name").eq("id", clientId).maybeSingle(),
     firmId
       ? supabase.from("outreach_messages").select("id, person, slot, quick_facts, emails, last_step, fund_type").eq("client_id", clientId).eq("firm_id", firmId).limit(20)
       : Promise.resolve({ data: [] as Record<string, unknown>[] }),
     firmId ? supabase.from("fund_research").select("person_key, facts").eq("firm_id", firmId).limit(20) : Promise.resolve({ data: [] as Record<string, unknown>[] }),
+    whyChosen(supabase, clientId, firmId),
   ]);
   const rows = (firmRows.data ?? []) as Record<string, unknown>[];
   const emailed = rows.find((row) => String(row.id) === String(reply.message_id ?? ""));
@@ -107,6 +109,8 @@ export async function briefReply(supabase: ServiceClient, id: string, options: {
     knownFacts.length || researched.length
       ? `Facts already researched:\n${[...knownFacts, ...researched].map((fact) => `- ${fact}`).join("\n")}`
       : "No facts researched yet: search for the fund and the person who replied.",
+    "",
+    why.length ? `WHY RUPERT CHOSE THIS FUND (from the matching):\n${why.map((line) => `- ${line}`).join("\n")}` : "WHY RUPERT CHOSE THIS FUND: (not on record)",
     "",
     "THE EMAIL(S) RUPERT SENT, in the founder's name:",
     ...(sent.length ? sent.map((email, index) => `--- Email ${index + 1}${email.subject ? `, subject: ${email.subject}` : ""}\n${email.body.trim()}`) : ["(not on record)"]),
