@@ -34,6 +34,8 @@ internalLinks:
     anchor: "The Biggest VC Firms in 2026: Ranked by AUM, Stage, Sector"
   - slug: early-stage-investor-report
     anchor: "Early-Stage Investors in 2026: What 10,000 Funds Invest In"
+  - slug: investor-database
+    anchor: investor database
 externalLinks:
   - label: "OpenVC in 2026: Review, Pricing and Fundraising Guide"
     url: "https://swanbase.co/en/blog/openvc-review-pricing-guide/"
@@ -90,7 +92,7 @@ faqs:
 
 ## The Short Answer
 
-The leading **investor database and outreach platforms** for founders in 2026 split into two categories: self-serve databases — **OpenVC**, **Crunchbase**, **Harmonic**, **Affinity**, and **PitchBook** — and managed services such as **Rupert** (setup fee then flat monthly, no success fee). Databases give founders data to filter and act on themselves; managed services build the list, write the emails, and run the process on the founder's behalf. If your bottleneck is data access, a self-serve subscription fits; if it is execution time, a managed service is worth evaluating.
+The leading **[investor database](/articles/investor-database/) and outreach platforms** for founders in 2026 split into two categories: self-serve databases — **OpenVC**, **Crunchbase**, **Harmonic**, **Affinity**, and **PitchBook** — and managed services such as **Rupert** (setup fee then flat monthly, no success fee). Databases give founders data to filter and act on themselves; managed services build the list, write the emails, and run the process on the founder's behalf. If your bottleneck is data access, a self-serve subscription fits; if it is execution time, a managed service is worth evaluating.
 
 ## A Database Is Not an Outreach Strategy
 
