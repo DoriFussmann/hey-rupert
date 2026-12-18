@@ -84,7 +84,7 @@ export default async function FundsDatabasePage({ searchParams }: { searchParams
               <input type="hidden" name="tab" value="firms" />
               <label className="flex min-w-[16rem] flex-1 flex-col gap-xs text-label uppercase tracking-label text-muted">
                 Firm name, website or FirmID
-                <input name="q" defaultValue={query} className={`${inputClass} normal-case tracking-normal`} placeholder="e.g. Insight Partners" />
+                <input name="q" defaultValue={query} className={`${inputClass} normal-case tracking-normal`} placeholder="Firm name" />
               </label>
               <Select name="type" label="Type" value={filters.type} options={facets.type} />
               <Select name="region" label="Region" value={filters.region} options={facets.region} />

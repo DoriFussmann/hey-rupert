@@ -188,8 +188,8 @@ test("lookalikes: profile as in v13, top 20 above 0.2, merged firms left out", (
     firm("D", { active: false }),
   ];
   const model = buildModel(firms, [
-    { firmId: "A", companyId: "C1", companyName: "Stuut" },
-    { firmId: "B", companyId: "C1", companyName: "Stuut" },
+    { firmId: "A", companyId: "C1", companyName: "Example Co" },
+    { firmId: "B", companyId: "C1", companyName: "Example Co" },
   ]);
   const rows = lookalikesOf(model, "A", "2026-12-18");
   assert.deepEqual(rows.map((row) => row.firm_id_b), ["B"]);

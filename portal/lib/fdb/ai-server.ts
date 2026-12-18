@@ -38,7 +38,7 @@ export const COMPANY_FIELDS: Record<FillScope, string[]> = {
 };
 
 const COMPANY_HELP: Record<string, string> = {
-  "Website Domain": "The company's own website domain, without www. and path, e.g. stuut.ai. Only if you found its site.",
+  "Website Domain": "The company's own website domain, without www. and path, e.g. acme.com. Only if you found its site.",
   Description: "One plain sentence: what the company sells and to whom.",
   Sector: "Broad sector (L1), e.g. Fintech, Healthcare, Climate, Developer Tools.",
   Vertical: "Narrower vertical (L2), e.g. Accounts payable automation.",

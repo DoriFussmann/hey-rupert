@@ -119,7 +119,7 @@ function AddFirm() {
         <div className="md:col-span-2">
           <TextField label="Fund Description" value={get("Fund Description")} onChange={set("Fund Description")} area />
         </div>
-        <TextField label="Source" value={source} onChange={setSource} required hint="Where the firm came from, e.g. “Client landscapes (Argentl)”" />
+        <TextField label="Source" value={source} onChange={setSource} required hint="Where the firm came from, e.g. “Client landscapes (client name)”" />
       </div>
       {nameOnly.length ? (
         <div className="mt-lg">
