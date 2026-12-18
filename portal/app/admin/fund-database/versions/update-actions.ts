@@ -33,7 +33,20 @@ import {
 } from "@/lib/fund-db/scan";
 import { FIRM_COLUMNS, FUND_COLUMNS, hasRecordType, type HeaderTarget, type LineValues } from "@/lib/fund-db/schema";
 import { buildOverview, type DbOverview } from "@/lib/fund-db/overview";
-import { loadIndex, loadOverview, loadVersionTable, loadVersions, saveIndex, saveOverview } from "@/lib/fund-db/store-server";
+import { loadDirectory, loadIndex, loadOverview, loadVersionTable, loadVersions, saveIndex, saveOverview } from "@/lib/fund-db/store-server";
+import {
+  directoryDeals,
+  directoryFacets,
+  searchContacts,
+  searchFirms,
+  suggest,
+  type ContactFilters,
+  type Deal,
+  type DirContact,
+  type DirFirm,
+  type DirectoryFacets,
+  type FirmFilters,
+} from "@/lib/fund-db/directory";
 import { readSheet, rowsDigest, writeWorkbook } from "@/lib/fund-db/workbook";
 import { FUND_DB_BUCKET } from "@/lib/match/shared";
 import { createServiceClient } from "@/lib/supabase/admin";
@@ -423,4 +436,74 @@ export async function loadDbOverview(): Promise<Result<{ overview: DbOverview }>
   if (!access.ok) return access;
   const { versions } = await loadVersions(access.supabase);
   return loadOverview(access.supabase, versions[versions.length - 1].label);
+}
+
+// ---------------------------------------------------------------------------
+// DB Overview search: funds, contacts and deals of the latest version.
+
+async function latestDirectory() {
+  const access = await requireAdmin();
+  if (!access.ok) return access;
+  const { versions } = await loadVersions(access.supabase);
+  return loadDirectory(access.supabase, versions[versions.length - 1].label);
+}
+
+const SEARCH_LIMIT = 50;
+const text = (value: unknown, max = 200) => String(value ?? "").slice(0, max);
+function cleanFilters(filters: unknown): Record<string, string> {
+  const clean: Record<string, string> = {};
+  if (filters && typeof filters === "object") {
+    for (const [key, value] of Object.entries(filters as Record<string, unknown>).slice(0, 20)) {
+      if (typeof value === "string" && value) clean[key.slice(0, 40)] = value.slice(0, 200);
+    }
+  }
+  return clean;
+}
+
+/** The values each filter offers. */
+export async function loadDbFacets(): Promise<Result<{ label: string; facets: DirectoryFacets; firms: number; contacts: number }>> {
+  const loaded = await latestDirectory();
+  if (!loaded.ok) return loaded;
+  const { directory } = loaded;
+  return { ok: true, label: directory.label, facets: directoryFacets(directory), firms: directory.firms.length, contacts: directory.contacts.length };
+}
+
+export async function searchDbFirms(input: { query: string; filters: FirmFilters }): Promise<Result<{ total: number; rows: DirFirm[] }>> {
+  const loaded = await latestDirectory();
+  if (!loaded.ok) return loaded;
+  return { ok: true, ...searchFirms(loaded.directory, text(input?.query), cleanFilters(input?.filters) as FirmFilters, SEARCH_LIMIT) };
+}
+
+export async function searchDbContacts(input: { query: string; filters: ContactFilters }): Promise<Result<{ total: number; rows: DirContact[] }>> {
+  const loaded = await latestDirectory();
+  if (!loaded.ok) return loaded;
+  return { ok: true, ...searchContacts(loaded.directory, text(input?.query), cleanFilters(input?.filters) as ContactFilters, SEARCH_LIMIT) };
+}
+
+export async function suggestDb(input: { kind: "firms" | "contacts"; query: string }): Promise<Result<{ names: string[] }>> {
+  const loaded = await latestDirectory();
+  if (!loaded.ok) return loaded;
+  return { ok: true, names: suggest(loaded.directory, input?.kind === "contacts" ? "contacts" : "firms", text(input?.query, 100)) };
+}
+
+/** A fund with all its contacts and deals. */
+export async function loadDbFirm(firmId: string): Promise<Result<{ firm: DirFirm; contacts: DirContact[]; deals: Deal[] }>> {
+  const loaded = await latestDirectory();
+  if (!loaded.ok) return loaded;
+  const id = text(firmId, 60);
+  const firm = loaded.directory.firms.find((item) => item.id === id);
+  if (!firm) return { ok: false, error: "That fund is not in this version." };
+  return {
+    ok: true,
+    firm,
+    contacts: loaded.directory.contacts.filter((contact) => contact.firmId === id),
+    deals: directoryDeals({ ...loaded.directory, firms: [firm] }),
+  };
+}
+
+/** Every deal of the latest version, newest first. */
+export async function loadDbDeals(): Promise<Result<{ deals: Deal[] }>> {
+  const loaded = await latestDirectory();
+  if (!loaded.ok) return loaded;
+  return { ok: true, deals: directoryDeals(loaded.directory) };
 }

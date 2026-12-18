@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readIntake, tableToLines, textToTable } from "./intake.ts";
+import { buildDirectory, directoryDeals, directoryFacets, parseDeal, readAmount, searchContacts, searchFirms, suggest } from "./directory.ts";
 import { compareVersions, describeComparison, isLaterVersion, versionLabelOfFile } from "./compare.ts";
 import { buildOverview, overviewMarkdown, readDeal, wholePercent } from "./overview.ts";
 import {
@@ -501,4 +502,54 @@ test("the overview downloads as Markdown, with whole-number shares", () => {
   assert.match(markdown, /\| Seed \| 1 \| 100% \| 2 \| 67% \|/);
   assert.match(markdown, /## How Complete the Funds Are/);
   assert.match(markdown, /## By Website Check/);
+});
+
+test("the directory finds funds and contacts by name, with filters and suggestions", () => {
+  const directory = buildDirectory("11", v11Table);
+  assert.equal(directory.firms.length, 2);
+  assert.equal(directory.contacts.length, 2);
+  const acmeFirm = directory.firms.find((firm) => firm.id === "F00001")!;
+  assert.equal(acmeFirm.contacts, 2);
+  assert.equal(acmeFirm.matchable, 1);
+  assert.match(acmeFirm.deals, /Tano/);
+  assert.equal(directory.contacts[0].firm, "Acme Ventures");
+
+  assert.deepEqual(searchFirms(directory, "acme", {}).rows.map((firm) => firm.id), ["F00001"]);
+  assert.deepEqual(searchFirms(directory, "quiet.vc", {}).rows.map((firm) => firm.id), ["RUP-0009"]);
+  assert.equal(searchFirms(directory, "", { contacts: "without" }).total, 1);
+  assert.equal(searchFirms(directory, "", { deals: "with" }).total, 1);
+  assert.equal(searchFirms(directory, "", { stage: "Series A" }).total, 1);
+  assert.equal(searchFirms(directory, "", { websiteCheck: "moved" }).total, 1);
+  assert.equal(searchFirms(directory, "", { hqCountry: "France" }).rows[0].name, "Quiet Fund");
+  assert.deepEqual(searchContacts(directory, "ann", {}).rows.map((contact) => contact.email), ["ann@acme.vc"]);
+  assert.equal(searchContacts(directory, "", { status: "blocked" }).total, 1);
+  assert.equal(searchContacts(directory, "", { linkedin: "with" }).total, 1);
+  assert.equal(searchContacts(directory, "acme", { status: "matchable" }).total, 1);
+  assert.deepEqual(suggest(directory, "firms", "ac"), ["Acme Ventures"]);
+  assert.deepEqual(suggest(directory, "contacts", "bo"), ["bo@acme.vc", "Bo"].sort((a, b) => a.length - b.length));
+  assert.deepEqual(suggest(directory, "firms", "a"), []);
+  const facets = directoryFacets(directory);
+  assert.deepEqual(facets.websiteCheck.map((item) => item.value).sort(), ["moved", "ok"]);
+});
+
+test("deals are read into date, amount, round and company", () => {
+  assert.deepEqual(readAmount("$4.5m"), { currency: "$", millions: 4.5 });
+  assert.deepEqual(readAmount("£500k"), { currency: "£", millions: 0.5 });
+  assert.deepEqual(readAmount("$1.15b"), { currency: "$", millions: 1150 });
+  assert.equal(readAmount("Seed"), null);
+  const deal = parseDeal("Nov 2026, $4m Seed, Tano (lead)");
+  assert.deepEqual(
+    { when: deal.when, date: deal.date, amount: deal.amount, round: deal.round, company: deal.company, lead: deal.lead },
+    { when: 202611, date: "Nov 2026", amount: "$4m", round: "Seed", company: "Tano", lead: true },
+  );
+  assert.equal(parseDeal("2019, Series A, Symend").when, 201900);
+  assert.equal(parseDeal("Series A extension, Acme, Inc.").company, "Acme, Inc.");
+  assert.equal(parseDeal("Series A extension, Acme, Inc.").roundText, "Series A extension");
+  assert.equal(parseDeal("Oct 2026, £4.9m round, i23").round, "Other round");
+  assert.equal(parseDeal("Seedtag").company, "Seedtag");
+  assert.equal(parseDeal("Seedtag").round, "Undisclosed round");
+  assert.equal(parseDeal("May 2020, $52m Series D, Symend (lead, follow-on)").followOn, true);
+  const deals = directoryDeals(buildDirectory("11", v11Table));
+  assert.deepEqual(deals.map((item) => item.company), ["Tano", "Griffin", "Lute"]);
+  assert.equal(deals[0].fund, "Acme Ventures");
 });
