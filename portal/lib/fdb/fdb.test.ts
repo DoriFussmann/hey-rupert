@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { buildDateOf, derivedDiff, fileChecks, yearBefore } from "./checks.ts";
-import { isPartnerTitle, readAmount, readDate } from "./flows.ts";
+import { firmChequesToGbp, isPartnerTitle, readAmount, readDate } from "./flows.ts";
 import { describe, nextVersion } from "./publish.ts";
 import { buildModel, lookalikesOf, type SimFirm } from "./similarity.ts";
 import { tablesSql } from "./sql-gen.ts";
@@ -204,4 +204,18 @@ test("lookalikes: profile as in v13, top 20 above 0.2, merged firms left out", (
   const p = buildModel([firm("X", { stage: "Growth Equity" }), firm("Y", { stage: "Buyout; Growth Equity" })], []);
   assert.equal(lookalikesOf(p, "X", "d")[0].profile, "0.866");
   assert.deepEqual(lookalikesOf(model, "D", "d"), []);
+});
+
+test("imported cheque sizes are stored in GBP at the database's rates", () => {
+  const fx = { USD: 0.8, EUR: 0.85 };
+  const usd = firmChequesToGbp({ "Firm Name": "Example Fund", "Cheque Min": "5M", "Cheque Max": "30,000,000", "Cheque Currency": "usd" }, fx);
+  assert.deepEqual(usd.record, { "Firm Name": "Example Fund", "Cheque Min (GBP)": "4000000", "Cheque Max (GBP)": "24000000" });
+  assert.match(usd.note ?? "", /USD stored as £4000000 to £24000000/);
+  const gbp = firmChequesToGbp({ "Cheque Min": "250k", "Cheque Currency": "GBP" }, fx);
+  assert.deepEqual(gbp, { record: { "Cheque Min (GBP)": "250000" }, note: null });
+  const unknown = firmChequesToGbp({ "Cheque Max": "1M" }, fx);
+  assert.deepEqual(unknown.record, {});
+  assert.match(unknown.note ?? "", /no currency/);
+  assert.match(firmChequesToGbp({ "Cheque Min": "1M", "Cheque Currency": "JPY" }, fx).note ?? "", /No GBP rate known for JPY/);
+  assert.deepEqual(firmChequesToGbp({ "Firm Name": "X" }, fx), { record: { "Firm Name": "X" }, note: null });
 });

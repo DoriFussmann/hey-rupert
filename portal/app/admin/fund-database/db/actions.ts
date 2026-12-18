@@ -5,7 +5,7 @@ import { getAuthContext } from "@/lib/auth";
 import { isServiceRoleConfigured } from "@/lib/env";
 import { addContact, addDeal, addFirm, linkInvestors, mergeFirms, stageImported, updateFirm, type DealInput, type FlowResult } from "@/lib/fdb/flows";
 import { IMPORT_MAX_BYTES, MAX_RECORDS, PIECE_ROWS, piecesFromBook, piecesFromText, type ImportCheck, type ImportKind, type ImportRecord } from "@/lib/fdb/import";
-import { checkRecords, loadImportPrompt, readPiece } from "@/lib/fdb/import-server";
+import { checkRecords, convertCheques, loadImportPrompt, readPiece } from "@/lib/fdb/import-server";
 import { applyStep, checkStep, exportStep, nextVersion, today, type PublishState } from "@/lib/fdb/publish";
 import { FDB_FOLDER, errorText, storageFiles, supabaseRpc } from "@/lib/fdb/server";
 import { loadStaging } from "@/lib/fdb/staging-server";
@@ -279,7 +279,12 @@ export async function importReadPiece(input: { kind: ImportKind; piece: string }
     if (!prompt.ok) return prompt;
     const read = await readPiece(prompt.value, kind, String(input.piece ?? "").slice(0, 40_000));
     if (!read.ok) return { ok: false, error: `The AI could not read this part: ${read.error}` };
-    return { ok: true, records: read.records, checks: await checkRecords(access.rpc, kind, read.records) };
+    const converted = await convertCheques(access.rpc, kind, read.records);
+    const checks = await checkRecords(access.rpc, kind, converted.records);
+    converted.notes.forEach((note, index) => {
+      if (note) checks[index] = { ...checks[index], notes: [...checks[index].notes, note] };
+    });
+    return { ok: true, records: converted.records, checks };
   } catch (err) {
     return { ok: false, error: errorText(err) };
   }

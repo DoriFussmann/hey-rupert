@@ -186,6 +186,27 @@ export function readAmount(text: string | null | undefined): string | null {
   return String(Math.round(Number(match[1]) * scale));
 }
 
+/**
+ * An imported firm's cheque sizes, read as given ("Cheque Min", "Cheque Max",
+ * "Cheque Currency"), stored in GBP like v13 ("Cheque Min (GBP)", …) at the
+ * database's rates. Amounts whose currency isn't known are not stored.
+ */
+export function firmChequesToGbp(record: Record<string, string>, fx: Record<string, number>): { record: Record<string, string>; note: string | null } {
+  const { "Cheque Min": min, "Cheque Max": max, "Cheque Currency": rawCurrency, ...rest } = record;
+  const out: Record<string, string> = { ...rest };
+  const amounts = [readAmount(min), readAmount(max)];
+  if (!amounts[0] && !amounts[1]) return { record: out, note: null };
+  const currency = clean(rawCurrency)?.toUpperCase() ?? null;
+  const rate = currency === "GBP" ? 1 : currency ? fx[currency] : undefined;
+  if (!rate) {
+    return { record: out, note: currency ? `No GBP rate known for ${currency}: cheque sizes not stored.` : "Cheque sizes give no currency: not stored. Type them in GBP on the firm page." };
+  }
+  if (amounts[0]) out["Cheque Min (GBP)"] = String(Math.round(Number(amounts[0]) * rate));
+  if (amounts[1]) out["Cheque Max (GBP)"] = String(Math.round(Number(amounts[1]) * rate));
+  const shown = [min, max].filter((value) => clean(value)).join(" to ");
+  return { record: out, note: currency === "GBP" ? null : `Cheques ${shown} ${currency} stored as £${out["Cheque Min (GBP)"] ?? "–"} to £${out["Cheque Max (GBP)"] ?? "–"} (at ${rate} £ per ${currency}).` };
+}
+
 /** 8.3 Add a deal: company → round → investors, each found before it is created. */
 export async function addDeal(rpc: Rpc, by: string, input: DealInput): Promise<FlowResult & { notes?: string[] }> {
   const notes: string[] = [];

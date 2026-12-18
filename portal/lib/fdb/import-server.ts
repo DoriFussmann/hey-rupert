@@ -2,7 +2,7 @@ import "server-only";
 
 import { callClaudeAgent } from "@/lib/anthropic";
 import type { Rpc } from "@/lib/fdb/engine";
-import { checkContact, checkDeal, checkFirm } from "@/lib/fdb/flows";
+import { checkContact, checkDeal, checkFirm, firmChequesToGbp } from "@/lib/fdb/flows";
 import { IMPORT_FIELDS, type DealRecord, type ImportCheck, type ImportKind, type ImportRecord } from "@/lib/fdb/import";
 import type { ServiceClient } from "@/lib/fdb/server";
 import { promptSystem, type ActivePrompt } from "@/lib/prompts";
@@ -20,8 +20,9 @@ const FIELD_HELP: Record<string, string> = {
   Stage: "Stages it invests in, \"; \"-separated (Pre-Seed; Seed; Series A; Series B; Series C and Beyond; Growth Equity; Buyout).",
   Region: "North America, Europe, Asia, Middle East/Africa or Latin America.",
   Geography: "Where it invests, \"; \"-separated.",
-  "Cheque Min (GBP)": "Plain number.",
-  "Cheque Max (GBP)": "Plain number.",
+  "Cheque Min": "Smallest cheque, as a plain number in the input's own currency (5M = 5000000). Never converted.",
+  "Cheque Max": "Largest cheque, as a plain number in the input's own currency. Never converted.",
+  "Cheque Currency": "ISO code of the cheque amounts as the input gives them (a currency column, $ → USD, £ → GBP, € → EUR). Leave out when the input doesn't say.",
   "Leads Rounds": "Yes or No.",
   "Firm Website": "The person's firm's website, or the domain of their work email when nothing else gives it.",
   FirmID: "Only when the input gives a Rupert FirmID (F01234, RUP-…).",
@@ -59,7 +60,9 @@ function schema(kind: ImportKind): Record<string, unknown> {
     };
   }
   const properties: Record<string, unknown> = {};
-  for (const field of [...IMPORT_FIELDS[kind], "Source"]) properties[field] = FIELD_HELP[field] ? { type: "string", description: FIELD_HELP[field] } : { type: "string" };
+  // Firms: cheques are read as given, with their currency, and converted to GBP after (firmChequesToGbp).
+  const fields = kind === "firm" ? [...IMPORT_FIELDS.firm.filter((field) => !field.startsWith("Cheque ")), "Cheque Min", "Cheque Max", "Cheque Currency"] : [...IMPORT_FIELDS[kind]];
+  for (const field of [...fields, "Source"]) properties[field] = FIELD_HELP[field] ? { type: "string", description: FIELD_HELP[field] } : { type: "string" };
   return { type: "object", properties: { records: { type: "array", items: { type: "object", properties } } }, required: ["records"] };
 }
 
@@ -94,6 +97,14 @@ function tidy(kind: ImportKind, record: ImportRecord): ImportRecord {
     else if (typeof value === "number") out[key] = String(value);
   }
   return out as ImportRecord;
+}
+
+/** Firms: cheque sizes to GBP at the database's rates; a note per record. */
+export async function convertCheques(rpc: Rpc, kind: ImportKind, records: ImportRecord[]): Promise<{ records: ImportRecord[]; notes: (string | null)[] }> {
+  if (kind !== "firm" || !records.some((record) => "Cheque Min" in record || "Cheque Max" in record)) return { records, notes: records.map(() => null) };
+  const fx = (await rpc("fdb_fx", {})) as Record<string, number>;
+  const converted = records.map((record) => firmChequesToGbp(record as Record<string, string>, fx));
+  return { records: converted.map((entry) => entry.record), notes: converted.map((entry) => entry.note) };
 }
 
 /** Checks each record against the database. */
