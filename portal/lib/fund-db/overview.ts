@@ -135,7 +135,7 @@ const ROUNDS = ["Pre-Seed/Seed", "Pre-Seed", "Seed", "Series A", "Series B", "Se
 
 /** One deal of the Deals column, "Nov 2026, $4m Seed, Tano (lead)": its round, year and tags. */
 export function readDeal(entry: string): { round: string; year: string | null; lead: boolean; followOn: boolean } {
-  const text = entry.trim();
+  const text = entry.trim().replace(/\s*\[with [^\]]*\]\s*$/i, "");
   const tags = text.match(/\(([^()]*)\)\s*$/)?.[1].toLowerCase() ?? "";
   const year = text.match(/^(?:[A-Z][a-z]{2} )?((?:19|20)\d\d)\b/)?.[1] ?? null;
   const lower = text.toLowerCase();

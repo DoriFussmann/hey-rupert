@@ -504,6 +504,11 @@ function RoundTable({ rounds, current, onOpen }: { rounds: DealRound[]; current?
                     </span>
                   ))}
                 </span>
+                {round.others.length > 0 ? (
+                  <span className="mt-2xs block text-muted" title="Named in the round; not in the database or not linked to it">
+                    Also in the round: {round.others.join(", ")}
+                  </span>
+                ) : null}
               </td>
             </tr>
           ))}

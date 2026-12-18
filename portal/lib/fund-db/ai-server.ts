@@ -134,7 +134,8 @@ const FIELD_HELP: Partial<Record<DbColumn, string>> = {
   Region: "Where the firm is based: North America, Europe, Asia, Middle East/Africa or Latin America.",
   "Fund Description": "One or two plain sentences: what the firm invests in, at what stage, where. From its own site.",
   Deals: 'Its most recent investments a source names, newest first, up to 8, each "Mon YYYY, $Xm Round, Company" ' +
-    '(leave out the date or amount when not given), separated by "; ". Add " (lead)" when it led the round.',
+    '(leave out the date or amount when not given), separated by "; ". Add " (lead)" when it led the round, then ' +
+    '" [with A / B]" naming the round\'s other investors when a source names them.',
   LinkedIn: "The firm's LinkedIn company page URL, only if you found it.",
   "Leads Rounds": "Yes when the firm says it leads rounds or is reported leading them, No when it says it does not.",
   "Cheque Min (GBP)": "Its smallest typical cheque, in British pounds, digits only (convert at today's rate). Only if stated.",

@@ -322,6 +322,8 @@ export type Deal = {
   millions: number | null;
   lead: boolean;
   followOn: boolean;
+  /** Other investors in the round, as written after "[with": in the database or not. */
+  with: string[];
 };
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -339,9 +341,12 @@ export function readAmount(text: string): { currency: string; millions: number }
   };
 }
 
-/** One entry of a Deals column: "Nov 2026, $4m Seed, Tano (lead)". */
+/** One entry of a Deals column: "Nov 2026, $4m Seed, Tano (lead) [with Accel / Seedcamp]". */
 export function parseDeal(entry: string): Omit<Deal, "firmId" | "fund" | "fundType" | "fundHq" | "fundStage"> {
   let text = entry.trim();
+  const others = text.match(/\s*\[with ([^\]]*)\]\s*$/i);
+  const coInvestors = others ? others[1].split(" / ").map((name) => name.trim()).filter(Boolean) : [];
+  if (others) text = text.slice(0, others.index).trim();
   const tags = text.match(/\s*\(([^()]*)\)\s*$/);
   const tagText = tags && /lead|follow-on/i.test(tags[1]) ? tags[1].toLowerCase() : "";
   if (tagText) text = text.slice(0, tags!.index).trim();
@@ -379,6 +384,7 @@ export function parseDeal(entry: string): Omit<Deal, "firmId" | "fund" | "fundTy
     millions: read?.millions ?? null,
     lead: /\blead\b/.test(tagText),
     followOn: /follow-on/.test(tagText),
+    with: coInvestors,
   };
 }
 
@@ -438,6 +444,8 @@ export type DealRound = {
   currency: string;
   millions: number | null;
   investors: RoundInvestor[];
+  /** Other investors named in the round that are not among `investors` (most are not in the database). */
+  others: string[];
 };
 
 const companyKey = (company: string) => fold(company).replace(/[^a-z0-9]/g, "");
@@ -462,6 +470,7 @@ export function groupRounds(deals: Deal[]): DealRound[] {
       currency: deal.currency,
       millions: deal.millions,
       investors: [],
+      others: [],
     };
     if (deal.when % 100 > 0 && round.when % 100 === 0) Object.assign(round, { when: deal.when, date: deal.date });
     if (!round.amount && deal.amount) Object.assign(round, { amount: deal.amount, currency: deal.currency, millions: deal.millions });
@@ -480,6 +489,7 @@ export function groupRounds(deals: Deal[]): DealRound[] {
         followOn: deal.followOn,
       });
     }
+    for (const name of deal.with ?? []) if (!round.others.some((other) => fold(other) === fold(name))) round.others.push(name);
     rounds.set(key, round);
   };
   // Rounds are told apart by their series letter (C, D… are one group in the charts, not here).
@@ -498,6 +508,11 @@ export function groupRounds(deals: Deal[]): DealRound[] {
   for (const round of Array.from(rounds.values())) {
     // Leads first, then by name.
     round.investors.sort((a, b) => Number(b.lead) - Number(a.lead) || a.fund.localeCompare(b.fund, "en"));
+    // A named co-investor that is one of the investors in the database is shown once, as that investor.
+    const listed = round.investors.map((investor) => companyKey(investor.fund));
+    round.others = round.others
+      .filter((name) => !listed.some((key) => key && (key === companyKey(name) || key.startsWith(companyKey(name)) || companyKey(name).startsWith(key))))
+      .sort((a, b) => a.localeCompare(b, "en"));
   }
   return Array.from(rounds.values()).sort((a, b) => b.when - a.when || a.company.localeCompare(b.company, "en"));
 }

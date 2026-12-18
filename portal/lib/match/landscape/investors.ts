@@ -137,3 +137,32 @@ export function cleanInvestorList(items: unknown[], makeId: (i: number) => strin
   });
   return orderInvestors(list);
 }
+
+/** "Series A", "series a ($20M)", "Series A (May 2019)" → "series a": a round named the same way, whatever else is written. */
+export function roundKey(round: string) {
+  const text = round.toLowerCase();
+  const series = text.match(/series\s+([a-k])\b/);
+  if (series) return `series ${series[1]}`;
+  if (/pre[- ]?seed/.test(text)) return "pre-seed";
+  if (/\bseed\b/.test(text)) return "seed";
+  return text.replace(/\(.*?\)/g, "").replace(/[^a-z ]/g, " ").replace(/\s+/g, " ").trim();
+}
+
+/**
+ * The other investors found in the same round of the same company: every
+ * investor in the landscape that backed that competitor in a round named the
+ * same way, whether or not it is in the Fund Database. A round with no name
+ * has no co-investors (it can't be told from the company's other rounds).
+ */
+export function coInvestorsOf(investors: Investor[], investor: Investor, backing: Backing): string[] {
+  const key = roundKey(backing.round);
+  if (!key) return [];
+  const names = new Map<string, string>();
+  for (const other of investors) {
+    if (investorKey(other.name) === investorKey(investor.name)) continue;
+    if (other.backed.some((item) => item.competitorId === backing.competitorId && roundKey(item.round) === key)) {
+      names.set(investorKey(other.name), other.name);
+    }
+  }
+  return Array.from(names.values()).sort((a, b) => a.localeCompare(b, "en"));
+}
