@@ -7,7 +7,7 @@ import { loadCompanyProfile } from "@/lib/company-profile/server";
 import { loadProfileState } from "@/lib/match/profile-server";
 import type { createServiceClient } from "@/lib/supabase/admin";
 import { MAX_COMPETITORS, cleanUrl, orderCompetitors, sameName, type Competitor, type LinkState } from "./core.ts";
-import { cleanInvestor, cleanInvestorList, mergeInvestor, orderInvestors, type Investor, type ResearchState } from "./investors.ts";
+import { cleanInvestor, cleanInvestorList, coInvestorsOf, mergeInvestor, orderInvestors, type Investor, type ResearchState } from "./investors.ts";
 import { checkInvestors, domainOf, type Bucket, type CheckRow, type InvestorDecision, type WebsiteSuggestion } from "./check.ts";
 import { GEO_BUCKETS, buildDryData, expandStage, type DryStep } from "@/lib/match/dry/core";
 import { cleanLabels } from "@/lib/match/lessons/core";
@@ -1166,6 +1166,8 @@ export async function recordInvestments(supabase: ServiceClient, clientId: strin
         return {
           firm_id: firmOf(r)!,
           investor_name: r.investor.name,
+          // Everyone else the research found in that round, in the database or not.
+          co_investors: coInvestorsOf(land.investors, r.investor, b),
           company: b.competitor,
           company_website: c?.website ?? "",
           company_sectors: c ? [c.primarySector, ...c.secondarySectors].filter(Boolean) : [],

@@ -573,3 +573,18 @@ test("a round listed under several funds is one row with all its investors", () 
   const kite = rounds.filter((round) => round.company === "Kite");
   assert.deepEqual(kite.map((round) => round.investors.map((investor) => investor.firmId).join()).sort(), ["A,C", "B"]);
 });
+
+test("co-investors written after a deal are read, and shown once beside the investors in the database", () => {
+  const read = parseDeal("Nov 2026, $4m Seed, Tano (lead) [with Accel / Seedcamp / Fund B]");
+  assert.equal(read.company, "Tano");
+  assert.equal(read.lead, true);
+  assert.deepEqual(read.with, ["Accel", "Seedcamp", "Fund B"]);
+  assert.equal(readDeal("Nov 2026, $4m Seed, Tano (lead) [with Accel]").lead, true);
+  const deal = (firmId: string, entry: string) => ({ firmId, fund: `Fund ${firmId}`, fundType: "VC", fundHq: "UK", fundStage: "", ...parseDeal(entry) });
+  const [round] = groupRounds([
+    deal("A", "Nov 2026, $4m Seed, Tano (lead) [with Accel / Seedcamp / Fund B]"),
+    deal("B", "Nov 2026, Seed, Tano [with Fund A / Index Ventures]"),
+  ]);
+  assert.deepEqual(round.investors.map((investor) => investor.firmId), ["A", "B"]);
+  assert.deepEqual(round.others, ["Accel", "Index Ventures", "Seedcamp"]);
+});

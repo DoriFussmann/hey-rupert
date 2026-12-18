@@ -26,6 +26,14 @@ Last updated: 2026-12-17 (Fund Database v11 schema and Add a Version From a File
   - **Round Sizes** counts each round once, not once per investor.
   - **A fund's page** lists its rounds with the other investors.
   - **Checked:** 1,263 tests, lint, build.
+- **Follow-up (same day, branch `co-investors`):** every investor in a round is now kept.
+  - **Record Investments** (Matching, Step 2/3) writes `fund_investments.co_investors`: everyone else the research found in the same round of the same competitor, in the database or not (`coInvestorsOf`, rounds matched by `roundKey`). No extra AI call.
+  - **Deals format:** a deal may end with " [with A / B]".
+  - **Fill All with AI** asks for a round's other investors in that format.
+  - **DB Overview rounds** show named investors that aren't in the database as "Also in the round".
+  - The migration `supabase/fund_investments_co_investors.sql` is a no-op on production, which already has the column.
+  - **Not done (needs the CEO's go):** filling co-investors on the 1,263 investments already recorded (95% of past backings have at least one, median 6), and adding them to the v11 Deals.
+  - **Checked:** tests, lint, build.
 - **Open:** matching still reads the live Oct 31 upload; using v11 for matching is a separate step. Anything that counts or emails contacts from a v11 file must skip Overview rows.
 
 ## Google Meet transcripts, fetched automatically (CEO, 2026-12-17, branch `meet-fetch`; run `portal/supabase/call_transcript_fetches.sql` BEFORE the deploy)

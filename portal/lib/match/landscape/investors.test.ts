@@ -52,3 +52,19 @@ test("list order: most competitors backed first, then leads, then by name", () =
   );
   assert.deepEqual(list.map((x) => x.name), ["Zeta", "Beta", "Alpha"]);
 });
+
+test("co-investors are the others found in the same round of the same company", async () => {
+  const { coInvestorsOf, roundKey } = await import("./investors.ts");
+  const backing = (competitorId: string, round: string) => ({ competitorId, competitor: competitorId, round, lead: false, sourceUrl: "" });
+  const a = cleanInvestor({ name: "Alpha Ventures", backed: [backing("monk", "Seed ($3M)"), backing("stuut", "Series B")] }, "a")!;
+  const b = cleanInvestor({ name: "Beta", backed: [backing("monk", "seed")] }, "b")!;
+  const c = cleanInvestor({ name: "Gamma Capital", backed: [backing("monk", "Series A (May 2024)"), backing("stuut", "Series B")] }, "c")!;
+  const d = cleanInvestor({ name: "Alpha", backed: [backing("monk", "Seed")] }, "d")!;
+  const all = [a, b, c, d];
+  assert.equal(roundKey("Series A (May 2019)"), "series a");
+  assert.equal(roundKey("US$52M Series B (May 2020)"), "series b");
+  assert.deepEqual(coInvestorsOf(all, a, a.backed[0]), ["Beta"]);
+  assert.deepEqual(coInvestorsOf(all, a, a.backed[1]), ["Gamma Capital"]);
+  assert.deepEqual(coInvestorsOf(all, c, c.backed[0]), []);
+  assert.deepEqual(coInvestorsOf(all, a, { ...a.backed[0], round: "" }), []);
+});
