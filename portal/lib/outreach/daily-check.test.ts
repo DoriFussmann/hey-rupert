@@ -195,6 +195,30 @@ test("sends and bounces of the day: last send time; each bounce's Swap", () => {
   assert.deepEqual(bounceSwaps(contacts, "2026-12-08", S).map((b) => [b.fund, b.swap]), [["Acme", "pushed"], ["Full Day", "waiting"], ["Alone", "none"]]);
 });
 
+test("a bounce at a domain that refuses our senders closes the fund, whatever its Swap's state", () => {
+  const bounced = { slot: "removed", pushed_at: "2026-12-16T01:00:00Z", bounced_at: "2026-12-17T15:00:00Z" };
+  const contacts: DailyContact[] = [
+    // CRV: the first bounce there; its Swap not checked yet when the email is built, but crv.com is on the blocked list.
+    { id: "b1", ...bounced, fund_name: "CRV", email: "saar@crv.com", bounce: { action: "removed", note: "Hunter's lookup returned the same address.", replaced_by: "Murat" } },
+    { id: "s1", slot: "reserve", pushed_at: null, replaces_message_id: "b1", send_check: null, person_name: "Murat", email: "murat@crv.com" },
+    // DN Capital: the Swap went today and bounced too; its bounce says the domain rejects us.
+    { id: "b2", ...bounced, fund_name: "DN Capital", email: "steve@dncapital.com", bounce: { action: "removed", note: "Hunter's lookup returned the same address.", replaced_by: "Nenad" } },
+    { id: "s2", ...bounced, slot: "active", pushed_at: "2026-12-17T15:20:00Z", replaces_message_id: "b2", send_check: "pass", person_name: "Nenad", fund_name: "DN Capital", email: "nenad@dncapital.com", bounce: { action: "removed", note: "dncapital.com rejects mail from this inbox (every email there bounced, none opened): no Swap, the fund is set aside.", blocked: true } },
+    // A Swap the nightly check refused for the block.
+    { id: "b3", ...bounced, fund_name: "F-Prime", email: "a@fprime.com", bounce: { action: "removed", note: "x", replaced_by: "Bo" } },
+    { id: "s3", slot: "reserve", pushed_at: null, replaces_message_id: "b3", send_check: "fail", send_check_note: "Blocked: fprime.com refuses mail from our senders (every email there bounced). Not sent.", person_name: "Bo" },
+  ];
+  const out = bounceSwaps(contacts, "2026-12-17", S, new Set(["crv.com"]));
+  assert.deepEqual(out.map((b) => [b.fund, b.swap, b.domain]), [
+    ["CRV", "blocked", "crv.com"],
+    ["DN Capital", "blocked", "dncapital.com"],
+    ["DN Capital", "blocked", "dncapital.com"],
+    ["F-Prime", "blocked", "fprime.com"],
+  ]);
+  // Without the block list, CRV's unchecked Swap still waits.
+  assert.equal(bounceSwaps(contacts, "2026-12-17", S)[0].swap, "waiting");
+});
+
 test("lessons once each; last week's per client, newest first", () => {
   assert.deepEqual(dedupeLessons(["list more spares", "List more  spares ", "check step 14"]), ["list more spares", "check step 14"]);
   const m = lessonsByClient([

@@ -23,6 +23,7 @@ import { EASTERN, addDays, clockIn, dripQueue, localDate } from "@/lib/outreach/
 import { activeCampaignIdsOf } from "@/lib/outreach/live-server";
 import { readCampaign } from "@/lib/outreach/readiness";
 import { loadDayChoices } from "@/lib/outreach/sending-days-server";
+import { loadBlockedDomains } from "@/lib/outreach/firm-block-server";
 import { loadWarRoom, type WarRoomClient, type WarRoomClientData } from "@/lib/outreach/war-room-server";
 
 // The Daily Check's data (rules in daily-check.ts): the War Room's clients and cells, each client's
@@ -147,13 +148,16 @@ export async function loadDailyCheck(
   const stripDays = lastSendingDays(isToday ? day : addDays(day, -1), 5);
   const weeks = Array.from(new Set([day, ...stripDays].map(mondayOf)));
   // Every client's Instantly limit up front, at once, each given LIMIT_READ_MS (a slow Instantly reads as "unread", not a timeout of the page).
-  const [choices, saved, plans, pilots, limitReads] = await Promise.all([
+  const [choices, saved, plans, pilots, limitReads, firmBlock] = await Promise.all([
     loadDayChoices(supabase, [day], ids),
     savedVerdicts(supabase, stripDays),
     weeklyPlans(supabase, weeks),
     testPilots(supabase),
     Promise.allSettled(room.clients.map((c) => withTimeout(instantlyLimit(activeCampaignIdsOf(keep.get(c.id)?.campaign ?? {})), LIMIT_READ_MS))),
+    // Domains refusing our senders: a bounce there closes the fund (no Swap can arrive). Empty when unreadable.
+    isToday ? loadBlockedDomains(supabase) : Promise.resolve({ blocked: new Set<string>() }),
   ]);
+  const blockedDomains = firmBlock.blocked;
   const limits = new Map(room.clients.map((c, i) => [c.id, limitReads[i].status === "fulfilled" ? (limitReads[i] as PromiseFulfilledResult<number | null>).value : null]));
   const errors = [...room.errors];
 
@@ -168,6 +172,7 @@ export async function loadDailyCheck(
         ...m,
         person_name: m.person.name,
         fund_name: m.fund_name,
+        email: m.person.email,
       }));
       const planFor = (d: string) => dayPlan({ contacts, day: d, settings, followups: data.followups, sendStartDay: data.sendStartDay, paceStart: data.paceStart, holds: data.holds, weeklyPlan: plans.get(`${c.id}|${mondayOf(d)}`)?.[d] ?? null });
       const plan = planFor(day);
@@ -179,7 +184,7 @@ export async function loadDailyCheck(
       const ready = available.filter((m) => m.send_check === "pass").length;
       const heldSeconds = Math.max(0, waiting.length - available.length);
       const sent = isToday ? sentOn(data.events, day, settings.timezone) : { sent: 0, last: null };
-      const bounces = isToday ? bounceSwaps(contacts, day, settings) : [];
+      const bounces = isToday ? bounceSwaps(contacts, day, settings, blockedDomains) : [];
       const result = dailyVerdict({
         off,
         isToday,
