@@ -51,6 +51,7 @@ export const PROMPT_LIST = [
   { key: "fund_db_columns", title: "Update the DB: Name the Columns", group: "Fund Database" },
   { key: "fund_db_reader", title: "Update the DB: Read Contacts from Text", group: "Fund Database" },
   { key: "fund_db_enrich", title: "Update the DB: Enrich a Firm", group: "Fund Database" },
+  { key: "fdb_company_enrich", title: "Funds Database: Research a Company", group: "Fund Database" },
   { key: "taxonomy_mapping", title: "Taxonomy: Map Raw Labels", group: "Taxonomy" },
   { key: "taxonomy_relationships", title: "Taxonomy: Suggest Relationships", group: "Taxonomy" },
   { key: "test_pilot_intake", title: "Test Pilot: Intake Answers", group: "Test Pilot" },
