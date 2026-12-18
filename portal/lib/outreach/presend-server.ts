@@ -53,7 +53,6 @@ import { domainOf, needsRecovery, validButFormatDiffers } from "@/lib/outreach/b
 import { blockedFor } from "@/lib/outreach/firm-block";
 import { enforceBlock, loadBlockedDomains, setDomainAside } from "@/lib/outreach/firm-block-server";
 import { noteMailServers } from "@/lib/outreach/mail-server-server";
-import { PORTAL_URL } from "@/lib/portal-url";
 import type { createServiceClient } from "@/lib/supabase/admin";
 
 // The nightly pre-send check (rules in presend.ts). For each campaign with
@@ -825,53 +824,9 @@ export async function checkPresendAhead(
 }
 
 // ---------------------------------------------------------------------------
-// The summary email
+// The summary email: presend-summary.ts (pure, tested).
 
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
-const dayText = (day: string) =>
-  new Intl.DateTimeFormat("en-US", { weekday: "long", month: "short", day: "numeric", timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`));
-
-export function summarySubject(campaigns: CampaignOutcome[]) {
-  const failed = campaigns.reduce((n, c) => n + c.outcomes.filter((o) => !o.pass && !o.replacement).length, 0);
-  const short = campaigns.filter((c) => c.ready < c.room).length;
-  const day = campaigns[0]?.day;
-  const flags = [failed ? `${failed} failed` : "", short ? `${plural(short, "campaign")} short` : ""].filter(Boolean).join(", ");
-  return `Pre-send check for ${day ? dayText(day) : "the next send"}: ${flags || "all clear"}`;
-}
-
-export function summaryText(campaigns: CampaignOutcome[], delivered: number) {
-  const parts: string[] = [];
-  for (const c of campaigns) {
-    const checkedNew = c.outcomes.filter((o) => o.how !== "reused");
-    const reused = c.outcomes.filter((o) => o.how === "reused");
-    const byWeb = checkedNew.filter((o) => o.pass && o.how === "web").length;
-    const byHunter = checkedNew.filter((o) => o.pass && o.how === "hunter").length;
-    const failed = c.outcomes.filter((o) => !o.pass);
-    const lines = [
-      `${c.company}: ${dayText(c.day)}`,
-      `${c.ready} of ${c.room} contacts ready to add.${c.ready < c.room ? " The day is short: the rest of the queue didn't pass or wasn't checked." : ""}`,
-      `Web & Hunter Check tonight: ${checkedNew.length} (${byWeb} passed on Web, ${byHunter} on Hunter). Reused earlier proof: ${reused.length}.`,
-      `Cost: $${c.cost.usd.toFixed(2)}, ${plural(c.cost.searches, "search")}, ${plural(c.cost.hunter, "Hunter credit")}.`,
-    ];
-    if (failed.length) {
-      lines.push("", "Did not pass (not sent):");
-      for (const o of failed) {
-        lines.push(`- ${o.person} <${o.email}>, ${o.fund}${o.replacement ? " (Swap)" : ""}: ${o.reason}${o.replacedBy ? ` Swapped: ${o.replacedBy}.` : !o.replacement ? " No one else at this fund to Swap in." : ""}`);
-      }
-    }
-    const replacements = c.outcomes.filter((o) => o.replacement && o.pass);
-    if (replacements.length) {
-      lines.push("", "Swapped in (same fund, same copy):");
-      for (const o of replacements) lines.push(`- ${o.person} <${o.email}>, ${o.fund}: ${o.reason}`);
-    }
-    if (c.outOfTime) lines.push("", "Ran out of time; the 5am run checks the rest before the morning push.");
-    if (c.errors.length) lines.push("", "Errors:", ...Array.from(new Set(c.errors)).slice(0, 10).map((e) => `- ${e}`));
-    lines.push("", `Open: ${PORTAL_URL}/admin/clients/${c.clientId}/setup`);
-    parts.push(lines.join("\n"));
-  }
-  parts.push(`Addresses newly marked delivered (sent 72+ hours ago, no bounce): ${delivered}.`);
-  return parts.join("\n\n---\n\n");
-}
+export { summarySubject, summaryText, type PushSummary } from "@/lib/outreach/presend-summary";
 
 // ---------------------------------------------------------------------------
 // Weekly Readiness, guided flow: the Web & Hunter Check in three stages

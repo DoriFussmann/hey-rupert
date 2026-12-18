@@ -5,7 +5,7 @@
 // campaign, and a verdict. Anything not "All good" says what to do now and what to change in the next
 // Weekly Readiness. Pure module; loading in daily-check-server.ts. Read-only.
 
-import { CLAIM_NOTE } from "./bounce.ts";
+import { CLAIM_NOTE, domainOf } from "./bounce.ts";
 import { federalHolidayOn } from "./holidays.ts";
 import { addDays, firstDayOf, followupDaysFor, isWeekendDay, localDate, paceCap, type LiveSettings, type SendDayHolds } from "./live.ts";
 import { displayNo, stepTitle } from "./readiness-flow.ts";
@@ -68,6 +68,9 @@ export type DailyContact = {
   send_check?: "pass" | "fail" | null;
   fund_name?: string;
   person_name?: string;
+  /** The contact's address: a bounce at a domain that refuses our senders closes the fund. */
+  email?: string;
+  send_check_note?: string | null;
   bounce?: { action?: string; note?: string; replaced_by?: string; blocked?: boolean } | null;
 };
 
@@ -163,17 +166,39 @@ export type BounceSwap = {
   id: string;
   fund: string;
   person: string;
-  /** pushed: the Swap went today. waiting: a Swap passed but wasn't pushed today (the day was full, or after the window). corrected: back in line with a new address. none: no one left at the fund. handling: the nightly run hasn't handled it yet. */
-  swap: "pushed" | "waiting" | "corrected" | "none" | "handling";
+  /** blocked: the fund's domain refuses mail from our senders, so the fund is closed (no Swap can go). pushed: the Swap went today. waiting: a Swap passed but wasn't pushed today (the day was full, or after the window). corrected: back in line with a new address. none: no one left at the fund. handling: the nightly run hasn't handled it yet. */
+  swap: "blocked" | "pushed" | "waiting" | "corrected" | "none" | "handling";
   replacement: string | null;
+  /** The bounced address's domain ("crv.com"), when known. */
+  domain?: string | null;
 };
 
+/** "Blocked: crv.com refuses mail…" (firm-block.ts) or a bounce note saying the domain rejects our inbox. */
+const BLOCK_NOTE = /^Blocked:|rejects mail from this inbox|refuses mail from our senders/;
+
 /** Each bounce on the day, and what happened to its place. */
-export function bounceSwaps(contacts: DailyContact[], day: string, settings: { timezone: string; to?: string }): BounceSwap[] {
+export function bounceSwaps(
+  contacts: DailyContact[],
+  day: string,
+  settings: { timezone: string; to?: string },
+  /** Domains that refuse mail from our senders (firm-block-server.ts loadBlockedDomains). */
+  blocked: ReadonlySet<string> = new Set(),
+): BounceSwap[] {
   const bounced = contacts.filter((c) => c.bounced_at && localDate(c.bounced_at, settings.timezone) === day);
   return bounced.map((b) => {
     const swap = contacts.find((c) => c.replaces_message_id === b.id);
-    const base = { id: b.id, fund: b.fund_name ?? "", person: b.person_name ?? "", replacement: swap?.person_name ?? b.bounce?.replaced_by ?? null };
+    const domain = b.email ? domainOf(b.email) || null : null;
+    const base = { id: b.id, fund: b.fund_name ?? "", person: b.person_name ?? "", replacement: swap?.person_name ?? b.bounce?.replaced_by ?? null, domain };
+    // The domain refuses us: no Swap there can arrive, whatever the queue says (a Swap still "waiting" would be blocked by the push).
+    const isBlocked =
+      b.bounce?.blocked === true ||
+      BLOCK_NOTE.test(b.bounce?.note ?? "") ||
+      Boolean(domain && blocked.has(domain)) ||
+      swap?.bounce?.blocked === true ||
+      BLOCK_NOTE.test(swap?.bounce?.note ?? "") ||
+      BLOCK_NOTE.test(swap?.send_check_note ?? "") ||
+      Boolean(swap?.email && blocked.has(domainOf(swap.email)));
+    if (isBlocked) return { ...base, swap: "blocked" as const };
     if (swap?.pushed_at && firstDayOf(swap, settings) === day) return { ...base, swap: "pushed" as const };
     if (swap && swap.send_check !== "fail") return { ...base, swap: "waiting" as const };
     if (b.bounce?.action === "new_address") return { ...base, swap: "corrected" as const };

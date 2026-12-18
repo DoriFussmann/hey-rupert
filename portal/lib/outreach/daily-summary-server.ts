@@ -35,6 +35,7 @@ function dayNumbers(d: WarRoomClientData) {
   const today = data.today;
   const sameDay = (at: string | null | undefined) => Boolean(at) && localDate(at as string, tz) === today;
   const todayStats = computeAnalytics({ messages: data.messages, events: data.events, replies: data.replies, timeZone: tz, period: { from: today, to: today }, days: [today] }).totals;
+  const toDate = computeAnalytics({ messages: data.messages, events: data.events, replies: data.replies, timeZone: tz, period: { from: null, to: today }, days: [] }).totals;
   const bouncedToday = data.messages.filter((m) => sameDay(m.bounced_at));
   const stopped = isWeekendDay(today)
     ? []
@@ -61,6 +62,8 @@ function dayNumbers(d: WarRoomClientData) {
     unhandled: bouncedToday.filter((m) => !m.bounce || m.bounce.note === CLAIM_NOTE).length,
     pending: data.replies.filter((r) => r.visibility === "pending" && !r.auto).length,
     stopped: stopped.map((m) => ({ person: m.person_name || "Contact", fund: m.fund_name })),
+    repliesToday: data.replies.filter((r) => !r.auto && sameDay(r.at)).map((r) => ({ fund: r.fund_name, label: r.label })),
+    toDate: { sent: toDate.sent, bounced: toDate.bounced, replies: toDate.replies },
   };
 }
 
@@ -160,6 +163,8 @@ export async function sendDailySummary(
           unhandledBounces: n.unhandled,
           stopped: n.stopped,
           pendingReplies: n.pending,
+          repliesToday: n.repliesToday,
+          toDate: n.toDate,
           inbox: r.inbox,
           running: r.running,
           check: check.isToday ? { verdict: r.result.verdict, label: r.result.label, findings: r.result.findings } : null,
