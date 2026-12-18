@@ -564,3 +564,19 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
   - HQ Country is added to a new fund's required fields: every v11 fund from the provider has it, it is shown to clients, and Fill Required can find it. Reversible in `REQUIRED_NEW_FIRM`.
   - Cheque size stays in GBP (the v11 column) and AI converts; the managed prompt text is left alone (its seed SQL and versions are tested) and the new fields' meaning is sent by the code.
 - **Rejected:** storing v11 through Update the DB (it only appends new emails and can't change existing records or add Overview rows); a second "Funds" tab (the CEO wants one tab); counting Overview rows as contacts in DB Overview.
+
+## 2026-12-17 · Funds Database v13 as tables in the portal (branch `fdb-v13`)
+- **Asked (CEO):** make Funds Database v13 the master in the portal (Part K1): tables in v13's shape with staging and review, upload v13 with zero loss proven cell by cell, browse and search, add flows per the Guide's section 8, publish v13.1, AI fill on the new tables; live matching untouched; ask before any merge and any production write.
+- **Decided (Claude):**
+  - Tables prefixed `fdb_`: production already has `clients`, and `fund_*` belongs to live matching.
+  - Every column text, as every v13 cell is: the round trip is exact; typed sorting casts in SQL.
+  - Rules live in Postgres (triggers for no-delete, audit columns and the change log; publish and find rules as functions), so they hold whatever calls them, and the logic was tested against the real data on a local Postgres. The portal talks to the tables only through `fdb_` functions, each well under the 8 s PostgREST limit.
+  - Load in pieces of ≤2,000 rows / ~1 MB, keyed by `row_order`, so a timeout never leaves a half load and a resent piece adds nothing. A workbook loads only into empty tables.
+  - Adds are staged and applied at Publish in staged order; fill-empty-only by default; a person's one-field edit wins and is logged; differences go to Review.
+  - Publish in three resumable steps; a failed check records the version as failed (changes stay, logged); the next publish takes the next number.
+  - Firm Similarity: profile reproduces v13 exactly; v13's thematic and network script wasn't kept, so both are re-implemented (closest found: company-level network weighted by 1/ln(1+firms)); recomputed only for firms a publish touches, Source `computed`.
+  - Own small xlsx reader (jszip): exceljs's streaming reader dropped tabs of workbooks written by a streamed writer (the portal's own exports).
+  - Is Partner on new contacts uses partner-level titles only; existing values untouched.
+  - First Added of v13 rows = the load time, Added In 13.0: earlier arrival dates aren't known and aren't invented.
+- **Rejected:** loading through Update the DB (single-tab, contacts only); editing the master directly from forms (no review, no versions); recomputing all 171k lookalike rows at every publish (slow, and it would replace v13's values wholesale).
+
