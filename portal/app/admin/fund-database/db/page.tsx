@@ -67,7 +67,7 @@ export default async function FundsDatabasePage({ searchParams }: { searchParams
   let body: React.ReactNode;
   let counts = { staged: 0, review: 0 };
   if (!isServiceRoleConfigured()) {
-    body = <p className="text-body-sm text-danger">Service role key is not configured.</p>;
+    body = <p className="text-body-sm text-error">Service role key is not configured.</p>;
   } else {
     const supabase = createServiceClient();
     const read = fdbRead(supabase);
@@ -303,14 +303,14 @@ export default async function FundsDatabasePage({ searchParams }: { searchParams
       } else if (tab === "add") {
         body = <AddPanel kind={one(searchParams, "kind")} />;
       } else if (tab === "staged") {
-        body = <PublishPanel batches={staging.batches} latest={staging.latest} />;
+        body = <PublishPanel batches={staging.batches} latest={staging.versions[0]?.version ?? null} />;
       } else if (tab === "review") {
         body = <ReviewPanel conflicts={staging.conflicts} />;
       } else {
         body = <VersionsPanel versions={staging.versions} />;
       }
     } catch (err) {
-      body = <p className="text-body-sm text-danger">{errorText(err) || FDB_SQL_NOTE}</p>;
+      body = <p className="text-body-sm text-error">{errorText(err) || FDB_SQL_NOTE}</p>;
     }
   }
 

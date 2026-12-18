@@ -7,6 +7,7 @@ import { fdbRead } from "@/lib/fdb/read-server";
 import { errorText } from "@/lib/fdb/server";
 import { TABS as TAB_DEFS, columnName } from "@/lib/fdb/tabs";
 import { createServiceClient } from "@/lib/supabase/admin";
+import { AiFill } from "@/app/admin/fund-database/db/ai-fill";
 import { EditFirmFields, LinkInvestor, MergeFirm } from "@/app/admin/fund-database/db/firm-actions-ui";
 import { CompanyLink, DbNav, FirmLink, Investors, Section, card, money, n, roundDate, td, th } from "@/app/admin/fund-database/db/ui";
 
@@ -27,13 +28,13 @@ const CONTACT_COLUMNS: [string, string][] = [
 
 export default async function FirmPage({ params }: { params: { id: string } }) {
   await requireAdmin();
-  if (!isServiceRoleConfigured()) return <p className="text-body-sm text-danger">Service role key is not configured.</p>;
+  if (!isServiceRoleConfigured()) return <p className="text-body-sm text-error">Service role key is not configured.</p>;
   const id = decodeURIComponent(params.id);
   let data;
   try {
     data = await fdbRead(createServiceClient()).firm(id);
   } catch (err) {
-    return <p className="text-body-sm text-danger">{errorText(err)}</p>;
+    return <p className="text-body-sm text-error">{errorText(err)}</p>;
   }
   if (!data) notFound();
   const firm = data.firm;
@@ -106,6 +107,8 @@ export default async function FirmPage({ params }: { params: { id: string } }) {
         <div className={`${card} p-md`}>
           <h2 className="mb-sm text-body-sm font-medium text-heading">Edit</h2>
           <EditFirmFields firmId={String(firm.firm_id)} firm={Object.fromEntries(Object.entries(firm).map(([key, value]) => [key, value == null ? null : String(value)]))} />
+          <h2 className="mb-sm mt-lg text-body-sm font-medium text-heading">Fill Empty Fields With AI</h2>
+          <AiFill kind="firm" keys={[String(firm.firm_id)]} compact />
           <h2 className="mb-sm mt-lg text-body-sm font-medium text-heading">Merge</h2>
           <MergeFirm firmId={String(firm.firm_id)} firmName={String(firm.firm_name)} />
         </div>
@@ -162,7 +165,7 @@ export default async function FirmPage({ params }: { params: { id: string } }) {
                   <th className={th}>Date</th>
                   <th className={`${th} text-right`}>Amount</th>
                   <th className={th}>Role</th>
-                  <th className={th}>Co-investors</th>
+                  <th className={th}>Co-Investors</th>
                 </tr>
               </thead>
               <tbody>

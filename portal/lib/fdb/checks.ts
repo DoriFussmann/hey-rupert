@@ -22,7 +22,7 @@ function duplicates(keys: string[]): string[] {
     if (seen.has(key)) dup.add(key);
     seen.add(key);
   }
-  return [...dup];
+  return Array.from(dup);
 }
 
 function check(name: string, bad: string[]): Check {
@@ -88,7 +88,7 @@ export function derivedDiff(book: Book, build: string): Derived[] {
   for (const row of firms.rows) {
     const id = String(row[fId]);
     const f = byFirm.get(id);
-    const roundIds = f ? [...f.rounds] : [];
+    const roundIds = f ? Array.from(f.rounds) : [];
     const dates = roundIds.map((r) => roundById.get(r)?.date).filter((d): d is string => !!d);
     const computed: Record<string, Cell> = {
       "Rounds in DB": count(roundIds.length),
@@ -113,7 +113,7 @@ export function derivedDiff(book: Book, build: string): Derived[] {
   }
 
   const roundsByCompany = new Map<string, string[]>();
-  for (const [id, round] of roundById) roundsByCompany.set(round.company, [...(roundsByCompany.get(round.company) ?? []), id]);
+  for (const [id, round] of Array.from(roundById)) roundsByCompany.set(round.company, [...(roundsByCompany.get(round.company) ?? []), id]);
   const firmsByRound = new Map<string, Cell[]>();
   for (const row of investors.rows) {
     const round = String(row[iRound]);

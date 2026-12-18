@@ -64,7 +64,7 @@ function words(text: string): string[] {
 type Sparse = { keys: Int32Array; values: Float64Array };
 
 function normalize(map: Map<number, number>): Sparse {
-  const keys = Int32Array.from([...map.keys()].sort((a, b) => a - b));
+  const keys = Int32Array.from(Array.from(map.keys()).sort((a, b) => a - b));
   const values = new Float64Array(keys.length);
   let norm = 0;
   keys.forEach((key, index) => {
@@ -115,11 +115,11 @@ export function buildModel(firms: SimFirm[], investments: SimInvestment[]): SimM
     return counts;
   });
   const df = new Map<number, number>();
-  for (const doc of docs) for (const term of doc.keys()) df.set(term, (df.get(term) ?? 0) + 1);
+  for (const doc of docs) for (const term of Array.from(doc.keys())) df.set(term, (df.get(term) ?? 0) + 1);
   const n = firms.length;
   const thematic = docs.map((doc) => {
     const weighted = new Map<number, number>();
-    for (const [term, count] of doc) weighted.set(term, (1 + Math.log(count)) * (Math.log((1 + n) / (1 + df.get(term)!)) + 1));
+    for (const [term, count] of Array.from(doc)) weighted.set(term, (1 + Math.log(count)) * (Math.log((1 + n) / (1 + df.get(term)!)) + 1));
     return normalize(weighted);
   });
 
@@ -128,7 +128,7 @@ export function buildModel(firms: SimFirm[], investments: SimInvestment[]): SimM
   const companyFirms = new Map<number, number>();
   const firmCompanies: number[][] = firms.map((firm) => {
     const ids: number[] = [];
-    for (const company of portfolio.get(firm.id)?.companies ?? []) {
+    for (const company of Array.from(portfolio.get(firm.id)?.companies ?? [])) {
       let id = companyIds.get(company);
       if (id === undefined) {
         id = companyIds.size;
@@ -176,7 +176,9 @@ function dots(vector: Sparse, postings: Map<number, [number, number][]>, size: n
 function cosineSets(a: Set<string>, b: Set<string>): number {
   if (!a.size || !b.size) return 0;
   let shared = 0;
-  for (const item of a) if (b.has(item)) shared += 1;
+  a.forEach((item) => {
+    if (b.has(item)) shared += 1;
+  });
   return shared / Math.sqrt(a.size * b.size);
 }
 

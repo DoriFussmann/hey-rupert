@@ -1,0 +1,204 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import test from "node:test";
+import { buildDateOf, derivedDiff, fileChecks, yearBefore } from "./checks.ts";
+import { isPartnerTitle, readAmount, readDate } from "./flows.ts";
+import { describe, nextVersion } from "./publish.ts";
+import { buildModel, lookalikesOf, type SimFirm } from "./similarity.ts";
+import { tablesSql } from "./sql-gen.ts";
+import { TABS, columnName, exportHeaders } from "./tabs.ts";
+import { compareTab, loadRows, pieceRanges, readBook, shapeProblems, writeBook, type Book, type Sheet } from "./workbook.ts";
+
+const portal = join(import.meta.dirname, "..", "..");
+
+test("column names: snake case of the workbook headers, unique per tab", () => {
+  assert.equal(columnName("FirmID A"), "firm_id_a");
+  assert.equal(columnName("Industry (self-declared)"), "industry_self_declared");
+  assert.equal(columnName("X / Twitter"), "x_twitter");
+  assert.equal(columnName("LinkedIn"), "linkedin");
+  assert.equal(columnName("Contact LinkedIn"), "contact_linkedin");
+  assert.equal(columnName("FundFinder Profile"), "fundfinder_profile");
+  assert.equal(columnName("Deals (v11.1 text)"), "deals_v11_1_text");
+  assert.equal(columnName("Firm Name (contact row, v11.1)"), "firm_name_contact_row_v11_1");
+  for (const tab of TABS) {
+    const columns = exportHeaders(tab).map(columnName);
+    assert.equal(new Set(columns).size, columns.length, tab.name);
+  }
+});
+
+test("v13 has twelve tabs with the Guide's columns", () => {
+  assert.equal(TABS.length, 12);
+  assert.equal(TABS.find((tab) => tab.name === "Firms")!.headers.length, 45);
+  assert.equal(TABS.find((tab) => tab.name === "Contacts")!.headers.length, 36);
+  assert.deepEqual(exportHeaders(TABS.find((tab) => tab.name === "Firm Similarity")!).slice(-4), ["Source", "Added In", "First Added", "Last Updated"]);
+  assert.deepEqual(exportHeaders(TABS.find((tab) => tab.name === "Changelog")!), [...TABS.find((tab) => tab.name === "Changelog")!.headers]);
+});
+
+test("supabase/fdb_tables.sql is generated from tabs.ts and up to date", () => {
+  assert.equal(readFileSync(join(portal, "supabase", "fdb_tables.sql"), "utf8"), tablesSql());
+});
+
+test("the functions file guards deletes, audit columns and logs every change", () => {
+  const sql = readFileSync(join(portal, "supabase", "fdb_functions.sql"), "utf8");
+  assert.match(sql, /rows are never deleted/);
+  assert.match(sql, /fdb_guard_audit\('deals_v11_1_text', 'firm_match'\)/);
+  assert.match(sql, /create trigger fdb_log after update/);
+  // Nothing of live matching is touched.
+  for (const table of ["fund_db_versions", "fund_investments", "added_funds", "match_runs", "outreach_messages"]) {
+    assert.ok(!new RegExp(`(insert into|update|delete from|alter table|drop table)\\s+(public\\.)?${table}\\b`, "i").test(sql), table);
+  }
+});
+
+function sheet(header: string[], rows: (string | null)[][]): Sheet {
+  return { header, rows };
+}
+
+function tinyBook(): Book {
+  const def = (name: string) => [...TABS.find((tab) => tab.name === name)!.headers];
+  const row = (name: string, values: Record<string, string>) => def(name).map((header) => values[header] ?? null);
+  return {
+    README: sheet(def("README"), []),
+    Firms: sheet(def("Firms"), [
+      row("Firms", { FirmID: "F00001", "Firm Name": "Acme", Source: "Database", "Rounds in DB": "1", "Companies in DB": "1", "Last Deal Date": "2026-10-01", "Deals Last 12m": "1", "Leads in DB": "1", Contacts: "1" }),
+      row("Firms", { FirmID: "F00002", "Firm Name": "Beta", Source: "Database", Contacts: "0" }),
+    ]),
+    Contacts: sheet(def("Contacts"), [row("Contacts", { ContactID: "P000001", FirmID: "F00001", Source: "x" })]),
+    Companies: sheet(def("Companies"), [row("Companies", { CompanyID: "C00001", "Company Name": "Co", Rounds: "1", "Last Round Date": "2026-10-01", "Investors in DB": "1", "Investors Named": "2", Source: "x" })]),
+    Rounds: sheet(def("Rounds"), [row("Rounds", { RoundID: "R00001", CompanyID: "C00001", Date: "2026-10-01", "Date Precision": "Month", "Round Type": "Seed", "Investors in DB": "1", "Investors Named": "2", Source: "x" })]),
+    "Round Investors": sheet(def("Round Investors"), [
+      row("Round Investors", { RoundID: "R00001", FirmID: "F00001", "Firm Name": "Acme", Lead: "Yes", Source: "x" }),
+      row("Round Investors", { RoundID: "R00001", "Firm Name": "Some Angel", Source: "x" }),
+    ]),
+    "Firm Similarity": sheet(def("Firm Similarity"), [row("Firm Similarity", { "FirmID A": "F00001", "FirmID B": "F00002" })]),
+    Clients: sheet(def("Clients"), []),
+    "Client Comparables": sheet(def("Client Comparables"), []),
+    "Match Log": sheet(def("Match Log"), []),
+    Outcomes: sheet(def("Outcomes"), []),
+    Changelog: sheet(def("Changelog"), [row("Changelog", { Version: "13.0", Date: "2026-12-17" })]),
+  };
+}
+
+test("section 9 checks pass on a clean workbook and catch each problem", () => {
+  const book = tinyBook();
+  assert.deepEqual(shapeProblems(book), []);
+  assert.equal(buildDateOf(book), "2026-12-17");
+  assert.equal(yearBefore("2026-12-17"), "2025-12-17");
+  assert.deepEqual(derivedDiff(book, "2026-12-17"), []);
+  assert.ok(fileChecks(book).every((check) => check.ok), JSON.stringify(fileChecks(book).filter((check) => !check.ok)));
+
+  const broken = tinyBook();
+  broken.Contacts!.rows.push([...broken.Contacts!.rows[0]].map((cell, index) => (index === 1 ? "F09999" : cell)));
+  broken.Rounds!.rows[0][4] = "Year";
+  broken.Firms!.rows[1][41] = "5";
+  const failed = fileChecks(broken).filter((check) => !check.ok).map((check) => check.check);
+  assert.ok(failed.some((name) => name.startsWith("Every ID unique")));
+  assert.ok(failed.some((name) => name.startsWith("Contacts, Round Investors")));
+  assert.ok(failed.some((name) => name.startsWith("Dates parse")));
+  assert.ok(failed.some((name) => name.startsWith("Derived fields")));
+
+  const missing = tinyBook();
+  delete missing.Outcomes;
+  missing.Firms!.header[1] = "Name";
+  assert.equal(shapeProblems(missing).length, 2);
+});
+
+test("deals in the last 12 months: after the date a year before, up to the build date", () => {
+  const book = tinyBook();
+  book.Rounds!.rows[0][3] = "2025-12-17";
+  book.Firms!.rows[0][38] = "2025-12-17";
+  book.Companies!.rows[0][4] = "2025-12-17";
+  const diff = derivedDiff(book, "2026-12-17");
+  assert.deepEqual(diff.map((entry) => [entry.column, entry.computed]), [["Deals Last 12m", null]]);
+});
+
+test("the workbook round-trips cell by cell", async () => {
+  const book = tinyBook();
+  const buffer = await writeBook(TABS.map((tab) => ({ name: tab.name, header: [...tab.headers], rows: book[tab.name]!.rows })));
+  const back = await readBook(buffer);
+  for (const tab of TABS) {
+    const result = compareTab(tab.name, [...tab.headers], book[tab.name]!.rows, back[tab.name]!.rows);
+    assert.equal(result.differences, 0, tab.name);
+  }
+  const changed = back.Firms!.rows.map((row) => [...row]);
+  changed[0][1] = "Acme Capital";
+  const diff = compareTab("Firms", book.Firms!.header, book.Firms!.rows, changed);
+  assert.equal(diff.differences, 1);
+  assert.deepEqual(diff.sample[0], { tab: "Firms", row: 2, column: "Firm Name", file: "Acme", tables: "Acme Capital" });
+  assert.equal(compareTab("Firms", book.Firms!.header, book.Firms!.rows, changed.slice(0, 1)).differences, 46);
+});
+
+test("load pieces: row order, columns, added_in; pieces stay small", () => {
+  const book = tinyBook();
+  const firms = TABS.find((tab) => tab.name === "Firms")!;
+  const rows = loadRows(firms, book.Firms!, 0, 2, "13.0");
+  assert.equal(rows[1].row_order, 2);
+  assert.equal(rows[0].firm_name, "Acme");
+  assert.equal(rows[0].added_in, "13.0");
+  assert.equal(rows[1].rounds_in_db, null);
+  const big = sheet(["A"], Array.from({ length: 4500 }, (_, index) => [String(index)]));
+  assert.deepEqual(pieceRanges(big), [{ from: 0, to: 2000 }, { from: 2000, to: 4000 }, { from: 4000, to: 4500 }]);
+  const wide = sheet(["A"], Array.from({ length: 10 }, () => ["x".repeat(300_000)]));
+  assert.ok(pieceRanges(wide).length >= 4);
+});
+
+test("dates, amounts and partner titles typed in the add forms", () => {
+  assert.deepEqual(readDate("2026"), { date: "2026-01-01", precision: "Year" });
+  assert.deepEqual(readDate("2026-03"), { date: "2026-03-01", precision: "Month" });
+  assert.deepEqual(readDate("2026-03-14"), { date: "2026-03-14", precision: "Day" });
+  assert.deepEqual(readDate("March 2026"), { date: null, precision: null });
+  assert.equal(readAmount("2.5M"), "2500000");
+  assert.equal(readAmount("$750k"), "750000");
+  assert.equal(readAmount("1,200,000"), "1200000");
+  assert.equal(readAmount("lots"), null);
+  assert.ok(isPartnerTitle("General Partner"));
+  assert.ok(isPartnerTitle("Co-Founder & Managing Partner"));
+  assert.ok(isPartnerTitle("Managing Director"));
+  assert.ok(!isPartnerTitle("Investment Analyst"));
+  assert.ok(!isPartnerTitle("Associate"));
+});
+
+test("versions: v13.0 → v13.1 → v13.10", () => {
+  assert.equal(nextVersion("13.0"), "13.1");
+  assert.equal(nextVersion("13.9"), "13.10");
+  assert.equal(nextVersion(null), "13.1");
+  const line = describe({
+    version: "13.1",
+    build: "2026-12-18",
+    step: "checked",
+    applied: [
+      { batch: "a", title: "Add firm X", kind: "add_firm", result: { inserted: 2, filled: 0, conflicts: 0 } },
+      { batch: "b", title: "Edit firm Y", kind: "edit", result: { inserted: 0, filled: 1, conflicts: 1 } },
+    ],
+    derived: { fdb_firms: 3 },
+    similarity: { firms: 2, rows: 40 },
+  });
+  assert.equal(line, "2 staged batches merged (firm adds 1, edits 1); 2 rows added; 1 empty fields filled; 1 different values sent to review; 3 derived values recomputed; lookalikes recomputed for 2 firms.");
+});
+
+test("lookalikes: profile as in v13, top 20 above 0.2, merged firms left out", () => {
+  const firm = (id: string, extra: Partial<SimFirm>): SimFirm => ({
+    id, name: id, stage: "Seed; Series A", region: "North America", type: "Venture Capital Investment Firm", industry: "Software",
+    vertical: null, description: null, portfolioSectors: null, active: true, ...extra,
+  });
+  const firms = [
+    firm("A", { industry: "Fintech; Software", description: "Accounts payable automation for construction" }),
+    firm("B", { industry: "Fintech", description: "Payments automation for construction companies" }),
+    firm("C", { stage: "Buyout; Growth Equity", region: "Europe", type: "Private Equity Investment Firm", industry: "Industrials" }),
+    firm("D", { active: false }),
+  ];
+  const model = buildModel(firms, [
+    { firmId: "A", companyId: "C1", companyName: "Stuut" },
+    { firmId: "B", companyId: "C1", companyName: "Stuut" },
+  ]);
+  const rows = lookalikesOf(model, "A", "2026-12-18");
+  assert.deepEqual(rows.map((row) => row.firm_id_b), ["B"]);
+  assert.equal(rows[0].profile, "1");
+  assert.equal(rows[0].network, "1");
+  assert.ok(Number(rows[0].thematic) > 0);
+  assert.ok(Math.abs(Number(rows[0].score) - (0.5 * Number(rows[0].thematic) + 0.3 + 0.2)) <= 0.001);
+  // v13's value for Stage {Growth Equity} vs {Buyout, Growth Equity}, same region and type: 3 / sqrt(3 × 4).
+  const p = buildModel([firm("X", { stage: "Growth Equity" }), firm("Y", { stage: "Buyout; Growth Equity" })], []);
+  assert.equal(lookalikesOf(p, "X", "d")[0].profile, "0.866");
+  assert.deepEqual(lookalikesOf(model, "D", "d"), []);
+});

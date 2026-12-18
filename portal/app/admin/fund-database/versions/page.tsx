@@ -11,6 +11,9 @@ import { loadVersions } from "@/lib/fund-db/store-server";
 import { loadOpenUpdate } from "@/lib/fund-db/view-server";
 import { listDbVersionFiles, type DbVersionFile } from "@/lib/fund-db-versions-server";
 import { createServiceClient } from "@/lib/supabase/admin";
+import { FdbLoad } from "@/app/admin/fund-database/versions/fdb-load";
+import { latestLoad, type LoadState } from "@/app/admin/fund-database/versions/fdb-load-actions";
+import { fdbReady } from "@/lib/fdb/server";
 
 // Database Versions Controls: the Fund Database's version files, how versions
 // are numbered and which fields a record needs. Reference and file storage
@@ -21,6 +24,18 @@ export const maxDuration = 300;
 
 const backLink =
   "rounded-md border border-border bg-surface px-md py-sm text-body-sm text-secondary transition-colors duration-hover hover:text-heading";
+
+/** The Funds Database tables: ready (SQL run), loaded (a version recorded), and the latest upload. */
+async function loadTables(): Promise<{ ready: boolean; loaded: boolean; upload: LoadState | null }> {
+  if (!isServiceRoleConfigured()) return { ready: false, loaded: false, upload: null };
+  const supabase = createServiceClient();
+  if (!(await fdbReady(supabase))) return { ready: false, loaded: false, upload: null };
+  const [{ data }, upload] = await Promise.all([
+    supabase.from("fdb_versions").select("version").eq("status", "published").limit(1),
+    latestLoad(),
+  ]);
+  return { ready: true, loaded: (data ?? []).length > 0, upload: upload.ok ? upload.load : null };
+}
 
 async function load() {
   if (!isServiceRoleConfigured()) {
@@ -56,7 +71,7 @@ function Section({ id, title, note, children }: { id: string; title: string; not
 
 export default async function DatabaseVersionsPage() {
   await requireAdmin();
-  const { versions, files, error, ready, update, updateError } = await load();
+  const [{ versions, files, error, ready, update, updateError }, tables] = await Promise.all([load(), loadTables()]);
 
   return (
     <>
@@ -64,13 +79,40 @@ export default async function DatabaseVersionsPage() {
         title="Database Versions Controls"
         actions={
           <div className="flex flex-wrap items-center gap-sm">
-            <DbOverview latest={versions[versions.length - 1].label} />
+            {tables.loaded ? (
+              <Link prefetch={false} href="/admin/fund-database/db" className={backLink}>
+                DB Overview
+              </Link>
+            ) : (
+              <DbOverview latest={versions[versions.length - 1].label} />
+            )}
             <Link prefetch={false} href="/admin/fund-database" className={backLink}>
               ← Fund Database
             </Link>
           </div>
         }
       />
+      <Section
+        id="fdb"
+        title="Funds Database Tables"
+        note="The master copy of the fund data: v13's twelve linked tabs as tables. Upload v13 once; after that, firms, contacts and deals are added in the Funds Database and published as v13.1, v13.2… Live matching does not read these tables."
+      >
+        {tables.ready ? (
+          <>
+            <FdbLoad initial={tables.upload} loaded={tables.loaded} />
+            {tables.loaded ? (
+              <Link prefetch={false} href="/admin/fund-database/db" className={`${backLink} mt-md inline-block`}>
+                Open the Funds Database →
+              </Link>
+            ) : null}
+          </>
+        ) : (
+          <p className="rounded-card border border-border bg-surface p-lg text-body-sm text-secondary">
+            Not set up yet: run supabase/fdb_tables.sql, then supabase/fdb_functions.sql.
+          </p>
+        )}
+      </Section>
+
       <Section id="update" title="Update the DB">
         <UpdateDb update={update} latest={versions[versions.length - 1].label} ready={ready} error={updateError} />
       </Section>

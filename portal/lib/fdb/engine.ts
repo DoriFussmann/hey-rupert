@@ -62,7 +62,9 @@ export async function prepareLoad(rpc: Rpc, files: Files, folder: string, workbo
     preview.push({ tab: def.name, inFile: sheet?.rows.length ?? 0, inTables, toAdd: inTables === 0 ? (sheet?.rows.length ?? 0) : 0 });
     if (!sheet || shape.length) continue;
     const pieces: Piece[] = [];
-    for (const [n, range] of pieceRanges(sheet).entries()) {
+    const ranges = pieceRanges(sheet);
+    for (let n = 0; n < ranges.length; n += 1) {
+      const range = ranges[n];
       const path = `${folder}/pieces/${table}-${String(n).padStart(4, "0")}.json`;
       await files.put(path, JSON.stringify(loadRows(def, sheet, range.from, range.to, version)), "application/json");
       pieces.push({ path, ...range });
@@ -86,16 +88,17 @@ export async function loadStep(rpc: Rpc, files: Files, plan: LoadPlan, done: str
   const written = new Set(done);
   let rows = 0;
   for (const entry of plan.tabs) {
-    for (const [index, piece] of entry.pieces.entries()) {
+    for (let index = 0; index < entry.pieces.length; index += 1) {
+      const piece = entry.pieces[index];
       const id = pieceId(entry.table, index);
       if (written.has(id)) continue;
-      if (Date.now() > deadline) return { done: [...written], finished: false, rows };
+      if (Date.now() > deadline) return { done: Array.from(written), finished: false, rows };
       const body = JSON.parse((await files.get(piece.path)).toString("utf8"));
       rows += Number(await rpc("fdb_load_rows", { p_table: entry.table, p_rows: body }));
       written.add(id);
     }
   }
-  return { done: [...written], finished: true, rows };
+  return { done: Array.from(written), finished: true, rows };
 }
 
 /** Reads a table back in row order, `columns` per row. */

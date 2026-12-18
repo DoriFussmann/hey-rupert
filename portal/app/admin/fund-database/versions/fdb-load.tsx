@@ -84,7 +84,8 @@ export function FdbLoad({ initial, loaded }: { initial: LoadState | null; loaded
     if (!load) return;
     setError(null);
     let current: LoadState | null = null;
-    for (const [index, tabs] of VERIFY_GROUPS.entries()) {
+    for (let index = 0; index < VERIFY_GROUPS.length; index += 1) {
+      const tabs = VERIFY_GROUPS[index];
       setBusy(`Comparing the tables with the file, cell by cell (${index + 1} of ${VERIFY_GROUPS.length})…`);
       const result = await verifyFdbLoad({ id: load.id, tabs });
       if (!result.ok) return finish(result.error);
@@ -158,7 +159,7 @@ export function FdbLoad({ initial, loaded }: { initial: LoadState | null; loaded
           </div>
 
           {load.shape.length ? (
-            <ul className="list-disc pl-lg text-body-sm text-danger">
+            <ul className="list-disc pl-lg text-body-sm text-error">
               {load.shape.map((line) => (
                 <li key={line}>{line}</li>
               ))}
@@ -167,10 +168,10 @@ export function FdbLoad({ initial, loaded }: { initial: LoadState | null; loaded
 
           {load.checks.length ? (
             <div>
-              <h3 className="mb-xs text-body-sm font-medium text-heading">Integrity checks on the file (Guide section 9)</h3>
+              <h3 className="mb-xs text-body-sm font-medium text-heading">Integrity Checks on the File (Guide Section 9)</h3>
               <ul className="space-y-xs text-body-sm">
                 {load.checks.map((check) => (
-                  <li key={check.check} className={check.ok ? "text-secondary" : "text-danger"}>
+                  <li key={check.check} className={check.ok ? "text-secondary" : "text-error"}>
                     {check.ok ? "✓" : "✗"} {check.check}
                     {check.ok ? "" : `: ${n(check.found)} found`}
                     {!check.ok && check.sample?.length ? <span className="block pl-md text-muted">{check.sample.join(" · ")}</span> : null}
@@ -182,7 +183,7 @@ export function FdbLoad({ initial, loaded }: { initial: LoadState | null; loaded
 
           {load.preview.length ? (
             <div>
-              <h3 className="mb-xs text-body-sm font-medium text-heading">What will change</h3>
+              <h3 className="mb-xs text-body-sm font-medium text-heading">What Will Change</h3>
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[520px] text-left text-body-sm">
                   <thead>
@@ -230,7 +231,7 @@ export function FdbLoad({ initial, loaded }: { initial: LoadState | null; loaded
 
           {["loaded", "verified"].includes(load.status) ? (
             <div>
-              <h3 className="mb-xs text-body-sm font-medium text-heading">Tables compared with the file, cell by cell</h3>
+              <h3 className="mb-xs text-body-sm font-medium text-heading">Tables Compared With the File, Cell by Cell</h3>
               {load.verify?.length ? (
                 <>
                   <table className="w-full text-left text-body-sm">
@@ -250,12 +251,12 @@ export function FdbLoad({ initial, loaded }: { initial: LoadState | null; loaded
                             {n(tab.fileRows)} / {n(tab.tableRows)}
                           </td>
                           <td className="px-md py-xs text-right font-mono">{n(tab.cells)}</td>
-                          <td className={`py-xs pl-md text-right font-mono ${tab.differences ? "text-danger" : ""}`}>{n(tab.differences)}</td>
+                          <td className={`py-xs pl-md text-right font-mono ${tab.differences ? "text-error" : ""}`}>{n(tab.differences)}</td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
-                  <p className={`mt-sm text-body-sm ${verifyDiffs ? "text-danger" : "text-heading"}`}>
+                  <p className={`mt-sm text-body-sm ${verifyDiffs ? "text-error" : "text-heading"}`}>
                     {load.status === "verified" && !verifyDiffs
                       ? `Zero loss: all ${n(verifyCells)} cells of the file are in the tables, unchanged.`
                       : `${n(verifyDiffs)} differences. Nothing more is written; send this to Claude.`}
@@ -289,7 +290,7 @@ export function FdbLoad({ initial, loaded }: { initial: LoadState | null; loaded
         </div>
       )}
       {busy ? <p className="mt-md text-body-sm text-secondary">{busy}</p> : null}
-      {error ? <p className="mt-md text-body-sm text-danger">{error}</p> : null}
+      {error ? <p className="mt-md text-body-sm text-error">{error}</p> : null}
     </div>
   );
 }

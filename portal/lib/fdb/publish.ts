@@ -10,7 +10,7 @@
 
 import type { Check } from "./checks.ts";
 import { exportBook, type Files, type Rpc } from "./engine.ts";
-import { buildModel, lookalikesOf, type SimFirm, type SimInvestment, type SimRow } from "./similarity.ts";
+import { buildModel, lookalikesOf, type SimFirm, type SimInvestment, type SimModel, type SimRow } from "./similarity.ts";
 import type { Cell } from "./workbook.ts";
 
 export type PublishState = {
@@ -89,9 +89,9 @@ export async function similarityInputs(rpc: Rpc): Promise<{ firms: SimFirm[]; in
 }
 
 /** Rewrites the lookalike lists of `firmIds` (A side). */
-export async function writeLookalikes(rpc: Rpc, firmIds: string[], version: string, computedOn: string, model?: Awaited<ReturnType<typeof buildModel>>) {
+export async function writeLookalikes(rpc: Rpc, firmIds: string[], version: string, computedOn: string, model?: SimModel) {
   if (!firmIds.length) return { firms: 0, rows: 0 };
-  const built = model ?? (await similarityInputs(rpc).then(({ firms, investments }) => buildModel(firms, investments)));
+  const built: SimModel = model ?? (await similarityInputs(rpc).then(({ firms, investments }) => buildModel(firms, investments)));
   let rows = 0;
   for (let start = 0; start < firmIds.length; start += 200) {
     const group = firmIds.slice(start, start + 200);
@@ -131,7 +131,7 @@ export function describe(state: PublishState): string {
   const kinds = new Map<string, number>();
   for (const entry of state.applied) kinds.set(KIND_LABEL[entry.kind] ?? entry.kind, (kinds.get(KIND_LABEL[entry.kind] ?? entry.kind) ?? 0) + 1);
   const parts = [
-    `${state.applied.length} staged batch${state.applied.length === 1 ? "" : "es"} merged (${[...kinds].map(([kind, count]) => `${kind} ${count}`).join(", ")})`,
+    `${state.applied.length} staged batch${state.applied.length === 1 ? "" : "es"} merged (${Array.from(kinds).map(([kind, count]) => `${kind} ${count}`).join(", ")})`,
     `${sum("inserted")} rows added`,
     `${sum("filled")} empty fields filled`,
   ];

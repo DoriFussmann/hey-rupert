@@ -77,7 +77,7 @@ export async function addFirm(
     return { ok: false, error: strong.length ? "This firm is already in the database: update it instead." : "A firm with this name exists. Check it is a different fund, then confirm.", found };
   }
   const id = String(await rpc("fdb_next_id", { p_series: "F" }));
-  const values = { ...valuesOf(FIRM_EDITABLE, fields), firm_id: id, source: clean(input.source) };
+  const values: Record<string, string | null> = { ...valuesOf(FIRM_EDITABLE, fields), firm_id: id, source: clean(input.source) };
   const domain = clean(fields.Website) ? domainOf(String(fields.Website)) : "";
   if (domain) values.website_domain = domain;
   const rows: StagedRow[] = [{ tab: "fdb_firms", action: "insert", values }];
@@ -322,7 +322,7 @@ export async function mergeFirms(rpc: Rpc, by: string, input: { from: string; in
 export async function linkInvestors(rpc: Rpc, by: string, input: { firmId: string; rows: number[] }): Promise<FlowResult> {
   const firm = (await findFirm(rpc, { firmId: input.firmId })).find((entry) => entry.matchedBy === "FirmID");
   if (!firm) return { ok: false, error: "Unknown firm." };
-  const rows = [...new Set(input.rows.filter((id) => Number.isInteger(id) && id > 0))];
+  const rows = Array.from(new Set(input.rows.filter((id) => Number.isInteger(id) && id > 0)));
   if (!rows.length) return { ok: false, error: "Pick at least one name-only row." };
   const batchId = await stage(rpc, "link", `Link ${rows.length} name-only investor row${rows.length === 1 ? "" : "s"} to ${firm.name} (${firm.id})`, `Linked by ${by}`, by,
     rows.map((id) => ({ tab: "fdb_round_investors", action: "link" as const, target_key: String(id), values: { firm_id: firm.id } })));

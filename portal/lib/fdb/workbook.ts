@@ -1,8 +1,9 @@
 // Reading and writing the multi-tab Funds Database workbook (v13 shape).
 // No "server-only" so tests can run it; it needs Node (exceljs, streams).
 
-import { PassThrough, Readable } from "node:stream";
+import { PassThrough } from "node:stream";
 import ExcelJS from "exceljs";
+import JSZip from "jszip";
 import { TABS, TAB_ORDER, columnName, type TabDef, type TabName } from "./tabs.ts";
 
 /** A cell is text, or null when empty. */
@@ -10,45 +11,96 @@ export type Cell = string | null;
 export type Sheet = { header: string[]; rows: Cell[][] };
 export type Book = Partial<Record<string, Sheet>>;
 
-function cellText(value: ExcelJS.CellValue): Cell {
-  if (value == null) return null;
-  let text: string;
-  if (typeof value === "string") text = value;
-  else if (typeof value === "number") text = String(value);
-  else if (typeof value === "boolean") text = value ? "Yes" : "No";
-  else if (value instanceof Date) text = value.toISOString().slice(0, 10);
-  else if (typeof value === "object" && "richText" in value && Array.isArray(value.richText)) text = value.richText.map((part) => part.text).join("");
-  else if (typeof value === "object" && "text" in value && value.text != null) text = String(value.text);
-  else if (typeof value === "object" && "result" in value) return cellText(value.result as ExcelJS.CellValue);
-  else if (typeof value === "object" && "error" in value) return null;
-  else text = String(value);
-  return text === "" ? null : text;
+const ENTITY: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+
+function unescape(text: string): string {
+  return text.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (whole, code: string) => {
+    if (code[0] === "#") return String.fromCodePoint(code[1] === "x" || code[1] === "X" ? parseInt(code.slice(2), 16) : parseInt(code.slice(1), 10));
+    return ENTITY[code.toLowerCase()] ?? whole;
+  });
 }
 
-/** Reads every sheet of the workbook as text cells (null when empty). */
-export async function readBook(buffer: Buffer): Promise<Book> {
-  const reader = new ExcelJS.stream.xlsx.WorkbookReader(Readable.from(buffer), {
-    sharedStrings: "cache",
-    hyperlinks: "ignore",
-    styles: "ignore",
-    worksheets: "emit",
-    entries: "ignore",
-  });
+/** The text of an <si> or <is> element: its <t> parts joined (rich text runs included, phonetic runs left out). */
+function runText(xml: string): string {
+  const clean = xml.replace(/<rPh\b[\s\S]*?<\/rPh>/g, "");
+  let out = "";
+  for (const match of Array.from(clean.matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g))) out += unescape(match[1] ?? "");
+  return out;
+}
+
+/** "A1" → 0, "AB7" → 27. */
+function columnIndex(ref: string): number {
+  let index = 0;
+  for (const char of Array.from(ref.replace(/\d+$/, "").toUpperCase())) index = index * 26 + (char.charCodeAt(0) - 64);
+  return index - 1;
+}
+
+function attr(tag: string, name: string): string | null {
+  const match = tag.match(new RegExp(`\\s${name}="([^"]*)"`));
+  return match ? match[1] : null;
+}
+
+/**
+ * Reads every sheet of the workbook as text cells (null when empty), in tab
+ * order. A small reader of the xlsx parts (zip, workbook, relationships,
+ * shared strings, sheets): unlike exceljs's streaming reader, the result does
+ * not depend on the order of the parts in the file (that reader dropped tabs
+ * of workbooks written by a streamed writer, this portal's exports included).
+ * Booleans read as Yes / No; any other cell as its stored text.
+ */
+export async function readBook(input: Buffer): Promise<Book> {
+  const zip = await JSZip.loadAsync(input);
+  const read = async (path: string) => {
+    const file = zip.file(path);
+    return file ? file.async("string") : null;
+  };
+  const workbook = await read("xl/workbook.xml");
+  if (!workbook) throw new Error("Not an .xlsx workbook (no xl/workbook.xml).");
+  const rels = (await read("xl/_rels/workbook.xml.rels")) ?? "";
+  const targets = new Map<string, string>();
+  for (const match of Array.from(rels.matchAll(/<Relationship\b[^>]*>/g))) {
+    const id = attr(match[0], "Id");
+    const target = attr(match[0], "Target");
+    if (id && target) targets.set(id, target.startsWith("/") ? target.slice(1) : `xl/${target.replace(/^\.\//, "")}`);
+  }
+  const shared: string[] = [];
+  const strings = await read("xl/sharedStrings.xml");
+  if (strings) for (const match of Array.from(strings.matchAll(/<si>([\s\S]*?)<\/si>|<si\/>/g))) shared.push(runText(match[1] ?? ""));
+
   const book: Book = {};
-  for await (const worksheet of reader) {
-    const name = String((worksheet as unknown as { name?: string }).name ?? "").trim();
+  for (const match of Array.from(workbook.matchAll(/<sheet\b[^>]*>/g))) {
+    const name = unescape(attr(match[0], "name") ?? "").trim();
+    const path = targets.get(attr(match[0], "r:id") ?? "") ?? "";
+    const xml = await read(path);
+    if (!name || !xml) continue;
     let header: string[] | null = null;
     const rows: Cell[][] = [];
-    for await (const row of worksheet) {
-      const values = (row.values as ExcelJS.CellValue[]) ?? [];
+    for (const rowMatch of Array.from(xml.matchAll(/<row\b[^>]*?(?:\/>|>([\s\S]*?)<\/row>)/g))) {
       const cells: Cell[] = [];
-      for (let index = 1; index < values.length; index += 1) cells.push(cellText(values[index]));
+      let next = 0;
+      for (const cellMatch of Array.from((rowMatch[1] ?? "").matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g))) {
+        const tag = ` ${cellMatch[1]}`;
+        const ref = attr(tag, "r");
+        const index = ref ? columnIndex(ref) : next;
+        next = index + 1;
+        const body = cellMatch[2] ?? "";
+        const type = attr(tag, "t");
+        const value = body.match(/<v>([\s\S]*?)<\/v>/)?.[1];
+        let text: string | null;
+        if (type === "s") text = value != null ? (shared[Number(value)] ?? null) : null;
+        else if (type === "inlineStr") text = runText(body.match(/<is>([\s\S]*?)<\/is>/)?.[1] ?? "");
+        else if (type === "b") text = value == null ? null : value === "1" ? "Yes" : "No";
+        else if (type === "e") text = null;
+        else text = value != null ? unescape(value) : null;
+        cells[index] = text === "" ? null : text;
+      }
       if (!header) {
-        header = cells.map((cell) => (cell ?? "").trim());
+        header = Array.from({ length: cells.length }, (_, index) => (cells[index] ?? "").trim());
         while (header.length && header[header.length - 1] === "") header.pop();
         continue;
       }
-      const aligned = header.map((_, index) => cells[index] ?? null);
+      const width = header.length;
+      const aligned = Array.from({ length: width }, (_, index) => cells[index] ?? null);
       if (aligned.every((cell) => cell === null)) continue;
       rows.push(aligned);
     }
@@ -137,7 +189,7 @@ export async function writeBook(sheets: { name: string; header: string[]; rows: 
     const head = worksheet.addRow(sheet.header);
     head.font = { bold: true };
     head.commit();
-    for (const row of sheet.rows) worksheet.addRow(row.map((cell) => (cell === "" ? null : cell))).commit();
+    for (const row of Array.from(sheet.rows)) worksheet.addRow(row.map((cell: Cell) => (cell === "" ? null : cell))).commit();
     worksheet.commit();
   }
   await writer.commit();

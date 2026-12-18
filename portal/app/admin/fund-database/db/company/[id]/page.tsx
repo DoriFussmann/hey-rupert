@@ -7,6 +7,7 @@ import { fdbRead } from "@/lib/fdb/read-server";
 import { errorText } from "@/lib/fdb/server";
 import { TABS as TAB_DEFS, columnName } from "@/lib/fdb/tabs";
 import { createServiceClient } from "@/lib/supabase/admin";
+import { AiFill } from "@/app/admin/fund-database/db/ai-fill";
 import { DbNav, Investors, Section, card, money, n, roundDate, td, th } from "@/app/admin/fund-database/db/ui";
 
 // One company: its fields, every round with every investor, and the clients it
@@ -17,12 +18,12 @@ const COMPANY_DEF = TAB_DEFS.find((tab) => tab.name === "Companies")!;
 
 export default async function CompanyPage({ params }: { params: { id: string } }) {
   await requireAdmin();
-  if (!isServiceRoleConfigured()) return <p className="text-body-sm text-danger">Service role key is not configured.</p>;
+  if (!isServiceRoleConfigured()) return <p className="text-body-sm text-error">Service role key is not configured.</p>;
   let data;
   try {
     data = await fdbRead(createServiceClient()).company(decodeURIComponent(params.id));
   } catch (err) {
-    return <p className="text-body-sm text-danger">{errorText(err)}</p>;
+    return <p className="text-body-sm text-error">{errorText(err)}</p>;
   }
   if (!data) notFound();
   const company = data.company;
@@ -50,6 +51,9 @@ export default async function CompanyPage({ params }: { params: { id: string } }
             );
           })}
         </dl>
+      </div>
+      <div className="mt-md">
+        <AiFill kind="company" keys={[String(company.company_id)]} compact />
       </div>
       <Section title="Rounds" note="Every investor recorded in each round: leads first, then firms in the database, then name-only investors.">
         <div className={`${card} overflow-x-auto`}>
