@@ -28,7 +28,7 @@
 --     public.fdb_firm_page, public.fdb_company_page, public.fdb_find_firm, public.fdb_pick_firms, public.fdb_find_contact,
 --     public.fdb_find_company, public.fdb_date_end, public.fdb_find_round, public.fdb_search_name_only, public.fdb_fx,
 --     public.fdb_stage, public.fdb_discard_batch, public.fdb_version_firms, public.fdb_similarity_inputs,
---     public.fdb_ai_attempt, public.fdb_value_list, public.fdb_ai_targets, public.fdb_accept_direct,
+--     public.fdb_ai_attempt, public.fdb_value_list, public.fdb_ai_targets, public.fdb_accept_direct, public.fdb_safe_date,
 --     public.fdb_touch, public.fdb_guard_audit, public.fdb_guard_delete, public.fdb_val,
 --     public.fdb_set_value, public.fdb_derived_diff, public.fdb_log_update, public.fdb_context cascade;
 
@@ -105,6 +105,7 @@ create index if not exists fdb_batches_status on public.fdb_batches (status, cre
 --   action update: values hold columns for the row named by target_key.
 --     mode 'fill' (default): empty fields are filled, a different value goes to review.
 --     mode 'set': a person's edit of that field in the portal; it wins and is logged.
+--     mode 'append': each value is added to a "; "-separated list (Name Variants) unless already in it.
 --   action link: a name-only round-investor row (target_key = its id) gets values.firm_id.
 --   action merge: firm target_key is merged into values.survivor.
 create table if not exists public.fdb_staged (
@@ -114,7 +115,7 @@ create table if not exists public.fdb_staged (
   tab text not null check (tab in ('fdb_firms', 'fdb_contacts', 'fdb_companies', 'fdb_rounds', 'fdb_round_investors',
     'fdb_clients', 'fdb_client_comparables', 'fdb_match_log', 'fdb_outcomes')),
   action text not null check (action in ('insert', 'update', 'link', 'merge')),
-  mode text not null default 'fill' check (mode in ('fill', 'set')),
+  mode text not null default 'fill' check (mode in ('fill', 'set', 'append')),
   target_key text,
   "values" jsonb not null default '{}'::jsonb,
   -- Why the value is proposed (AI source, the person's note, …).
@@ -276,6 +277,19 @@ create or replace function public.fdb_context(p_version text, p_batch uuid, p_ac
     set_config('fdb.action', coalesce(p_action, ''), true), set_config('fdb.by', coalesce(p_by, ''), true);
 $$;
 
+-- A real calendar date from YYYY-MM-DD text, else null (2024-02-30 is null).
+create or replace function public.fdb_safe_date(p_text text) returns date language plpgsql immutable as $$
+declare
+  d date;
+begin
+  if p_text is null or p_text !~ '^\d{4}-\d{2}-\d{2}$' then return null; end if;
+  d := to_date(p_text, 'YYYY-MM-DD');
+  if to_char(d, 'YYYY-MM-DD') <> p_text then return null; end if;
+  return d;
+exception when others then
+  return null;
+end $$;
+
 -- ---------------------------------------------------------------------------
 -- Allowed tables (every dynamic statement checks against this list).
 
@@ -367,7 +381,7 @@ returns table (tab text, target_key text, column_name text, current_value text, 
 language sql stable as $$
   with rnd as (
     select r.round_id, r.company_id, r.date,
-      case when r.date ~ '^\d{4}-\d{2}-\d{2}$' then r.date::date end as d
+      public.fdb_safe_date(r.date) as d
     from public.fdb_rounds r
   ),
   firm_rounds as (
@@ -438,6 +452,13 @@ declare
   key_col text;
 begin
   perform public.fdb_context(p_version, null, 'derived', 'publish');
+  -- Name copies on linking tables follow their ID (Guide 8.6 step 2).
+  update public.fdb_round_investors i set firm_name = f.firm_name from public.fdb_firms f where f.firm_id = i.firm_id and i.firm_name <> f.firm_name;
+  update public.fdb_rounds r set company_name = c.company_name from public.fdb_companies c where c.company_id = r.company_id and r.company_name <> c.company_name;
+  update public.fdb_round_investors i set company_name = r.company_name from public.fdb_rounds r where r.round_id = i.round_id and i.company_name is distinct from r.company_name;
+  update public.fdb_firm_similarity s set firm_a = f.firm_name from public.fdb_firms f where f.firm_id = s.firm_id_a and s.firm_a is distinct from f.firm_name;
+  update public.fdb_firm_similarity s set firm_b = f.firm_name from public.fdb_firms f where f.firm_id = s.firm_id_b and s.firm_b is distinct from f.firm_name;
+  update public.fdb_client_comparables cc set company = c.company_name from public.fdb_companies c where c.company_id = cc.company_id and cc.company is distinct from c.company_name;
   for rec in select * from public.fdb_derived_diff(p_build) loop
     key_col := case rec.tab when 'fdb_firms' then 'firm_id' when 'fdb_rounds' then 'round_id' else 'company_id' end;
     execute format('update public.%I set %I = $1 where %I = $2', rec.tab, rec.column_name, key_col)
@@ -481,7 +502,10 @@ begin
   checks := checks || jsonb_build_object('check', 'Client Comparables IDs exist in Clients and Companies', 'expected', 0, 'found', n);
 
   select count(*) into n from (
-    select round_id, coalesce(firm_id, 'name:' || lower(firm_name)) from public.fdb_round_investors group by 1, 2 having count(*) > 1) d;
+    select round_id, coalesce(firm_id, 'name:' || lower(firm_name)) from public.fdb_round_investors group by 1, 2 having count(*) > 1
+    union all
+    select a.round_id, a.firm_id from public.fdb_round_investors a join public.fdb_round_investors b
+      on a.round_id = b.round_id and a.firm_id is not null and b.firm_id is null and lower(a.firm_name) = lower(b.firm_name)) d;
   checks := checks || jsonb_build_object('check', 'Duplicate RoundID + FirmID (or name) in Round Investors', 'expected', 0, 'found', n);
 
   select count(*), coalesce(jsonb_agg(jsonb_build_array(tab, target_key, column_name, current_value, computed_value)) filter (where rn <= 10), '[]')
@@ -490,7 +514,7 @@ begin
   checks := checks || jsonb_build_object('check', 'Derived fields equal their recomputation', 'expected', 0, 'found', n, 'sample', sample);
 
   select count(*) into n from public.fdb_rounds
-  where (date is not null and (date !~ '^\d{4}-\d{2}-\d{2}$' or date_precision is null or date_precision not in ('Day', 'Month', 'Year')))
+  where (date is not null and (public.fdb_safe_date(date) is null or date_precision is null or date_precision not in ('Day', 'Month', 'Year')))
      or (date is null and date_precision is not null);
   checks := checks || jsonb_build_object('check', 'Round dates are YYYY-MM-DD with Date Precision set', 'expected', 0, 'found', n);
 
@@ -601,6 +625,37 @@ begin
       when 'fdb_firms' then 'firm_id' when 'fdb_contacts' then 'contact_id' when 'fdb_companies' then 'company_id'
       when 'fdb_rounds' then 'round_id' when 'fdb_clients' then 'client_id' else 'id' end;
 
+    -- A round date must be a real date with its precision.
+    if s.tab = 'fdb_rounds' and s."values" ? 'date' and s."values" ->> 'date' is not null
+      and (public.fdb_safe_date(s."values" ->> 'date') is null or coalesce(s."values" ->> 'date_precision', '') not in ('Day', 'Month', 'Year')) then
+      update public.fdb_staged set status = 'skipped', outcome = 'Not a real date: ' || (s."values" ->> 'date') where id = s.id;
+      skipped := skipped + 1;
+      notes := notes || to_jsonb('Skipped: ' || (s."values" ->> 'date') || ' is not a real date');
+      continue;
+    end if;
+    -- A partner that is not a contact is left out, not refused.
+    if s.tab = 'fdb_round_investors' and s."values" ->> 'partner_contact_id' is not null
+      and not exists (select 1 from public.fdb_contacts where contact_id = s."values" ->> 'partner_contact_id') then
+      s."values" := s."values" - 'partner_contact_id';
+      notes := notes || to_jsonb('Partner ContactID not found, left empty');
+    end if;
+    -- A parent that is not there (its batch was discarded): the row is skipped, with the reason.
+    if s.action = 'insert' and (
+      (s.tab = 'fdb_contacts' and not exists (select 1 from public.fdb_firms where firm_id = s."values" ->> 'firm_id'))
+      or (s.tab = 'fdb_rounds' and not exists (select 1 from public.fdb_companies where company_id = s."values" ->> 'company_id'))
+      or (s.tab = 'fdb_round_investors' and (not exists (select 1 from public.fdb_rounds where round_id = s."values" ->> 'round_id')
+        or (s."values" ->> 'firm_id' is not null and not exists (select 1 from public.fdb_firms where firm_id = s."values" ->> 'firm_id'))))) then
+      update public.fdb_staged set status = 'skipped', outcome = 'Its firm, company or round is not in the database' where id = s.id;
+      skipped := skipped + 1;
+      notes := notes || to_jsonb('Skipped a ' || s.tab || ' row: its firm, company or round is not in the database');
+      continue;
+    end if;
+    if s.action = 'link' and not exists (select 1 from public.fdb_firms where firm_id = s."values" ->> 'firm_id') then
+      update public.fdb_staged set status = 'skipped', outcome = 'Firm not in the database' where id = s.id;
+      skipped := skipped + 1;
+      continue;
+    end if;
+
     if s.action = 'insert' then
       key_val := s."values" ->> key_col;
       exists_row := false;
@@ -613,6 +668,16 @@ begin
           and ((s."values" ->> 'firm_id' is not null and r.firm_id = s."values" ->> 'firm_id')
             or (s."values" ->> 'firm_id' is null and r.firm_id is null and lower(r.firm_name) = lower(s."values" ->> 'firm_name'))))
         into exists_row;
+        -- The firm is in the round already as a name-only row of the same name: that row is linked instead.
+        if not exists_row and s."values" ->> 'firm_id' is not null then
+          select r.id into ri from public.fdb_round_investors r
+          where r.round_id = s."values" ->> 'round_id' and r.firm_id is null and lower(r.firm_name) = lower(s."values" ->> 'firm_name') limit 1;
+          if ri.id is not null then
+            perform public.fdb_set_value('fdb_round_investors', 'id', ri.id::text, 'firm_id', s."values" ->> 'firm_id', p_version, p_batch, 'link', p_by);
+            perform public.fdb_set_value('fdb_round_investors', 'id', ri.id::text, 'linked_by', 'Linked on add', p_version, p_batch, 'link', p_by);
+            exists_row := true;
+          end if;
+        end if;
         if exists_row then
           -- Already there: only upgrade Lead / Follow-on.
           for ri in select r.id, r.lead, r.follow_on from public.fdb_round_investors r where r.round_id = s."values" ->> 'round_id'
@@ -668,6 +733,11 @@ begin
         if cur is null or cur = '' then
           perform public.fdb_set_value(s.tab, key_col, s.target_key, col, val, p_version, p_batch, 'fill', p_by);
           filled := filled + 1;
+        elsif s.mode = 'append' then
+          if not (lower(val) = any (select lower(trim(v)) from unnest(string_to_array(cur, ';')) v)) then
+            perform public.fdb_set_value(s.tab, key_col, s.target_key, col, cur || '; ' || val, p_version, p_batch, 'append', p_by);
+            filled := filled + 1;
+          end if;
         elsif s.mode = 'set' then
           perform public.fdb_set_value(s.tab, key_col, s.target_key, col, val, p_version, p_batch, 'set', p_by);
           set_count := set_count + 1;
@@ -715,12 +785,18 @@ begin
         perform public.fdb_set_value('fdb_contacts', 'contact_id', ri.contact_id, 'firm_id', survivor, p_version, p_batch, 'merge', p_by);
       end loop;
       -- Round investors move; a row is removed only where the survivor is already in that round.
-      for ri in select id, round_id, lead, follow_on from public.fdb_round_investors where firm_id = s.target_key loop
+      for ri in select id, round_id, lead, follow_on, partner_contact_id, note, original_v11_text, firm_name
+        from public.fdb_round_investors where firm_id = s.target_key loop
         if exists (select 1 from public.fdb_round_investors where round_id = ri.round_id and firm_id = survivor) then
-          if ri.lead = 'Yes' then
-            perform public.fdb_context(p_version, p_batch, 'merge', p_by);
-            update public.fdb_round_investors set lead = 'Yes' where round_id = ri.round_id and firm_id = survivor and lead is distinct from 'Yes';
-          end if;
+          -- The survivor's row keeps what the removed row knew: lead, follow-on, partner, and a note with its text.
+          perform public.fdb_context(p_version, p_batch, 'merge', p_by);
+          update public.fdb_round_investors set
+            lead = case when ri.lead = 'Yes' then 'Yes' else lead end,
+            follow_on = coalesce(follow_on, ri.follow_on),
+            partner_contact_id = coalesce(partner_contact_id, ri.partner_contact_id),
+            note = nullif(concat_ws('; ', note, ri.note,
+              'Merged from ' || ri.firm_name || coalesce(' (v11 text: ' || ri.original_v11_text || ')', '')), '')
+          where round_id = ri.round_id and firm_id = survivor;
           insert into public.fdb_change_log (version, batch_id, tab, target_key, action, old_value, by_whom)
           select p_version, p_batch, 'fdb_round_investors', ri.id::text, 'merge: removed (survivor already in round)', to_jsonb(r)::text, p_by
           from public.fdb_round_investors r where r.id = ri.id;
@@ -773,10 +849,13 @@ declare
 begin
   select * into c from public.fdb_conflicts where id = p_id for update;
   if c.id is null or c.status <> 'open' then raise exception 'fdb: conflict % is not open', p_id; end if;
+  key_col := case c.tab
+    when 'fdb_firms' then 'firm_id' when 'fdb_contacts' then 'contact_id' when 'fdb_companies' then 'company_id'
+    when 'fdb_rounds' then 'round_id' when 'fdb_clients' then 'client_id' else 'id' end;
   if p_choice = 'replaced' then
-    key_col := case c.tab
-      when 'fdb_firms' then 'firm_id' when 'fdb_contacts' then 'contact_id' when 'fdb_companies' then 'company_id'
-      when 'fdb_rounds' then 'round_id' when 'fdb_clients' then 'client_id' else 'id' end;
+    if public.fdb_val(c.tab, key_col, c.target_key, c.column_name) is distinct from c.current_value then
+      raise exception 'fdb: this field changed since the conflict was found; reload and review again';
+    end if;
     perform public.fdb_set_value(c.tab, key_col, c.target_key, c.column_name, c.proposed_value, null, c.batch_id, 'review', p_by);
   elsif p_choice <> 'kept' then
     raise exception 'fdb: choice must be kept or replaced';
@@ -1133,10 +1212,10 @@ $$;
 
 -- The date range a round date stands for, given its precision.
 create or replace function public.fdb_date_end(p_date text, p_precision text) returns date language sql immutable as $$
-  select case when p_date !~ '^\d{4}-\d{2}-\d{2}$' then null
-    when p_precision = 'Year' then (p_date::date + interval '1 year' - interval '1 day')::date
-    when p_precision = 'Month' then (p_date::date + interval '1 month' - interval '1 day')::date
-    else p_date::date end
+  select case when public.fdb_safe_date(p_date) is null then null
+    when p_precision = 'Year' then (public.fdb_safe_date(p_date) + interval '1 year' - interval '1 day')::date
+    when p_precision = 'Month' then (public.fdb_safe_date(p_date) + interval '1 month' - interval '1 day')::date
+    else public.fdb_safe_date(p_date) end
 $$;
 
 -- Rounds: same company + round type + dates within 60 days (Date Precision
@@ -1154,14 +1233,18 @@ returns jsonb language sql stable as $$
   ),
   dated as (
     select c.*, greatest(0,
-      (p_date::date - public.fdb_date_end(c.date, c.precision)),
-      (c.date::date - public.fdb_date_end(p_date, coalesce(p_precision, 'Day')))) as gap
-    from cand c where c.date ~ '^\d{4}-\d{2}-\d{2}$' and coalesce(p_date, '') ~ '^\d{4}-\d{2}-\d{2}$'
+      (public.fdb_safe_date(p_date) - public.fdb_date_end(c.date, c.precision)),
+      (public.fdb_safe_date(c.date) - public.fdb_date_end(p_date, coalesce(p_precision, 'Day')))) as gap
+    from cand c where public.fdb_safe_date(c.date) is not null and public.fdb_safe_date(p_date) is not null
   )
   select case
-    when coalesce(p_date, '') ~ '^\d{4}-\d{2}-\d{2}$' and exists (select 1 from dated where gap <= 60) then
+    when public.fdb_safe_date(p_date) is not null and exists (select 1 from dated where gap <= 60) then
       (select jsonb_agg(jsonb_build_object('id', id, 'date', date, 'precision', precision, 'amount', amount, 'currency', currency,
         'staged', staged, 'matchedBy', 'Same company, round and date within 60 days') order by gap) from dated where gap <= 60)
+    -- An undated mention joins the only dated round of that type (Guide 5.4), or the only round when none is dated.
+    when coalesce(p_date, '') = '' and (select count(*) from cand where date is not null) = 1 then
+      (select jsonb_agg(jsonb_build_object('id', id, 'date', date, 'precision', precision, 'amount', amount, 'currency', currency,
+        'staged', staged, 'matchedBy', 'The only dated round of this type for the company')) from cand where date is not null)
     when (select count(*) from cand) = 1 and (coalesce(p_date, '') = '' or (select date from cand) is null) then
       (select jsonb_agg(jsonb_build_object('id', id, 'date', date, 'precision', precision, 'amount', amount, 'currency', currency,
         'staged', staged, 'matchedBy', 'The only round of this type for the company')) from cand)
@@ -1202,7 +1285,22 @@ end $$;
 
 -- A staged batch dropped before publishing (kept, marked discarded).
 create or replace function public.fdb_discard_batch(p_batch uuid, p_by text) returns void language plpgsql as $$
+declare
+  blocking text;
 begin
+  -- Another staged batch that uses a firm, contact, company or round this batch adds must be discarded first.
+  select string_agg(distinct b.title, '; ') into blocking
+  from public.fdb_staged mine
+  join public.fdb_staged other on other.batch_id <> p_batch and other.status = 'staged'
+  join public.fdb_batches b on b.id = other.batch_id
+  where mine.batch_id = p_batch and mine.status = 'staged' and mine.action = 'insert'
+    and ((mine.tab = 'fdb_firms' and (other."values" ->> 'firm_id' = mine."values" ->> 'firm_id' or other."values" ->> 'survivor' = mine."values" ->> 'firm_id'))
+      or (mine.tab = 'fdb_companies' and other."values" ->> 'company_id' = mine."values" ->> 'company_id')
+      or (mine.tab = 'fdb_rounds' and other."values" ->> 'round_id' = mine."values" ->> 'round_id')
+      or (mine.tab = 'fdb_contacts' and other."values" ->> 'partner_contact_id' = mine."values" ->> 'contact_id'));
+  if blocking is not null then
+    raise exception 'fdb: other staged changes use what this batch adds; discard them first: %', blocking;
+  end if;
   update public.fdb_batches set status = 'discarded', result = jsonb_build_object('discardedBy', p_by, 'at', now())
   where id = p_batch and status = 'staged';
   if not found then raise exception 'fdb: batch % is not staged', p_batch; end if;
@@ -1221,7 +1319,8 @@ create or replace function public.fdb_version_firms(p_version text) returns text
   )
   select coalesce(array_agg(distinct firm_id), '{}') from (
     select l.target_key as firm_id from public.fdb_change_log l
-    where l.version = p_version and l.tab = 'fdb_firms'
+    where (l.version = p_version or (l.version is null and l.at > coalesce((select max(finished_at) from public.fdb_versions where status = 'published'), '-infinity')))
+      and l.tab = 'fdb_firms'
       and (l.action = 'insert' or l.column_name in ('stage', 'region', 'type_of_firm', 'industry_self_declared', 'vertical_self_declared',
         'fund_description', 'portfolio_sectors', 'firm_name', 'activity_status'))
     union
@@ -1374,7 +1473,7 @@ begin
     'fdb_find_round(text, text, text, text)', 'fdb_search_name_only(text)', 'fdb_fx()', 'fdb_stage(text, text, text, text, text, jsonb)',
     'fdb_discard_batch(uuid, text)', 'fdb_version_firms(text)', 'fdb_similarity_inputs(integer, integer)',
     'fdb_ai_attempt(text, text, text, boolean, text)', 'fdb_value_list(text)', 'fdb_ai_targets(text, text, text[], integer)',
-    'fdb_accept_direct(text)'] loop
+    'fdb_accept_direct(text)', 'fdb_safe_date(text)'] loop
     execute format('revoke all on function public.%s from public', f);
     if exists (select 1 from pg_roles where rolname = 'service_role') then
       execute format('grant execute on function public.%s to service_role', f);

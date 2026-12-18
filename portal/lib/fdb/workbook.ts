@@ -4,7 +4,7 @@
 import { PassThrough } from "node:stream";
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
-import { TABS, TAB_ORDER, columnName, type TabDef, type TabName } from "./tabs.ts";
+import { TABS, TAB_ORDER, columnName, exportHeaders, type TabDef, type TabName } from "./tabs.ts";
 
 /** A cell is text, or null when empty. */
 export type Cell = string | null;
@@ -24,7 +24,7 @@ function unescape(text: string): string {
 function runText(xml: string): string {
   const clean = xml.replace(/<rPh\b[\s\S]*?<\/rPh>/g, "");
   let out = "";
-  for (const match of Array.from(clean.matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g))) out += unescape(match[1] ?? "");
+  for (const match of Array.from(clean.matchAll(/<t(?:\s[^>]*?)?(?:\/>|>([\s\S]*?)<\/t>)/g))) out += unescape(match[1] ?? "");
   return out;
 }
 
@@ -119,7 +119,12 @@ export function shapeProblems(book: Book): string[] {
       continue;
     }
     const expected = def.headers.join(" | ");
-    const found = sheet.header.join(" | ");
+    // An export of the tables carries (Source,) Added In, First Added, Last Updated after v13's columns: those are read past.
+    const extras = exportHeaders(def).slice(def.headers.length);
+    const own = sheet.header.length > def.headers.length && sheet.header.slice(def.headers.length).every((header) => extras.includes(header))
+      ? sheet.header.slice(0, def.headers.length)
+      : sheet.header;
+    const found = own.join(" | ");
     if (expected !== found) {
       const missing = def.headers.filter((header) => !sheet.header.includes(header));
       const extra = sheet.header.filter((header) => !def.headers.includes(header));

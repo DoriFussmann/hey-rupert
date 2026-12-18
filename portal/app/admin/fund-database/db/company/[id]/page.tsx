@@ -13,6 +13,8 @@ import { DbNav, Investors, Section, card, money, n, roundDate, td, th } from "@/
 // One company: its fields, every round with every investor, and the clients it
 // is a comparable for.
 export const dynamic = "force-dynamic";
+// Fill with AI runs in server actions on this page (up to two and a half minutes).
+export const maxDuration = 300;
 
 const COMPANY_DEF = TAB_DEFS.find((tab) => tab.name === "Companies")!;
 

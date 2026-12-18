@@ -125,6 +125,7 @@ export async function publishStep(): Promise<Result<{ state: PublishState; done:
     let state: PublishState;
     if (!open) {
       if (!staging.batches.length) return { ok: false, error: "Nothing is staged." };
+      // Numbered after the last version of any status.
       // Numbered after the last version of any status: a failed version keeps its number.
       state = await applyStep(access.rpc, access.email, { version: nextVersion(staging.versions[0]?.version ?? null), build: today(), batches: staging.batches });
       await saveState(access, state);
@@ -140,7 +141,7 @@ export async function publishStep(): Promise<Result<{ state: PublishState; done:
       return { ok: true, state, done: false };
     }
     state = saved as PublishState;
-    if (state.step === "applied") {
+    if (state.step === "applied" || state.step === "failed") {
       if (staging.batches.length) {
         // Batches staged while the publish waited go into this version too.
         state = await applyStep(access.rpc, access.email, { version: state.version, build: state.build, batches: staging.batches, resume: state.applied });
@@ -150,6 +151,7 @@ export async function publishStep(): Promise<Result<{ state: PublishState; done:
       return { ok: true, state, done: false };
     }
     state = await exportStep(access.rpc, storageFiles(access.supabase), `${FDB_FOLDER}/versions`, state, writeBook);
+    if (state.step === "failed") await saveState(access, state);
     revalidatePath(PATH);
     return { ok: true, state, done: true };
   } catch (err) {

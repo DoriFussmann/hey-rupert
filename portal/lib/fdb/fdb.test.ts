@@ -147,6 +147,9 @@ test("dates, amounts and partner titles typed in the add forms", () => {
   assert.deepEqual(readDate("2026-03"), { date: "2026-03-01", precision: "Month" });
   assert.deepEqual(readDate("2026-03-14"), { date: "2026-03-14", precision: "Day" });
   assert.deepEqual(readDate("March 2026"), { date: null, precision: null });
+  assert.deepEqual(readDate("2024-02-30"), { date: null, precision: null });
+  assert.deepEqual(readDate("2024-13"), { date: null, precision: null });
+  assert.deepEqual(readDate("2024-02-29"), { date: "2024-02-29", precision: "Day" });
   assert.equal(readAmount("2.5M"), "2500000");
   assert.equal(readAmount("$750k"), "750000");
   assert.equal(readAmount("1,200,000"), "1200000");

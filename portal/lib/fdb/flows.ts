@@ -10,7 +10,7 @@ import { TABS, columnName } from "./tabs.ts";
 
 export type Found = { id: string; name: string; matchedBy: string; staged: boolean; [key: string]: unknown };
 export type FlowResult = { ok: true; batchId: string; ids: Record<string, string> } | { ok: false; error: string; found?: Found[] };
-type StagedRow = { tab: string; action: "insert" | "update" | "link" | "merge"; mode?: "fill" | "set"; target_key?: string; values: Record<string, string | null>; note?: string };
+type StagedRow = { tab: string; action: "insert" | "update" | "link" | "merge"; mode?: "fill" | "set" | "append"; target_key?: string; values: Record<string, string | null>; note?: string };
 
 const clean = (value: unknown) => {
   const text = typeof value === "string" ? value.trim() : value == null ? "" : String(value).trim();
@@ -152,6 +152,11 @@ export type DealInput = {
 export function readDate(text: string | null | undefined, precision?: string | null): { date: string | null; precision: string | null } {
   const value = clean(text);
   if (!value) return { date: null, precision: null };
+  const real = (iso: string) => {
+    const date = new Date(`${iso}T00:00:00Z`);
+    return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === iso;
+  };
+  if (/^\d{4}-\d{2}(-\d{2})?$/.test(value) && !real(value.length === 7 ? `${value}-01` : value)) return { date: null, precision: null };
   if (/^\d{4}$/.test(value)) return { date: `${value}-01-01`, precision: "Year" };
   if (/^\d{4}-\d{2}$/.test(value)) return { date: `${value}-01`, precision: "Month" };
   if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
@@ -203,7 +208,7 @@ export async function addDeal(rpc: Rpc, by: string, input: DealInput): Promise<F
       notes.push(`Company found by ${found[0].matchedBy}: ${found[0].name} (${companyId}).`);
       const variants = (found[0].variants ?? found[0].name).split(";").map((part) => part.trim()).filter(Boolean);
       if (!variants.some((variant) => variant.toLowerCase() === companyName.toLowerCase()) && !found[0].staged) {
-        rows.push({ tab: "fdb_companies", action: "update", mode: "set", target_key: companyId, values: { name_variants: [...variants, companyName].join("; ") }, note: "New spelling" });
+        rows.push({ tab: "fdb_companies", action: "update", mode: "append", target_key: companyId, values: { name_variants: companyName }, note: "New spelling" });
         notes.push(`“${companyName}” added to its Name Variants.`);
       }
       const fill = valuesOf(COMPANY_EDITABLE, input.company.fields ?? {});

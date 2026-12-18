@@ -14,6 +14,8 @@ import { CompanyLink, DbNav, FirmLink, Investors, Section, card, money, n, round
 // One firm on one page: every field, contacts, deals with every co-investor,
 // lookalikes, pending changes and history.
 export const dynamic = "force-dynamic";
+// Fill with AI runs in server actions on this page (up to two and a half minutes).
+export const maxDuration = 300;
 
 const FIRM_DEF = TAB_DEFS.find((tab) => tab.name === "Firms")!;
 const CONTACT_COLUMNS: [string, string][] = [

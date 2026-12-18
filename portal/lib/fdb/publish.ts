@@ -16,6 +16,7 @@ import type { Cell } from "./workbook.ts";
 export type PublishState = {
   version: string;
   build: string;
+  /** failed: the checks did not pass; the version stays open and Publish checks again. */
   step: "applied" | "checked" | "published" | "failed";
   applied: { batch: string; title: string; kind: string; result: Record<string, unknown> }[];
   derived: Record<string, number>;
@@ -155,7 +156,8 @@ export async function exportStep(
   const failed = (state.integrity ?? []).filter((check) => !check.ok);
   const what = describe(state);
   if (failed.length) {
-    await rpc("fdb_publish_finish", { p_version: state.version, p_status: "failed", p_what: what, p_file: null, p_details: { ...state, step: "failed" } });
+    // The version stays open: its changes are applied and logged; once the cause is fixed
+    // (Review, accepting direct changes), Publish runs the checks again and finishes it.
     return { ...state, step: "failed", what };
   }
   // The Changelog row goes in first so the exported workbook carries it.

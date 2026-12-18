@@ -24,7 +24,7 @@ function describeRow(row: BatchView["rows"][number]): string {
   return `New ${TAB_LABEL[row.tab] ?? row.tab}: ${what}`;
 }
 
-export function PublishPanel({ batches, latest }: { batches: BatchView[]; latest: string | null }) {
+export function PublishPanel({ batches, latest, publishing }: { batches: BatchView[]; latest: string | null; publishing: string | null }) {
   // `latest` is the last version of any status: the next one is numbered after it.
   const router = useRouter();
   const [busy, setBusy] = useState<string | null>(null);
@@ -66,8 +66,10 @@ export function PublishPanel({ batches, latest }: { batches: BatchView[]; latest
           workbook. Live matching does not read these tables.
         </p>
         <div className="mt-md flex flex-wrap items-center gap-sm">
-          <button type="button" className={primaryClass} disabled={!!busy || !batches.length} onClick={() => void publish()}>
-            Publish {n(batches.length)} Batch{batches.length === 1 ? "" : "es"} as v{latest ? nextLabel(latest) : "13.1"}
+          <button type="button" className={primaryClass} disabled={!!busy || (!batches.length && !publishing)} onClick={() => void publish()}>
+            {publishing
+              ? `Finish Publishing v${publishing}${batches.length ? ` (with ${n(batches.length)} more)` : ""}`
+              : `Publish ${n(batches.length)} Batch${batches.length === 1 ? "" : "es"} as v${latest ? nextLabel(latest) : "13.1"}`}
           </button>
           {busy ? <span className="text-body-sm text-secondary">{busy}</span> : null}
         </div>
@@ -114,7 +116,11 @@ function PublishResult({ state }: { state: PublishState }) {
   return (
     <div className="mt-md text-body-sm">
       <p className={state.step === "failed" ? "text-error" : "text-heading"}>
-        {state.step === "published" ? `v${state.version} published.` : state.step === "failed" ? `v${state.version} failed its checks.` : `v${state.version}: ${state.step}.`}
+        {state.step === "published"
+          ? `v${state.version} published.`
+          : state.step === "failed"
+            ? `v${state.version} did not pass its checks, so it is not published yet. Its changes are applied and logged; fix what is listed, then press Finish Publishing.`
+            : `v${state.version}: ${state.step}.`}
       </p>
       {state.what ? <p className="mt-xs text-secondary">{state.what}</p> : null}
       {state.integrity?.some((check) => !check.ok && check.check.startsWith("Every non-empty value")) ? (

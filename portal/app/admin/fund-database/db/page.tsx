@@ -303,7 +303,7 @@ export default async function FundsDatabasePage({ searchParams }: { searchParams
       } else if (tab === "add") {
         body = <AddPanel kind={one(searchParams, "kind")} />;
       } else if (tab === "staged") {
-        body = <PublishPanel batches={staging.batches} latest={staging.versions[0]?.version ?? null} />;
+        body = <PublishPanel batches={staging.batches} latest={staging.versions[0]?.version ?? null} publishing={staging.publishing?.version ?? null} />;
       } else if (tab === "review") {
         body = <ReviewPanel conflicts={staging.conflicts} />;
       } else {
