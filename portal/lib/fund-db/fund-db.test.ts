@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readIntake, tableToLines, textToTable } from "./intake.ts";
-import { buildDirectory, directoryDeals, directoryFacets, parseDeal, readAmount, searchContacts, searchFirms, suggest } from "./directory.ts";
+import { buildDirectory, directoryDeals, directoryFacets, groupRounds, parseDeal, readAmount, searchContacts, searchFirms, suggest } from "./directory.ts";
 import { compareVersions, describeComparison, isLaterVersion, versionLabelOfFile } from "./compare.ts";
 import { buildOverview, overviewMarkdown, readDeal, wholePercent } from "./overview.ts";
 import {
@@ -552,4 +552,24 @@ test("deals are read into date, amount, round and company", () => {
   const deals = directoryDeals(buildDirectory("11", v11Table));
   assert.deepEqual(deals.map((item) => item.company), ["Tano", "Griffin", "Lute"]);
   assert.equal(deals[0].fund, "Acme Ventures");
+});
+
+test("a round listed under several funds is one row with all its investors", () => {
+  const deal = (firmId: string, entry: string) => ({ firmId, fund: `Fund ${firmId}`, fundType: "VC", fundHq: "UK", fundStage: "", ...parseDeal(entry) });
+  const rounds = groupRounds([
+    deal("A", "Nov 2026, $4m Seed, Tano (lead)"),
+    deal("B", "2026, Seed, Tano"),
+    deal("C", "Seed, TANO"),
+    deal("B", "Oct 2024, Series C, Kite"),
+    deal("A", "Series D, Kite"),
+    deal("C", "Series D, Kite (follow-on)"),
+  ]);
+  assert.equal(rounds.length, 3);
+  const tano = rounds.find((round) => round.company === "Tano")!;
+  assert.equal(tano.date, "Nov 2026");
+  assert.equal(tano.amount, "$4m");
+  assert.deepEqual(tano.investors.map((investor) => [investor.firmId, investor.lead]), [["A", true], ["B", false], ["C", false]]);
+  // Series C and D are different rounds, though the charts group them.
+  const kite = rounds.filter((round) => round.company === "Kite");
+  assert.deepEqual(kite.map((round) => round.investors.map((investor) => investor.firmId).join()).sort(), ["A,C", "B"]);
 });
