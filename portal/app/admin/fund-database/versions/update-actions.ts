@@ -24,13 +24,14 @@ import {
   buildRows,
   enrichTargets,
   nextVersion,
+  rowsMissingKey,
   scanLines,
   versionProblems,
   type DbHealth,
   type EnrichScope,
   type UpdateLine,
 } from "@/lib/fund-db/scan";
-import { FIRM_COLUMNS, type HeaderTarget, type LineValues } from "@/lib/fund-db/schema";
+import { FIRM_COLUMNS, FUND_COLUMNS, hasRecordType, type HeaderTarget, type LineValues } from "@/lib/fund-db/schema";
 import { buildOverview, type DbOverview } from "@/lib/fund-db/overview";
 import { loadIndex, loadOverview, loadVersionTable, loadVersions, saveIndex, saveOverview } from "@/lib/fund-db/store-server";
 import { readSheet, rowsDigest, writeWorkbook } from "@/lib/fund-db/workbook";
@@ -202,7 +203,7 @@ export async function saveUpdateLine(
     const mine = before[position];
     if (mine.firm.kind === "new") {
       const key = mine.firm.key;
-      for (const column of FIRM_COLUMNS) {
+      for (const column of [...FIRM_COLUMNS, ...FUND_COLUMNS]) {
         if ((values[column] ?? "") === (mine.resolved[column] ?? "")) continue;
         for (const other of before) {
           if (other.index !== position && other.firm.kind === "new" && other.firm.key === key) {
@@ -242,7 +243,7 @@ export async function enrichUpdateStep(
 
   const { scans } = scanLines(update.lines, index.index);
   // A firm already looked up at this scope (or the wider one) is not asked again. One whose lookup failed is.
-  const pending = enrichTargets(scans, scope, UPDATE_AI_LINES).filter((target) => {
+  const pending = enrichTargets(scans, scope, UPDATE_AI_LINES, hasRecordType(index.index.header)).filter((target) => {
     const done = update.enrich[target.key];
     return !done || !done.ok || (done.scope === "required" && scope === "all");
   });
@@ -345,8 +346,6 @@ export async function applyUpdate(id: string): Promise<Result<{ label: string; a
   const back = await readSheet(workbook);
   if (!back.ok) return { ok: false, error: `The new version could not be read back. Nothing was added. ${back.error}` };
   const writtenIndex = buildIndex(next.label, back.table);
-  const at = (column: string) => back.table.header.indexOf(column);
-  const keyColumns = [at("FirmID"), at("Firm Name"), at("First Name"), at("Work Email")];
   const problems = versionProblems({
     base,
     written: {
@@ -354,7 +353,7 @@ export async function applyUpdate(id: string): Promise<Result<{ label: string; a
       records: back.table.rows.length,
       duplicateEmails: writtenIndex.health.duplicateEmails,
       baseDigest: rowsDigest(back.table.rows, base.records),
-      newRowsMissingKey: back.table.rows.slice(base.records).filter((row) => keyColumns.some((column) => !row[column])).length,
+      newRowsMissingKey: rowsMissingKey(back.table.header, back.table.rows.slice(base.records)),
     },
     added,
   });
@@ -373,9 +372,13 @@ export async function applyUpdate(id: string): Promise<Result<{ label: string; a
     }
   }
   if (stored.error) return { ok: false, error: `v${next.label} could not be stored: ${stored.error.message}. Nothing was added.` };
+  const contacts = added - built.overviews;
   const what =
-    `${added.toLocaleString("en-US")} record${added === 1 ? "" : "s"} from ${update.source}` +
-    (built.newFirms > 0 ? ` (${built.newFirms.toLocaleString("en-US")} new firm${built.newFirms === 1 ? "" : "s"}).` : ".");
+    `${contacts.toLocaleString("en-US")} record${contacts === 1 ? "" : "s"} from ${update.source}` +
+    (built.newFirms > 0
+      ? ` (${built.newFirms.toLocaleString("en-US")} new firm${built.newFirms === 1 ? "" : "s"}` +
+        (built.overviews > 0 ? `, each with its Overview row).` : ").")
+      : ".");
   const { data: last } = await supabase.from("fund_db_file_versions").select("seq").order("seq", { ascending: false }).limit(1).maybeSingle();
   const inserted = await supabase.from("fund_db_file_versions").insert({
     label: next.label,

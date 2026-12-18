@@ -1,11 +1,16 @@
-// The Fund Database schema: the 39 columns of the version workbook (v7.2),
-// what each is for, and how messy input is brought to it. Pure module.
+// The Fund Database schema: the columns of the version workbook, what each is
+// for, and how messy input is brought to it. Pure module.
 //
 // The stored workbook's header row is the source of truth; this file names the
 // columns the update flow needs to understand. A stored version whose header
 // lacks one of KEY_COLUMNS is refused.
+//
+// From v11 the workbook has two kinds of row (column Record Type): one Overview
+// row per fund, holding the fund's own data, and one Contact row per person.
+// Older versions (v1 to v10) have contact rows only and no Record Type column.
 
-export const DB_COLUMNS = [
+/** The 39 columns every version has (the v7.2 schema). */
+export const BASE_COLUMNS = [
   "FirmID", "Firm Name", "Type of Firm", "Region", "Year Founded", "Stage", "Financing", "Industry", "Vertical",
   "Geography", "Principal Contact", "Office Lead Contact", "Prefix", "First Name", "Middle Initial", "Last Name",
   "Suffix", "Title", "Work Email", "Work Phone", "Office Type", "Address 1", "Address 2", "City", "State", "Zip",
@@ -13,7 +18,34 @@ export const DB_COLUMNS = [
   "Contact Status", "Status Note", "Changed In",
 ] as const;
 
+/** "Overview" or "Contact". Set by the app. */
+export const RECORD_TYPE = "Record Type" as const;
+export const OVERVIEW_ROW = "Overview";
+export const CONTACT_ROW = "Contact";
+/** First Name and Title of an Overview row, so a list read by name still says what the row is. */
+export const OVERVIEW_NAME = "Fund Overview";
+
+/** The fund's own data: on its Overview row only (v11 on). */
+export const FUND_COLUMNS = [
+  "LinkedIn", "X / Twitter", "Business Model", "Cheque Min (GBP)", "Cheque Max (GBP)", "Leads Rounds", "Avg Deals per Year",
+  "Deals Recorded", "Last Fund Size", "Last Fund Announced", "Headcount", "Activity Status", "Fund Description", "Deals",
+  "Notable Co-investors", "Similar Firms", "FundFinder Profile", "FundFinder Validated", "Website Check",
+  "Website Checked On", "Portfolio Sectors",
+] as const;
+
+/** The person's own extra data: on Contact rows only (v11 on). */
+export const CONTACT_EXTRA_COLUMNS = ["Contact LinkedIn", "Email Check", "Email Checked On", "Person Research"] as const;
+
+/** Every column the app knows, in the v11 workbook's order of groups. */
+export const DB_COLUMNS = [...BASE_COLUMNS, RECORD_TYPE, ...FUND_COLUMNS, ...CONTACT_EXTRA_COLUMNS] as const;
+
 export type DbColumn = (typeof DB_COLUMNS)[number];
+export type FundColumn = (typeof FUND_COLUMNS)[number];
+
+/** Whether a workbook's header is the v11 layout (Overview and Contact rows). */
+export function hasRecordType(header: readonly string[]) {
+  return header.includes(RECORD_TYPE);
+}
 
 /** Columns the update flow cannot work without. */
 export const KEY_COLUMNS: readonly DbColumn[] = [
@@ -31,11 +63,14 @@ export const FIRM_COLUMNS: readonly DbColumn[] = [
 export const PERSON_COLUMNS: readonly DbColumn[] = [
   "Principal Contact", "Office Lead Contact", "Prefix", "First Name", "Middle Initial", "Last Name", "Suffix", "Title",
   "Work Email", "Work Phone", "Office Type", "Address 1", "Address 2", "City", "State", "Zip", "Country", "Phone",
-  "Fax", "Email",
+  "Fax", "Email", "Contact LinkedIn",
 ];
 
 /** Set by the app, never taken from an upload. */
-export const APP_COLUMNS: readonly DbColumn[] = ["FirmID", "Notes", "Firm Match", "Source", "Contact Status", "Status Note", "Changed In"];
+export const APP_COLUMNS: readonly DbColumn[] = [
+  "FirmID", "Notes", "Firm Match", "Source", "Contact Status", "Status Note", "Changed In", RECORD_TYPE,
+  "Website Check", "Website Checked On", "Email Check", "Email Checked On",
+];
 
 /** Hold several values, written "A; B; C" in alphabetical order. */
 export const MULTI_COLUMNS: readonly DbColumn[] = ["Stage", "Financing", "Industry", "Vertical", "Geography"];
@@ -45,10 +80,14 @@ export const LIST_COLUMNS: readonly DbColumn[] = ["Type of Firm", "Region", "Sta
 
 export const REQUIRED_RECORD: readonly DbColumn[] = ["Work Email", "First Name", "Firm Name", "Website"];
 /** Needed once per new firm. "Industry" stands for Industry or Vertical (at least one). */
-export const REQUIRED_NEW_FIRM: readonly DbColumn[] = ["Type of Firm", "Stage", "Financing", "Industry", "Geography"];
+export const REQUIRED_NEW_FIRM: readonly DbColumn[] = ["Type of Firm", "Stage", "Financing", "Industry", "Geography", "HQ Country"];
 export const ADDITIONAL: readonly DbColumn[] = [
-  "Last Name", "Title", "Vertical", "Year Founded", "City", "State", "Country", "HQ City", "HQ Country", "Region",
+  "Last Name", "Title", "Vertical", "Year Founded", "City", "State", "Country", "HQ City", "Region",
   "Principal Contact", "Office Lead Contact",
+];
+/** A new fund's own fields worth having (on its Overview row). Not mandatory; Fill All with AI looks for them. */
+export const RECOMMENDED_FUND: readonly DbColumn[] = [
+  "Fund Description", "Deals", "LinkedIn", "Leads Rounds", "Cheque Min (GBP)", "Cheque Max (GBP)",
 ];
 
 export const SIX_REGIONS = ["Africa", "Asia", "Europe", "Latin America", "Middle East", "North America"];
@@ -97,6 +136,14 @@ alias("Email", ["firm email", "general email", "firm inbox"]);
 alias("Middle Initial", ["middle", "middle name", "mi"]);
 alias("Prefix", ["salutation"]);
 alias("Country", ["person country"]);
+alias("LinkedIn", ["linkedin url", "firm linkedin", "fund linkedin", "company linkedin", "linkedin page"]);
+alias("X / Twitter", ["twitter", "x", "twitter url"]);
+alias("Fund Description", ["description", "about", "thesis", "investment thesis", "fund description"]);
+alias("Deals", ["recent deals", "portfolio", "investments", "recent investments", "portfolio companies"]);
+alias("Cheque Min (GBP)", ["cheque min", "check min", "min cheque", "min check", "minimum ticket"]);
+alias("Cheque Max (GBP)", ["cheque max", "check max", "max cheque", "max check", "maximum ticket"]);
+alias("Leads Rounds", ["leads", "lead investor", "leads deals"]);
+alias("Contact LinkedIn", ["person linkedin", "contact linkedin", "linkedin profile", "profile url"]);
 
 /** App columns a file already in the database's layout may carry. Changed In is always the app's. */
 export const CARRIED_COLUMNS: readonly DbColumn[] = ["Notes", "Firm Match", "Source", "Contact Status", "Status Note"];
@@ -108,7 +155,7 @@ export const CARRIED_COLUMNS: readonly DbColumn[] = ["Notes", "Firm Match", "Sou
 export function headerTarget(header: string): HeaderTarget | null {
   const exact = DB_COLUMNS.find((column) => column.toLowerCase() === header.trim().toLowerCase());
   const target = exact ?? ALIASES[looseKey(header)] ?? null;
-  return target === "Changed In" ? null : target;
+  return target === "Changed In" || target === RECORD_TYPE ? null : target;
 }
 
 /** A FirmID an upload may bring for a new firm: letters, then digits or letters, e.g. LND-0001, RUP-8ACE1A8F. */

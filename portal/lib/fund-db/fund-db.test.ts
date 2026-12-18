@@ -1,12 +1,23 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readIntake, tableToLines, textToTable } from "./intake.ts";
-import { buildOverview } from "./overview.ts";
-import { applyEnrichment, buildIndex, buildRows, enrichTargets, firmPrefix, nextVersion, scanLines, versionProblems } from "./scan.ts";
-import { DB_COLUMNS, domainOf, emailDomain, headerTarget, splitName, standardize, websiteValue } from "./schema.ts";
+import { compareVersions, describeComparison, isLaterVersion, versionLabelOfFile } from "./compare.ts";
+import { buildOverview, readDeal } from "./overview.ts";
+import {
+  applyEnrichment,
+  buildIndex,
+  buildRows,
+  enrichTargets,
+  firmPrefix,
+  nextVersion,
+  rowsMissingKey,
+  scanLines,
+  versionProblems,
+} from "./scan.ts";
+import { BASE_COLUMNS, DB_COLUMNS, domainOf, emailDomain, headerTarget, splitName, standardize, websiteValue } from "./schema.ts";
 import { readSheet, rowsDigest, writeWorkbook } from "./workbook.ts";
 
-const header = [...DB_COLUMNS] as string[];
+const header = [...BASE_COLUMNS] as string[];
 function record(values: Record<string, string>) {
   return header.map((column) => values[column] ?? "");
 }
@@ -28,7 +39,8 @@ const index = buildIndex("7.2", base);
 
 test("the index counts what the database holds", () => {
   assert.deepEqual(index.health, {
-    records: 4, firms: 3, columns: 39, missingColumns: [], duplicateEmails: 1, noEmail: 1, noFirstName: 0, blocked: 1, firmsMissingRequired: 1,
+    records: 4, contacts: 4, overviews: 0, firmsWithoutOverview: 0, firms: 3, columns: 39, missingColumns: [], duplicateEmails: 1, noEmail: 1,
+    noFirstName: 0, blocked: 1, firmsMissingRequired: 3,
   });
   assert.deepEqual(index.emails, ["ann@acme.vc", "bo@acme.vc"]);
   assert.deepEqual(index.lists.Stage, ["Buyout", "Pre-Seed", "Seed", "Series A"]);
@@ -89,7 +101,7 @@ test("lines are checked against the database", () => {
       { values: { "First Name": "Ann", "Last Name": "Lee", "Work Email": "ann.lee@acme.vc" } },
       { values: { "First Name": "Eve", "Work Email": "eve@acme.vc" } },
       { values: { "First Name": "Gil", "Work Email": "gil@north.vc", "Firm Name": "North", Stage: "Seed", "Type of Firm": "vc" } },
-      { values: { "First Name": "Hal", "Work Email": "hal@north.vc", Financing: "Equity", Industry: "Software", Geography: "Israel", Website: "north.vc" } },
+      { values: { "First Name": "Hal", "Work Email": "hal@north.vc", Financing: "Equity", Industry: "Software", Geography: "Israel", "HQ Country": "Israel", Website: "north.vc" } },
       { values: { "First Name": "Ida", "Work Email": "not-an-email", "Firm Name": "Old & Co" } },
     ],
     index,
@@ -123,7 +135,7 @@ test("a new firm without its required fields is not ready, and the admin's choic
   ];
   const { scans } = scanLines(lines, index);
   assert.equal(scans[0].status, "missing");
-  assert.deepEqual(scans[0].missingRequired, ["Website", "Type of Firm", "Stage", "Financing", "Industry or Vertical", "Geography"]);
+  assert.deepEqual(scans[0].missingRequired, ["Website", "Type of Firm", "Stage", "Financing", "Industry or Vertical", "Geography", "HQ Country"]);
   assert.deepEqual(scans[0].unknown, ["Stage: Mega round"]);
   assert.equal(scans[1].included, true);
 });
@@ -142,7 +154,7 @@ test("new records are appended in the schema, and the written file is proven sou
   const { scans } = scanLines(
     [
       { values: { "First Name": "Eve", "Work Email": "eve@acme.vc" } },
-      { values: { "First Name": "Gil", "Work Email": "gil@north.vc", "Firm Name": "North", Stage: "Seed", "Type of Firm": "vc", Financing: "Equity", Vertical: "ai", Geography: "Israel", Website: "north.vc" } },
+      { values: { "First Name": "Gil", "Work Email": "gil@north.vc", "Firm Name": "North", Stage: "Seed", "Type of Firm": "vc", Financing: "Equity", Vertical: "ai", Geography: "Israel", "HQ Country": "Israel", Website: "north.vc" } },
       { values: { "First Name": "Hal", "Work Email": "hal@north.vc" } },
       { values: { "First Name": "Zed", "Work Email": "ann@acme.vc" } },
     ],
@@ -187,7 +199,7 @@ test("AI is asked only for what a firm lacks, and its answers land on the lines"
   const required = enrichTargets(scans, "required", 200);
   assert.equal(required.length, 1);
   assert.equal(required[0].key, "new:north.vc");
-  assert.deepEqual(required[0].fields, ["Website", "Type of Firm", "Stage", "Financing", "Geography", "Industry"]);
+  assert.deepEqual(required[0].fields, ["Website", "Type of Firm", "Stage", "Financing", "Geography", "HQ Country", "Industry"]);
   assert.deepEqual(required[0].people, []);
   assert.equal(required[0].firm.Website, "north.vc");
 
@@ -199,7 +211,7 @@ test("AI is asked only for what a firm lacks, and its answers land on the lines"
   assert.equal(enrichTargets(scans, "all", 1).length, 1);
 
   const filled = applyEnrichment(lines, required[0], {
-    values: { Website: "north.vc", "Type of Firm": "Venture Capital Investment Firm", Stage: "Seed", Financing: "Equity", Geography: "Global", Industry: "Software", "Year Founded": "1999" },
+    values: { Website: "north.vc", "Type of Firm": "Venture Capital Investment Firm", Stage: "Seed", Financing: "Equity", Geography: "Global", "HQ Country": "Israel", Industry: "Software", "Year Founded": "1999" },
     titles: {},
     source: "north.vc/about",
   });
@@ -224,7 +236,7 @@ test("a firm is only matched when it is clear which firm is meant", () => {
       record({ FirmID: "RUP-0001", "Firm Name": "Dana Cohen", "Type of Firm": "Individual Angel", Website: "https://www.linkedin.com/in/danacohen", "First Name": "Dana", "Work Email": "dana@gmail.com" }),
     ],
   });
-  const firmFields = { "Type of Firm": "Individual Angel", Stage: "Seed", Financing: "Equity", Industry: "Software", Geography: "Israel" };
+  const firmFields = { "Type of Firm": "Individual Angel", Stage: "Seed", Financing: "Equity", Industry: "Software", Geography: "Israel", "HQ Country": "Israel" };
   const { scans } = scanLines(
     [
       // A shared host is not a firm's website.
@@ -263,10 +275,10 @@ test("a value holding a comma is not split when the input uses semicolons, and s
 });
 
 test("a file in the database's layout brings its own FirmIDs, notes and source; an angel needs no website", () => {
-  const firm = { "Type of Firm": "Venture Capital Investment Firm", Stage: "Seed", Financing: "Equity", Industry: "Software", Geography: "United States" };
+  const firm = { "Type of Firm": "Venture Capital Investment Firm", Stage: "Seed", Financing: "Equity", Industry: "Software", Geography: "United States", "HQ Country": "United States" };
   const { scans } = scanLines(
     [
-      { values: { FirmID: "LND-0001", "Firm Name": "Garry Example", "Type of Firm": "Individual Angel", Stage: "Seed", Financing: "Equity", Industry: "Software", Geography: "United States", "First Name": "Garry", "Work Email": "garry@acme.vc", "Status Note": "Email unverified", Source: "Client landscapes", Notes: "From a landscape" } },
+      { values: { FirmID: "LND-0001", "Firm Name": "Garry Example", "Type of Firm": "Individual Angel", Stage: "Seed", Financing: "Equity", Industry: "Software", Geography: "United States", "HQ Country": "United States", "First Name": "Garry", "Work Email": "garry@acme.vc", "Status Note": "Email unverified", Source: "Client landscapes", Notes: "From a landscape" } },
       { values: { FirmID: "LND-0002", "Firm Name": "No Site Ventures", ...firm, "First Name": "Al", "Work Email": "al@nosite.com" } },
       { values: { FirmID: "LND-0003", "Firm Name": "Acme Ventures", ...firm, Website: "https://other.vc", "First Name": "Bea", "Work Email": "bea@other.vc" } },
       { values: { FirmID: "not an id!", "Firm Name": "X", "First Name": "Cal", "Work Email": "cal@x.vc" } },
@@ -314,4 +326,165 @@ test("the overview counts firms and contacts, and firms by how many contacts the
   assert.deepEqual(group("By Stage").rows.map((row) => [row.label, row.firms]), [["Seed", 1], ["Series A", 1], ["Buyout", 1], ["No stage", 1], ["Pre-Seed", 1]]);
   assert.deepEqual(group("By Contact Status").rows.map((row) => [row.label, row.contacts]), [["Matchable (no status)", 3], ["Left firm", 1]]);
   assert.deepEqual(overview.coverage.find((item) => item.field === "Work Email"), { field: "Work Email", filled: 3 });
+});
+
+// ---------------------------------------------------------------------------
+// v11: one Overview row per fund, then its contacts
+
+const v11Header = [...DB_COLUMNS] as string[];
+function v11(values: Record<string, string>) {
+  return v11Header.map((column) => values[column] ?? "");
+}
+const acmeShared = { ...acme, "HQ Country": "United States" };
+const v11Table = {
+  header: v11Header,
+  rows: [
+    v11({ ...acmeShared, "Record Type": "Overview", "First Name": "Fund Overview", Title: "Fund Overview", "Contact Status": "Not a contact",
+      Deals: "Nov 2026, $4m Seed, Tano (lead); Oct 2026, Series B, Griffin (follow-on); Seed, Lute", LinkedIn: "https://www.linkedin.com/company/acme/",
+      "Website Check": "ok", "Website Checked On": "2026-12-01", "Activity Status": "active" }),
+    v11({ ...acmeShared, "Record Type": "Contact", "First Name": "Ann", "Last Name": "Lee", "Work Email": "ann@acme.vc", "Contact LinkedIn": "https://www.linkedin.com/in/annlee" }),
+    v11({ ...acmeShared, "Record Type": "Contact", "First Name": "Bo", "Work Email": "bo@acme.vc", "Contact Status": "Left firm" }),
+    v11({ FirmID: "RUP-0009", "Firm Name": "Quiet Fund", "Type of Firm": "Venture Capital Investment Firm", Stage: "Seed", Financing: "Equity",
+      Industry: "Software", Geography: "Europe", "HQ Country": "France", Website: "http://quiet.vc/", "Record Type": "Overview",
+      "First Name": "Fund Overview", "Contact Status": "Not a contact", "Website Check": "moved: Redirects to calm.vc" }),
+  ],
+};
+
+test("v11: Overview rows are funds, not contacts, and hold the fund's own fields", () => {
+  const index = buildIndex("11", v11Table);
+  assert.equal(index.health.records, 4);
+  assert.equal(index.health.contacts, 2);
+  assert.equal(index.health.overviews, 2);
+  assert.equal(index.health.firms, 2);
+  assert.equal(index.health.firmsWithoutOverview, 0);
+  assert.equal(index.health.noEmail, 0);
+  assert.equal(index.health.noFirstName, 0);
+  assert.equal(index.health.blocked, 1);
+  assert.equal(index.health.firmsMissingRequired, 0);
+  assert.deepEqual(index.emails, ["ann@acme.vc", "bo@acme.vc"]);
+  const acmeFirm = index.firms.find((firm) => firm.id === "F00001")!;
+  assert.match(acmeFirm.values.Deals ?? "", /Tano/);
+  assert.equal(acmeFirm.values["HQ Country"], "United States");
+  assert.equal(index.people.length, 2);
+});
+
+test("v11: a new firm is added with its Overview row first; its own fields stay there", () => {
+  const index = buildIndex("11", v11Table);
+  const fund = { "Firm Name": "North", Website: "north.vc", "Type of Firm": "vc", Stage: "Seed", Financing: "Equity", Industry: "Software", Geography: "Israel", "HQ Country": "Israel" };
+  const { scans } = scanLines(
+    [
+      { values: { ...fund, "First Name": "Gil", "Work Email": "gil@north.vc", Deals: "Jan 2026, $2m Seed, Kite", "Fund Description": "Seed fund in Israel.", "Contact LinkedIn": "https://www.linkedin.com/in/gil" } },
+      { values: { "First Name": "Hal", "Work Email": "hal@north.vc", Title: "Partner" } },
+      { values: { "First Name": "Cy", "Work Email": "cy@acme.vc" } },
+    ],
+    index,
+  );
+  assert.deepEqual(scans.map((scan) => scan.status), ["ready", "ready", "ready"]);
+  const { rows, newFirms, overviews } = buildRows(scans, index, "11.1", "Typed");
+  assert.equal(newFirms, 1);
+  assert.equal(overviews, 1);
+  assert.equal(rows.length, 4);
+  const at = (row: string[], column: string) => row[v11Header.indexOf(column)];
+  assert.equal(at(rows[0], "Record Type"), "Overview");
+  assert.equal(at(rows[0], "First Name"), "Fund Overview");
+  assert.equal(at(rows[0], "Work Email"), "");
+  assert.equal(at(rows[0], "Deals"), "Jan 2026, $2m Seed, Kite");
+  assert.equal(at(rows[0], "Fund Description"), "Seed fund in Israel.");
+  assert.equal(at(rows[0], "Contact Status"), "Not a contact");
+  assert.equal(at(rows[1], "Record Type"), "Contact");
+  assert.equal(at(rows[1], "Deals"), "");
+  assert.equal(at(rows[1], "Stage"), "Seed");
+  assert.equal(at(rows[1], "Contact LinkedIn"), "https://www.linkedin.com/in/gil");
+  assert.equal(at(rows[2], "FirmID"), at(rows[1], "FirmID"));
+  assert.equal(at(rows[3], "FirmID"), "F00001");
+  assert.equal(at(rows[3], "Record Type"), "Contact");
+  assert.equal(at(rows[3], "HQ Country"), "United States");
+  assert.equal(at(rows[3], "Deals"), "");
+  // An Overview row needs a firm and FirmID; a contact also its email and first name.
+  assert.equal(rowsMissingKey(v11Header, rows), 0);
+  assert.equal(rowsMissingKey(v11Header, [v11({ FirmID: "X", "Record Type": "Overview" })]), 1);
+  assert.equal(rowsMissingKey(v11Header, [v11({ FirmID: "X", "Firm Name": "X", "Record Type": "Contact", "First Name": "A" })]), 1);
+  // A v7.2 workbook gets no Overview rows.
+  assert.equal(buildRows(scanLines([{ values: { ...fund, "First Name": "Gil", "Work Email": "gil@north.vc" } }], buildIndex("7.2", base)).scans, buildIndex("7.2", base), "7.3", "T").overviews, 0);
+});
+
+test("v11: Fill All with AI also asks for the fund's own fields and people's LinkedIn", () => {
+  const index = buildIndex("11", v11Table);
+  const lines = [{ values: { "Firm Name": "North", Website: "north.vc", "First Name": "Gil", "Work Email": "gil@north.vc", Title: "Partner" } }];
+  const { scans } = scanLines(lines, index);
+  const all = enrichTargets(scans, "all", 200, true);
+  for (const column of ["HQ Country", "Deals", "Fund Description", "LinkedIn", "Leads Rounds", "Cheque Min (GBP)"]) assert.ok(all[0].fields.includes(column as never), column);
+  assert.deepEqual(all[0].people.map((person) => person.email), ["gil@north.vc"]);
+  // Without Overview rows there is nowhere to keep them.
+  assert.ok(!enrichTargets(scans, "all", 200, false)[0].fields.includes("Deals" as never));
+  assert.ok(!enrichTargets(scans, "required", 200, true)[0].fields.includes("Deals" as never));
+  const filled = applyEnrichment(lines, all[0], {
+    values: { Deals: "Mar 2026, Seed, Kite" },
+    titles: {},
+    linkedins: { "gil@north.vc": "https://www.linkedin.com/in/gil" },
+    source: "north.vc",
+  });
+  assert.equal(filled[0].values.Deals, "Mar 2026, Seed, Kite");
+  assert.equal(filled[0].values["Contact LinkedIn"], "https://www.linkedin.com/in/gil");
+  assert.equal(filled[0].ai?.["Contact LinkedIn"], "north.vc");
+});
+
+test("v11: the overview counts contacts without Overview rows, funds without contacts, and deals", () => {
+  const overview = buildOverview("11", v11Table);
+  assert.equal(overview.records, 4);
+  assert.equal(overview.contacts, 2);
+  assert.equal(overview.overviews, 2);
+  assert.equal(overview.firms, 2);
+  assert.equal(overview.firmsWithoutContacts, 1);
+  assert.equal(overview.matchable, 1);
+  assert.equal(overview.noEmail, 0);
+  assert.deepEqual(overview.bySize.map((row) => row.label), ["No contacts", "2 to 3"]);
+  assert.equal(overview.deals.funds, 1);
+  assert.equal(overview.deals.total, 3);
+  assert.equal(overview.deals.lead, 1);
+  assert.equal(overview.deals.followOn, 1);
+  assert.deepEqual(overview.deals.byRound, [
+    { label: "Seed", funds: 1, deals: 2 },
+    { label: "Series B", funds: 1, deals: 1 },
+  ]);
+  assert.deepEqual(overview.deals.byYear.map((row) => row.label), ["2026", "No date"]);
+  const check = overview.groups.find((group) => group.column === "Website Check")!;
+  assert.deepEqual(check.rows.map((row) => row.label).sort(), ["moved", "ok"]);
+  const stage = overview.groups.find((group) => group.column === "Stage")!;
+  // Firm-level groups count each fund once, with its contacts.
+  assert.deepEqual(stage.rows.find((row) => row.label === "Seed"), { label: "Seed", firms: 2, contacts: 2 });
+  const deals = overview.fundCoverage.find((item) => item.field === "Deals")!;
+  assert.equal(deals.filled, 1);
+  assert.equal(overview.coverage.find((item) => item.field === "Contact LinkedIn")?.filled, 1);
+  assert.deepEqual(readDeal("Dec 2025, £7m round, Bolt Insight"), { round: "Other round", year: "2025", lead: false, followOn: false });
+  assert.deepEqual(readDeal("May 2020, $52m Series D, Symend (lead, follow-on)"), { round: "Series C and later", year: "2020", lead: true, followOn: true });
+  // A v7.2 workbook counts as before.
+  assert.equal(buildOverview("7.2", base).contacts, 4);
+});
+
+test("a file offered as a new version is compared with the latest, so nothing goes unseen", () => {
+  assert.equal(versionLabelOfFile("Hey Rupert Funds Database v11.xlsx"), "11");
+  assert.equal(versionLabelOfFile("Hey_Rupert_Funds_Database_v11.1 (2).xlsx"), "11.1");
+  assert.equal(versionLabelOfFile("v11.csv"), null);
+  assert.ok(isLaterVersion("11", "10"));
+  assert.ok(isLaterVersion("10.1", "10"));
+  assert.ok(isLaterVersion("10", "9.3"));
+  assert.ok(!isLaterVersion("10", "10"));
+  assert.ok(!isLaterVersion("9.9", "10"));
+
+  const result = compareVersions(base, v11Table);
+  assert.deepEqual(result.columnsLost, []);
+  assert.equal(result.columnsAdded.length, 26);
+  assert.equal(result.overviews, 2);
+  assert.equal(result.contacts, 2);
+  // ann@ is in both (changed: v11 adds HQ Country); bo@ had another spelling; Cy (no email) and Lone Angel's firm are gone.
+  assert.equal(result.contactsChanged, 2);
+  assert.equal(result.emailsLost.count, 0);
+  assert.equal(result.noEmailLost, 1);
+  assert.deepEqual(result.firmsLost.sample.sort(), ["F00002", "RUP-0007"]);
+  assert.equal(result.firmsAdded, 1);
+  assert.match(describeComparison(result), /26 new fields/);
+  const same = compareVersions(base, base);
+  assert.equal(same.contactsUnchanged, 2);
+  assert.equal(same.contactsChanged + same.emailsLost.count + same.firmsLost.count + same.noEmailLost, 0);
 });

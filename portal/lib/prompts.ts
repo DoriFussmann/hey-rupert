@@ -654,8 +654,8 @@ const DETAILS: Record<PromptKey, PromptDetails> = {
   },
   fund_db_enrich: {
     slug: agentPromptSlug("fund_db_enrich"),
-    usedBy: "Fund Database → Database Versions Controls → Update the DB → Enrich with AI: looks up a new firm's missing fields (and people's titles) on the web. Values wait for the admin's Add.",
-    fixed: "What is known about the firm, the fields wanted, the values allowed per field (others are dropped), the web-search limit and the answer format.",
+    usedBy: "Fund Database → Database Versions Controls → Update the DB → Fill with AI: looks up a new fund's missing fields (and people's titles) on the web; from v11 Fill All also asks for the fund's own fields (deals, description, LinkedIn, leads rounds, cheque size) and people's LinkedIn profiles. Values wait for the admin's Add.",
+    fixed: "What is known about the firm, the fields wanted with what each means (the v11 fund fields' meaning and the Deals format are set here), the values allowed per field (others are dropped), the web-search limit and the answer format. A LinkedIn address that is not a LinkedIn company page or profile is dropped.",
     testable: false,
     defaultText: FUND_DB_ENRICH_PROMPT,
   },

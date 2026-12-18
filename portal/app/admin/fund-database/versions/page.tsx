@@ -6,7 +6,7 @@ import { requireAdmin } from "@/lib/auth";
 import { isServiceRoleConfigured } from "@/lib/env";
 import { DbOverview } from "@/app/admin/fund-database/versions/db-overview";
 import { UpdateDb } from "@/app/admin/fund-database/versions/update-db";
-import { DB_DECISIONS, DB_VERSIONS, FIELD_GROUPS, VERSION_NOTES, VERSION_RULES, VERSION_TERMS } from "@/lib/fund-db-versions";
+import { DB_DECISIONS, DB_VERSIONS, FIELDS_NOTE, FIELD_GROUPS, VERSION_NOTES, VERSION_RULES, VERSION_TERMS } from "@/lib/fund-db-versions";
 import { loadVersions } from "@/lib/fund-db/store-server";
 import { loadOpenUpdate } from "@/lib/fund-db/view-server";
 import { listDbVersionFiles, type DbVersionFile } from "@/lib/fund-db-versions-server";
@@ -105,7 +105,7 @@ export default async function DatabaseVersionsPage() {
         </ul>
       </Section>
 
-      <Section id="fields" title="Fields" note="39 columns, all kept on import. Required fields first, then the ones that are not mandatory.">
+      <Section id="fields" title="Fields" note={FIELDS_NOTE}>
         {FIELD_GROUPS.map((group) => (
           <Disclosure key={group.title} title={group.title} meta={group.note}>
             <dl className="mt-md overflow-hidden rounded-card border border-border bg-surface">

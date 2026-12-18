@@ -105,7 +105,8 @@ export function dbVersionOfFile(fileName: string): DbVersion | null {
 // ---------------------------------------------------------------------------
 // How versions are numbered
 
-export const VERSION_TERMS = "A record is one row: one contact. A firm is the records sharing a FirmID.";
+export const VERSION_TERMS =
+  "A record is one row: a contact or, from v11, a fund's Overview row. A firm is the records sharing a FirmID.";
 
 /** Change → the version it makes. */
 export const VERSION_RULES: readonly { change: string; version: string }[] = [
@@ -128,46 +129,77 @@ export const VERSION_NOTES: readonly string[] = [
 ];
 
 // ---------------------------------------------------------------------------
-// Fields: 39 columns, all kept on import
+// Fields: 65 columns from v11, all kept on import
 
 export type FieldRow = { field: string; why: string };
 export type FieldGroup = { title: string; note: string; required: boolean; fields: readonly FieldRow[] };
 
+export const FIELDS_NOTE =
+  "65 columns from v11, all kept on import. Two kinds of row: one Overview row per fund (Record Type = Overview) holding the fund's own data, and one Contact row per person. The firm's shared fields (type, stage, sector, geography, website, HQ) are on both and the Overview row is their source. Required fields first, then the ones that are not mandatory.";
+
 export const FIELD_GROUPS: readonly FieldGroup[] = [
   {
-    title: "Required: Every Record",
-    note: "A record can't enter without these.",
+    title: "Required: Every Contact",
+    note: "A contact can't enter without these.",
     required: true,
     fields: [
-      { field: "Work Email", why: "The person's ID: one record per email." },
+      { field: "Work Email", why: "The person's ID: one contact per email." },
       { field: "First Name", why: "The greeting in every email." },
       { field: "Firm Name, Website", why: "Finds the firm. The website is the duplicate and site check. An individual angel needs no website." },
     ],
   },
   {
-    title: "Required: New Firm Only",
-    note: "Needed once per firm. A record at an existing firm takes them from the firm.",
+    title: "Required: New Fund",
+    note: "Needed once per fund, on its Overview row. A contact at a fund already in the database takes them from the fund.",
     required: true,
     fields: [
+      { field: "Firm Name", why: "The fund's name, shown everywhere." },
+      { field: "Website", why: "The duplicate and site check, and where AI reads the rest. Not for an individual angel." },
       { field: "Type of Firm", why: "Decides which firms each stage looks at." },
-      { field: "Stage", why: "A firm with no stage never matches." },
+      { field: "Stage", why: "A fund with no stage never matches." },
       { field: "Financing", why: "A blank is dropped by the instrument filter." },
-      { field: "Industry or Vertical", why: "At least one. Industry is the broad sector (29 values), Vertical a theme tag (34)." },
+      { field: "Industry or Vertical", why: "At least one. Industry is the broad sector, Vertical a theme tag." },
       { field: "Geography", why: "No geography and no office there means no match. No Global: use all six regions." },
+      { field: "HQ Country", why: "Where the fund is based: shown to clients and used for location fit. New in v11." },
     ],
   },
   {
-    title: "Recommended",
-    note: "Not mandatory. The record enters without them but matches worse.",
+    title: "Recommended: New Fund",
+    note: "Not mandatory. Fill All with AI looks for them; they sit on the Overview row.",
+    required: false,
+    fields: [
+      { field: "Deals", why: "Recent rounds, newest first: \"Nov 2026, $4m Seed, Tano (lead); …\". The strongest matching signal: funds that back companies like the client." },
+      { field: "Fund Description", why: "One or two sentences on what the fund invests in, for review and copy." },
+      { field: "LinkedIn", why: "The fund's company page, for LinkedIn outreach." },
+      { field: "Leads Rounds", why: "Yes or No: a lead investor is worth more to a client raising a round." },
+      { field: "Cheque Min (GBP), Cheque Max (GBP)", why: "Typical cheque size, to fit the client's round." },
+      { field: "Vertical, Year Founded, HQ City, Region", why: "Theme tags score higher than Industry; the rest is location and freshness." },
+    ],
+  },
+  {
+    title: "Recommended: Contact",
+    note: "Not mandatory. The contact enters without them but matches worse.",
     required: false,
     fields: [
       { field: "Last Name", why: "Personalisation and the duplicate check." },
       { field: "Title", why: "Decision maker or scout: who gets emailed first." },
-      { field: "Vertical", why: "Theme tags score higher than Industry." },
-      { field: "Year Founded", why: "Freshness and confidence." },
+      { field: "Contact LinkedIn", why: "The person's profile, for LinkedIn outreach. Fill All with AI keeps it only when a page shows it." },
       { field: "City, State, Country", why: "The person's location." },
-      { field: "HQ City, HQ Country, Region", why: "The firm's location, shown and filtered." },
       { field: "Principal Contact, Office Lead Contact", why: "Ranking boost for the firm's lead people." },
+    ],
+  },
+  {
+    title: "Fund Data (Overview Row)",
+    note: "The fund's own data, on its Overview row only. Most came from FundFinder and Rupert's research in v11.",
+    required: false,
+    fields: [
+      { field: "Portfolio Sectors", why: "Sectors of the companies in the fund's researched deals, with counts." },
+      { field: "Activity Status", why: "Active or not, where FundFinder covers the fund." },
+      { field: "Business Model", why: "B2B or B2C, where known." },
+      { field: "Avg Deals per Year, Deals Recorded", why: "How active the fund is; Deals Recorded counts the Deals column." },
+      { field: "Last Fund Size, Last Fund Announced", why: "Fresh capital to deploy." },
+      { field: "Notable Co-investors, Similar Firms", why: "From FundFinder. Similar Firms is FundFinder's profile match, not portfolio overlap." },
+      { field: "Headcount, X / Twitter, FundFinder Profile, FundFinder Validated", why: "Reference." },
     ],
   },
   {
@@ -175,21 +207,25 @@ export const FIELD_GROUPS: readonly FieldGroup[] = [
     note: "Never entered by hand.",
     required: false,
     fields: [
-      { field: "FirmID", why: "F… provider, RUP-… Rupert; a new prefix per source." },
-      { field: "Contact Status", why: "Blank = matchable. Set (bounced, left firm, bad mailbox) = blocked until fixed." },
+      { field: "Record Type", why: "Overview (one per fund) or Contact. Anything that counts or emails contacts skips Overview rows." },
+      { field: "FirmID", why: "F… provider, RUP-… Rupert, LND-… client landscapes; a new prefix per source." },
+      { field: "Contact Status", why: "Blank = matchable. Set (bounced, left firm, bad mailbox) = blocked until fixed. Overview rows: Not a contact." },
+      { field: "Website Check, Website Checked On", why: "The last check of the fund's site (ok, moved, broken…). Checked per client; redone when older than 30 days." },
+      { field: "Email Check, Email Checked On", why: "The last check of the contact's address." },
       { field: "Source, Changed In", why: "Where the record came from and the version that last touched it." },
       { field: "Status Note, Firm Match, Notes", why: "Why a record is blocked, provider match quality, cleanup notes." },
+      { field: "Person Research", why: "Facts found about the person during client research." },
     ],
   },
   {
     title: "Stored, Not Used",
-    note: "Kept on every record; nothing reads them today.",
+    note: "Kept on every contact; nothing reads them today.",
     required: false,
     fields: [
       { field: "Prefix, Middle Initial, Suffix", why: "No email or score reads them." },
       { field: "Work Phone, Phone, Fax", why: "Outreach is email only." },
       { field: "Address 1, Address 2, Zip", why: "City and country carry the location." },
-      { field: "Email (firm inbox), Office Type", why: "Generic inboxes aren't contacted." },
+      { field: "Email, Office Type", why: "Email is the firm's general inbox; generic inboxes aren't contacted." },
     ],
   },
 ];
@@ -204,4 +240,7 @@ export const DB_DECISIONS: readonly string[] = [
   "Early-stage with no named round means Pre-Seed, Seed and Series A.",
   "No Global geography: use all six regions (North America, Europe, Asia, Middle East, Africa, Latin America).",
   "Industry is the broad sector, Vertical a theme tag. A new firm needs at least one.",
+  "From v11: one Overview row per fund holds the fund's own data and is the source of its shared fields; contacts copy them.",
+  "A new fund needs Firm Name, Website (not an angel), Type of Firm, Stage, Financing, Industry or Vertical, Geography and HQ Country.",
+  "A website check is done per client as funds come up, and redone when older than 30 days.",
 ];

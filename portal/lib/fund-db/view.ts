@@ -27,6 +27,8 @@ export type UpdateView = {
   inputName: string;
   source: string;
   baseLabel: string;
+  /** The version has Overview rows (v11 on): a new firm's own fields can be entered and are stored on its Overview row. */
+  layered: boolean;
   map: ColumnMap & { reader: "table" | "ai" };
   counts: ScanCounts;
   /** The version Add would create. */

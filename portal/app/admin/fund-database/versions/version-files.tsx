@@ -2,7 +2,16 @@
 
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { finishVersionUpload, startVersionUpload, uploadVersionChunk } from "@/app/admin/fund-database/versions/actions";
+import {
+  addNewVersion,
+  checkNewVersion,
+  discardNewVersion,
+  finishVersionUpload,
+  startNewVersion,
+  startVersionUpload,
+  uploadVersionChunk,
+  type NewVersionCheck,
+} from "@/app/admin/fund-database/versions/actions";
 import { Disclosure } from "@/components/disclosure";
 import { formatDate } from "@/lib/format";
 import type { DbVersion } from "@/lib/fund-db-versions";
@@ -228,6 +237,8 @@ export function VersionFiles({
         </div>
       ) : null}
 
+      <NewVersion latest={latest.label} />
+
       {outcomes.length > 0 ? (
         <ul className="mt-sm space-y-xs text-body-sm" aria-live="polite">
           {outcomes.map((outcome, index) => (
@@ -238,5 +249,231 @@ export function VersionFiles({
         </ul>
       ) : null}
     </>
+  );
+}
+
+const primaryButton =
+  "rounded-md bg-primary px-md py-sm text-body-sm text-white transition-colors duration-hover hover:bg-primary-hover disabled:opacity-40";
+const secondaryButton =
+  "rounded-md border border-border bg-surface px-md py-sm text-body-sm text-secondary transition-colors duration-hover hover:text-heading disabled:opacity-40";
+
+function Fact({ label, value, warn }: { label: string; value: string; warn?: boolean }) {
+  return (
+    <div>
+      <dt className="text-label uppercase tracking-label text-muted">{label}</dt>
+      <dd className={warn ? "text-warning" : "text-heading"}>{value}</dd>
+    </div>
+  );
+}
+
+/**
+ * Add a Version From a File: a workbook named for a version after the latest
+ * ("…v11.xlsx") is sent in pieces, read and compared with the latest version.
+ * The admin sees what it adds, changes and drops, says what changed, and adds it.
+ */
+function NewVersion({ latest }: { latest: string }) {
+  const router = useRouter();
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const [pending, setPending] = useState<{ ticket: string; check: NewVersionCheck } | null>(null);
+  const [what, setWhat] = useState("");
+  const [seen, setSeen] = useState(false);
+
+  async function send(file: File) {
+    if (busy) return;
+    setError(null);
+    setDone(null);
+    setPending(null);
+    try {
+      setBusy(`Checking ${file.name}…`);
+      const ticket = await startNewVersion({ name: file.name, size: file.size });
+      if (!ticket.ok) return setError(ticket.error);
+      const parts = Math.ceil(file.size / FUND_UPLOAD_CHUNK_BYTES);
+      for (let index = 0; index < parts; index += 1) {
+        setBusy(`Sending v${ticket.label}… ${index + 1} of ${parts}`);
+        const form = new FormData();
+        form.append("ticket", ticket.ticket);
+        form.append("index", String(index));
+        form.append("chunk", file.slice(index * FUND_UPLOAD_CHUNK_BYTES, (index + 1) * FUND_UPLOAD_CHUNK_BYTES));
+        const sent = await uploadVersionChunk(form);
+        if (!sent.ok) return setError(sent.error);
+      }
+      setBusy(`Reading v${ticket.label} and comparing it with v${latest}… this takes up to a minute.`);
+      const checked = await checkNewVersion({ ticket: ticket.ticket, label: ticket.label, parts, size: file.size, fileName: file.name });
+      if (!checked.ok) return setError(checked.error);
+      setPending({ ticket: ticket.ticket, check: checked.check });
+      setWhat(checked.check.suggested);
+      setSeen(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "The file could not be checked.");
+    } finally {
+      setBusy(null);
+      if (inputRef.current) inputRef.current.value = "";
+    }
+  }
+
+  async function add() {
+    if (!pending || busy) return;
+    setError(null);
+    setBusy(`Adding v${pending.check.label}…`);
+    try {
+      const result = await addNewVersion({
+        ticket: pending.ticket,
+        label: pending.check.label,
+        what,
+        change: pending.check.columnsAdded.length > 0 ? "Schema and records" : "Records",
+        fileName: pending.check.fileName,
+      });
+      if (!result.ok) return setError(result.error);
+      setDone(`v${result.label} added as the latest version.`);
+      setPending(null);
+      router.refresh();
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function cancel() {
+    if (!pending) return;
+    const ticket = pending.ticket;
+    setPending(null);
+    await discardNewVersion(ticket);
+  }
+
+  const check = pending?.check;
+  const losses = check ? check.columnsLost.length + check.emailsLost.count + check.firmsLost.count + check.noEmailLost : 0;
+
+  return (
+    <div className="mt-lg">
+      <h3 className="text-body font-medium text-heading">Add a Version From a File</h3>
+      {!check ? (
+        <div
+          onDragOver={(event) => {
+            event.preventDefault();
+            setDragging(true);
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={(event) => {
+            event.preventDefault();
+            setDragging(false);
+            const file = event.dataTransfer.files?.[0];
+            if (file) void send(file);
+          }}
+          className={`mt-sm rounded-card border border-dashed px-lg py-md text-body-sm ${
+            dragging ? "border-primary bg-primary/5" : "border-border bg-surface"
+          }`}
+        >
+          <p className="text-muted">
+            Drop a workbook named for the next version, e.g. “Hey Rupert Funds Database v{Number(latest.split(".")[0]) + 1}.xlsx”. It is
+            compared with v{latest} first: you see what it adds, changes and drops before anything is recorded. Matching does not change.
+          </p>
+          <div className="mt-sm flex flex-wrap items-center gap-sm">
+            <button type="button" disabled={Boolean(busy)} onClick={() => inputRef.current?.click()} className={primaryButton}>
+              Choose File
+            </button>
+            <input
+              ref={inputRef}
+              type="file"
+              accept=".xlsx"
+              className="sr-only"
+              aria-label="New version file"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                if (file) void send(file);
+              }}
+            />
+            {busy ? (
+              <span role="status" className="text-muted">
+                {busy}
+              </span>
+            ) : null}
+          </div>
+        </div>
+      ) : (
+        <div className="mt-sm rounded-card border border-border bg-surface px-lg py-md text-body-sm">
+          <p className="text-heading">
+            <span className="font-mono">v{check.label}</span> from {check.fileName}, compared with <span className="font-mono">v{check.latest}</span>.
+          </p>
+          <dl className="mt-sm grid grid-cols-2 gap-x-lg gap-y-xs sm:grid-cols-4">
+            <Fact label="Records" value={n(check.records)} />
+            <Fact label="Contacts" value={n(check.contacts)} />
+            <Fact label="Fund overview rows" value={n(check.overviews)} />
+            <Fact label="Funds" value={n(check.firms)} />
+            <Fact label="Columns" value={`${n(check.columns)} (${n(check.columnsAdded.length)} new)`} />
+            <Fact label="Contacts unchanged" value={n(check.contactsUnchanged)} />
+            <Fact label="Contacts changed" value={n(check.contactsChanged)} />
+            <Fact label="Contacts added" value={n(check.emailsAdded)} />
+            <Fact label="Funds added" value={n(check.firmsAdded)} />
+            <Fact label="Columns dropped" value={n(check.columnsLost.length)} warn={check.columnsLost.length > 0} />
+            <Fact label="Contacts dropped" value={n(check.emailsLost.count + check.noEmailLost)} warn={check.emailsLost.count + check.noEmailLost > 0} />
+            <Fact label="Funds dropped" value={n(check.firmsLost.count)} warn={check.firmsLost.count > 0} />
+          </dl>
+          {check.columnsAdded.length > 0 ? (
+            <p className="mt-sm text-muted" title={check.columnsAdded.join(", ")}>
+              New fields: {check.columnsAdded.join(", ")}.
+            </p>
+          ) : null}
+          {losses > 0 ? (
+            <div className="mt-sm text-warning">
+              {check.columnsLost.length > 0 ? <p>Fields dropped: {check.columnsLost.join(", ")}.</p> : null}
+              {check.emailsLost.count > 0 ? (
+                <p>
+                  Emails in v{check.latest} not in this file ({n(check.emailsLost.count)}): {check.emailsLost.sample.join(", ")}
+                  {check.emailsLost.count > check.emailsLost.sample.length ? "…" : ""}
+                </p>
+              ) : null}
+              {check.noEmailLost > 0 ? <p>Contacts with no email in v{check.latest} not found in this file: {n(check.noEmailLost)}.</p> : null}
+              {check.firmsLost.count > 0 ? (
+                <p>
+                  FirmIDs in v{check.latest} not in this file ({n(check.firmsLost.count)}): {check.firmsLost.sample.join(", ")}
+                  {check.firmsLost.count > check.firmsLost.sample.length ? "…" : ""}
+                </p>
+              ) : null}
+              <label className="mt-xs flex items-center gap-sm text-secondary">
+                <input type="checkbox" checked={seen} onChange={(event) => setSeen(event.target.checked)} />
+                These are meant to go: add the version anyway.
+              </label>
+            </div>
+          ) : (
+            <p className="mt-sm text-success">Nothing in v{check.latest} is dropped.</p>
+          )}
+          <label className="mt-md flex flex-col gap-xs">
+            <span className="text-label uppercase tracking-label text-muted">What Changed</span>
+            <textarea
+              value={what}
+              maxLength={1000}
+              onChange={(event) => setWhat(event.target.value)}
+              className="min-h-[5rem] rounded-md border border-border bg-background px-md py-sm text-body-sm text-heading"
+            />
+          </label>
+          <div className="mt-md flex flex-wrap items-center gap-sm">
+            <button type="button" className={primaryButton} disabled={Boolean(busy) || !what.trim() || (losses > 0 && !seen)} onClick={add}>
+              Add v{check.label}
+            </button>
+            <button type="button" className={secondaryButton} disabled={Boolean(busy)} onClick={cancel}>
+              Cancel
+            </button>
+            {busy ? (
+              <span role="status" className="text-muted">
+                {busy}
+              </span>
+            ) : null}
+          </div>
+        </div>
+      )}
+      {error ? (
+        <p role="alert" className="mt-sm text-body-sm text-error">
+          {error}
+        </p>
+      ) : null}
+      {done ? (
+        <p role="status" className="mt-sm text-body-sm text-success">
+          {done}
+        </p>
+      ) : null}
+    </div>
   );
 }

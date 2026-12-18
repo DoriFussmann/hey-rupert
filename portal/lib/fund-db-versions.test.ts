@@ -9,6 +9,7 @@ import {
   dbVersionOfFile,
   dbVersionPath,
 } from "./fund-db-versions.ts";
+import { DB_COLUMNS } from "./fund-db/schema.ts";
 
 test("versions are unique, oldest first, and the latest is last", () => {
   const labels = DB_VERSIONS.map((version) => version.label);
@@ -51,13 +52,16 @@ test("every version's own download name maps back to it, and paths stay in the v
   assert.equal(dbVersion("../7"), null);
 });
 
-test("the field groups cover the 39 columns once each", () => {
-  const columns = FIELD_GROUPS.flatMap((group) => group.fields)
-    .flatMap((row) => row.field.split(/,| or /))
-    .map((name) => name.replace(/\(.*\)/, "").trim());
-  // Vertical is listed twice on purpose: it can satisfy "Industry or Vertical" and is recommended on its own.
-  const unique = new Set(columns);
-  assert.equal(columns.length - unique.size, 1);
-  assert.equal(unique.size, 39);
-  assert.ok(FIELD_GROUPS.some((group) => group.required));
+test("the field groups name every column of the v11 schema, and only real columns", () => {
+  const named = FIELD_GROUPS.flatMap((group) => group.fields).flatMap((row) => row.field.split(/, | or /).map((name) => name.trim()));
+  const columns = new Set<string>(DB_COLUMNS);
+  assert.deepEqual(named.filter((name) => !columns.has(name)), []);
+  assert.deepEqual(DB_COLUMNS.filter((column) => !named.includes(column)), []);
+  assert.equal(DB_COLUMNS.length, 65);
+  // A new fund's required fields are listed as such.
+  const required = FIELD_GROUPS.find((group) => group.title === "Required: New Fund")!;
+  const requiredNames = required.fields.flatMap((row) => row.field.split(/, | or /));
+  for (const column of ["Type of Firm", "Stage", "Financing", "Industry", "Vertical", "Geography", "HQ Country", "Website", "Firm Name"]) {
+    assert.ok(requiredNames.includes(column), column);
+  }
 });
