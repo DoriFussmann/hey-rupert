@@ -302,3 +302,88 @@ export function buildOverview(label: string, table: DbTable): DbOverview {
     },
   };
 }
+
+/** A share rounded to a whole percent: "43%", "<1%", ">99%". */
+export function wholePercent(part: number, whole: number) {
+  if (!whole) return "0%";
+  const share = (part / whole) * 100;
+  return `${share > 0 && share < 1 ? "<1" : share > 99 && share < 100 ? ">99" : Math.round(share)}%`;
+}
+
+/** Every count of the overview as a Markdown document, for download. */
+export function overviewMarkdown(overview: DbOverview): string {
+  const n = (value: number) => value.toLocaleString("en-US");
+  const cell = (text: string) => text.replace(/\|/g, "\\|");
+  const lines: string[] = [];
+  const table = (head: string[], rows: string[][]) => {
+    lines.push(`| ${head.join(" | ")} |`, `| ${head.map((_, index) => (index === 0 ? "---" : "---:")).join(" | ")} |`);
+    for (const row of rows) lines.push(`| ${row.map(cell).join(" | ")} |`);
+    lines.push("");
+  };
+  const counts = (rows: OverviewRow[], totals: { firms: number; contacts: number }, firmsLabel = "Funds", contactsLabel = "Contacts") =>
+    table(
+      ["", firmsLabel, `% of ${firmsLabel.toLowerCase()}`, contactsLabel, `% of ${contactsLabel.toLowerCase()}`],
+      rows.map((row) => [row.label, n(row.firms), wholePercent(row.firms, totals.firms), n(row.contacts), wholePercent(row.contacts, totals.contacts)]),
+    );
+  const all = { firms: overview.firms, contacts: overview.contacts };
+
+  lines.push(`# DB Overview: v${overview.label}`, "");
+  lines.push("Percents are shares of all funds or all contacts. A fund can count in several values of a list (stage, industry, geography).", "");
+  lines.push("## Totals", "");
+  table(
+    ["", "Count", "%"],
+    [
+      ["Records (rows)", n(overview.records), ""],
+      ["Funds", n(overview.firms), "100%"],
+      ["Fund Overview rows", n(overview.overviews), wholePercent(overview.overviews, overview.firms)],
+      ["Funds without contacts", n(overview.firmsWithoutContacts), wholePercent(overview.firmsWithoutContacts, overview.firms)],
+      ["Funds with deals", n(overview.deals.funds), wholePercent(overview.deals.funds, overview.firms)],
+      ["Deals listed", n(overview.deals.total), ""],
+      ["Contacts", n(overview.contacts), "100%"],
+      ["Matchable contacts", n(overview.matchable), wholePercent(overview.matchable, overview.contacts)],
+      ["Blocked contacts", n(overview.blocked), wholePercent(overview.blocked, overview.contacts)],
+      ["Contacts with no email", n(overview.noEmail), wholePercent(overview.noEmail, overview.contacts)],
+    ],
+  );
+  lines.push(
+    `Contacts per fund (funds with contacts): average ${overview.contactsPerFirm.average}, median ${n(overview.contactsPerFirm.median)}, largest ${n(overview.contactsPerFirm.largest)}.`,
+    "",
+  );
+
+  lines.push("## Funds by Number of Contacts", "");
+  counts(overview.bySize, all);
+  lines.push("## Funds With the Most Contacts", "");
+  table(["Fund", "Contacts", "% of contacts"], overview.largestFirms.map((firm) => [firm.name, n(firm.contacts), wholePercent(firm.contacts, overview.contacts)]));
+
+  for (const group of overview.groups) {
+    lines.push(`## ${group.title}`, "");
+    if (group.note) lines.push(group.note, "");
+    counts(group.rows, all);
+    if (group.more) lines.push(`And ${n(group.more)} more.`, "");
+  }
+
+  if (overview.deals.total > 0) {
+    const deals = { firms: overview.deals.funds, contacts: overview.deals.total };
+    const dealRows = (rows: DealRow[]) => rows.map((row) => ({ label: row.label, firms: row.funds, contacts: row.deals }));
+    lines.push("## Deals", "");
+    lines.push(
+      `${n(overview.deals.total)} deals at ${n(overview.deals.funds)} funds; ${n(overview.deals.lead)} led (${wholePercent(overview.deals.lead, overview.deals.total)}), ` +
+        `${n(overview.deals.followOn)} follow-ons (${wholePercent(overview.deals.followOn, overview.deals.total)}). Percents are shares of funds with deals and of all deals.`,
+      "",
+    );
+    lines.push("### Deals by Round", "");
+    counts(dealRows(overview.deals.byRound), deals, "Funds", "Deals");
+    lines.push("### Deals by Year", "");
+    counts(dealRows(overview.deals.byYear), deals, "Funds", "Deals");
+    lines.push("### Funds by Number of Deals", "");
+    counts(dealRows(overview.deals.byCount), deals, "Funds", "Deals");
+  }
+
+  if (overview.fundCoverage.length > 0) {
+    lines.push("## How Complete the Funds Are", "");
+    table(["Field", "Funds filled", "%"], overview.fundCoverage.map((item) => [item.field, n(item.filled), wholePercent(item.filled, overview.firms)]));
+  }
+  lines.push("## How Complete the Contacts Are", "");
+  table(["Field", "Contacts filled", "%"], overview.coverage.map((item) => [item.field, n(item.filled), wholePercent(item.filled, overview.contacts)]));
+  return lines.join("\n");
+}
