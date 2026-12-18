@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { ContactSearch, DealsTab, FirmDetail, FirmSearch } from "@/app/admin/fund-database/versions/db-search";
 import { loadDbOverview } from "@/app/admin/fund-database/versions/update-actions";
 import { overviewMarkdown, wholePercent, type DealRow, type DbOverview as Overview, type OverviewRow } from "@/lib/fund-db/overview";
 
@@ -68,7 +69,15 @@ export function DbOverview({ latest }: { latest: string }) {
   const [open, setOpen] = useState(false);
   const [overview, setOverview] = useState<Overview | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [measure, setMeasure] = useState<Measure>("firms");
+  const [tab, setTab] = useState<"firms" | "contacts" | "deals">("firms");
+  const [openFirm, setOpenFirm] = useState<string | null>(null);
+  // Counts follow the tab: funds on Firms, contacts on Contacts, deals on Deals.
+  const measure: Measure = tab === "firms" ? "firms" : "contacts";
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const openFund = (firmId: string) => {
+    setOpenFirm(firmId);
+    bodyRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -98,13 +107,13 @@ export function DbOverview({ latest }: { latest: string }) {
     }
   }
 
-  const toggle = (value: Measure, text: string) => (
+  const toggle = (value: "firms" | "contacts" | "deals", text: string) => (
     <button
       type="button"
-      aria-pressed={measure === value}
-      onClick={() => setMeasure(value)}
+      aria-pressed={tab === value}
+      onClick={() => setTab(value)}
       className={`px-md py-xs text-body-sm transition-colors duration-hover ${
-        measure === value ? "bg-primary text-white" : "bg-surface text-secondary hover:text-heading"
+        tab === value ? "bg-primary text-white" : "bg-surface text-secondary hover:text-heading"
       }`}
     >
       {text}
@@ -150,9 +159,10 @@ export function DbOverview({ latest }: { latest: string }) {
                     DB Overview <span className="font-mono text-body-sm text-muted">v{overview?.label ?? latest}</span>
                   </h3>
                   <div className="flex items-center gap-sm">
-                    <div className="flex overflow-hidden rounded-md border border-border" role="group" aria-label="Count by">
+                    <div className="flex overflow-hidden rounded-md border border-border" role="group" aria-label="View">
                       {toggle("firms", "Firms")}
                       {toggle("contacts", "Contacts")}
+                      {toggle("deals", "Deals")}
                     </div>
                     <button
                       type="button"
@@ -173,7 +183,12 @@ export function DbOverview({ latest }: { latest: string }) {
                   </div>
                 </div>
 
-                <div className="px-lg py-md">
+                <div ref={bodyRef} className="px-lg py-md">
+                  {openFirm ? (
+                    <div className="mb-md">
+                      <FirmDetail firmId={openFirm} onClose={() => setOpenFirm(null)} />
+                    </div>
+                  ) : null}
                   {error ? (
                     <p role="alert" className="text-body-sm text-error">
                       {error}
@@ -184,6 +199,15 @@ export function DbOverview({ latest }: { latest: string }) {
                     </p>
                   ) : (
                     <>
+                      <div className="mb-md">
+                        {tab === "firms" ? (
+                          <FirmSearch onOpen={openFund} />
+                        ) : tab === "contacts" ? (
+                          <ContactSearch onOpen={openFund} />
+                        ) : (
+                          <DealsTab onOpen={openFund} />
+                        )}
+                      </div>
                       <div className="grid grid-cols-2 gap-md lg:grid-cols-3 2xl:grid-cols-6">
                         <Tile
                           label="Funds"
@@ -206,22 +230,26 @@ export function DbOverview({ latest }: { latest: string }) {
                       </div>
 
                       <div className="mt-md grid gap-md lg:grid-cols-2 2xl:grid-cols-3">
-                        <Card
-                          title="Firms by Number of Contacts"
-                          note={`Half the firms have ${n(overview.contactsPerFirm.median)} or fewer; the largest has ${n(overview.contactsPerFirm.largest)}.`}
-                        >
-                          {/* Size bands keep their order: they are a scale, not a ranking. */}
-                          <SizeBars rows={overview.bySize} measure={measure} totals={all} />
-                        </Card>
-                        <Card title="Firms With the Most Contacts" note="The ten largest.">
-                          <Bars rows={overview.largestFirms.map((firm) => ({ label: firm.name, firms: firm.contacts, contacts: firm.contacts }))} measure="contacts" totals={all} plain />
-                        </Card>
-                        {overview.groups.map((group) => (
-                          <Card key={group.column} title={group.title} note={group.note}>
-                            <Bars rows={group.rows} measure={measure} totals={all} more={group.more} />
-                          </Card>
-                        ))}
-                        {overview.deals.total > 0 ? (
+                        {tab !== "deals" ? (
+                          <>
+                            <Card
+                              title="Firms by Number of Contacts"
+                              note={`Half the firms have ${n(overview.contactsPerFirm.median)} or fewer; the largest has ${n(overview.contactsPerFirm.largest)}.`}
+                            >
+                              {/* Size bands keep their order: they are a scale, not a ranking. */}
+                              <SizeBars rows={overview.bySize} measure={measure} totals={all} />
+                            </Card>
+                            <Card title="Firms With the Most Contacts" note="The ten largest.">
+                              <Bars rows={overview.largestFirms.map((firm) => ({ label: firm.name, firms: firm.contacts, contacts: firm.contacts }))} measure="contacts" totals={all} plain />
+                            </Card>
+                            {overview.groups.map((group) => (
+                              <Card key={group.column} title={group.title} note={group.note}>
+                                <Bars rows={group.rows} measure={measure} totals={all} more={group.more} />
+                              </Card>
+                            ))}
+                          </>
+                        ) : null}
+                        {tab === "deals" && overview.deals.total > 0 ? (
                           <>
                             <Card
                               title="Deals by Round"
@@ -237,14 +265,16 @@ export function DbOverview({ latest }: { latest: string }) {
                             </Card>
                           </>
                         ) : null}
-                        {overview.fundCoverage.length > 0 ? (
+                        {tab === "firms" && overview.fundCoverage.length > 0 ? (
                           <Card title="How Complete the Funds Are" note="Share of funds with each fund field filled." wide>
                             <Coverage items={overview.fundCoverage} whole={overview.firms} unit="funds" />
                           </Card>
                         ) : null}
-                        <Card title="How Complete the Contacts Are" note="Share of contacts with each field filled." wide>
-                          <Coverage items={overview.coverage} whole={overview.contacts} unit="contacts" />
-                        </Card>
+                        {tab === "contacts" ? (
+                          <Card title="How Complete the Contacts Are" note="Share of contacts with each field filled." wide>
+                            <Coverage items={overview.coverage} whole={overview.contacts} unit="contacts" />
+                          </Card>
+                        ) : null}
                       </div>
                     </>
                   )}

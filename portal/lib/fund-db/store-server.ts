@@ -1,6 +1,7 @@
 import "server-only";
 
 import { DB_VERSIONS, DB_VERSION_FOLDER, dbVersionPath, type DbVersion } from "@/lib/fund-db-versions";
+import { DIRECTORY_SHAPE, buildDirectory, type Directory } from "@/lib/fund-db/directory";
 import { OVERVIEW_SHAPE, buildOverview, type DbOverview } from "@/lib/fund-db/overview";
 import { buildIndex, type DbIndex } from "@/lib/fund-db/scan";
 import { DB_SHEET, readSheet, type DbTable } from "@/lib/fund-db/workbook";
@@ -112,4 +113,38 @@ export async function loadOverview(supabase: ServiceClient, label: string): Prom
   const overview = buildOverview(label, loaded.table);
   await saveOverview(supabase, overview);
   return { ok: true, overview };
+}
+
+// ---------------------------------------------------------------------------
+// The directory (every fund and contact, for search in DB Overview). Stored
+// beside the overview; kept in memory by the warm server, one version at a time.
+
+export function directoryPath(label: string) {
+  return `${DB_VERSION_FOLDER}/directory/v${label}.json`;
+}
+
+let warmDirectory: Directory | null = null;
+
+export async function loadDirectory(supabase: ServiceClient, label: string): Promise<Result<{ directory: Directory }>> {
+  if (warmDirectory?.label === label && warmDirectory.shape === DIRECTORY_SHAPE) return { ok: true, directory: warmDirectory };
+  const { data } = await supabase.storage.from(FUND_DB_BUCKET).download(directoryPath(label));
+  if (data) {
+    try {
+      const directory = JSON.parse(await data.text()) as Directory;
+      if (directory.label === label && directory.shape === DIRECTORY_SHAPE && Array.isArray(directory.firms)) {
+        warmDirectory = directory;
+        return { ok: true, directory };
+      }
+    } catch {
+      // Unreadable: built again below.
+    }
+  }
+  const loaded = await loadVersionTable(supabase, label);
+  if (!loaded.ok) return loaded;
+  const directory = buildDirectory(label, loaded.table);
+  await supabase.storage
+    .from(FUND_DB_BUCKET)
+    .upload(directoryPath(label), Buffer.from(JSON.stringify(directory)), { contentType: "application/json", upsert: true });
+  warmDirectory = directory;
+  return { ok: true, directory };
 }
