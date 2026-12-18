@@ -10,6 +10,15 @@ type ServiceClient = ReturnType<typeof createServiceClient>;
 
 const str = (value: unknown, max = 2000) => (value == null ? "" : String(value)).slice(0, max);
 const strs = (value: unknown, max = 12) => (Array.isArray(value) ? value.map((v) => str(v, 200).trim()).filter(Boolean).slice(0, max) : []);
+/** The Fund Database snapshot can be slow on a cold start: the brief goes on without it. */
+const LIVE_DB_WAIT_MS = 8000;
+const hostOf = (url: string) => {
+  try {
+    return new URL(/^https?:\/\//i.test(url) ? url : `https://${url}`).hostname.replace(/^www\./, "").toLowerCase();
+  } catch {
+    return "";
+  }
+};
 const obj = (value: unknown) => (value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {});
 
 export async function whyChosen(supabase: ServiceClient, clientId: string, firmId: string): Promise<string[]> {
@@ -25,9 +34,9 @@ export async function whyChosen(supabase: ServiceClient, clientId: string, firmI
         .limit(1)
         .maybeSingle(),
       supabase.from("setup_steps").select("published").eq("client_id", clientId).eq("step", "investor_list").maybeSingle(),
-      supabase.from("match_site_checks").select("result").eq("firm_id", firmId).maybeSingle(),
-      supabase.from("added_funds").select("description, notes, sources").eq("firm_id", firmId).limit(1).maybeSingle(),
-      loadLiveDb(supabase).catch(() => null),
+      supabase.from("match_site_checks").select("url, result").eq("firm_id", firmId).maybeSingle(),
+      supabase.from("added_funds").select("description, notes, sources, status").eq("firm_id", firmId).limit(1).maybeSingle(),
+      Promise.race([loadLiveDb(supabase).catch(() => null), new Promise<null>((resolve) => setTimeout(() => resolve(null), LIVE_DB_WAIT_MS))]),
     ]);
 
     const entries = Array.isArray(roster.data?.entries) ? (roster.data.entries as unknown[]).map(obj) : [];
@@ -46,21 +55,25 @@ export async function whyChosen(supabase: ServiceClient, clientId: string, firmI
     let investments: WhyInput["investments"] = [];
     const companies = [...backed, ...comparables];
     if (companies.length) {
-      const { data } = await supabase.from("fund_investments").select("company, round, announced_on, source_url").eq("firm_id", firmId).in("company", companies).limit(10);
-      investments = (data ?? []).map((row) => ({
-        company: str(row.company, 200),
-        round: str(row.round, 60),
-        date: str(row.announced_on, 10),
-        url: str(row.source_url, 300),
-      }));
+      const { data, error } = await supabase
+        .from("fund_investments")
+        .select("company, round, source_url")
+        .eq("firm_id", firmId)
+        .in("company_key", companies.map((c) => c.toLowerCase()))
+        .limit(10);
+      if (!error) {
+        investments = (data ?? []).map((row) => ({ company: str(row.company, 200), round: str(row.round, 60), date: "", url: str(row.source_url, 300) }));
+      }
     }
 
     const rows = Array.isArray(obj(list.data?.published).rows) ? (obj(list.data?.published).rows as unknown[]).map(obj) : [];
     const row = rows.find((r) => str(r.id, 100) === firmId);
 
     const firm = live && live.ok ? live.value.db.firms.find((f) => f.id === firmId) : undefined;
-    const siteResult = obj(site.data?.result);
-    const addedRow = added.data ? obj(added.data) : null;
+    // A check made on another address than the fund's current website is stale.
+    const siteStale = !!firm?.web && !!site.data?.url && hostOf(str(firm.web, 300)) !== hostOf(str(site.data.url, 300));
+    const siteResult = siteStale ? {} : obj(site.data?.result);
+    const addedRow = added.data && str(added.data.status, 20) !== "rejected" ? obj(added.data) : null;
 
     return whyLines({
       source,

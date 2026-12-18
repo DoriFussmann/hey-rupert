@@ -44,7 +44,8 @@ export function whyLines(input: WhyInput): string[] {
   if (input.clientNamed) lines.push("The founder named this fund as one to pitch.");
   const backedOne = (name: string) => {
     const deal = input.investments.find((i) => i.company.toLowerCase() === name.toLowerCase());
-    return deal ? `${name} (${[deal.round, deal.date].filter(Boolean).join(", ")}${deal.url ? `, ${deal.url}` : ""})`.replace(" ()", "") : name;
+    const parts = deal ? [deal.round, deal.date, deal.url].filter(Boolean) : [];
+    return parts.length ? `${name} (${parts.join(", ")})` : name;
   };
   if (input.backed.length) lines.push(`It backed a competitor of the founder's company: ${input.backed.slice(0, 4).map(backedOne).join("; ")}.`);
   if (input.comparables.length) lines.push(`It backed a company like the founder's: ${input.comparables.slice(0, 4).map(backedOne).join("; ")}.`);

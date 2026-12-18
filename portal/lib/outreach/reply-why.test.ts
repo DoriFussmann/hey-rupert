@@ -51,3 +51,8 @@ test("an added fund, named by the founder, with nothing else known", () => {
 test("nothing on record gives no lines", () => {
   assert.deepEqual(whyLines(empty), []);
 });
+
+test("a backed company with only a source link shows the link, with no empty parts", () => {
+  const lines = whyLines({ ...empty, comparables: ["Acme"], investments: [{ company: "acme", round: "", date: "", url: "https://x.example" }] });
+  assert.deepEqual(lines, ["It backed a company like the founder's: Acme (https://x.example)."]);
+});
