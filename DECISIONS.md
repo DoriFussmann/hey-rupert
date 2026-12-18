@@ -584,3 +584,8 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
 ## 2026-12-18 · Reply brief v3: say why we reached out when it's "not a fit" (#379)
 - **Decided (CEO):** on a not-a-fit reply, the recommendation explains why Rupert reached out (website, a similar company they backed, the stage they list, a loose definition), so the client sees it was a legitimate bet.
 - **Decided (Claude):** evidence comes only from what the matching recorded and what the brief finds, never guessed; the model is told to name the reason, admit thin evidence, and skip this for passes on traction, team or valuation. The Fund Database snapshot gets an 8s cap so a cold start can't stall a brief.
+
+## 2026-12-18 — Funds Database: import and Fill With AI inside the Add forms
+- **Decision:** add from a file or pasted text through AI reading plus the same checks as the forms, staged like any add; Fill With AI moved inside each Add form (empty fields only, marked); firm form uses the database's own value lists, Stage as checkboxes; Geography and Industry-or-Vertical required; cheques stored in GBP with a currency converter. CEO asked for all of these.
+- **Why:** one path for every add (find first, stage, Publish), whatever the source; values chosen from the database's lists keep matching clean.
+- **Rejected:** importing straight into the tables (no review); a separate import page (the CEO wants it inside each Add); free-text Stage and Financing (spelling drift).

@@ -3,13 +3,15 @@
 import { revalidatePath } from "next/cache";
 import { getAuthContext } from "@/lib/auth";
 import { isServiceRoleConfigured } from "@/lib/env";
-import { addContact, addDeal, addFirm, linkInvestors, mergeFirms, updateFirm, type DealInput, type FlowResult } from "@/lib/fdb/flows";
+import { addContact, addDeal, addFirm, linkInvestors, mergeFirms, stageImported, updateFirm, type DealInput, type FlowResult } from "@/lib/fdb/flows";
+import { IMPORT_MAX_BYTES, MAX_RECORDS, PIECE_ROWS, piecesFromBook, piecesFromText, type ImportCheck, type ImportKind, type ImportRecord } from "@/lib/fdb/import";
+import { checkRecords, loadImportPrompt, readPiece } from "@/lib/fdb/import-server";
 import { applyStep, checkStep, exportStep, nextVersion, today, type PublishState } from "@/lib/fdb/publish";
 import { FDB_FOLDER, errorText, storageFiles, supabaseRpc } from "@/lib/fdb/server";
 import { loadStaging } from "@/lib/fdb/staging-server";
-import { writeBook } from "@/lib/fdb/workbook";
+import { readBook, writeBook } from "@/lib/fdb/workbook";
 import { createServiceClient } from "@/lib/supabase/admin";
-import { fillCompany, fillFirm, loadFillPrompt, valueLists, type FillOutcome } from "@/lib/fdb/ai-server";
+import { fillCompany, fillFirm, loadFillPrompt, loadFormPrompt, suggestContact, suggestDeal, suggestFirm, valueLists, type DealSuggestion, type FillOutcome } from "@/lib/fdb/ai-server";
 
 // Add, edit, merge, link, review and publish for the Funds Database tables.
 // Every add or edit is staged; only Publish writes the master tables.
@@ -231,6 +233,141 @@ export async function acceptDirectChanges(): Promise<Result<{ accepted: number }
     const accepted = Number(await access.rpc("fdb_accept_direct", { p_by: access.email }));
     revalidatePath(PATH);
     return { ok: true, accepted };
+  } catch (err) {
+    return { ok: false, error: errorText(err) };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Import from a file or text (Add › From a File or Text).
+
+/** Turns a dropped file or pasted text into pieces for the AI reader. */
+export async function importPieces(form: FormData): Promise<Result<{ pieces: string[] }>> {
+  const access = await admin();
+  if (!access.ok) return access;
+  try {
+    const file = form.get("file");
+    const text = String(form.get("text") ?? "");
+    let pieces: string[] = [];
+    if (file instanceof Blob && file.size > 0) {
+      if (file.size > IMPORT_MAX_BYTES) return { ok: false, error: "The file must be under 3 MB. Split it, or paste the rows." };
+      const name = String((file as File).name ?? "").toLowerCase();
+      const bytes = Buffer.from(await file.arrayBuffer());
+      if (/\.xlsx$/.test(name)) pieces = piecesFromBook(await readBook(bytes));
+      else if (/\.(csv|tsv|txt)$/.test(name)) pieces = piecesFromText(bytes.toString("utf8"));
+      else return { ok: false, error: "Drop a .xlsx, .csv, .tsv or .txt file." };
+    } else if (text.trim()) {
+      pieces = piecesFromText(text.slice(0, 600_000));
+    } else {
+      return { ok: false, error: "Drop a file or paste some text." };
+    }
+    if (!pieces.length) return { ok: false, error: "Nothing to read in it." };
+    if (pieces.length > Math.ceil(MAX_RECORDS / PIECE_ROWS) + 2) return { ok: false, error: `That is more than about ${MAX_RECORDS} records: split it into smaller files.` };
+    return { ok: true, pieces };
+  } catch (err) {
+    return { ok: false, error: errorText(err) };
+  }
+}
+
+/** AI reads one piece into records; each is checked against the database. Nothing is staged. */
+export async function importReadPiece(input: { kind: ImportKind; piece: string }): Promise<Result<{ records: ImportRecord[]; checks: ImportCheck[] }>> {
+  const access = await admin();
+  if (!access.ok) return access;
+  const kind = (["firm", "contact", "deal"] as const).includes(input.kind) ? input.kind : "firm";
+  try {
+    const prompt = await loadImportPrompt(access.supabase, kind, access.email);
+    if (!prompt.ok) return prompt;
+    const read = await readPiece(prompt.value, kind, String(input.piece ?? "").slice(0, 40_000));
+    if (!read.ok) return { ok: false, error: `The AI could not read this part: ${read.error}` };
+    return { ok: true, records: read.records, checks: await checkRecords(access.rpc, kind, read.records) };
+  } catch (err) {
+    return { ok: false, error: errorText(err) };
+  }
+}
+
+/** Checks records again after the person typed in missing values. */
+export async function importRecheck(input: { kind: ImportKind; records: ImportRecord[] }): Promise<Result<{ checks: ImportCheck[] }>> {
+  const access = await admin();
+  if (!access.ok) return access;
+  try {
+    return { ok: true, checks: await checkRecords(access.rpc, input.kind, (input.records ?? []).slice(0, MAX_RECORDS)) };
+  } catch (err) {
+    return { ok: false, error: errorText(err) };
+  }
+}
+
+/** Stages the ticked records, each through the same flow as the single forms. */
+export async function importStage(input: {
+  kind: ImportKind;
+  source: string;
+  rows: { record: ImportRecord; differentFund?: boolean; firmId?: string | null }[];
+}): Promise<Result<{ results: { ok: boolean; message: string }[] }>> {
+  const access = await admin();
+  if (!access.ok) return access;
+  if (!String(input.source ?? "").trim()) return { ok: false, error: "Say where the data came from (Source)." };
+  const results: { ok: boolean; message: string }[] = [];
+  for (const row of (input.rows ?? []).slice(0, MAX_RECORDS)) {
+    try {
+      const result = await stageImported(access.rpc, access.email, input.kind, row.record as Record<string, unknown>, String(input.source).trim(), {
+        differentFund: row.differentFund,
+        firmId: row.firmId ?? null,
+      });
+      results.push(result.ok ? { ok: true, message: `Staged${Object.keys(result.ids).length ? ` (${Object.entries(result.ids).filter(([key]) => key !== "updated").map(([key, id]) => `${key} ${id}`).join(", ")})` : ""}` } : { ok: false, message: result.error });
+    } catch (err) {
+      results.push({ ok: false, message: errorText(err) });
+    }
+  }
+  revalidatePath(PATH);
+  return { ok: true, results };
+}
+
+// ---------------------------------------------------------------------------
+// Fill With AI inside the Add forms: suggestions only, nothing is staged.
+
+export async function aiSuggestFirm(fields: Record<string, string>): Promise<Result<{ values: Record<string, string>; source: string }>> {
+  const access = await admin();
+  if (!access.ok) return access;
+  if (!fields?.["Firm Name"]?.trim() && !fields?.Website?.trim()) return { ok: false, error: "Type the firm's name or website first." };
+  try {
+    const prompt = await loadFormPrompt(access.supabase, "fund_db_enrich", access.email);
+    if (!prompt.ok) return prompt;
+    const result = await suggestFirm(prompt.value, await valueLists(access.rpc), fields);
+    return result.ok ? { ok: true, values: result.values, source: result.source } : { ok: false, error: result.error };
+  } catch (err) {
+    return { ok: false, error: errorText(err) };
+  }
+}
+
+export async function aiSuggestContact(input: { firmId: string; fields: Record<string, string> }): Promise<Result<{ values: Record<string, string>; source: string }>> {
+  const access = await admin();
+  if (!access.ok) return access;
+  const name = [input.fields?.["First Name"], input.fields?.["Last Name"]].filter((part) => part?.trim()).join(" ");
+  if (!input.firmId || !name) return { ok: false, error: "Pick the firm and type the person's name first." };
+  try {
+    const page = (await access.rpc("fdb_firm_page", { p_firm: input.firmId })) as { firm?: Record<string, string | null> } | null;
+    const firm = page?.firm ?? {};
+    const prompt = await loadFormPrompt(access.supabase, "fund_db_enrich", access.email);
+    if (!prompt.ok) return prompt;
+    const result = await suggestContact(prompt.value, await valueLists(access.rpc), {
+      firm: { "Firm Name": String(firm.firm_name ?? ""), Website: String(firm.website ?? ""), "HQ Country": String(firm.hq_country ?? "") },
+      name,
+      email: input.fields?.["Work Email"] ?? null,
+    });
+    return result.ok ? { ok: true, values: result.values, source: result.source } : { ok: false, error: result.error };
+  } catch (err) {
+    return { ok: false, error: errorText(err) };
+  }
+}
+
+export async function aiSuggestDeal(hints: Record<string, string>): Promise<Result<{ values: DealSuggestion; source: string }>> {
+  const access = await admin();
+  if (!access.ok) return access;
+  if (!hints?.["Company Name"]?.trim()) return { ok: false, error: "Type the company's name first." };
+  try {
+    const prompt = await loadFormPrompt(access.supabase, "fdb_deal_research", access.email);
+    if (!prompt.ok) return prompt;
+    const result = await suggestDeal(prompt.value, hints);
+    return result.ok ? { ok: true, values: result.values, source: result.source } : { ok: false, error: result.error };
   } catch (err) {
     return { ok: false, error: errorText(err) };
   }

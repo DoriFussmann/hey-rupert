@@ -2,13 +2,25 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { searchNameOnly, stageAddContact, stageAddDeal, stageAddFirm } from "@/app/admin/fund-database/db/actions";
+import {
+  aiSuggestContact,
+  aiSuggestDeal,
+  aiSuggestFirm,
+  searchNameOnly,
+  stageAddContact,
+  stageAddDeal,
+  stageAddFirm,
+} from "@/app/admin/fund-database/db/actions";
 import { AiFill } from "@/app/admin/fund-database/db/ai-fill";
+import { ImportBox } from "@/app/admin/fund-database/db/import-box";
 import { Field, FirmPicker, Outcome, type PickedFirm } from "@/app/admin/fund-database/db/pickers";
 import { buttonClass, card, inputClass, primaryClass } from "@/app/admin/fund-database/db/ui";
+import type { FormLists } from "@/lib/fdb/read-server";
 
 // Add a firm, a contact or a deal (Guide section 8). Each is found before it
-// is created and goes to staging; Publish writes it.
+// is created and goes to staging; Publish writes it. Each form can be filled
+// by hand, by Fill With AI (empty fields only, checked before staging), or
+// from a file or pasted text (the import box above the form).
 
 type Outcomes = Parameters<typeof Outcome>[0]["result"];
 
@@ -16,14 +28,32 @@ const KINDS = [
   ["firm", "Add a Firm"],
   ["contact", "Add a Contact"],
   ["deal", "Add a Deal"],
-  ["ai", "Fill With AI"],
 ] as const;
 
 const FIRM_TYPES = ["Venture Capital Investment Firm", "Private Equity Investment Firm", "Individual Angel", "Family Investment Office", "Angel Investor Group", "Corporate Venture Capital"];
-const REGIONS = ["North America", "Europe", "Asia", "Middle East/Africa", "Latin America"];
+const CURRENCIES = ["GBP", "USD", "EUR", "CAD", "SEK"];
 
-export function AddPanel({ kind }: { kind: string }) {
-  const active = KINDS.some(([key]) => key === kind) ? kind : "firm";
+/** "a; b" ↔ ["a", "b"] */
+const split = (value: string) =>
+  value
+    .split(";")
+    .map((part) => part.trim())
+    .filter(Boolean);
+const join = (values: string[]) => values.join("; ");
+
+/** Values without case duplicates ("Fund of Funds" / "Fund of funds"). */
+function unique(values: string[]) {
+  const seen = new Set<string>();
+  return values.filter((value) => {
+    const key = value.toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+export function AddPanel({ kind, lists }: { kind: string; lists: FormLists }) {
+  const active = (KINDS.some(([key]) => key === kind) ? kind : "firm") as "firm" | "contact" | "deal";
   return (
     <>
       <div className="mb-md flex flex-wrap gap-sm">
@@ -37,14 +67,25 @@ export function AddPanel({ kind }: { kind: string }) {
         Each add looks for the record first (Guide section 8). What is found is updated, filling empty fields only; a different value goes to Review. Nothing is
         written to the database until Publish.
       </p>
-      {active === "firm" ? <AddFirm /> : active === "contact" ? <AddContact /> : active === "deal" ? <AddDeal /> : <AiFill />}
+      <ImportBox kind={active} />
+      {active === "firm" ? <AddFirm lists={lists} /> : active === "contact" ? <AddContact /> : <AddDeal />}
+      {active !== "contact" ? (
+        <details className={`${card} mt-lg p-md`}>
+          <summary className="cursor-pointer text-body-sm text-heading">
+            {active === "firm" ? "Fill Missing Fields of Firms Already in the Database" : "Fill Missing Fields of Companies Already in the Database"}
+          </summary>
+          <div className="mt-md">
+            <AiFill kind={active === "firm" ? "firm" : "company"} />
+          </div>
+        </details>
+      ) : null}
     </>
   );
 }
 
-function TextField({ label, value, onChange, required, hint, area }: { label: string; value: string; onChange: (value: string) => void; required?: boolean; hint?: string; area?: boolean }) {
+function TextField({ label, value, onChange, required, hint, area, ai }: { label: string; value: string; onChange: (value: string) => void; required?: boolean; hint?: string; area?: boolean; ai?: boolean }) {
   return (
-    <Field label={label} required={required} hint={hint}>
+    <Field label={ai ? `${label} · AI` : label} required={required} hint={hint}>
       {area ? (
         <textarea className={`${inputClass} min-h-[5rem]`} value={value} onChange={(event) => onChange(event.target.value)} />
       ) : (
@@ -54,15 +95,156 @@ function TextField({ label, value, onChange, required, hint, area }: { label: st
   );
 }
 
-function AddFirm() {
+/** Checkboxes, one per value. */
+function CheckGroup({ label, options, value, onChange, required, ai }: { label: string; options: string[]; value: string; onChange: (value: string) => void; required?: boolean; ai?: boolean }) {
+  const picked = split(value);
+  const extra = picked.filter((item) => !options.some((option) => option.toLowerCase() === item.toLowerCase()));
+  return (
+    <fieldset className="flex flex-col gap-xs text-body-sm">
+      <legend className="mb-xs text-secondary">
+        {ai ? `${label} · AI` : label}
+        {required ? <span className="text-error"> *</span> : null}
+      </legend>
+      <div className="grid grid-cols-2 gap-x-md gap-y-xs sm:grid-cols-3">
+        {[...options, ...extra].map((option) => (
+          <label key={option} className="flex items-center gap-xs text-secondary">
+            <input
+              type="checkbox"
+              checked={picked.some((item) => item.toLowerCase() === option.toLowerCase())}
+              onChange={(event) => onChange(join(event.target.checked ? [...picked, option] : picked.filter((item) => item.toLowerCase() !== option.toLowerCase())))}
+            />
+            {option}
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
+/** A dropdown that adds values as removable chips. */
+function MultiPick({ label, options, value, onChange, required, hint, ai }: { label: string; options: string[]; value: string; onChange: (value: string) => void; required?: boolean; hint?: string; ai?: boolean }) {
+  const picked = split(value);
+  const left = unique(options).filter((option) => !picked.some((item) => item.toLowerCase() === option.toLowerCase()));
+  return (
+    <Field label={ai ? `${label} · AI` : label} required={required} hint={hint}>
+      <select
+        className={inputClass}
+        value=""
+        onChange={(event) => {
+          if (event.target.value) onChange(join([...picked, event.target.value]));
+        }}
+      >
+        <option value="">{picked.length ? "Add another…" : "Choose…"}</option>
+        {left.map((option) => (
+          <option key={option}>{option}</option>
+        ))}
+      </select>
+      {picked.length ? (
+        <span className="flex flex-wrap gap-xs">
+          {picked.map((item) => (
+            <span key={item} className="flex items-center gap-xs rounded-full bg-primary/10 px-sm text-label text-primary">
+              {item}
+              <button type="button" aria-label={`Remove ${item}`} onClick={() => onChange(join(picked.filter((other) => other !== item)))}>
+                ×
+              </button>
+            </span>
+          ))}
+        </span>
+      ) : null}
+    </Field>
+  );
+}
+
+function SelectField({ label, options, value, onChange, required, ai }: { label: string; options: string[]; value: string; onChange: (value: string) => void; required?: boolean; ai?: boolean }) {
+  const all = value && !options.includes(value) ? [...options, value] : options;
+  return (
+    <Field label={ai ? `${label} · AI` : label} required={required}>
+      <select className={inputClass} value={value} onChange={(event) => onChange(event.target.value)}>
+        <option value="">Choose</option>
+        {all.map((option) => (
+          <option key={option}>{option}</option>
+        ))}
+      </select>
+    </Field>
+  );
+}
+
+/** An amount typed in any currency, stored in GBP (v13's column) at the database's rates. */
+function GbpField({ label, value, onChange, fx, ai }: { label: string; value: string; onChange: (gbp: string) => void; fx: Record<string, number>; ai?: boolean }) {
+  const [amount, setAmount] = useState("");
+  const [currency, setCurrency] = useState("GBP");
+  const shown = amount || (currency === "GBP" ? value : "");
+  function update(nextAmount: string, nextCurrency: string) {
+    setAmount(nextAmount);
+    setCurrency(nextCurrency);
+    const match = nextAmount.replace(/[,\s£$€]/g, "").toLowerCase().match(/^(\d+(?:\.\d+)?)(k|m)?$/);
+    if (!match) return onChange("");
+    const number = Number(match[1]) * (match[2] === "k" ? 1e3 : match[2] === "m" ? 1e6 : 1);
+    onChange(String(Math.round(number * (fx[nextCurrency] ?? 1))));
+  }
+  return (
+    <Field
+      label={ai ? `${label} · AI` : label}
+      hint={value ? `Stored as £${Number(value).toLocaleString("en-GB")}${currency !== "GBP" ? ` (${fx[currency]} £ per ${currency})` : ""}` : "Type 250k or 2M in any currency; it is stored in GBP, as in v13."}
+    >
+      <span className="flex gap-xs">
+        <input className={`${inputClass} min-w-0 flex-1`} value={shown} onChange={(event) => update(event.target.value, currency)} />
+        <select className={inputClass} value={currency} onChange={(event) => update(shown, event.target.value)}>
+          {CURRENCIES.filter((code) => fx[code]).map((code) => (
+            <option key={code}>{code}</option>
+          ))}
+        </select>
+      </span>
+    </Field>
+  );
+}
+
+function AiButton({ busy, onClick, note }: { busy: boolean; onClick: () => void; note: string | null }) {
+  return (
+    <div className="mb-lg flex flex-wrap items-center gap-sm rounded-md border border-border bg-primary/5 p-sm">
+      <button type="button" className={buttonClass} disabled={busy} onClick={onClick}>
+        {busy ? "Looking it up… (up to two minutes)" : "Fill With AI"}
+      </button>
+      <span className="text-label text-muted">{note ?? "Looks it up on the web and fills the empty fields below (marked · AI). Check them before staging."}</span>
+    </div>
+  );
+}
+
+function useAiFields() {
   const [fields, setFields] = useState<Record<string, string>>({});
+  const [aiFields, setAiFields] = useState<Set<string>>(new Set());
+  const set = (key: string) => (value: string) => {
+    setFields((current) => ({ ...current, [key]: value }));
+    setAiFields((current) => {
+      const next = new Set(current);
+      next.delete(key);
+      return next;
+    });
+  };
+  /** Fills only the empty fields; returns the ones filled. */
+  const fillEmpty = (values: Record<string, string>) => {
+    const filled = Object.keys(values).filter((key) => values[key] && !fields[key]?.trim());
+    setFields((current) => ({ ...current, ...Object.fromEntries(filled.map((key) => [key, values[key]])) }));
+    setAiFields(new Set(filled));
+    return filled;
+  };
+  const reset = () => {
+    setFields({});
+    setAiFields(new Set());
+  };
+  return { fields, get: (key: string) => fields[key] ?? "", set, ai: (key: string) => aiFields.has(key), fillEmpty, reset };
+}
+
+function AddFirm({ lists }: { lists: FormLists }) {
+  const form = useAiFields();
+  const { get, set, ai } = form;
+  const [aiNote, setAiNote] = useState<string | null>(null);
+  const [aiBusy, setAiBusy] = useState(false);
   const [source, setSource] = useState("");
   const [nameOnly, setNameOnly] = useState<{ id: number; name: string; company: string; type: string; date: string | null }[]>([]);
   const [link, setLink] = useState<number[]>([]);
   const [result, setResult] = useState<Outcomes>(null);
   const [busy, setBusy] = useState(false);
-  const set = (key: string) => (value: string) => setFields((current) => ({ ...current, [key]: value }));
-  const get = (key: string) => fields[key] ?? "";
 
   async function lookForNameOnly(name: string) {
     if (name.trim().length < 3) return setNameOnly([]);
@@ -70,56 +252,57 @@ function AddFirm() {
     if (found.ok) setNameOnly(found.rows.slice(0, 30));
   }
 
+  async function fillWithAi() {
+    setAiBusy(true);
+    setAiNote(null);
+    const suggestion = await aiSuggestFirm(form.fields);
+    setAiBusy(false);
+    if (!suggestion.ok) return setAiNote(suggestion.error);
+    const filled = form.fillEmpty(suggestion.values);
+    setAiNote(filled.length ? `Filled ${filled.length} field${filled.length === 1 ? "" : "s"} from ${suggestion.source}. Check them before staging.` : `Nothing more found (${suggestion.source}).`);
+  }
+
   async function submit(confirmNew: boolean) {
     setBusy(true);
-    const outcome = await stageAddFirm({ fields, source, confirmNew, link });
+    const outcome = await stageAddFirm({ fields: form.fields, source, confirmNew, link });
     setResult(outcome);
     setBusy(false);
     if (outcome.ok) {
-      setFields({});
+      form.reset();
       setLink([]);
       setNameOnly([]);
+      setAiNote(null);
     }
   }
 
   const nameMatchOnly = !!result && !result.ok && !!result.found?.length && result.found.every((entry) => entry.matchedBy.startsWith("Firm Name (check"));
   return (
     <div className={`${card} p-lg`}>
+      <AiButton busy={aiBusy} onClick={() => void fillWithAi()} note={aiNote ?? "Type the firm's name or website, then AI looks it up on the web and fills the empty fields below (marked · AI). Check them before staging."} />
       <div className="grid gap-md md:grid-cols-2">
         <Field label="Firm Name" required>
           <input className={inputClass} value={get("Firm Name")} onChange={(event) => set("Firm Name")(event.target.value)} onBlur={(event) => void lookForNameOnly(event.target.value)} />
         </Field>
-        <TextField label="Website" value={get("Website")} onChange={set("Website")} required hint="Website Domain is taken from it. Not needed for an individual angel." />
-        <Field label="Type of Firm" required>
-          <select className={inputClass} value={get("Type of Firm")} onChange={(event) => set("Type of Firm")(event.target.value)}>
-            <option value="">Choose</option>
-            {FIRM_TYPES.map((type) => (
-              <option key={type}>{type}</option>
-            ))}
-          </select>
-        </Field>
-        <TextField label="Stage" value={get("Stage")} onChange={set("Stage")} required hint="Separated by “; ”, e.g. Seed; Series A" />
-        <TextField label="HQ Country" value={get("HQ Country")} onChange={set("HQ Country")} required />
-        <TextField label="HQ City" value={get("HQ City")} onChange={set("HQ City")} />
-        <Field label="Region">
-          <select className={inputClass} value={get("Region")} onChange={(event) => set("Region")(event.target.value)}>
-            <option value="">Choose</option>
-            {REGIONS.map((region) => (
-              <option key={region}>{region}</option>
-            ))}
-          </select>
-        </Field>
-        <TextField label="Geography" value={get("Geography")} onChange={set("Geography")} hint="Where it invests, “; ”-separated" />
-        <TextField label="Industry (self-declared)" value={get("Industry (self-declared)")} onChange={set("Industry (self-declared)")} />
-        <TextField label="Vertical (self-declared)" value={get("Vertical (self-declared)")} onChange={set("Vertical (self-declared)")} />
-        <TextField label="Financing" value={get("Financing")} onChange={set("Financing")} hint="Equity; Debt; …" />
-        <TextField label="LinkedIn" value={get("LinkedIn")} onChange={set("LinkedIn")} />
-        <TextField label="Cheque Min (GBP)" value={get("Cheque Min (GBP)")} onChange={set("Cheque Min (GBP)")} hint="Plain number" />
-        <TextField label="Cheque Max (GBP)" value={get("Cheque Max (GBP)")} onChange={set("Cheque Max (GBP)")} hint="Plain number" />
+        <TextField label="Website" value={get("Website")} onChange={set("Website")} required ai={ai("Website")} hint="Website Domain is taken from it. Not needed for an individual angel." />
+        <SelectField label="Type of Firm" options={FIRM_TYPES} value={get("Type of Firm")} onChange={set("Type of Firm")} required ai={ai("Type of Firm")} />
+        <MultiPick label="Financing" options={lists.financing} value={get("Financing")} onChange={set("Financing")} required ai={ai("Financing")} />
         <div className="md:col-span-2">
-          <TextField label="Fund Description" value={get("Fund Description")} onChange={set("Fund Description")} area />
+          <CheckGroup label="Stage" options={lists.stage} value={get("Stage")} onChange={set("Stage")} required ai={ai("Stage")} />
         </div>
-        <TextField label="Source" value={source} onChange={setSource} required hint="Where the firm came from, e.g. “Client landscapes (client name)”" />
+        <MultiPick label="Geography" options={lists.geography} value={get("Geography")} onChange={set("Geography")} required ai={ai("Geography")} hint="Where it invests. No “Global”: pick all six regions." />
+        <TextField label="HQ Country" value={get("HQ Country")} onChange={set("HQ Country")} required ai={ai("HQ Country")} />
+        <MultiPick label="Industry (self-declared)" options={lists.industry} value={get("Industry (self-declared)")} onChange={set("Industry (self-declared)")} ai={ai("Industry (self-declared)")} hint="Industry or Vertical: at least one is required." />
+        <MultiPick label="Vertical (self-declared)" options={lists.vertical} value={get("Vertical (self-declared)")} onChange={set("Vertical (self-declared)")} ai={ai("Vertical (self-declared)")} />
+        <TextField label="HQ City" value={get("HQ City")} onChange={set("HQ City")} ai={ai("HQ City")} />
+        <SelectField label="Region" options={lists.region} value={get("Region")} onChange={set("Region")} ai={ai("Region")} />
+        <GbpField label="Cheque Min" value={get("Cheque Min (GBP)")} onChange={set("Cheque Min (GBP)")} fx={lists.fx} ai={ai("Cheque Min (GBP)")} />
+        <GbpField label="Cheque Max" value={get("Cheque Max (GBP)")} onChange={set("Cheque Max (GBP)")} fx={lists.fx} ai={ai("Cheque Max (GBP)")} />
+        <SelectField label="Leads Rounds" options={["Yes", "No"]} value={get("Leads Rounds")} onChange={set("Leads Rounds")} ai={ai("Leads Rounds")} />
+        <TextField label="LinkedIn" value={get("LinkedIn")} onChange={set("LinkedIn")} ai={ai("LinkedIn")} />
+        <div className="md:col-span-2">
+          <TextField label="Fund Description" value={get("Fund Description")} onChange={set("Fund Description")} area ai={ai("Fund Description")} />
+        </div>
+        <TextField label="Source" value={source} onChange={setSource} required hint="Where the firm came from, e.g. “TechCrunch, Maple seed (24 Nov 2026)”" />
       </div>
       {nameOnly.length ? (
         <div className="mt-lg">
@@ -154,24 +337,39 @@ function AddFirm() {
 }
 
 function AddContact() {
+  const form = useAiFields();
+  const { get, set, ai } = form;
   const [firm, setFirm] = useState<PickedFirm | null>(null);
-  const [fields, setFields] = useState<Record<string, string>>({});
+  const [aiNote, setAiNote] = useState<string | null>(null);
+  const [aiBusy, setAiBusy] = useState(false);
   const [source, setSource] = useState("");
   const [result, setResult] = useState<Outcomes>(null);
   const [busy, setBusy] = useState(false);
-  const set = (key: string) => (value: string) => setFields((current) => ({ ...current, [key]: value }));
-  const get = (key: string) => fields[key] ?? "";
+
+  async function fillWithAi() {
+    setAiBusy(true);
+    setAiNote(null);
+    const suggestion = await aiSuggestContact({ firmId: firm?.id ?? "", fields: form.fields });
+    setAiBusy(false);
+    if (!suggestion.ok) return setAiNote(suggestion.error);
+    const filled = form.fillEmpty(suggestion.values);
+    setAiNote(filled.length ? `Filled ${filled.join(" and ")} from ${suggestion.source}. Check before staging.` : `Nothing found (${suggestion.source}).`);
+  }
 
   async function submit() {
     setBusy(true);
-    const outcome = await stageAddContact({ firmId: firm?.id ?? "", fields, source });
+    const outcome = await stageAddContact({ firmId: firm?.id ?? "", fields: form.fields, source });
     setResult(outcome);
     setBusy(false);
-    if (outcome.ok) setFields({});
+    if (outcome.ok) {
+      form.reset();
+      setAiNote(null);
+    }
   }
 
   return (
     <div className={`${card} p-lg`}>
+      <AiButton busy={aiBusy} onClick={() => void fillWithAi()} note={aiNote ?? "Pick the firm and type the name, then AI looks up the person's title and LinkedIn profile. It never guesses an email."} />
       <div className="grid gap-md md:grid-cols-2">
         <div className="md:col-span-2">
           <Field label="Firm" required hint="The firm must be in the database (or staged). Add it first if it isn't.">
@@ -180,10 +378,10 @@ function AddContact() {
         </div>
         <TextField label="First Name" value={get("First Name")} onChange={set("First Name")} required />
         <TextField label="Last Name" value={get("Last Name")} onChange={set("Last Name")} required />
-        <TextField label="Title" value={get("Title")} onChange={set("Title")} required hint="Is Partner is set from it (partner, GP, MD, founder)." />
+        <TextField label="Title" value={get("Title")} onChange={set("Title")} required ai={ai("Title")} hint="Is Partner is set from it (partner, GP, MD, founder)." />
         <TextField label="Work Email" value={get("Work Email")} onChange={set("Work Email")} required hint="Looked up first: a known email updates that person." />
         <TextField label="Work Phone" value={get("Work Phone")} onChange={set("Work Phone")} />
-        <TextField label="Contact LinkedIn" value={get("Contact LinkedIn")} onChange={set("Contact LinkedIn")} />
+        <TextField label="Contact LinkedIn" value={get("Contact LinkedIn")} onChange={set("Contact LinkedIn")} ai={ai("Contact LinkedIn")} />
         <TextField label="City" value={get("City")} onChange={set("City")} />
         <TextField label="Country" value={get("Country")} onChange={set("Country")} />
         <TextField label="Source" value={source} onChange={setSource} required />
@@ -206,10 +404,53 @@ function AddDeal() {
   const [round, setRound] = useState({ type: "", date: "", amount: "", currency: "USD" });
   const [investors, setInvestors] = useState<InvestorLine[]>([{ key: 1, firm: null, name: "", lead: false, followOn: false }]);
   const [source, setSource] = useState("");
+  const [aiNote, setAiNote] = useState<string | null>(null);
+  const [aiBusy, setAiBusy] = useState(false);
   const [result, setResult] = useState<Outcomes>(null);
   const [busy, setBusy] = useState(false);
 
   const update = (key: number, patch: Partial<InvestorLine>) => setInvestors((list) => list.map((line) => (line.key === key ? { ...line, ...patch } : line)));
+
+  async function fillWithAi() {
+    setAiBusy(true);
+    setAiNote(null);
+    const suggestion = await aiSuggestDeal({ "Company Name": company.name, "Company Website": company.website, "Round Type": round.type, Date: round.date });
+    setAiBusy(false);
+    if (!suggestion.ok) return setAiNote(suggestion.error);
+    const values = suggestion.values;
+    const filled: string[] = [];
+    if (values["Company Website"] && !company.website) {
+      setCompany((current) => ({ ...current, website: values["Company Website"] ?? "" }));
+      filled.push("website");
+    }
+    const next = { ...round };
+    if (values["Round Type"] && !round.type) {
+      next.type = values["Round Type"];
+      filled.push("round");
+    }
+    if (values.Date && !round.date) {
+      next.date = values.Date;
+      filled.push("date");
+    }
+    if (values.Amount && !round.amount) {
+      next.amount = values.Amount;
+      if (values.Currency) next.currency = values.Currency;
+      filled.push("amount");
+    }
+    setRound(next);
+    const named = investors.filter((line) => line.firm || line.name.trim());
+    const known = new Set(named.map((line) => (line.firm?.name ?? line.name).trim().toLowerCase()));
+    const added = (values.Investors ?? []).filter((investor) => !known.has(investor.name.toLowerCase()));
+    if (added.length) {
+      setInvestors([...named, ...added.map((investor, index) => ({ key: Date.now() + index, firm: null, name: investor.name, lead: investor.lead, followOn: false }))]);
+      filled.push(`${added.length} investor${added.length === 1 ? "" : "s"}`);
+    }
+    setAiNote(
+      filled.length
+        ? `Filled ${filled.join(", ")} from ${suggestion.source}. A typed investor name is linked when exactly one firm has that name; pick the firm instead if you know it. Check before staging.`
+        : `Nothing more found (${suggestion.source}).`,
+    );
+  }
 
   async function submit() {
     setBusy(true);
@@ -225,11 +466,13 @@ function AddDeal() {
       setCompany({ name: "", website: "" });
       setRound({ type: "", date: "", amount: "", currency: "USD" });
       setInvestors([{ key: Date.now(), firm: null, name: "", lead: false, followOn: false }]);
+      setAiNote(null);
     }
   }
 
   return (
     <div className={`${card} p-lg`}>
+      <AiButton busy={aiBusy} onClick={() => void fillWithAi()} note={aiNote ?? "Type the company's name (and the round if you know it), then AI finds the round on the web and fills the date, amount and investors."} />
       <h3 className="mb-sm text-body-sm font-medium text-heading">1. Company</h3>
       <div className="grid gap-md md:grid-cols-2">
         <TextField label="Company Name" value={company.name} onChange={(name) => setCompany((current) => ({ ...current, name }))} required hint="Matched by website, then by name or any known spelling." />
@@ -242,13 +485,13 @@ function AddDeal() {
         <TextField label="Amount" value={round.amount} onChange={(amount) => setRound((current) => ({ ...current, amount }))} hint="e.g. 2500000 or 2.5M" />
         <Field label="Currency">
           <select className={inputClass} value={round.currency} onChange={(event) => setRound((current) => ({ ...current, currency: event.target.value }))}>
-            {["USD", "EUR", "GBP", "CAD", "SEK"].map((code) => (
+            {CURRENCIES.map((code) => (
               <option key={code}>{code}</option>
             ))}
           </select>
         </Field>
       </div>
-      <p className="mt-xs text-label text-muted">The same company and round type within 60 days is the same round: its empty date and amount are filled, and no second round is made. Debt rounds are not matching evidence.</p>
+      <p className="mt-xs text-label text-muted">The same company and round type within 60 days is the same round: its empty date and amount are filled, and no second round is made. Amount (GBP) is worked out at the database&apos;s rates.</p>
       <h3 className="mb-sm mt-lg text-body-sm font-medium text-heading">3. Investors</h3>
       <ul className="space-y-sm">
         {investors.map((line) => (

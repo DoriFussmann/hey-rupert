@@ -77,3 +77,37 @@ export function pickFilters(params: Record<string, string | string[] | undefined
   }
   return out;
 }
+
+export type FormLists = {
+  type: string[];
+  region: string[];
+  stage: string[];
+  financing: string[];
+  geography: string[];
+  industry: string[];
+  vertical: string[];
+  /** GBP per unit of each currency, from the rounds holding both amounts (GBP = 1). */
+  fx: Record<string, number>;
+};
+
+/** The values the Add forms offer: what the database already uses. */
+export async function formLists(supabase: ServiceClient): Promise<FormLists> {
+  const rpc = supabaseRpc(supabase);
+  const [facets, financing, geography, vertical, fx] = await Promise.all([
+    rpc("fdb_facets", {}) as Promise<Facets>,
+    rpc("fdb_value_list", { p_column: "financing" }) as Promise<string[]>,
+    rpc("fdb_value_list", { p_column: "geography" }) as Promise<string[]>,
+    rpc("fdb_value_list", { p_column: "vertical_self_declared" }) as Promise<string[]>,
+    rpc("fdb_fx", {}) as Promise<Record<string, number>>,
+  ]);
+  return {
+    type: facets.type ?? [],
+    region: facets.region ?? [],
+    stage: facets.stage ?? [],
+    financing: financing ?? [],
+    geography: geography ?? [],
+    industry: facets.industry ?? [],
+    vertical: vertical ?? [],
+    fx: { ...Object.fromEntries(Object.entries(fx ?? {}).map(([code, rate]) => [code, Number(rate)])), GBP: 1 },
+  };
+}
