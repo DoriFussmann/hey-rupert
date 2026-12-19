@@ -149,16 +149,16 @@ export default async function NewEnginePage({ searchParams }: { searchParams: Pa
                 <p className="mt-md text-body-sm text-secondary">
                   {onList.length} on the list · {removed.length} removed for conflicts · {filtered.length} filtered out · {byClient.length} removed by the client · {onList.filter((c) => c.contact_status === "no_contact").length} with no contact
                 </p>
-                <h3 className="mt-lg text-body font-semibold text-heading">The plan, by month</h3>
+                <h3 className="mt-lg text-body font-semibold text-heading">The Plan, by Month</h3>
                 <table className="mt-sm w-full">
-                  <thead><tr><th className={th}>Month</th><th className={th}>First emails</th><th className={th}>Follow-ups</th><th className={th}>Wave 1</th><th className={th}>Second Wave</th><th className={th}>Third Wave</th></tr></thead>
+                  <thead><tr><th className={th}>Month</th><th className={th}>First Emails</th><th className={th}>Follow-Ups</th><th className={th}>Wave 1</th><th className={th}>Second Wave</th><th className={th}>Third Wave</th></tr></thead>
                   <tbody>
                     {months.map((m) => (
                       <tr key={m.month} className="border-t border-border"><td className={td}>{m.month}</td><td className={td}>{m.first}</td><td className={td}>{m.follow}</td><td className={td}>{m.w1}</td><td className={td}>{m.w2}</td><td className={td}>{m.w3}</td></tr>
                     ))}
                   </tbody>
                 </table>
-                <h3 className="mt-lg text-body font-semibold text-heading">The list</h3>
+                <h3 className="mt-lg text-body font-semibold text-heading">The List</h3>
                 <table className="mt-sm w-full">
                   <thead><tr><th className={th}>#</th><th className={th}>Fund</th><th className={th}>Score</th><th className={th}>Wave</th><th className={th}>Why</th><th className={th}>Flags</th><th className={th}>Contact</th><th className={th} /></tr></thead>
                   <tbody>
@@ -181,7 +181,7 @@ export default async function NewEnginePage({ searchParams }: { searchParams: Pa
                     ))}
                   </tbody>
                 </table>
-                <h3 className="mt-lg text-body font-semibold text-heading">Removed for conflicts</h3>
+                <h3 className="mt-lg text-body font-semibold text-heading">Removed for Conflicts</h3>
                 <table className="mt-sm w-full">
                   <tbody>
                     {removed.map((c) => (
