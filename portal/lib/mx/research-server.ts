@@ -58,6 +58,7 @@ export async function findComparables(
   use: Use,
   profile: RunProfile,
   databaseCompanies: { name: string; domain: string | null; description: string | null }[],
+  verticals: string[],
 ) {
   const prompt = await loadPrompt(supabase, "mx_comparables", { purpose: "New matching: Step 2 comparables", actor: use.actor, clientId: use.clientId });
   if (!prompt.ok) return prompt;
@@ -95,6 +96,7 @@ export async function findComparables(
                 tier: { type: "integer", enum: [1, 2, 3, 4] },
                 why: { type: "string" },
                 status: { type: "string", enum: ["active", "acquired", "shut down"] },
+                vertical: verticals.length ? { type: "string", enum: verticals, description: "This company's own vertical, from the list: what it sells, not the startup's." } : { type: "string" },
               },
               required: ["name", "tier", "why"],
             },
@@ -112,7 +114,7 @@ export async function findComparables(
     const k = name.trim().toLowerCase();
     return named.has(k) ? "client" : inDb.has(k) ? "database" : "research";
   };
-  return { ok: true as const, value: readComparables(result.input, origin), usd: usd(result.usage), webSearch: !result.serverToolsSkipped };
+  return { ok: true as const, value: readComparables(result.input, origin, verticals), usd: usd(result.usage), webSearch: !result.serverToolsSkipped };
 }
 
 /** Step 3: one comparable's rounds of the research period. Direct competitors: leads and board seats searched for. */

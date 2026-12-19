@@ -1,5 +1,6 @@
 import "server-only";
 
+import { selectAll } from "@/lib/match/db-server";
 import { loadProfileState } from "@/lib/match/profile-server";
 import { loadCompanyProfile } from "@/lib/company-profile/server";
 import { loadFofExceptions } from "@/lib/match/tiers/server";
@@ -27,7 +28,7 @@ import { CONFIG_VERSION, SCORING } from "@/lib/mx/scoring";
 type Result<T> = { ok: true; value: T } | { ok: false; error: string };
 export type Engine = "current" | "shadow" | "new";
 export type StepKey = "1" | "2" | "3" | "4" | "8";
-export type StepState = { status: "open" | "confirmed"; confirmedBy?: string; confirmedAt?: string; batchIds?: string[]; publishedVersion?: string | null; proposed?: unknown; usd?: number };
+export type StepState = { status: "open" | "confirmed"; confirmedBy?: string; confirmedAt?: string; batchIds?: string[]; publishedVersion?: string | null; proposed?: unknown; usd?: number; researched?: string[] };
 
 const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" });
 
@@ -143,7 +144,8 @@ export async function proposeComparables(supabase: ServiceClient, runId: string,
   const rpc = supabaseRpc(supabase);
   const inVertical = p.vertical ? await companiesOf(rpc, { verticals: [p.vertical.label] }) : [];
   const db = inVertical.map((c) => ({ name: String(c.company_name ?? ""), domain: c.website_domain ?? null, description: c.description ?? null }));
-  const found = await findComparables(supabase, { clientId: run.value.client_id ?? "", actor }, p, db);
+  const lists = await sectorLists(rpc, "company");
+  const found = await findComparables(supabase, { clientId: run.value.client_id ?? "", actor }, p, db, lists.verticals.filter((v) => v.status === "active").map((v) => v.label));
   if (!found.ok) return found;
   const steps = { ...run.value.steps, "2": { status: "open" as const, proposed: found.value, usd: found.usd } };
   const saved = await saveSteps(supabase, runId, steps);
@@ -160,14 +162,26 @@ export async function proposeComparables(supabase: ServiceClient, runId: string,
 export async function confirmComparables(supabase: ServiceClient, runId: string, list: ProposedComparable[], actor: string): Promise<Result<{ inDatabase: number; new: number }>> {
   const run = await loadRun(supabase, runId);
   if (!run.ok) return run;
+  if (run.value.steps["1"]?.status !== "confirmed") return { ok: false, error: "Confirm Step 1 first." };
+  if (run.value.steps["3"]?.status === "confirmed") return { ok: false, error: "Step 3 is confirmed: start a new run to change the comparables." };
+  const STATUSES = ["active", "acquired", "shut_down"];
+  for (const c of list) {
+    if (!c?.name || ![1, 2, 3, 4].includes(Number(c.tier))) return { ok: false, error: `Each comparable needs a name and a tier 1-4 (${c?.name ?? "?"}).` };
+    if (!STATUSES.includes(c.status)) return { ok: false, error: `${c.name}: status must be active, acquired or shut_down.` };
+    if (!["database", "research", "client"].includes(c.source)) return { ok: false, error: `${c.name}: source must be database, research or client.` };
+  }
   const rpc = supabaseRpc(supabase);
-  const rows = [];
+  const rows: { run_id: string; company_id: string; tier: number; why: string; status: string; source: string }[] = [];
+  const seen = new Set<string>();
   let inDb = 0;
   for (const c of list) {
     const found = await findCompany(rpc, { domain: c.domain, name: c.name });
     const id = found.find((f) => !f.staged)?.id ?? null;
+    const key = id ?? `new:${c.domain ?? c.name.toLowerCase()}`;
+    if (seen.has(key)) continue; // the same company twice: the first (its tier) wins
+    seen.add(key);
     if (id) inDb += 1;
-    rows.push({ run_id: runId, company_id: id ?? `new:${c.domain ?? c.name.toLowerCase()}`, tier: c.tier, why: c.why, status: c.status, source: c.source });
+    rows.push({ run_id: runId, company_id: key, tier: Number(c.tier), why: c.why || "(no reason given)", status: c.status, source: c.source });
   }
   await supabase.from("mx_comparables").delete().eq("run_id", runId); // the run's own working rows
   const { error } = await supabase.from("mx_comparables").insert(rows);
@@ -181,26 +195,53 @@ export async function confirmComparables(supabase: ServiceClient, runId: string,
 // ---------------------------------------------------------------------------
 // Step 3
 
-export type ProposedDeal = { companyKey: string; company: string; domain: string | null; tier: number; round: ResearchedRound };
+export type ProposedDeal = {
+  companyKey: string;
+  company: string;
+  domain: string | null;
+  tier: number;
+  /** The company's own vertical (Step 2); needed when the company is new to the database. */
+  vertical?: string | null;
+  round: ResearchedRound;
+};
 
-/** Researches each comparable's rounds (database first; research adds what's missing). Proposals only; nothing written. */
-export async function researchDeals(supabase: ServiceClient, runId: string, actor: string, options: { limit?: number } = {}): Promise<Result<{ proposed: ProposedDeal[]; failed: string[]; usd: number }>> {
+/**
+ * Researches the next comparables' rounds (direct competitors first), adding
+ * to the step's saved proposal and skipping companies already researched.
+ * Saved after each company, and stops before the request's time runs out,
+ * so pressing it again carries on. Proposals only; nothing is written to the
+ * Funds Database here.
+ */
+export async function researchDeals(
+  supabase: ServiceClient,
+  runId: string,
+  actor: string,
+  options: { limit?: number; startWithinMs?: number } = {},
+): Promise<Result<{ proposed: ProposedDeal[]; failed: string[]; usd: number; researched: number; left: number }>> {
+  const startedAt = Date.now();
+  const startWithinMs = options.startWithinMs ?? 60_000;
   const run = await loadRun(supabase, runId);
   if (!run.ok) return run;
   if (run.value.steps["2"]?.status !== "confirmed") return { ok: false, error: "Confirm Step 2 first." };
+  if (run.value.steps["3"]?.status === "confirmed") return { ok: false, error: "Step 3 is already confirmed." };
   const comps = await loadComparables(supabase, runId);
   if (!comps.ok) return comps;
-  const named = (run.value.steps["2"]?.proposed as ProposedComparable[] | undefined) ?? [];
+  const step2 = (run.value.steps["2"]?.proposed as ProposedComparable[] | undefined) ?? [];
+  const prior = run.value.steps["3"] ?? { status: "open" as const };
+  const proposed = [...((prior.proposed as ProposedDeal[] | undefined) ?? [])];
+  const researched = new Set(prior.researched ?? []);
+  const failed: string[] = [];
+  let spent = prior.usd ?? 0;
   const rpc = supabaseRpc(supabase);
   const dbIds = comps.value.filter((c) => !c.companyId.startsWith("new:")).map((c) => c.companyId);
   const known = dbIds.length ? (await roundsOf(rpc, { companyIds: dbIds })).map(toRound) : [];
-  const proposed: ProposedDeal[] = [];
-  const failed: string[] = [];
-  let spent = 0;
-  // Direct competitors first: step 5 depends on their leads and board seats.
-  const order = [...comps.value].sort((a, b) => a.tier - b.tier).slice(0, options.limit ?? Infinity);
-  for (const c of order) {
-    const meta = named.find((n) => (n.domain ?? n.name.toLowerCase()) === c.companyId.replace(/^new:/, "")) ?? named.find((n) => n.name === c.name);
+  const todo = [...comps.value].filter((c) => !researched.has(c.companyId)).sort((a, b) => a.tier - b.tier);
+  const max = options.limit && options.limit > 0 ? options.limit : todo.length;
+  let done = 0;
+  for (const c of todo) {
+    // One company's research can take up to 200 s and a request has 300 s: start another only in the first minute.
+    if (done >= max || (done > 0 && Date.now() - startedAt > startWithinMs)) break;
+    const meta = step2.find((n) => `new:${n.domain ?? n.name.toLowerCase()}` === c.companyId) ?? step2.find((n) => n.name.toLowerCase() === c.name.toLowerCase());
     const mine = known.filter((r) => r.companyId === c.companyId);
     const res = await researchRounds(
       supabase,
@@ -209,17 +250,20 @@ export async function researchDeals(supabase: ServiceClient, runId: string, acto
       mine.map((r) => ({ roundType: r.roundType, date: r.date, investors: r.investors.map((i) => `${i.name}${i.lead ? " (lead)" : ""}${i.boardSeat ? " (board)" : ""}`) })),
       today(),
     );
+    done += 1;
     if (!res.ok) {
       failed.push(`${c.name}: ${res.error}`);
       continue;
     }
     spent += res.usd;
-    for (const round of res.value) proposed.push({ companyKey: c.companyId, company: c.name, domain: meta?.domain ?? null, tier: c.tier, round });
+    researched.add(c.companyId);
+    for (const round of res.value) proposed.push({ companyKey: c.companyId, company: c.name, domain: meta?.domain ?? null, tier: c.tier, vertical: meta?.vertical ?? null, round });
+    // Saved after each company, so a cut-off request loses nothing it paid for.
+    await saveSteps(supabase, runId, { ...run.value.steps, "3": { status: "open", proposed, usd: spent, researched: Array.from(researched) } });
   }
-  const steps = { ...run.value.steps, "3": { status: "open" as const, proposed, usd: spent } };
-  await saveSteps(supabase, runId, steps);
-  await log(supabase, runId, 3, "research", { companies: order.length, rounds: proposed.length, failed: failed.length, usd: spent }, actor);
-  return { ok: true, value: { proposed, failed, usd: spent } };
+  const left = comps.value.filter((c) => !researched.has(c.companyId)).length;
+  await log(supabase, runId, 3, "research", { companies: done, rounds: proposed.length, failed: failed.length, usd: spent, left }, actor);
+  return { ok: true, value: { proposed, failed, usd: spent, researched: researched.size, left } };
 }
 
 /**
@@ -230,37 +274,66 @@ export async function researchDeals(supabase: ServiceClient, runId: string, acto
 export async function confirmDeals(supabase: ServiceClient, runId: string, deals: ProposedDeal[], actor: string): Promise<Result<{ batches: number; version: string | null; notes: string[] }>> {
   const run = await loadRun(supabase, runId);
   if (!run.ok) return run;
-  const rpc = supabaseRpc(supabase);
-  const batchIds: string[] = [];
-  const notes: string[] = [];
-  for (const d of deals) {
-    const companyId = d.companyKey.startsWith("new:") ? null : d.companyKey;
-    const res = await addDeal(rpc, actor, {
-      company: { name: d.company, website: d.domain, companyId, fields: companyId ? undefined : { Vertical: run.value.profile.vertical?.label ?? undefined } },
-      round: { type: d.round.roundType, date: d.round.date, precision: d.round.precision, amount: d.round.amount, currency: d.round.currency },
-      investors: d.round.investors.map((i) => ({ name: i.name, lead: i.lead, boardSeat: i.boardSeat })),
-      source: `Matching research · ${d.round.source}`,
-      clientRef: run.value.client_id,
-    });
-    if (res.ok) batchIds.push(res.batchId);
-    else notes.push(`${d.company} ${d.round.roundType} ${d.round.date}: ${res.error}`);
-    if ("notes" in res && res.notes) notes.push(...res.notes.map((n) => `${d.company}: ${n}`));
-  }
-  const published = batchIds.length ? await publishOwnBatches(rpc, actor, batchIds) : null;
-  if (published && !published.ok) notes.push(`Publish: ${published.error}`);
-  // New comparables now exist in the database: replace their "new:" keys.
+  if (run.value.steps["2"]?.status !== "confirmed") return { ok: false, error: "Confirm Step 2 first." };
+  if (run.value.steps["3"]?.status === "confirmed") return { ok: false, error: "Step 3 is already confirmed." };
   const comps = await loadComparables(supabase, runId);
-  if (comps.ok) {
-    for (const c of comps.value.filter((x) => x.companyId.startsWith("new:"))) {
-      const found = await findCompany(rpc, { domain: c.companyId.slice(4).includes(".") ? c.companyId.slice(4) : null, name: c.name });
-      const id = found.find((f) => !f.staged)?.id;
-      if (id) await supabase.from("mx_comparables").update({ company_id: id }).eq("run_id", runId).eq("company_id", c.companyId);
+  if (!comps.ok) return comps;
+  const keys = new Map(comps.value.map((c) => [c.companyId, c]));
+  const rpc = supabaseRpc(supabase);
+  const prior: StepState = run.value.steps["3"] ?? { status: "open" };
+  // Batches staged by an earlier, interrupted confirm are kept and published with these.
+  const batchIds: string[] = [...(prior.batchIds ?? [])];
+  const notes: string[] = [];
+  const save = (extra: Partial<StepState>) => saveSteps(supabase, runId, { ...run.value.steps, "3": { ...prior, ...extra, batchIds } });
+  for (const d of deals) {
+    if (!keys.has(d.companyKey)) {
+      notes.push(`${d.company}: not one of this run's comparables; skipped`);
+      continue;
+    }
+    const companyId = d.companyKey.startsWith("new:") ? null : d.companyKey;
+    // A new company enters the database with its OWN vertical (from Step 2), never the client's by default.
+    const vertical = d.vertical ?? null;
+    if (!companyId && !vertical) {
+      notes.push(`${d.company}: new to the database and has no vertical; set "vertical" on its rows, then confirm again`);
+      continue;
+    }
+    try {
+      const res = await addDeal(rpc, actor, {
+        company: { name: d.company, website: d.domain, companyId, fields: companyId ? undefined : { Vertical: vertical } },
+        round: { type: d.round.roundType, date: d.round.date, precision: d.round.precision, amount: d.round.amount, currency: d.round.currency },
+        investors: d.round.investors.map((i) => ({ name: i.name, lead: i.lead, boardSeat: i.boardSeat })),
+        source: `Matching research · ${d.round.source}`,
+        clientRef: run.value.client_id,
+      });
+      if (res.ok) {
+        batchIds.push(res.batchId);
+        await save({});
+      } else notes.push(`${d.company} ${d.round.roundType} ${d.round.date}: ${res.error}`);
+      if ("notes" in res && res.notes) notes.push(...res.notes.map((n) => `${d.company}: ${n}`));
+    } catch (err) {
+      notes.push(`${d.company} ${d.round.roundType}: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
-  const version = published && published.ok ? published.version : null;
-  const steps = { ...run.value.steps, "3": { ...run.value.steps["3"], status: "confirmed" as const, confirmedBy: actor, confirmedAt: new Date().toISOString(), batchIds, publishedVersion: version } };
-  await saveSteps(supabase, runId, steps);
-  await log(supabase, runId, 3, "confirm", { deals: deals.length, batches: batchIds.length, notes: notes.length }, actor, { notes, version });
+  let version: string | null = null;
+  if (batchIds.length) {
+    try {
+      const published = await publishOwnBatches(rpc, actor, batchIds);
+      if (published.ok) version = published.version;
+      else notes.push(`Publish: ${published.error} (confirm again to retry; the staged batches are kept)`);
+    } catch (err) {
+      notes.push(`Publish: ${err instanceof Error ? err.message : String(err)} (confirm again to retry)`);
+    }
+  }
+  // New comparables now exist in the database: replace their "new:" keys.
+  for (const c of comps.value.filter((x) => x.companyId.startsWith("new:"))) {
+    const key = c.companyId.slice(4);
+    const found = await findCompany(rpc, { domain: key.includes(".") ? key : null, name: c.name });
+    const id = found.find((f) => !f.staged)?.id;
+    if (id) await supabase.from("mx_comparables").update({ company_id: id }).eq("run_id", runId).eq("company_id", c.companyId);
+  }
+  const confirmed = version !== null || batchIds.length === 0;
+  await save(confirmed ? { status: "confirmed", confirmedBy: actor, confirmedAt: new Date().toISOString(), publishedVersion: version } : { status: "open" });
+  await log(supabase, runId, 3, confirmed ? "confirm" : "confirm_incomplete", { deals: deals.length, batches: batchIds.length, notes: notes.length }, actor, { notes, version });
   return { ok: true, value: { batches: batchIds.length, version, notes } };
 }
 
@@ -280,28 +353,48 @@ export async function loadComparables(supabase: ServiceClient, runId: string): P
   };
 }
 
-/** The client's exclusions as FirmIDs: profile exclusions (by name), earlier rejections, funds hidden for all clients. */
-async function exclusionsFor(supabase: ServiceClient, clientId: string | null, profile: RunProfile, funds: Map<string, Fund>) {
+const FIRM_WORDS = /\b(ventures?|capital|partners?|vc|fund|funds|investments?|management|group|holdings?|llc|llp|lp|ltd|inc|the)\b/g;
+
+/** "Seedcamp Ventures LLP" and "seedcamp" are the same name for exclusions. */
+export function firmKey(name: string) {
+  return name.toLowerCase().replace(/&/g, " and ").replace(FIRM_WORDS, " ").replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+/** The client's exclusions as FirmIDs: profile exclusions (name or website), earlier rejections, funds hidden for all clients. */
+async function exclusionsFor(
+  supabase: ServiceClient,
+  clientId: string | null,
+  profile: RunProfile,
+  funds: Map<string, Fund>,
+): Promise<Result<{ firmIds: Map<string, string>; blockedDomains: Set<string> }>> {
   const firmIds = new Map<string, string>();
-  const byName = new Map<string, string>();
-  funds.forEach((f) => byName.set(f.name.trim().toLowerCase(), f.firmId));
+  const byKey = new Map<string, string[]>();
+  funds.forEach((f) => {
+    for (const k of [firmKey(f.name), f.domain ?? ""].filter(Boolean)) byKey.set(k, [...(byKey.get(k) ?? []), f.firmId]);
+  });
   const addNames = (names: string[], reason: string) => {
     for (const n of names) {
-      const id = byName.get(n.trim().toLowerCase());
-      if (id && !firmIds.has(id)) firmIds.set(id, reason);
+      const raw = n.trim().toLowerCase();
+      const k = raw.includes(".") && !raw.includes(" ") ? raw.replace(/^https?:\/\//, "").replace(/^www\./, "").split("/")[0] : firmKey(n);
+      if (!k) continue;
+      for (const id of byKey.get(k) ?? []) if (!firmIds.has(id)) firmIds.set(id, reason);
     }
   };
   addNames(profile.exclusions.noGo, "Client exclusion");
   addNames(profile.exclusions.existingInvestors, "Existing investor");
   addNames(profile.exclusions.alreadyPitched, "Already pitched");
   if (clientId) {
-    const { data } = await supabase.from("match_reviews").select("firm_id").eq("client_id", clientId).eq("status", "no");
-    for (const r of (data ?? []) as { firm_id: string }[]) if (!firmIds.has(r.firm_id)) firmIds.set(r.firm_id, "Rejected for this client earlier");
+    const reviews = await selectAll<{ firm_id: string }>((from, to) => supabase.from("match_reviews").select("firm_id").eq("client_id", clientId).eq("status", "no").order("firm_id").range(from, to));
+    if (!reviews.ok) return reviews;
+    for (const r of reviews.rows) if (!firmIds.has(r.firm_id)) firmIds.set(r.firm_id, "Rejected for this client earlier");
   }
-  const { data: hidden } = await supabase.from("match_suppressions").select("firm_id");
-  for (const r of (hidden ?? []) as { firm_id: string }[]) if (!firmIds.has(r.firm_id)) firmIds.set(r.firm_id, "Hidden for all clients");
+  const hidden = await selectAll<{ firm_id: string }>((from, to) => supabase.from("match_suppressions").select("firm_id").order("firm_id").range(from, to));
+  if (!hidden.ok) return hidden;
+  for (const r of hidden.rows) if (!firmIds.has(r.firm_id)) firmIds.set(r.firm_id, "Hidden for all clients");
   const blocked = await loadBlockedDomains(supabase);
-  return { firmIds, blockedDomains: blocked.blocked };
+  // An unreadable firm block must not silently let blocked domains through.
+  if (blocked.error) return { ok: false, error: `Could not read the bounce blocks: ${blocked.error}` };
+  return { ok: true, value: { firmIds, blockedDomains: blocked.blocked } };
 }
 
 export type BuiltRun = ReturnType<typeof build> & { plan: ReturnType<typeof buildPlan>; noContact: string[] };
@@ -342,16 +435,29 @@ export async function buildRun(supabase: ServiceClient, runId: string, actor: st
   // Funds the client named: found in the database by FirmID, website or name, and loaded.
   const namedIds: string[] = [];
   for (const n of run.value.profile.namedFunds) {
-    const hit = ((await findFirm(rpc, /^[A-Z]+-?[0-9A-F]+$/.test(n.trim()) ? { firmId: n.trim() } : n.includes(".") ? { website: n.trim() } : { name: n.trim() })) as { id: string; staged?: boolean }[]).find((f) => !f.staged);
-    if (hit) namedIds.push(hit.id);
+    const v = n.trim();
+    const looksLikeId = /^(F\d{5,}|(RUP|LND|FF|FDNA)-[0-9A-Za-z]+)$/.test(v);
+    const tries = [looksLikeId ? { firmId: v } : null, v.includes(".") && !v.includes(" ") ? { website: v } : null, { name: v }].filter(Boolean) as { firmId?: string; website?: string; name?: string }[];
+    for (const t of tries) {
+      const hit = ((await findFirm(rpc, t)) as { id: string; staged?: boolean }[]).find((f) => !f.staged);
+      if (hit) {
+        namedIds.push(hit.id);
+        break;
+      }
+    }
   }
   await load(namedIds);
   const named = Array.from(new Set([...namedIds, ...matchNamedFunds(run.value.profile.namedFunds, funds)]));
-  const exclusions = await exclusionsFor(supabase, run.value.client_id, run.value.profile, funds);
+  const excluded = await exclusionsFor(supabase, run.value.client_id, run.value.profile, funds);
+  if (!excluded.ok) return excluded;
+  const exclusions = excluded.value;
 
   // The client's choices, kept across rebuilds.
-  const { data: prior } = await supabase.from("mx_candidates").select("firm_id, brought_back, removed_by_client").eq("run_id", runId);
-  const priorRows = (prior ?? []) as { firm_id: string; brought_back: boolean; removed_by_client: boolean }[];
+  const prior = await selectAll<{ firm_id: string; brought_back: boolean; removed_by_client: boolean }>((from, to) =>
+    supabase.from("mx_candidates").select("firm_id, brought_back, removed_by_client").eq("run_id", runId).or("brought_back.eq.true,removed_by_client.eq.true").order("firm_id").range(from, to),
+  );
+  if (!prior.ok) return prior;
+  const priorRows = prior.rows;
 
   const result = build({
     client: prof.value,
@@ -424,16 +530,21 @@ function candidateRow(runId: string, x: Candidate) {
 }
 
 async function saveBuilt(supabase: ServiceClient, runId: string, result: ReturnType<typeof build>, plan: ReturnType<typeof buildPlan>): Promise<Result<null>> {
-  const all = [...result.list, ...result.removedConflicts, ...result.filteredOut, ...result.removedByClient].map((x) => candidateRow(runId, x));
-  // The run's own working rows are replaced as a whole on every build.
-  const del = await supabase.from("mx_candidates").delete().eq("run_id", runId);
-  if (del.error) return { ok: false, error: del.error.message };
+  // Upsert every row with this build's stamp, then remove rows of earlier
+  // builds that are no longer met. A failed write leaves the earlier rows, and
+  // the client's choices with them, in place.
+  const stamp = new Date().toISOString();
+  const all = [...result.list, ...result.removedConflicts, ...result.filteredOut, ...result.removedByClient].map((x) => ({ ...candidateRow(runId, x), updated_at: stamp }));
   for (let i = 0; i < all.length; i += 500) {
-    const { error } = await supabase.from("mx_candidates").insert(all.slice(i, i + 500));
+    const { error } = await supabase.from("mx_candidates").upsert(all.slice(i, i + 500), { onConflict: "run_id,firm_id" });
     if (error) return { ok: false, error: error.message };
   }
-  await supabase.from("mx_plan").delete().eq("run_id", runId);
+  const stale = await supabase.from("mx_candidates").delete().eq("run_id", runId).lt("updated_at", stamp);
+  if (stale.error) return { ok: false, error: stale.error.message };
+  // The plan is derived from the list and rebuilt whole (no choices live in it).
   const rows = plan.emails.map((e) => ({ run_id: runId, firm_id: e.firmId, contact_id: e.contactId, kind: e.kind, planned_on: e.day, month: e.month, wave: e.wave }));
+  const del = await supabase.from("mx_plan").delete().eq("run_id", runId);
+  if (del.error) return { ok: false, error: del.error.message };
   for (let i = 0; i < rows.length; i += 1000) {
     const { error } = await supabase.from("mx_plan").insert(rows.slice(i, i + 1000));
     if (error) return { ok: false, error: error.message };

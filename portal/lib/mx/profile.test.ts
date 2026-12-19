@@ -43,3 +43,11 @@ test("nearest verticals to a proposal", () => {
   assert.equal(near.length, 2);
   assert.ok(near.every((v) => v.id !== "v4"));
 });
+
+test("round size ranges read as the lower bound", () => {
+  assert.equal(roundSizeGbp("$2-3M"), 1580000);
+  assert.equal(roundSizeGbp("2 to 3 million"), 1580000);
+  assert.equal(roundSizeGbp("£1.5m–2m"), 1500000);
+  assert.equal(roundSizeGbp("USD 2.5 million"), 1975000);
+  assert.equal(roundSizeGbp("Seed round 2"), null);
+});

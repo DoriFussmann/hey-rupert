@@ -52,3 +52,11 @@ test("profile draft: vertical from the list or proposed", () => {
   assert.equal(d.needsLead, true);
   assert.deepEqual(readProfileDraft({ vertical: "Clinic payments" }, ["Fintech"]).vertical, { label: "Clinic payments", fromList: false });
 });
+
+test("comparables keep their own vertical from the list; year-dated rounds in the first year count", () => {
+  const out = readComparables({ companies: [{ name: "S", tier: 4, why: "supplier", vertical: "payments" }, { name: "T", tier: 3, why: "x", vertical: "Made Up" }] }, () => "research", ["Payments", "SaaS"]);
+  assert.equal(out[0].vertical, "Payments");
+  assert.equal(out[1].vertical, null);
+  const { rounds } = readRounds({ rounds: [{ round_type: "Seed", date: "2021", investors: [{ name: "A" }] }] }, "2021-12-18");
+  assert.equal(rounds.length, 1);
+});

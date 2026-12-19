@@ -16,10 +16,19 @@ export function cleanDomain(value: unknown): string | null {
   return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(s) ? s : null;
 }
 
-export type ProposedComparable = { name: string; domain: string | null; tier: Tier; why: string; status: "active" | "acquired" | "shut_down"; source: "database" | "research" | "client" };
+export type ProposedComparable = {
+  name: string;
+  domain: string | null;
+  tier: Tier;
+  why: string;
+  status: "active" | "acquired" | "shut_down";
+  source: "database" | "research" | "client";
+  /** The company's own vertical, from the list (never the client's by default). */
+  vertical: string | null;
+};
 
 /** The AI's comparables: one per company (first tier wins), capped per tier, in the order given. */
-export function readComparables(input: unknown, origin: (name: string, domain: string | null) => ProposedComparable["source"]): ProposedComparable[] {
+export function readComparables(input: unknown, origin: (name: string, domain: string | null) => ProposedComparable["source"], verticals: string[] = []): ProposedComparable[] {
   const rows = Array.isArray((input as { companies?: unknown })?.companies) ? ((input as { companies: unknown[] }).companies) : [];
   const seen = new Set<string>();
   const count: Record<Tier, number> = { 1: 0, 2: 0, 3: 0, 4: 0 };
@@ -43,6 +52,7 @@ export function readComparables(input: unknown, origin: (name: string, domain: s
       why: str(r.why, 240) || "(no reason given)",
       status: status === "acquired" || status === "shut_down" ? status : "active",
       source: origin(name, domain),
+      vertical: verticals.find((v) => v.toLowerCase() === str(r.vertical).toLowerCase()) ?? null,
     });
   }
   return out;
@@ -104,7 +114,8 @@ export function readRounds(input: unknown, since: string): { rounds: ResearchedR
       skipped.push(`${label}: no investor named`);
       continue;
     }
-    if (when.date < since) continue;
+    // A round dated by year only counts if its year reaches the period.
+    if ((when.precision === "Year" ? `${when.date.slice(0, 4)}-12-31` : when.date) < since) continue;
     const amount = str(r.amount).replace(/[,\s]/g, "");
     rounds.push({
       roundType,

@@ -26,10 +26,16 @@ function num(value: string | null | undefined): number | null {
   return value != null && String(value).trim() !== "" && Number.isFinite(n) ? n : null;
 }
 
-/** Node ids an approved alias maps the raw value to; null when the value has no approved mapping. */
+/**
+ * Node ids an approved alias maps the raw value to. [] = an approved "ignored"
+ * value (carries no meaning, as live matching treats it); null = no approved
+ * mapping (unknown).
+ */
 function approvedNodes(index: TaxIndex, field: FieldKey, raw: string): string[] | null {
   const alias = findAlias(index, field, raw);
-  if (!alias || alias.review !== "approved" || alias.state !== "mapped") return null;
+  if (!alias || alias.review !== "approved") return null;
+  if (alias.state === "ignored") return [];
+  if (alias.state !== "mapped") return null;
   return alias.nodeIds;
 }
 
@@ -80,7 +86,8 @@ export function taxonomyResolvers(index: TaxIndex): Resolvers {
     sectorIncludes(fundSectors, clientSector) {
       let unclear = false;
       for (const raw of fundSectors) {
-        const nodes = approvedNodes(index, "industry", raw) ?? approvedNodes(index, "vertical", raw) ?? (nodeByLabel(index, raw) ? [nodeByLabel(index, raw)!] : null);
+        const byLabel = nodeByLabel(index, raw);
+        const nodes = approvedNodes(index, "industry", raw) ?? approvedNodes(index, "vertical", raw) ?? (byLabel ? [byLabel] : null);
         if (!nodes) {
           unclear = true;
           continue;

@@ -65,20 +65,29 @@ export default async function NewEnginePage({ searchParams }: { searchParams: Pa
     else error = r.error.includes("mx_runs") ? "The new engine's tables are missing: run portal/supabase/mx_engine.sql." : r.error;
   }
 
-  let candidates: CandidateRow[] = [];
+  const candidates: CandidateRow[] = [];
   let months: { month: number; first: number; follow: number; w1: number; w2: number; w3: number }[] = [];
   const names = new Map<string, string>();
   if (run) {
-    const { data } = await supabase.from("mx_candidates").select("*").eq("run_id", run.id).order("rank", { ascending: true, nullsFirst: false });
-    candidates = (data ?? []) as CandidateRow[];
+    for (let from = 0; ; from += 1000) {
+      const { data } = await supabase.from("mx_candidates").select("*").eq("run_id", run.id).order("firm_id").range(from, from + 999);
+      candidates.push(...((data ?? []) as CandidateRow[]));
+      if (!data || data.length < 1000) break;
+    }
+    candidates.sort((a, b) => (a.rank ?? 1e9) - (b.rank ?? 1e9));
     const ids = candidates.map((c) => c.firm_id);
     for (let i = 0; i < ids.length; i += 500) {
       const { data: firms } = await supabase.from("fdb_firms").select("firm_id, firm_name").in("firm_id", ids.slice(i, i + 500));
       for (const f of (firms ?? []) as { firm_id: string; firm_name: string }[]) names.set(f.firm_id, f.firm_name);
     }
-    const { data: plan } = await supabase.from("mx_plan").select("month, kind, wave").eq("run_id", run.id).limit(20000);
+    const plan: { month: number; kind: string; wave: number }[] = [];
+    for (let from = 0; ; from += 1000) {
+      const { data } = await supabase.from("mx_plan").select("month, kind, wave").eq("run_id", run.id).order("firm_id").order("kind").range(from, from + 999);
+      plan.push(...((data ?? []) as typeof plan));
+      if (!data || data.length < 1000) break;
+    }
     const byMonth = new Map<number, { month: number; first: number; follow: number; w1: number; w2: number; w3: number }>();
-    for (const p of (plan ?? []) as { month: number; kind: string; wave: number }[]) {
+    for (const p of plan) {
       const m = byMonth.get(p.month) ?? { month: p.month, first: 0, follow: 0, w1: 0, w2: 0, w3: 0 };
       if (p.kind === "first") {
         m.first += 1;
@@ -91,8 +100,9 @@ export default async function NewEnginePage({ searchParams }: { searchParams: Pa
     months = Array.from(byMonth.values()).sort((a, b) => a.month - b.month);
   }
   const onList = candidates.filter((c) => c.rank);
-  const removed = candidates.filter((c) => !c.rank && c.conflict?.kind === "removed" && !c.brought_back && !c.removed_by_client);
-  const filtered = candidates.filter((c) => !c.rank && c.conflict?.kind !== "removed" && !c.removed_by_client);
+  // Removed for a conflict = passed the filters and exclusions (bring back would put it on the list).
+  const removed = candidates.filter((c) => !c.rank && c.conflict?.kind === "removed" && !c.excluded_by && !c.brought_back && !c.removed_by_client);
+  const filtered = candidates.filter((c) => !c.rank && !c.removed_by_client && !removed.includes(c));
   const byClient = candidates.filter((c) => c.removed_by_client);
 
   return (
@@ -162,7 +172,7 @@ export default async function NewEnginePage({ searchParams }: { searchParams: Pa
                         <td className={td}>{c.shown_score}</td>
                         <td className={td}>{c.wave === 1 ? "1" : c.wave === 2 ? "Second" : "Third"}</td>
                         <td className={td}>{c.reasons.join(" · ")}</td>
-                        <td className={td}>{[c.conflict?.kind === "follower" ? "follower" : null, ...c.flags.map((f) => f.replace("unknown_", "? "))].filter(Boolean).join(", ")}</td>
+                        <td className={td}>{[c.conflict?.kind === "follower" ? "follower" : c.conflict?.kind === "removed" ? "led / board at a competitor" : null, ...c.flags.map((f) => f.replace("unknown_", "? "))].filter(Boolean).join(", ")}</td>
                         <td className={td}>{c.contact_status === "no_contact" ? "no contact" : c.contact_id}</td>
                         <td className={td}>
                           {c.brought_back ? <ChoiceButton runId={run!.id} firmId={c.firm_id} choice="undo_bring_back" label="undo bring back" /> : <ChoiceButton runId={run!.id} firmId={c.firm_id} choice="remove" label="remove" />}

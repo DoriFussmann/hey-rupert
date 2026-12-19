@@ -126,7 +126,7 @@ export function DealsStep({ runId, json, hasProposal }: { runId: string; json: s
     <div className="space-y-md">
       <div className="flex items-center gap-sm">
         <input type="number" min={0} className="w-20 rounded-md border border-border px-sm py-xs text-body-sm" value={limit} onChange={(e) => setLimit(Number(e.target.value))} />
-        <span className="text-body-sm text-secondary">companies (0 = all; direct competitors first)</span>
+        <span className="text-body-sm text-secondary">companies per press (direct competitors first; already researched ones are skipped; each press runs at most about 4 minutes)</span>
         <button className={btn} disabled={a.pending} onClick={() => a.run(() => researchDealsAction(runId, limit))}>Research Rounds</button>
       </div>
       {a.note}

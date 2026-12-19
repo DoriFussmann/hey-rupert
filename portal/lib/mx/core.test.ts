@@ -158,3 +158,9 @@ test("plan: a fund without a contact is left out", () => {
   assert.equal(plan.emails.length, 2);
   assert.equal(plan.emails[1].day, "2027-01-11");
 });
+
+test("shown scores never pass 100, the client-named section included", () => {
+  const r = build(input({ clientNamed: ["FOL"] }));
+  assert.ok(r.list.every((x) => x.shown <= 100));
+  assert.equal(Math.max(...r.list.map((x) => x.shown)), 100);
+});

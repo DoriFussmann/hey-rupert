@@ -520,7 +520,8 @@ export function build(input: BuildInput): BuildResult {
   const byScore = (a: Candidate, b: Candidate) => b.score - a.score || a.firmId.localeCompare(b.firmId);
   const namedSection = list.filter((x) => named.has(x.firmId)).sort(byScore);
   const ranked = list.filter((x) => !named.has(x.firmId)).sort(byScore);
-  const top = ranked[0]?.score ?? 0;
+  // Scaled to the run's top fund, the client-named section included, so no score passes 100.
+  const top = Math.max(0, ...namedSection.map((x) => x.score), ...ranked.map((x) => x.score));
   namedSection.forEach((x, i) => {
     x.rank = i + 1;
     x.wave = 1;

@@ -91,7 +91,9 @@ export async function researchDealsAction(runId: string, limit: number): Promise
   const a = await admin();
   if (!a.ok) return a;
   const r = await researchDeals(a.supabase, runId, a.actor, { limit: limit > 0 ? limit : undefined });
-  return r.ok ? done(`${r.value.proposed.length} rounds proposed ($${r.value.usd.toFixed(2)}).${r.value.failed.length ? ` Failed: ${r.value.failed.join("; ")}` : ""}`) : r;
+  return r.ok
+    ? done(`${r.value.researched} companies researched, ${r.value.left} left · ${r.value.proposed.length} rounds proposed · $${r.value.usd.toFixed(2)} so far.${r.value.left ? " Press again to carry on." : ""}${r.value.failed.length ? ` Failed: ${r.value.failed.join("; ")}` : ""}`)
+    : r;
 }
 
 export async function confirmDealsAction(runId: string, json: string): Promise<Out> {

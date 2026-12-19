@@ -76,3 +76,13 @@ test("rows to funds", () => {
   assert.equal(f.domain, "one.vc");
   assert.equal(f.contacts[0].partner, true);
 });
+
+test("an approved 'ignored' value carries no meaning: it neither passes nor makes the check unknown", () => {
+  const idx = indexTaxonomy({
+    revision: 1,
+    nodes: [node("geo.us", "geography", "United States", null, "country"), node("geo.uk", "geography", "United Kingdom", null, "country")],
+    aliases: [alias("geography", "United Kingdom", ["geo.uk"]), { ...alias("geography", "Opportunistic", []), state: "ignored" }],
+    edges: [],
+  });
+  assert.equal(taxonomyResolvers(idx).geographyCovers(["Opportunistic", "United Kingdom"], "geo.us"), "fail");
+});

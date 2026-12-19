@@ -57,16 +57,25 @@ export function missingRequired(p: RunProfile): string[] {
 /** Rates the Funds Database uses for GBP (fdb_fx medians). */
 export const GBP_RATES: Record<string, number> = { USD: 0.79, EUR: 0.85, GBP: 1, CAD: 0.57, SEK: 0.073 };
 
-/** "$3M", "€1.5m", "2,500,000 USD", "£800k" → GBP; null when it can't be read. */
+/**
+ * "$3M", "€1.5m", "2,500,000 USD", "£800k" → GBP. A range ("$2-3M", "2 to 3
+ * million", "£1.5m–2m") reads as its lower bound, the suffix applying to
+ * every number. Null when it can't be read (no cheque-size filter then).
+ */
 export function roundSizeGbp(text: string): number | null {
-  const t = text.trim();
+  const t = text.trim().toLowerCase().replace(/,/g, "");
   if (!t) return null;
-  const cur = /£|gbp/i.test(t) ? "GBP" : /€|eur/i.test(t) ? "EUR" : /cad|c\$/i.test(t) ? "CAD" : /sek/i.test(t) ? "SEK" : "USD";
-  const m = t.replace(/,/g, "").match(/(\d+(?:\.\d+)?)\s*(k|m|mm|million|b|bn)?/i);
-  if (!m) return null;
-  const mult = { k: 1e3, m: 1e6, mm: 1e6, million: 1e6, b: 1e9, bn: 1e9 }[(m[2] ?? "").toLowerCase() as "k"] ?? 1;
-  const value = Number(m[1]) * mult;
-  return Number.isFinite(value) && value > 0 ? Math.round(value * GBP_RATES[cur]) : null;
+  const cur = /£|gbp/.test(t) ? "GBP" : /€|eur/.test(t) ? "EUR" : /cad|c\$/.test(t) ? "CAD" : /sek/.test(t) ? "SEK" : "USD";
+  const parts = Array.from(t.matchAll(/(\d+(?:\.\d+)?)\s*(k|mm|m|million|bn|b|billion)?\b/g)).map((m) => ({ n: Number(m[1]), suffix: m[2] ?? "" }));
+  if (parts.length === 0 || parts.length > 2) return null;
+  const mult: Record<string, number> = { "": 1, k: 1e3, m: 1e6, mm: 1e6, million: 1e6, b: 1e9, bn: 1e9, billion: 1e9 };
+  // A suffix written once covers the whole range ("2-3M").
+  const shared = parts[parts.length - 1].suffix;
+  const values = parts.map((p) => p.n * mult[p.suffix || shared]);
+  const value = Math.min(...values);
+  // A bare number below 1,000 is most likely a misread ("Seed", "round 2"): no filter.
+  if (!Number.isFinite(value) || value < 1000) return null;
+  return Math.round(value * GBP_RATES[cur]);
 }
 
 /** The group (sector) a sector node sits in: itself if it is a group. */
