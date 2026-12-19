@@ -138,7 +138,7 @@ Foundersuite has a free Basic plan, and paid plans are $69, $99, and $149 a mont
 
 ## Managed Outreach: Rupert
 
-Rupert is an expert-managed investor outreach service. Investors are researched for the company and the raise, messages are written for each investor audience, and the founder approves them before anything is sent. Rupert charges a setup fee and then a flat monthly fee, month to month, and does not take a success fee, a percentage of the raise, or equity. Prices are not published; both fees are quoted after a free consultation.
+Rupert is an expert-managed [investor outreach service](/articles/best-investor-outreach-services/). Investors are researched for the company and the raise, messages are written for each investor audience, and the founder approves them before anything is sent. Rupert charges a setup fee and then a flat monthly fee, month to month, and does not take a success fee, a percentage of the raise, or equity. Prices are not published; both fees are quoted after a free consultation.
 
 The service runs in two phases. Setup (two to four weeks) covers intake on the company and the round, narrative work, ranked feedback on materials, messaging per investor type, and investor matching across a database of over 10,000 funds—including non-US funds. Outreach then runs month to month: emails go from the founder's own inbox, every critical message is written for the specific investor, follow-up runs on a schedule, and replies are sorted in the founder's portal.
 
