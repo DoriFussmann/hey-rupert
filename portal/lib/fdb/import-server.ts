@@ -42,13 +42,15 @@ function schema(kind: ImportKind): Record<string, unknown> {
             properties: {
               "Company Name": { type: "string" },
               "Company Website": { type: "string" },
+              "Company Description": { type: "string", description: "What the company does, one sentence, when the input says." },
+              "Company Vertical": { type: "string", description: "The company's vertical (e.g. Fintech, AI/ML, Healthtech), when the input makes it clear." },
               "Round Type": { type: "string", description: "Pre-Seed, Seed, Series A, Series B, … as the input says." },
               Date: { type: "string", description: "YYYY-MM-DD, YYYY-MM or YYYY, as precise as the input is." },
               Amount: { type: "string", description: "Plain number, e.g. 2500000." },
               Currency: { type: "string", description: "ISO code, e.g. USD, EUR, GBP." },
               Investors: {
                 type: "array",
-                items: { type: "object", properties: { name: { type: "string" }, lead: { type: "boolean" }, followOn: { type: "boolean" } }, required: ["name"] },
+                items: { type: "object", properties: { name: { type: "string" }, lead: { type: "boolean" }, followOn: { type: "boolean" }, boardSeat: { type: "boolean", description: "True only when the input says this investor (or its partner) joined the company's board." } }, required: ["name"] },
               },
               Source: { type: "string", description: FIELD_HELP.Source },
             },
@@ -88,7 +90,7 @@ function tidy(kind: ImportKind, record: ImportRecord): ImportRecord {
       const list = Array.isArray(value)
         ? (value as DealRecord["Investors"] & unknown[])
             .filter((investor) => investor && typeof investor.name === "string" && investor.name.trim())
-            .map((investor) => ({ name: investor.name.trim().slice(0, 200), lead: !!investor.lead, followOn: !!investor.followOn }))
+            .map((investor) => ({ name: investor.name.trim().slice(0, 200), lead: !!investor.lead, followOn: !!investor.followOn, boardSeat: !!investor.boardSeat }))
         : [];
       if (list.length) out.Investors = list;
       continue;

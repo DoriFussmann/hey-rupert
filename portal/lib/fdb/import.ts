@@ -19,10 +19,14 @@ export const IMPORT_FIELDS: Record<Exclude<ImportKind, "deal">, readonly string[
   ],
 };
 
-export type ImportInvestor = { name: string; lead?: boolean; followOn?: boolean; /** A firm picked by hand in the preview. */ firmId?: string | null };
+export type ImportInvestor = { name: string; lead?: boolean; followOn?: boolean; boardSeat?: boolean; /** A firm picked by hand in the preview. */ firmId?: string | null };
 export type DealRecord = {
   "Company Name"?: string;
   "Company Website"?: string;
+  /** Required for a company not in the database (brief 4.2). */
+  "Company Sector"?: string;
+  "Company Vertical"?: string;
+  "Company Description"?: string;
   "Round Type"?: string;
   Date?: string;
   Amount?: string;

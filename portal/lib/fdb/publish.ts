@@ -142,7 +142,7 @@ export function describe(state: PublishState): string {
   if (sum("skipped")) parts.push(`${sum("skipped")} skipped (already there)`);
   const derived = Object.values(state.derived).reduce((total, n) => total + Number(n), 0);
   if (derived) parts.push(`${derived} derived values recomputed`);
-  if (state.similarity?.firms) parts.push(`lookalikes recomputed for ${state.similarity.firms} firms`);
+  if (state.similarity?.firms) parts.push(`siblings recomputed for ${state.similarity.firms} firms`);
   return `${parts.join("; ")}.`;
 }
 

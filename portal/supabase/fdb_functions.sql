@@ -1,8 +1,11 @@
 -- Funds Database v13 in the portal: loads, staging, review, versions, and the
--- functions the portal calls. Run AFTER supabase/fdb_tables.sql.
+-- functions the portal calls. Run AFTER supabase/fdb_tables.sql, on a database
+-- that has the investor taxonomy (supabase/investor_taxonomy.sql: tax_nodes,
+-- tax_aliases), which the sector and vertical lists read.
 --
--- Nothing here reads or writes the tables live matching uses (fund_db_versions,
--- fund_investments, added_funds, match_*, outreach_*). Every function is
+-- Nothing here writes the tables live matching uses (fund_db_versions,
+-- fund_investments, added_funds, match_*, outreach_*, tax_*). The sector and
+-- vertical lists READ the taxonomy (tax_nodes, tax_aliases). Every function is
 -- security invoker and only the service role may execute it.
 --
 -- Rules carried by the database itself:
@@ -14,7 +17,7 @@
 --
 -- Additive. Safe to re-run.
 -- Rollback (drops everything of this feature, data included):
---   drop table if exists public.fdb_ai_attempts, public.fdb_change_log, public.fdb_conflicts, public.fdb_staged,
+--   drop table if exists public.fdb_vertical_proposals, public.fdb_ai_attempts, public.fdb_change_log, public.fdb_conflicts, public.fdb_staged,
 --     public.fdb_batches, public.fdb_loads, public.fdb_versions, public.fdb_id_counters,
 --     public.fdb_outcomes, public.fdb_match_log, public.fdb_client_comparables,
 --     public.fdb_clients, public.fdb_firm_similarity, public.fdb_round_investors,
@@ -173,6 +176,29 @@ create table if not exists public.fdb_id_counters (
   last_number bigint not null
 );
 alter table public.fdb_id_counters enable row level security;
+
+-- Verticals waiting for approval (see the sector and vertical lists below).
+create table if not exists public.fdb_vertical_proposals (
+  id bigint generated always as identity primary key,
+  label text not null,
+  sector text not null,
+  status text not null default 'proposed' check (status in ('proposed', 'approved', 'rejected')),
+  node_id text,
+  first_example text,
+  uses integer not null default 1,
+  proposed_by text,
+  proposed_at timestamptz not null default now(),
+  decided_by text,
+  decided_at timestamptz,
+  decision_note text,
+  -- A rejected proposal: the vertical (and its sector) its companies moved to; later uses of the label follow it.
+  moved_to text,
+  moved_to_sector text
+);
+alter table public.fdb_vertical_proposals add column if not exists moved_to text;
+alter table public.fdb_vertical_proposals add column if not exists moved_to_sector text;
+create unique index if not exists fdb_vertical_proposals_label on public.fdb_vertical_proposals (lower(label));
+alter table public.fdb_vertical_proposals enable row level security;
 
 -- ---------------------------------------------------------------------------
 -- Guards
@@ -380,7 +406,7 @@ create or replace function public.fdb_derived_diff(p_build date)
 returns table (tab text, target_key text, column_name text, current_value text, computed_value text)
 language sql stable as $$
   with rnd as (
-    select r.round_id, r.company_id, r.date,
+    select r.round_id, r.company_id, r.date, r.round_type,
       public.fdb_safe_date(r.date) as d
     from public.fdb_rounds r
   ),
@@ -395,11 +421,33 @@ language sql stable as $$
       nullif(count(distinct fr.round_id) filter (where rnd.d > (p_build - interval '1 year') and rnd.d <= p_build), 0)::text as deals_last_12m,
       nullif((select count(distinct l.round_id) from public.fdb_round_investors l
         where l.firm_id = f.firm_id and l.lead = 'Yes'), 0)::text as leads_in_db,
-      (select count(*) from public.fdb_contacts c where c.firm_id = f.firm_id)::text as contacts
+      (select count(*) from public.fdb_contacts c where c.firm_id = f.firm_id)::text as contacts,
+      -- Financing Type (18 Dec 2026): Equity / Debt / Equity & Debt, from the Financing tags and the rounds
+      -- the firm was in. Mezzanine, Royalties and Leases count as debt; Fund of Funds is neither (Invests in Funds).
+      case
+        when (f.financing ~* 'equity' or bool_or(rnd.round_type is not null and rnd.round_type !~* '(debt|grant)'))
+          and (f.financing ~* '(debt|mezzanine|royalt|lease)' or bool_or(rnd.round_type ~* 'debt')) then 'Equity & Debt'
+        when f.financing ~* 'equity' or bool_or(rnd.round_type is not null and rnd.round_type !~* '(debt|grant)') then 'Equity'
+        when f.financing ~* '(debt|mezzanine|royalt|lease)' or bool_or(rnd.round_type ~* 'debt') then 'Debt'
+      end as financing_type,
+      case when f.financing ~* 'fund of funds' then 'Yes' end as invests_in_funds,
+      -- What the firm actually funded: its companies' sectors and verticals, most frequent first, with counts.
+      (select string_agg(x.v || ' (' || x.n || ')', '; ' order by x.n desc, x.v) from (
+        select trim(t) as v, count(distinct co.company_id) as n
+        from public.fdb_round_investors i join public.fdb_rounds r on r.round_id = i.round_id
+        join public.fdb_companies co on co.company_id = r.company_id,
+        lateral unnest(string_to_array(co.sector, ';')) as t
+        where i.firm_id = f.firm_id and trim(t) <> '' group by 1) x) as sectors_from_deals,
+      (select string_agg(x.v || ' (' || x.n || ')', '; ' order by x.n desc, x.v) from (
+        select trim(t) as v, count(distinct co.company_id) as n
+        from public.fdb_round_investors i join public.fdb_rounds r on r.round_id = i.round_id
+        join public.fdb_companies co on co.company_id = r.company_id,
+        lateral unnest(string_to_array(co.vertical, ';')) as t
+        where i.firm_id = f.firm_id and trim(t) <> '' group by 1) x) as verticals_from_deals
     from public.fdb_firms f
     left join firm_rounds fr on fr.firm_id = f.firm_id
     left join rnd on rnd.round_id = fr.round_id
-    group by f.firm_id
+    group by f.firm_id, f.financing
   ),
   round_calc as (
     select r.round_id,
@@ -426,7 +474,11 @@ language sql stable as $$
     ('last_deal_date', f.last_deal_date, c.last_deal_date),
     ('deals_last_12m', f.deals_last_12m, c.deals_last_12m),
     ('leads_in_db', f.leads_in_db, c.leads_in_db),
-    ('contacts', f.contacts, c.contacts)) as x(col, cur, calc)
+    ('contacts', f.contacts, c.contacts),
+    ('financing_type', f.financing_type, c.financing_type),
+    ('invests_in_funds', f.invests_in_funds, c.invests_in_funds),
+    ('sectors_from_deals', f.sectors_from_deals, c.sectors_from_deals),
+    ('verticals_from_deals', f.verticals_from_deals, c.verticals_from_deals)) as x(col, cur, calc)
   where x.cur is distinct from x.calc
   union all
   select 'fdb_rounds', r.round_id, x.col, x.cur, x.calc
@@ -680,7 +732,7 @@ begin
         end if;
         if exists_row then
           -- Already there: only upgrade Lead / Follow-on.
-          for ri in select r.id, r.lead, r.follow_on from public.fdb_round_investors r where r.round_id = s."values" ->> 'round_id'
+          for ri in select r.id, r.lead, r.follow_on, r.board_seat from public.fdb_round_investors r where r.round_id = s."values" ->> 'round_id'
             and ((s."values" ->> 'firm_id' is not null and r.firm_id = s."values" ->> 'firm_id')
               or (s."values" ->> 'firm_id' is null and r.firm_id is null and lower(r.firm_name) = lower(s."values" ->> 'firm_name'))) loop
             if s."values" ->> 'lead' = 'Yes' and ri.lead is distinct from 'Yes' then
@@ -689,6 +741,10 @@ begin
             end if;
             if s."values" ->> 'follow_on' = 'Yes' and ri.follow_on is null then
               perform public.fdb_set_value('fdb_round_investors', 'id', ri.id::text, 'follow_on', 'Yes', p_version, p_batch, 'fill', p_by);
+              filled := filled + 1;
+            end if;
+            if s."values" ->> 'board_seat' = 'Yes' and ri.board_seat is null then
+              perform public.fdb_set_value('fdb_round_investors', 'id', ri.id::text, 'board_seat', 'Yes', p_version, p_batch, 'fill', p_by);
               filled := filled + 1;
             end if;
           end loop;
@@ -785,7 +841,7 @@ begin
         perform public.fdb_set_value('fdb_contacts', 'contact_id', ri.contact_id, 'firm_id', survivor, p_version, p_batch, 'merge', p_by);
       end loop;
       -- Round investors move; a row is removed only where the survivor is already in that round.
-      for ri in select id, round_id, lead, follow_on, partner_contact_id, note, original_v11_text, firm_name
+      for ri in select id, round_id, lead, follow_on, board_seat, partner_contact_id, note, original_v11_text, firm_name
         from public.fdb_round_investors where firm_id = s.target_key loop
         if exists (select 1 from public.fdb_round_investors where round_id = ri.round_id and firm_id = survivor) then
           -- The survivor's row keeps what the removed row knew: lead, follow-on, partner, and a note with its text.
@@ -793,6 +849,7 @@ begin
           update public.fdb_round_investors set
             lead = case when ri.lead = 'Yes' then 'Yes' else lead end,
             follow_on = coalesce(follow_on, ri.follow_on),
+            board_seat = case when ri.board_seat = 'Yes' then 'Yes' else board_seat end,
             partner_contact_id = coalesce(partner_contact_id, ri.partner_contact_id),
             note = nullif(concat_ws('; ', note, ri.note,
               'Merged from ' || ri.firm_name || coalesce(' (v11 text: ' || ri.original_v11_text || ')', '')), '')
@@ -817,7 +874,8 @@ begin
       for col in select c.column_name from information_schema.columns c
         where c.table_schema = 'public' and c.table_name = 'fdb_firms' and c.data_type = 'text'
           and c.column_name not in ('firm_id', 'source', 'added_in', 'deals_v11_1_text', 'firm_match', 'rounds_in_db',
-            'companies_in_db', 'last_deal_date', 'deals_last_12m', 'leads_in_db', 'contacts', 'changed_in', 'status_note', 'activity_status') loop
+            'companies_in_db', 'last_deal_date', 'deals_last_12m', 'leads_in_db', 'contacts', 'changed_in', 'status_note', 'activity_status',
+            'financing_type', 'invests_in_funds', 'sectors_from_deals', 'verticals_from_deals') loop
         val := public.fdb_val('fdb_firms', 'firm_id', s.target_key, col);
         cur := public.fdb_val('fdb_firms', 'firm_id', survivor, col);
         if val is not null and val <> '' and (cur is null or cur = '') then
@@ -938,6 +996,9 @@ create or replace function public.fdb_overview() returns jsonb language sql stab
     union all select 'Round Year', coalesce(left(date, 4), '(undated)'), count(*) from public.fdb_rounds group by 2
     union all select 'Round Currency', coalesce(currency, '(no amount)'), count(*) from public.fdb_rounds group by 2
     union all select 'Investor Linked By', coalesce(linked_by, '(blank)'), count(*) from public.fdb_round_investors group by 2
+    union all select 'Financing Type', coalesce(financing_type, '(blank)'), count(*) from public.fdb_firms group by 2
+    union all select 'Company Sector', coalesce(sector, '(blank)'), count(*) from public.fdb_companies group by 2
+    union all select 'Company Status', coalesce(status, 'Active (blank)'), count(*) from public.fdb_companies group by 2
   )
   select jsonb_build_object(
     'version', (select version from public.fdb_versions where status = 'published' order by seq desc limit 1),
@@ -958,6 +1019,12 @@ create or replace function public.fdb_overview() returns jsonb language sql stab
       'roundInvestors', (select count(*) from public.fdb_round_investors),
       'nameOnly', (select count(*) from public.fdb_round_investors where firm_id is null),
       'leadFlags', (select count(*) from public.fdb_round_investors where lead = 'Yes'),
+      'boardSeats', (select count(*) from public.fdb_round_investors where board_seat = 'Yes'),
+      'firmsNeedContacts', (select count(*) from public.fdb_firms f where coalesce(f.activity_status, '') <> 'inactive'
+        and not exists (select 1 from public.fdb_contacts c where c.firm_id = f.firm_id and c.contact_status is null and c.work_email is not null)),
+      'firmsInvestInFunds', (select count(*) from public.fdb_firms where invests_in_funds = 'Yes'),
+      'companiesWithVertical', (select count(*) from public.fdb_companies where vertical is not null),
+      'verticalsProposed', (select count(*) from public.fdb_vertical_proposals where status = 'proposed'),
       'similarityPairs', (select count(*) from public.fdb_firm_similarity),
       'stagedBatches', (select count(*) from public.fdb_batches where status = 'staged'),
       'openConflicts', (select count(*) from public.fdb_conflicts where status = 'open')),
@@ -980,6 +1047,10 @@ returns jsonb language sql stable as $$
       and (p_filters ->> 'stage' is null or ('; ' || f.stage || ';') like '%; ' || (p_filters ->> 'stage') || ';%')
       and (p_filters ->> 'industry' is null or ('; ' || f.industry_self_declared || ';') like '%; ' || (p_filters ->> 'industry') || ';%')
       and (p_filters ->> 'websiteCheck' is null or split_part(f.website_check, ':', 1) = p_filters ->> 'websiteCheck')
+      and (p_filters ->> 'financingType' is null or f.financing_type = p_filters ->> 'financingType')
+      -- The Needs Contacts queue: no usable contact (an email and no Contact Status), not merged away or inactive.
+      and (p_filters ->> 'needsContacts' is null or (coalesce(f.activity_status, '') <> 'inactive'
+        and not exists (select 1 from public.fdb_contacts c where c.firm_id = f.firm_id and c.contact_status is null and c.work_email is not null)))
       and (p_filters ->> 'deals' is null or (p_filters ->> 'deals' = 'yes') = (f.rounds_in_db is not null))
   ),
   filtered as (
@@ -989,7 +1060,8 @@ returns jsonb language sql stable as $$
     'total', (select count(*) from filtered),
     'rows', coalesce((select jsonb_agg(jsonb_build_object('id', firm_id, 'name', firm_name, 'domain', website_domain, 'type', type_of_firm,
         'hq', concat_ws(', ', hq_city, hq_country), 'stage', stage, 'contacts', n_contacts, 'rounds', coalesce(rounds_in_db, '0'),
-        'lastDeal', last_deal_date, 'statusNote', status_note, 'activity', activity_status) order by exact desc, firm_name)
+        'lastDeal', last_deal_date, 'statusNote', status_note, 'activity', activity_status, 'financingType', financing_type,
+        'source', source) order by exact desc, firm_name)
       from (select filtered.*, (lower(firm_name) = (select q from q)) as exact from filtered
         order by exact desc, firm_name limit least(greatest(p_limit, 1), 200) offset greatest(p_offset, 0)) page), '[]'::jsonb))
 $$;
@@ -1038,7 +1110,7 @@ returns jsonb language sql stable as $$
     'rows', coalesce((select jsonb_agg(jsonb_build_object('id', round_id, 'companyId', company_id, 'company', company_name, 'date', date,
         'precision', date_precision, 'type', round_type, 'amount', amount, 'currency', currency, 'amountGbp', amount_gbp,
         'investors', (select coalesce(jsonb_agg(jsonb_build_object('firmId', i.firm_id, 'name', i.firm_name, 'lead', coalesce(i.lead = 'Yes', false),
-            'followOn', coalesce(i.follow_on = 'Yes', false), 'note', i.note, 'id', i.id) order by (i.lead = 'Yes') desc nulls last, i.firm_id is null, i.firm_name), '[]'::jsonb)
+            'followOn', coalesce(i.follow_on = 'Yes', false), 'boardSeat', coalesce(i.board_seat = 'Yes', false), 'note', i.note, 'id', i.id) order by (i.lead = 'Yes') desc nulls last, i.firm_id is null, i.firm_name), '[]'::jsonb)
           from public.fdb_round_investors i where i.round_id = page.round_id))
         order by date desc nulls last, company_name)
       from (select * from hits order by date desc nulls last, company_name limit least(greatest(p_limit, 1), 200) offset greatest(p_offset, 0)) page), '[]'::jsonb))
@@ -1056,7 +1128,7 @@ returns jsonb language sql stable as $$
     'total', (select count(*) from hits),
     'rows', coalesce((select jsonb_agg(jsonb_build_object('id', company_id, 'name', company_name, 'variants', name_variants,
         'rounds', rounds, 'lastRound', last_round_date, 'investorsInDb', investors_in_db, 'investorsNamed', investors_named,
-        'domain', website_domain, 'status', status) order by company_name)
+        'domain', website_domain, 'status', status, 'sector', sector, 'vertical', vertical, 'aiFilled', ai_filled) order by company_name)
       from (select * from hits order by company_name limit least(greatest(p_limit, 1), 200) offset greatest(p_offset, 0)) page), '[]'::jsonb))
 $$;
 
@@ -1084,9 +1156,9 @@ create or replace function public.fdb_firm_page(p_firm text) returns jsonb langu
       from public.fdb_contacts c where c.firm_id = p_firm),
     'rounds', (select coalesce(jsonb_agg(jsonb_build_object('id', r.round_id, 'companyId', r.company_id, 'company', r.company_name,
         'date', r.date, 'precision', r.date_precision, 'type', r.round_type, 'amount', r.amount, 'currency', r.currency,
-        'lead', coalesce(mine.lead = 'Yes', false), 'followOn', coalesce(mine.follow_on = 'Yes', false), 'source', mine.source,
+        'lead', coalesce(mine.lead = 'Yes', false), 'followOn', coalesce(mine.follow_on = 'Yes', false), 'boardSeat', coalesce(mine.board_seat = 'Yes', false), 'source', mine.source,
         'investors', (select coalesce(jsonb_agg(jsonb_build_object('firmId', i.firm_id, 'name', i.firm_name, 'lead', coalesce(i.lead = 'Yes', false),
-            'followOn', coalesce(i.follow_on = 'Yes', false), 'id', i.id) order by (i.lead = 'Yes') desc nulls last, i.firm_id is null, i.firm_name), '[]'::jsonb)
+            'followOn', coalesce(i.follow_on = 'Yes', false), 'boardSeat', coalesce(i.board_seat = 'Yes', false), 'id', i.id) order by (i.lead = 'Yes') desc nulls last, i.firm_id is null, i.firm_name), '[]'::jsonb)
           from public.fdb_round_investors i where i.round_id = r.round_id and i.id <> mine.id))
         order by r.date desc nulls last), '[]'::jsonb)
       from public.fdb_round_investors mine join public.fdb_rounds r on r.round_id = mine.round_id where mine.firm_id = p_firm),
@@ -1114,7 +1186,7 @@ create or replace function public.fdb_company_page(p_company text) returns jsonb
     'rounds', (select coalesce(jsonb_agg(jsonb_build_object('id', r.round_id, 'date', r.date, 'precision', r.date_precision,
         'type', r.round_type, 'amount', r.amount, 'currency', r.currency, 'amountGbp', r.amount_gbp, 'source', r.source,
         'investors', (select coalesce(jsonb_agg(jsonb_build_object('firmId', i.firm_id, 'name', i.firm_name, 'lead', coalesce(i.lead = 'Yes', false),
-            'followOn', coalesce(i.follow_on = 'Yes', false), 'note', i.note, 'linkedBy', i.linked_by, 'id', i.id)
+            'followOn', coalesce(i.follow_on = 'Yes', false), 'boardSeat', coalesce(i.board_seat = 'Yes', false), 'note', i.note, 'linkedBy', i.linked_by, 'id', i.id)
             order by (i.lead = 'Yes') desc nulls last, i.firm_id is null, i.firm_name), '[]'::jsonb)
           from public.fdb_round_investors i where i.round_id = r.round_id)) order by r.date desc nulls last), '[]'::jsonb)
       from public.fdb_rounds r where r.company_id = p_company),
@@ -1396,8 +1468,8 @@ language sql stable as $$
     where p_kind = 'company'
       and (p_keys is not null and co.company_id = any (p_keys)
         or p_keys is null
-          and (co.website_domain is null or co.description is null or co.sector is null or co.status is null
-            or (p_scope = 'all' and (co.vertical is null or co.niche is null or co.buyer is null or co.business_model is null or co.hq_country is null)))
+          and (co.website_domain is null or co.description is null or co.sector is null or co.vertical is null
+            or (p_scope = 'all' and (co.niche is null or co.buyer is null or co.business_model is null or co.hq_country is null or co.status is null)))
           and not exists (select 1 from public.fdb_ai_attempts a where a.kind = 'company' and a.key = co.company_id and a.scope = p_scope and a.at > now() - interval '30 days')
           and not exists (select 1 from public.fdb_staged s join public.fdb_batches b on b.id = s.batch_id
             where b.kind = 'ai_fill' and s.status = 'staged' and s.tab = 'fdb_companies' and s.target_key = co.company_id))
@@ -1454,6 +1526,182 @@ begin
   return n;
 end $$;
 
+
+-- ---------------------------------------------------------------------------
+-- Sector and vertical lists (18 Dec 2026, brief "Changes Needed for the New Matching Engine" 4.1).
+-- Sector = the 13 groups of the taxonomy's sector dimension (tax_nodes kind 'group'); Vertical = the
+-- categories under them (kind 'sector', plus Diversified and Impact Investing for funds). The taxonomy
+-- is live matching's: these functions only read it. A vertical that matches nothing waits here as
+-- 'proposed' until approved on the Funds Database's Review tab, which then creates it in the taxonomy.
+
+
+-- { sectors: [{ id, label }], verticals: [{ id, label, sector, sectorId, status, aliases[] }] }.
+-- Verticals for companies leave out the fund-only categories (Diversified, Impact Investing): p_for = 'company'.
+create or replace function public.fdb_sector_lists(p_for text default 'company') returns jsonb language sql stable as $$
+  with groups as (
+    select id, label, sort from public.tax_nodes
+    where dimension = 'sector' and kind = 'group' and status = 'active'
+      and (p_for <> 'company' or id <> 'sector.grp.cross')
+  ),
+  verticals as (
+    select n.id, n.label, g.label as sector, g.id as sector_id, 'active' as status, n.sort, g.sort as gsort,
+      coalesce((select jsonb_agg(distinct a) from (
+        select unnest(coalesce(n.synonyms, '{}')) as a
+        union select al.raw_value from public.tax_aliases al
+          where al.field in ('vertical', 'industry') and al.state = 'mapped' and n.id = any (al.node_ids) and al.raw_value <> n.label) x), '[]'::jsonb) as aliases
+    from public.tax_nodes n join groups g on g.id = n.parent_id
+    where n.dimension = 'sector' and n.status = 'active' and (n.kind = 'sector' or (p_for <> 'company' and n.kind in ('generalist', 'thesis')))
+    union all
+    select 'proposed.' || p.id, p.label, p.sector, g.id, 'proposed', 1000, g.sort, '[]'::jsonb
+    from public.fdb_vertical_proposals p left join groups g on g.label = p.sector
+    where p.status = 'proposed'
+  )
+  select jsonb_build_object(
+    'sectors', coalesce((select jsonb_agg(jsonb_build_object('id', id, 'label', label) order by sort, label) from groups), '[]'::jsonb),
+    'verticals', coalesce((select jsonb_agg(jsonb_build_object('id', id, 'label', label, 'sector', sector, 'sectorId', sector_id,
+      'status', status, 'aliases', aliases) order by gsort, status, sort, label) from verticals), '[]'::jsonb),
+    -- Rejected proposals: a later use of the label goes to the vertical its companies moved to.
+    'moved', coalesce((select jsonb_agg(jsonb_build_object('label', label, 'to', moved_to, 'sector', moved_to_sector))
+      from public.fdb_vertical_proposals where status = 'rejected' and moved_to is not null), '[]'::jsonb))
+$$;
+
+-- Proposes a vertical that matched nothing (or counts one more use of a proposal). Returns the proposal.
+create or replace function public.fdb_propose_vertical(p_label text, p_sector text, p_example text, p_by text) returns jsonb
+language plpgsql as $$
+declare
+  v_label text := left(trim(p_label), 120);
+  v public.fdb_vertical_proposals;
+begin
+  if v_label = '' then raise exception 'fdb: a vertical needs a name'; end if;
+  if not exists (select 1 from public.tax_nodes where dimension = 'sector' and kind = 'group' and status = 'active' and label = p_sector) then
+    raise exception 'fdb: % is not a sector', p_sector;
+  end if;
+  if exists (select 1 from public.tax_nodes where dimension = 'sector' and status = 'active' and lower(label) = lower(v_label)) then
+    raise exception 'fdb: % is already a vertical', v_label;
+  end if;
+  -- Decided already: a rejected label follows the vertical its companies moved to; an approved one is in the taxonomy.
+  select * into v from public.fdb_vertical_proposals where lower(label) = lower(v_label);
+  if v.id is not null and v.status <> 'proposed' then
+    return to_jsonb(v);
+  end if;
+  insert into public.fdb_vertical_proposals (label, sector, first_example, proposed_by)
+  values (v_label, p_sector, left(p_example, 300), p_by)
+  on conflict (lower(label)) do update set uses = public.fdb_vertical_proposals.uses + 1
+  returning * into v;
+  return to_jsonb(v);
+end $$;
+
+-- Approve (with the taxonomy node it became, created by the portal through the taxonomy's own code), or
+-- reject into an existing vertical (p_into, p_into_sector). A rejection also rewrites the label in rows still
+-- staged (a new company waiting for Publish); published companies are staged as edits by the portal.
+drop function if exists public.fdb_decide_vertical(bigint, text, text, text, text);
+create or replace function public.fdb_decide_vertical(p_id bigint, p_status text, p_node_id text, p_into text, p_into_sector text, p_note text, p_by text)
+returns jsonb language plpgsql as $$
+declare
+  v public.fdb_vertical_proposals;
+  s public.fdb_staged;
+  parts text[];
+  rewritten integer := 0;
+begin
+  if p_status not in ('approved', 'rejected') then raise exception 'fdb: approve or reject'; end if;
+  if p_status = 'rejected' and (coalesce(p_into, '') = '' or coalesce(p_into_sector, '') = '') then
+    raise exception 'fdb: a rejected vertical needs the vertical its companies move to';
+  end if;
+  update public.fdb_vertical_proposals set status = p_status, node_id = p_node_id, decision_note = p_note,
+    moved_to = case when p_status = 'rejected' then p_into end, moved_to_sector = case when p_status = 'rejected' then p_into_sector end,
+    decided_by = p_by, decided_at = now()
+  where id = p_id and status = 'proposed' returning * into v;
+  if v.id is null then raise exception 'fdb: proposal % is not open', p_id; end if;
+  if p_status = 'rejected' then
+    for s in select * from public.fdb_staged where status = 'staged' and tab = 'fdb_companies' and "values" ? 'vertical'
+      and lower(v.label) = any (select lower(trim(t)) from unnest(string_to_array("values" ->> 'vertical', ';')) t) loop
+      select array_agg(distinct x) into parts from (
+        select case when lower(trim(t)) = lower(v.label) then p_into else trim(t) end as x
+        from unnest(string_to_array(s."values" ->> 'vertical', ';')) t) y;
+      update public.fdb_staged set "values" = "values"
+          || jsonb_build_object('vertical', array_to_string(parts, '; '))
+          || case when lower(trim(split_part(s."values" ->> 'vertical', ';', 1))) = lower(v.label)
+               then jsonb_build_object('sector', p_into_sector) else '{}'::jsonb end
+      where id = s.id;
+      rewritten := rewritten + 1;
+    end loop;
+  end if;
+  return to_jsonb(v) || jsonb_build_object('stagedRewritten', rewritten);
+end $$;
+
+create or replace function public.fdb_vertical_proposals_list() returns jsonb language sql stable as $$
+  select coalesce(jsonb_agg(jsonb_build_object('id', p.id, 'label', p.label, 'sector', p.sector, 'status', p.status, 'uses', p.uses,
+    'example', p.first_example, 'by', p.proposed_by, 'at', p.proposed_at,
+    'companies', (select count(*) from public.fdb_companies c
+      where lower(p.label) = any (select lower(trim(t)) from unnest(string_to_array(c.vertical, ';')) t)),
+    'staged', (select count(*) from public.fdb_staged st where st.status = 'staged' and st.tab = 'fdb_companies'
+      and lower(p.label) = any (select lower(trim(t)) from unnest(string_to_array(st."values" ->> 'vertical', ';')) t)))
+    order by p.status, p.uses desc, p.label), '[]'::jsonb)
+  from public.fdb_vertical_proposals p where p.status = 'proposed'
+$$;
+
+
+-- ---------------------------------------------------------------------------
+-- Reading for the matching engine (18 Dec 2026): bulk reads by ID, so a client
+-- run reads hundreds of funds, companies and rounds in a few calls.
+
+-- Firms with their usable contacts (no Contact Status) and their top siblings.
+create or replace function public.fdb_firms_bulk(p_ids text[], p_siblings integer default 10) returns jsonb language sql stable as $$
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'firm', to_jsonb(f) - 'row_order' - 'deals_v11_1_text' - 'firm_match',
+    'contacts', (select coalesce(jsonb_agg(jsonb_build_object('id', c.contact_id, 'first', c.first_name, 'last', c.last_name,
+        'title', c.title, 'email', c.work_email, 'isPartner', c.is_partner, 'linkedin', c.contact_linkedin,
+        'emailCheck', c.email_check, 'principal', c.principal_contact)
+        order by (c.is_partner = 'Yes') desc, (c.principal_contact = 'Yes') desc, c.contact_id), '[]'::jsonb)
+      from public.fdb_contacts c where c.firm_id = f.firm_id and c.contact_status is null and c.work_email is not null),
+    'siblings', (select coalesce(jsonb_agg(jsonb_build_object('id', s.firm_id_b, 'name', s.firm_b, 'score', s.score::numeric)
+        order by s.score::numeric desc), '[]'::jsonb)
+      from (select * from public.fdb_firm_similarity s where s.firm_id_a = f.firm_id
+        order by s.score::numeric desc limit greatest(p_siblings, 0)) s)) order by f.firm_id), '[]'::jsonb)
+  from public.fdb_firms f where f.firm_id = any (p_ids)
+$$;
+
+-- Rounds of the given companies, or of the rounds the given firms were in, each with every investor.
+create or replace function public.fdb_rounds_bulk(p_company_ids text[], p_firm_ids text[]) returns jsonb language sql stable as $$
+  with rounds as (
+    select r.* from public.fdb_rounds r
+    where r.company_id = any (coalesce(p_company_ids, '{}'))
+      or r.round_id in (select i.round_id from public.fdb_round_investors i where i.firm_id = any (coalesce(p_firm_ids, '{}')))
+  )
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'round', to_jsonb(r) - 'row_order',
+    'company', (select jsonb_build_object('id', co.company_id, 'name', co.company_name, 'sector', co.sector, 'vertical', co.vertical,
+        'status', co.status, 'domain', co.website_domain) from public.fdb_companies co where co.company_id = r.company_id),
+    'investors', (select coalesce(jsonb_agg(jsonb_build_object('id', i.id, 'firmId', i.firm_id, 'firmName', i.firm_name, 'lead', coalesce(i.lead = 'Yes', false),
+        'followOn', coalesce(i.follow_on = 'Yes', false), 'boardSeat', coalesce(i.board_seat = 'Yes', false), 'partnerContactId', i.partner_contact_id)
+        order by (i.lead = 'Yes') desc, i.firm_name), '[]'::jsonb)
+      from public.fdb_round_investors i where i.round_id = r.round_id)) order by r.company_id, r.date nulls last), '[]'::jsonb)
+  from rounds r
+$$;
+
+-- Companies by ID, or every company in the given verticals (for comparables).
+create or replace function public.fdb_companies_bulk(p_ids text[], p_verticals text[]) returns jsonb language sql stable as $$
+  select coalesce(jsonb_agg(to_jsonb(co) - 'row_order' order by co.company_id), '[]'::jsonb)
+  from public.fdb_companies co
+  where co.company_id = any (coalesce(p_ids, '{}'))
+    or exists (select 1 from unnest(string_to_array(co.vertical, ';')) v where trim(v) = any (coalesce(p_verticals, '{}')))
+$$;
+
+-- Batches by ID with their status, and the latest version of any status (auto-publish).
+create or replace function public.fdb_publish_status(p_batches uuid[]) returns jsonb language sql stable as $$
+  select jsonb_build_object(
+    'publishing', (select version from public.fdb_versions where status = 'publishing' limit 1),
+    'latest', (select version from public.fdb_versions order by seq desc limit 1),
+    'batches', coalesce((select jsonb_agg(jsonb_build_object('id', b.id, 'title', b.title, 'kind', b.kind, 'status', b.status,
+      'version', b.published_version) order by b.created_at) from public.fdb_batches b where b.id = any (coalesce(p_batches, '{}'))), '[]'::jsonb))
+$$;
+
+
+-- Saves the state of a version being published (auto-publish: a failed check leaves it open with its state).
+create or replace function public.fdb_set_publish_details(p_version text, p_details jsonb) returns void language sql as $$
+  update public.fdb_versions set details = p_details where version = p_version and status = 'publishing'
+$$;
+
 -- ---------------------------------------------------------------------------
 -- Only the service role may run these.
 do $$
@@ -1473,7 +1721,10 @@ begin
     'fdb_find_round(text, text, text, text)', 'fdb_search_name_only(text)', 'fdb_fx()', 'fdb_stage(text, text, text, text, text, jsonb)',
     'fdb_discard_batch(uuid, text)', 'fdb_version_firms(text)', 'fdb_similarity_inputs(integer, integer)',
     'fdb_ai_attempt(text, text, text, boolean, text)', 'fdb_value_list(text)', 'fdb_ai_targets(text, text, text[], integer)',
-    'fdb_accept_direct(text)', 'fdb_safe_date(text)'] loop
+    'fdb_accept_direct(text)', 'fdb_safe_date(text)', 'fdb_sector_lists(text)', 'fdb_propose_vertical(text, text, text, text)',
+    'fdb_decide_vertical(bigint, text, text, text, text, text, text)', 'fdb_vertical_proposals_list()', 'fdb_firms_bulk(text[], integer)',
+    'fdb_rounds_bulk(text[], text[])', 'fdb_companies_bulk(text[], text[])', 'fdb_publish_status(uuid[])',
+    'fdb_set_publish_details(text, jsonb)'] loop
     execute format('revoke all on function public.%s from public', f);
     if exists (select 1 from pg_roles where rolname = 'service_role') then
       execute format('grant execute on function public.%s to service_role', f);

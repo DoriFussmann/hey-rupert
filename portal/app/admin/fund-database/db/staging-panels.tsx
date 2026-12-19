@@ -2,10 +2,12 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { acceptDirectChanges, discardBatch, exportVersionAgain, publishStep, resolveConflict } from "@/app/admin/fund-database/db/actions";
+import { acceptDirectChanges, approveVertical, discardBatch, exportVersionAgain, publishStep, rejectVertical, resolveConflict } from "@/app/admin/fund-database/db/actions";
+import type { SectorLists } from "@/lib/fdb/lists";
+import type { VerticalProposal } from "@/lib/fdb/read-server";
 import type { BatchView, ConflictView, VersionView } from "@/lib/fdb/staging-server";
 import type { PublishState } from "@/lib/fdb/publish";
-import { FirmLink, buttonClass, card, n, primaryClass, td, th } from "@/app/admin/fund-database/db/ui";
+import { FirmLink, buttonClass, card, inputClass, n, primaryClass, td, th } from "@/app/admin/fund-database/db/ui";
 
 const TAB_LABEL: Record<string, string> = {
   fdb_firms: "Firm",
@@ -33,7 +35,7 @@ export function PublishPanel({ batches, latest, publishing }: { batches: BatchVi
 
   async function publish() {
     setError(null);
-    const labels = ["Applying staged changes and recomputing derived fields…", "Recomputing lookalikes and running the integrity checks…", "Exporting the workbook and recording the version…"];
+    const labels = ["Applying staged changes and recomputing derived fields…", "Recomputing siblings and running the integrity checks…", "Exporting the workbook and recording the version…"];
     for (let step = 0; step < 6; step += 1) {
       setBusy(labels[Math.min(step, 2)]);
       const result = await publishStep();
@@ -62,7 +64,7 @@ export function PublishPanel({ batches, latest, publishing }: { batches: BatchVi
       <div className={`${card} mb-lg p-lg`}>
         <p className="max-w-prose text-body-sm text-secondary">
           Publish applies every staged batch below in order (fill empty fields, different values to Review, never delete), recomputes the derived fields and the
-          lookalikes of the firms it touched, runs the integrity checks, and records v{latest ? nextLabel(latest) : "13.1"} with a Changelog row and an exported
+          siblings of the firms it touched, runs the integrity checks, and records v{latest ? nextLabel(latest) : "13.1"} with a Changelog row and an exported
           workbook. Live matching does not read these tables.
         </p>
         <div className="mt-md flex flex-wrap items-center gap-sm">
@@ -157,7 +159,84 @@ function PublishResult({ state }: { state: PublishState }) {
   );
 }
 
-export function ReviewPanel({ conflicts }: { conflicts: ConflictView[] }) {
+/** Verticals that matched nothing, waiting for approval (brief 4.1). Approve: created in the taxonomy. Reject: its companies move to an existing vertical. */
+function VerticalProposals({ proposals, lists }: { proposals: VerticalProposal[]; lists: SectorLists }) {
+  const router = useRouter();
+  const [busy, setBusy] = useState<number | null>(null);
+  const [into, setInto] = useState<Record<number, string>>({});
+  const [message, setMessage] = useState<string | null>(null);
+  if (!proposals.length) return null;
+  const active = lists.verticals.filter((vertical) => vertical.status === "active");
+  async function decide(id: number, approve: boolean) {
+    setBusy(id);
+    const result = approve ? await approveVertical({ id }) : await rejectVertical({ id, into: into[id] ?? "" });
+    setBusy(null);
+    setMessage(result.ok ? result.message : result.error);
+    router.refresh();
+  }
+  return (
+    <div className={`${card} mb-xl p-lg`}>
+      <h3 className="mb-xs text-body-sm font-medium text-heading">New Verticals Proposed</h3>
+      <p className="mb-md max-w-prose text-body-sm text-muted">
+        A company&apos;s vertical that matched nothing in the list. Approve adds it to the sector list (the taxonomy, under its sector). Reject moves the
+        companies using it to an existing vertical you pick (staged as edits).
+      </p>
+      {message ? <p className="mb-md text-body-sm text-secondary">{message}</p> : null}
+      <table className="w-full text-body-sm">
+        <thead>
+          <tr className="border-b border-border text-label uppercase tracking-label text-muted">
+            <th className={th}>Vertical</th>
+            <th className={th}>Sector</th>
+            <th className={`${th} text-right`}>Companies</th>
+            <th className={th}>First Seen</th>
+            <th className={th} />
+          </tr>
+        </thead>
+        <tbody>
+          {proposals.map((proposal) => (
+            <tr key={proposal.id} className="border-b border-border align-top last:border-b-0">
+              <td className={`${td} text-heading`}>{proposal.label}</td>
+              <td className={`${td} text-secondary`}>{proposal.sector}</td>
+              <td className={`${td} text-right font-mono`}>{proposal.companies}</td>
+              <td className={`${td} text-secondary`}>
+                {proposal.example ?? ""} · {proposal.uses} use{proposal.uses === 1 ? "" : "s"}
+              </td>
+              <td className={`${td} whitespace-nowrap`}>
+                <span className="flex flex-wrap items-center gap-sm">
+                  <button type="button" className={buttonClass} disabled={busy === proposal.id} onClick={() => void decide(proposal.id, true)}>
+                    Approve
+                  </button>
+                  <select className={inputClass} value={into[proposal.id] ?? ""} onChange={(event) => setInto((current) => ({ ...current, [proposal.id]: event.target.value }))}>
+                    <option value="">Reject: Move Its Companies To…</option>
+                    {active.map((vertical) => (
+                      <option key={vertical.id} value={vertical.label}>
+                        {vertical.sector} · {vertical.label}
+                      </option>
+                    ))}
+                  </select>
+                  <button type="button" className={buttonClass} disabled={busy === proposal.id || !into[proposal.id]} onClick={() => void decide(proposal.id, false)}>
+                    Reject
+                  </button>
+                </span>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+export function ReviewPanel({ conflicts, proposals, lists }: { conflicts: ConflictView[]; proposals: VerticalProposal[]; lists: SectorLists }) {
+  return (
+    <>
+      <VerticalProposals proposals={proposals} lists={lists} />
+      <ConflictsPanel conflicts={conflicts} />
+    </>
+  );
+}
+
+function ConflictsPanel({ conflicts }: { conflicts: ConflictView[] }) {
   const router = useRouter();
   const [busy, setBusy] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);

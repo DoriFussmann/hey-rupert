@@ -29,6 +29,11 @@ export type TabDef = {
   audit: readonly string[];
   /** Derived columns: recomputed at publish, never typed in. */
   derived: readonly string[];
+  /**
+   * Columns added after v13 (13.5 on), exported after the workbook's own and
+   * before Source / Added In. Not expected in an uploaded v13 workbook.
+   */
+  added?: readonly string[];
   /** True for data tabs: they carry Source, Added In, First Added, Last Updated. */
   tracked: boolean;
 };
@@ -82,7 +87,11 @@ export const TABS: readonly TabDef[] = [
   {
     name: "Firms", table: "fdb_firms", headers: FIRMS, key: ["FirmID"],
     audit: ["Deals (v11.1 text)", "Firm Match"],
-    derived: ["Rounds in DB", "Companies in DB", "Last Deal Date", "Deals Last 12m", "Leads in DB", "Contacts"],
+    derived: [
+      "Rounds in DB", "Companies in DB", "Last Deal Date", "Deals Last 12m", "Leads in DB", "Contacts",
+      "Financing Type", "Invests in Funds", "Sectors From Deals", "Verticals From Deals",
+    ],
+    added: ["Financing Type", "Invests in Funds", "Sectors From Deals", "Verticals From Deals"],
     tracked: true,
   },
   {
@@ -92,7 +101,8 @@ export const TABS: readonly TabDef[] = [
   },
   {
     name: "Companies", table: "fdb_companies", headers: COMPANIES, key: ["CompanyID"], audit: [],
-    derived: ["Rounds", "Last Round Date", "Investors in DB", "Investors Named"], tracked: true,
+    derived: ["Rounds", "Last Round Date", "Investors in DB", "Investors Named"],
+    added: ["AI Filled"], tracked: true,
   },
   {
     name: "Rounds", table: "fdb_rounds", headers: ROUNDS, key: ["RoundID"], audit: [],
@@ -100,7 +110,7 @@ export const TABS: readonly TabDef[] = [
   },
   {
     name: "Round Investors", table: "fdb_round_investors", headers: ROUND_INVESTORS, key: ["RoundID", "FirmID", "Firm Name"],
-    audit: ["Original v11 text"], derived: [], tracked: true,
+    audit: ["Original v11 text"], derived: [], added: ["Board Seat"], tracked: true,
   },
   {
     name: "Firm Similarity", table: "fdb_firm_similarity",
@@ -147,9 +157,14 @@ export const TRACK_HEADERS = ["Added In", "First Added", "Last Updated"] as cons
  * has none, then Added In, First Added, Last Updated.
  */
 export function exportHeaders(def: TabDef): string[] {
-  if (!def.tracked) return [...def.headers];
+  if (!def.tracked) return [...def.headers, ...(def.added ?? [])];
   const extra = def.headers.includes("Source") ? [] : ["Source"];
-  return [...def.headers, ...extra, ...TRACK_HEADERS];
+  return [...def.headers, ...(def.added ?? []), ...extra, ...TRACK_HEADERS];
+}
+
+/** The workbook's columns plus the ones added after v13: every data column of the table. */
+export function allHeaders(def: TabDef): string[] {
+  return [...def.headers, ...(def.added ?? [])];
 }
 
 /** Database column of each export header, aligned with exportHeaders. */

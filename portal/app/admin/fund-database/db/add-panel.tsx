@@ -11,7 +11,7 @@ import {
   stageAddDeal,
   stageAddFirm,
 } from "@/app/admin/fund-database/db/actions";
-import { AiFill } from "@/app/admin/fund-database/db/ai-fill";
+import { AiFill, CompanyTest } from "@/app/admin/fund-database/db/ai-fill";
 import { ImportBox } from "@/app/admin/fund-database/db/import-box";
 import { Field, FirmPicker, Outcome, type PickedFirm } from "@/app/admin/fund-database/db/pickers";
 import { buttonClass, card, inputClass, primaryClass } from "@/app/admin/fund-database/db/ui";
@@ -68,13 +68,14 @@ export function AddPanel({ kind, lists }: { kind: string; lists: FormLists }) {
         written to the database until Publish.
       </p>
       <ImportBox kind={active} />
-      {active === "firm" ? <AddFirm lists={lists} /> : active === "contact" ? <AddContact /> : <AddDeal />}
+      {active === "firm" ? <AddFirm lists={lists} /> : active === "contact" ? <AddContact /> : <AddDeal lists={lists} />}
       {active !== "contact" ? (
         <details className={`${card} mt-lg p-md`}>
           <summary className="cursor-pointer text-body-sm text-heading">
             {active === "firm" ? "Fill Missing Fields of Firms Already in the Database" : "Fill Missing Fields of Companies Already in the Database"}
           </summary>
           <div className="mt-md">
+            {active === "deal" ? <CompanyTest /> : null}
             <AiFill kind={active === "firm" ? "firm" : "company"} />
           </div>
         </details>
@@ -245,6 +246,10 @@ function AddFirm({ lists }: { lists: FormLists }) {
   const [link, setLink] = useState<number[]>([]);
   const [result, setResult] = useState<Outcomes>(null);
   const [busy, setBusy] = useState(false);
+  // Its people (brief 4.6): one or two; none puts the firm in the Needs Contacts queue.
+  const [people, setPeople] = useState<Record<string, string>[]>([{}, {}]);
+  const setPerson = (index: number, key: string) => (value: string) =>
+    setPeople((list) => list.map((person, position) => (position === index ? { ...person, [key]: value } : person)));
 
   async function lookForNameOnly(name: string) {
     if (name.trim().length < 3) return setNameOnly([]);
@@ -264,7 +269,7 @@ function AddFirm({ lists }: { lists: FormLists }) {
 
   async function submit(confirmNew: boolean) {
     setBusy(true);
-    const outcome = await stageAddFirm({ fields: form.fields, source, confirmNew, link });
+    const outcome = await stageAddFirm({ fields: form.fields, source, confirmNew, link, contacts: people });
     setResult(outcome);
     setBusy(false);
     if (outcome.ok) {
@@ -272,6 +277,7 @@ function AddFirm({ lists }: { lists: FormLists }) {
       setLink([]);
       setNameOnly([]);
       setAiNote(null);
+      setPeople([{}, {}]);
     }
   }
 
@@ -304,6 +310,24 @@ function AddFirm({ lists }: { lists: FormLists }) {
         </div>
         <TextField label="Source" value={source} onChange={setSource} required hint="Where the firm came from, e.g. “TechCrunch, Maple seed (24 Nov 2026)”" />
       </div>
+      <h3 className="mb-xs mt-lg text-body-sm font-medium text-heading">Contacts</h3>
+      <p className="mb-sm text-label text-muted">
+        At least one, ideally two partners. A firm added without contacts goes to the Needs Contacts queue. Run the email check before outreach.
+      </p>
+      {people.map((person, index) => (
+        <div key={index} className="mb-sm grid gap-sm md:grid-cols-5">
+          {["First Name", "Last Name", "Title", "Work Email", "Contact LinkedIn"].map((header) => (
+            <input
+              key={header}
+              className={inputClass}
+              placeholder={`${header}${index === 0 && header !== "Contact LinkedIn" ? " *" : ""}`}
+              aria-label={`Contact ${index + 1} ${header}`}
+              value={person[header] ?? ""}
+              onChange={(event) => setPerson(index, header)(event.target.value)}
+            />
+          ))}
+        </div>
+      ))}
       {nameOnly.length ? (
         <div className="mt-lg">
           <p className="mb-xs text-body-sm text-heading">Name-only investors with this name. Tick the ones that are this firm, to link them:</p>
@@ -397,10 +421,58 @@ function AddContact() {
   );
 }
 
-type InvestorLine = { key: number; firm: PickedFirm | null; name: string; lead: boolean; followOn: boolean };
+type InvestorLine = { key: number; firm: PickedFirm | null; name: string; lead: boolean; followOn: boolean; boardSeat?: boolean };
 
-function AddDeal() {
-  const [company, setCompany] = useState({ name: "", website: "" });
+/** The company's vertical from the list (grouped by sector), or a new one with its sector (proposed for approval). */
+function VerticalPicker({ lists, vertical, sector, onChange, ai }: { lists: FormLists; vertical: string; sector: string; onChange: (vertical: string, sector: string) => void; ai?: boolean }) {
+  const known = lists.sectors.verticals.find((entry) => entry.label === vertical);
+  const [other, setOther] = useState(!!vertical && !known);
+  return (
+    <>
+      <Field label={ai ? "Vertical · AI" : "Vertical"} required hint={known ? `Sector: ${known.sector}${known.status === "proposed" ? " (vertical proposed, not approved yet)" : ""}` : "Its sector follows from it."}>
+        <select
+          className={inputClass}
+          value={other ? "__other" : vertical}
+          onChange={(event) => {
+            if (event.target.value === "__other") {
+              setOther(true);
+              onChange("", sector);
+              return;
+            }
+            setOther(false);
+            const picked = lists.sectors.verticals.find((entry) => entry.label === event.target.value);
+            onChange(event.target.value, picked?.sector ?? "");
+          }}
+        >
+          <option value="">Choose…</option>
+          {lists.sectors.sectors.map((group) => (
+            <optgroup key={group.id} label={group.label}>
+              {lists.sectors.verticals
+                .filter((entry) => entry.sector === group.label)
+                .map((entry) => (
+                  <option key={entry.id} value={entry.label}>
+                    {entry.label}
+                    {entry.status === "proposed" ? " (proposed)" : ""}
+                  </option>
+                ))}
+            </optgroup>
+          ))}
+          <option value="__other">Not in the list: propose a new one…</option>
+        </select>
+      </Field>
+      {other ? (
+        <>
+          <TextField label="New Vertical" value={vertical} onChange={(value) => onChange(value, sector)} required hint="Matched against the list first; if nothing fits it is proposed for approval." />
+          <SelectField label="Its Sector" options={lists.sectors.sectors.map((group) => group.label)} value={sector} onChange={(value) => onChange(vertical, value)} required />
+        </>
+      ) : null}
+    </>
+  );
+}
+
+function AddDeal({ lists }: { lists: FormLists }) {
+  const [company, setCompany] = useState({ name: "", website: "", vertical: "", sector: "", description: "" });
+  const [aiCompany, setAiCompany] = useState<Set<string>>(new Set());
   const [round, setRound] = useState({ type: "", date: "", amount: "", currency: "USD" });
   const [investors, setInvestors] = useState<InvestorLine[]>([{ key: 1, firm: null, name: "", lead: false, followOn: false }]);
   const [source, setSource] = useState("");
@@ -419,9 +491,26 @@ function AddDeal() {
     if (!suggestion.ok) return setAiNote(suggestion.error);
     const values = suggestion.values;
     const filled: string[] = [];
+    const companyFill: Partial<typeof company> = {};
     if (values["Company Website"] && !company.website) {
-      setCompany((current) => ({ ...current, website: values["Company Website"] ?? "" }));
+      companyFill.website = values["Company Website"];
       filled.push("website");
+    }
+    if (values["Company Description"] && !company.description) {
+      companyFill.description = values["Company Description"];
+      filled.push("description");
+    }
+    if (values["Company Vertical"] && !company.vertical) {
+      const picked = lists.sectors.verticals.find((entry) => entry.label === values["Company Vertical"]);
+      if (picked) {
+        companyFill.vertical = picked.label;
+        companyFill.sector = picked.sector;
+        filled.push("vertical");
+      }
+    }
+    if (Object.keys(companyFill).length) {
+      setCompany((current) => ({ ...current, ...companyFill }));
+      setAiCompany(new Set(Object.keys(companyFill)));
     }
     const next = { ...round };
     if (values["Round Type"] && !round.type) {
@@ -442,7 +531,7 @@ function AddDeal() {
     const known = new Set(named.map((line) => (line.firm?.name ?? line.name).trim().toLowerCase()));
     const added = (values.Investors ?? []).filter((investor) => !known.has(investor.name.toLowerCase()));
     if (added.length) {
-      setInvestors([...named, ...added.map((investor, index) => ({ key: Date.now() + index, firm: null, name: investor.name, lead: investor.lead, followOn: false }))]);
+      setInvestors([...named, ...added.map((investor, index) => ({ key: Date.now() + index, firm: null, name: investor.name, lead: investor.lead, followOn: false, boardSeat: investor.boardSeat }))]);
       filled.push(`${added.length} investor${added.length === 1 ? "" : "s"}`);
     }
     setAiNote(
@@ -455,15 +544,16 @@ function AddDeal() {
   async function submit() {
     setBusy(true);
     const outcome = await stageAddDeal({
-      company,
+      company: { name: company.name, website: company.website, fields: { Vertical: company.vertical, Sector: company.sector, Description: company.description } },
       round,
-      investors: investors.map((line) => ({ firmId: line.firm?.id ?? null, name: line.firm?.name ?? line.name, lead: line.lead, followOn: line.followOn })),
+      investors: investors.map((line) => ({ firmId: line.firm?.id ?? null, name: line.firm?.name ?? line.name, lead: line.lead, followOn: line.followOn, boardSeat: !!line.boardSeat })),
       source,
     });
     setResult(outcome);
     setBusy(false);
     if (outcome.ok) {
-      setCompany({ name: "", website: "" });
+      setCompany({ name: "", website: "", vertical: "", sector: "", description: "" });
+      setAiCompany(new Set());
       setRound({ type: "", date: "", amount: "", currency: "USD" });
       setInvestors([{ key: Date.now(), firm: null, name: "", lead: false, followOn: false }]);
       setAiNote(null);
@@ -476,12 +566,15 @@ function AddDeal() {
       <h3 className="mb-sm text-body-sm font-medium text-heading">1. Company</h3>
       <div className="grid gap-md md:grid-cols-2">
         <TextField label="Company Name" value={company.name} onChange={(name) => setCompany((current) => ({ ...current, name }))} required hint="Matched by website, then by name or any known spelling." />
-        <TextField label="Website" value={company.website} onChange={(website) => setCompany((current) => ({ ...current, website }))} />
+        <TextField label="Website" value={company.website} onChange={(website) => setCompany((current) => ({ ...current, website }))} ai={aiCompany.has("website")} />
+        <VerticalPicker lists={lists} vertical={company.vertical} sector={company.sector} ai={aiCompany.has("vertical")} onChange={(vertical, sector) => setCompany((current) => ({ ...current, vertical, sector }))} />
+        <TextField label="What It Does" value={company.description} onChange={(description) => setCompany((current) => ({ ...current, description }))} ai={aiCompany.has("description")} />
       </div>
+      <p className="mt-xs text-label text-muted">Vertical (and so sector) is required when the company is new; for a company already in the database it fills an empty one.</p>
       <h3 className="mb-sm mt-lg text-body-sm font-medium text-heading">2. Round</h3>
       <div className="grid gap-md md:grid-cols-4">
         <TextField label="Round Type" value={round.type} onChange={(type) => setRound((current) => ({ ...current, type }))} required hint="Seed, Series A, …" />
-        <TextField label="Date" value={round.date} onChange={(date) => setRound((current) => ({ ...current, date }))} hint="YYYY-MM-DD, YYYY-MM or YYYY" />
+        <TextField label="Date" value={round.date} onChange={(date) => setRound((current) => ({ ...current, date }))} required hint="YYYY-MM-DD, YYYY-MM or at least YYYY" />
         <TextField label="Amount" value={round.amount} onChange={(amount) => setRound((current) => ({ ...current, amount }))} hint="e.g. 2500000 or 2.5M" />
         <Field label="Currency">
           <select className={inputClass} value={round.currency} onChange={(event) => setRound((current) => ({ ...current, currency: event.target.value }))}>
@@ -495,7 +588,7 @@ function AddDeal() {
       <h3 className="mb-sm mt-lg text-body-sm font-medium text-heading">3. Investors</h3>
       <ul className="space-y-sm">
         {investors.map((line) => (
-          <li key={line.key} className="grid items-center gap-sm md:grid-cols-[1fr_1fr_auto_auto_auto]">
+          <li key={line.key} className="grid items-center gap-sm md:grid-cols-[1fr_1fr_auto_auto_auto_auto]">
             <FirmPicker value={line.firm} onChange={(firm) => update(line.key, { firm })} placeholder="Pick a firm in the database…" />
             {line.firm ? <span /> : <input className={inputClass} placeholder="…or type the investor's name" value={line.name} onChange={(event) => update(line.key, { name: event.target.value })} />}
             <label className="flex items-center gap-xs text-body-sm text-secondary">
@@ -503,6 +596,9 @@ function AddDeal() {
             </label>
             <label className="flex items-center gap-xs text-body-sm text-secondary">
               <input type="checkbox" checked={line.followOn} onChange={(event) => update(line.key, { followOn: event.target.checked })} /> Follow-on
+            </label>
+            <label className="flex items-center gap-xs text-body-sm text-secondary">
+              <input type="checkbox" checked={!!line.boardSeat} onChange={(event) => update(line.key, { boardSeat: event.target.checked })} /> Board Seat
             </label>
             <button type="button" className="text-label text-secondary underline" onClick={() => setInvestors((list) => list.filter((entry) => entry.key !== line.key))}>
               remove

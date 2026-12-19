@@ -68,12 +68,20 @@ create table if not exists public.fdb_firms (
   changed_in text,
   deals_v11_1_text text,
   firm_match text,
+  financing_type text,
+  invests_in_funds text,
+  sectors_from_deals text,
+  verticals_from_deals text,
   -- The version in which the row entered the tables.
   added_in text not null,
   first_added timestamptz not null default now(),
   last_updated timestamptz not null default now(),
   primary key (firm_id)
 );
+alter table public.fdb_firms add column if not exists financing_type text;
+alter table public.fdb_firms add column if not exists invests_in_funds text;
+alter table public.fdb_firms add column if not exists sectors_from_deals text;
+alter table public.fdb_firms add column if not exists verticals_from_deals text;
 alter table public.fdb_firms enable row level security;
 
 -- Tab "Contacts".
@@ -145,12 +153,14 @@ create table if not exists public.fdb_companies (
   hq_country text,
   status text,
   source text not null,
+  ai_filled text,
   -- The version in which the row entered the tables.
   added_in text not null,
   first_added timestamptz not null default now(),
   last_updated timestamptz not null default now(),
   primary key (company_id)
 );
+alter table public.fdb_companies add column if not exists ai_filled text;
 alter table public.fdb_companies enable row level security;
 
 -- Tab "Rounds".
@@ -193,11 +203,13 @@ create table if not exists public.fdb_round_investors (
   linked_by text,
   original_v11_text text,
   note text,
+  board_seat text,
   -- The version in which the row entered the tables.
   added_in text not null,
   first_added timestamptz not null default now(),
   last_updated timestamptz not null default now()
 );
+alter table public.fdb_round_investors add column if not exists board_seat text;
 alter table public.fdb_round_investors enable row level security;
 
 -- Tab "Firm Similarity".
