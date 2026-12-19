@@ -12,7 +12,7 @@ import { EditFirmFields, LinkInvestor, MergeFirm } from "@/app/admin/fund-databa
 import { CompanyLink, DbNav, FirmLink, Investors, Section, card, money, n, roundDate, td, th } from "@/app/admin/fund-database/db/ui";
 
 // One firm on one page: every field, contacts, deals with every co-investor,
-// lookalikes, pending changes and history.
+// siblings (similar firms), pending changes and history.
 export const dynamic = "force-dynamic";
 // Fill with AI runs in server actions on this page (up to two and a half minutes).
 export const maxDuration = 300;
@@ -44,7 +44,7 @@ export default async function FirmPage({ params }: { params: { id: string } }) {
   const groups: [string, string[]][] = [
     ["Profile", ["Firm Name", "Website", "Website Domain", "Type of Firm", "Region", "Year Founded", "HQ City", "HQ Country", "LinkedIn", "X / Twitter", "Headcount", "Business Model"]],
     ["Investing", ["Stage", "Financing", "Industry (self-declared)", "Vertical (self-declared)", "Geography", "Cheque Min (GBP)", "Cheque Max (GBP)", "Leads Rounds", "Avg Deals per Year", "Last Fund Size", "Last Fund Announced", "Portfolio Sectors", "Notable Co-investors", "Similar Firms", "Fund Description"]],
-    ["Derived From Deals and Contacts", FIRM_DEF.derived as string[]],
+    ["Derived From Deals and Contacts (recomputed at publish)", FIRM_DEF.derived as string[]],
     ["Checks and Status", ["Activity Status", "Website Check", "Website Checked On", "Status Note", "Notes", "FundFinder Profile", "FundFinder Validated"]],
     ["Lineage", ["FirmID", "Source", "Changed In", "Firm Match", "Deals (v11.1 text)"]],
   ];
@@ -193,7 +193,7 @@ export default async function FirmPage({ params }: { params: { id: string } }) {
         )}
       </Section>
 
-      <Section title={`Lookalikes (${n(data.lookalikes.length)})`} note="Firm Similarity: score = 0.5 × thematic + 0.3 × network + 0.2 × profile. Directional: these are this firm's top 20.">
+      <Section title={`Siblings (${n(data.lookalikes.length)})`} note="Similar firms (Firm Similarity): score = 0.5 × thematic + 0.3 × network + 0.2 × profile. Directional: these are this firm's top 20.">
         {data.lookalikes.length ? (
           <div className={`${card} overflow-x-auto`}>
             <table className="w-full min-w-[640px] text-body-sm">
@@ -222,11 +222,11 @@ export default async function FirmPage({ params }: { params: { id: string } }) {
             </table>
           </div>
         ) : (
-          <p className="text-body-sm text-muted">No lookalikes computed.</p>
+          <p className="text-body-sm text-muted">No siblings computed.</p>
         )}
         {data.lookalikeOf.length ? (
           <p className="mt-sm text-body-sm text-muted">
-            Also a lookalike of:{" "}
+            Also a sibling of:{" "}
             {data.lookalikeOf.map((like, index) => (
               <span key={like.firmId}>
                 {index ? ", " : ""}

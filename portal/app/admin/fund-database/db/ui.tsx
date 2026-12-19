@@ -23,6 +23,7 @@ export const TABS = [
   ["contacts", "Contacts"],
   ["deals", "Deals"],
   ["companies", "Companies"],
+  ["needs", "Needs Contacts"],
   ["add", "Add"],
   ["staged", "Staged & Publish"],
   ["review", "Review"],
@@ -123,7 +124,7 @@ export function Select({ name, label, value, options }: { name: string; label: s
   );
 }
 
-export function Investors({ list }: { list: { id: number; firmId: string | null; name: string; lead: boolean; followOn: boolean; note?: string | null }[] }) {
+export function Investors({ list }: { list: { id: number; firmId: string | null; name: string; lead: boolean; followOn: boolean; boardSeat?: boolean; note?: string | null }[] }) {
   if (!list.length) return <span className="text-muted">No other investors recorded</span>;
   return (
     <span className="flex flex-wrap gap-x-md gap-y-xs">
@@ -132,6 +133,7 @@ export function Investors({ list }: { list: { id: number; firmId: string | null;
           <FirmLink id={investor.firmId} name={investor.name} />
           {investor.lead ? <span className="ml-xs rounded-full bg-primary/10 px-xs text-label text-primary">lead</span> : null}
           {investor.followOn ? <span className="ml-xs text-label text-muted">follow-on</span> : null}
+          {investor.boardSeat ? <span className="ml-xs rounded-full bg-warning/10 px-xs text-label text-warning">board</span> : null}
         </span>
       ))}
     </span>

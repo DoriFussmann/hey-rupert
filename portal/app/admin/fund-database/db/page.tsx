@@ -75,13 +75,21 @@ export default async function FundsDatabasePage({ searchParams }: { searchParams
       const staging = await loadStaging(supabase);
       counts = { staged: staging.batches.length, review: staging.conflictCount };
       if (tab === "overview") body = <OverviewTab overview={await read.overview()} />;
-      else if (tab === "firms") {
-        const filters = pickFilters(searchParams, ["type", "region", "hqCountry", "source", "stage", "industry", "websiteCheck", "contacts", "deals"]);
+      else if (tab === "firms" || tab === "needs") {
+        const filters = pickFilters(searchParams, ["type", "region", "hqCountry", "source", "stage", "industry", "websiteCheck", "contacts", "deals", "financingType"]);
+        // Needs Contacts (brief 4.6): firms with no contacts, not merged away or inactive.
+        if (tab === "needs") filters.needsContacts = "yes";
         const [facets, result] = await Promise.all([read.facets(), read.firms(query, filters, page)]);
         body = (
           <>
+            {tab === "needs" ? (
+              <p className="mb-md max-w-prose text-body-sm text-muted">
+                {n(result.total)} firms have no contacts, so they can&apos;t be emailed. Matching finds contacts for the ones a client needs when its list is
+                final; the rest wait here. Add a contact from the firm&apos;s page or with Add a Contact.
+              </p>
+            ) : null}
             <form className={`${card} mb-md flex flex-wrap items-end gap-md p-md`} method="get">
-              <input type="hidden" name="tab" value="firms" />
+              <input type="hidden" name="tab" value={tab} />
               <label className="flex min-w-[16rem] flex-1 flex-col gap-xs text-label uppercase tracking-label text-muted">
                 Firm name, website or FirmID
                 <input name="q" defaultValue={query} className={`${inputClass} normal-case tracking-normal`} placeholder="Firm name" />
@@ -93,7 +101,8 @@ export default async function FundsDatabasePage({ searchParams }: { searchParams
               <Select name="industry" label="Industry" value={filters.industry} options={facets.industry} />
               <Select name="source" label="Source" value={filters.source} options={facets.source} />
               <Select name="websiteCheck" label="Website Check" value={filters.websiteCheck} options={facets.websiteCheck} />
-              <Select name="contacts" label="Has Contacts" value={filters.contacts} options={["yes", "no"]} />
+              <Select name="financingType" label="Financing Type" value={filters.financingType} options={["Equity", "Debt", "Equity & Debt"]} />
+              {tab === "firms" ? <Select name="contacts" label="Has Contacts" value={filters.contacts} options={["yes", "no"]} /> : null}
               <Select name="deals" label="Has Deals" value={filters.deals} options={["yes", "no"]} />
               <button className={buttonClass} type="submit">
                 Search
@@ -107,6 +116,7 @@ export default async function FundsDatabasePage({ searchParams }: { searchParams
                     <th className={th}>Type</th>
                     <th className={th}>HQ</th>
                     <th className={th}>Stage</th>
+                    <th className={th}>Financing</th>
                     <th className={`${th} text-right`}>Contacts</th>
                     <th className={`${th} text-right`}>Rounds</th>
                     <th className={th}>Last Deal</th>
@@ -126,6 +136,7 @@ export default async function FundsDatabasePage({ searchParams }: { searchParams
                       <td className={`${td} text-secondary`}>{firm.type}</td>
                       <td className={`${td} text-secondary`}>{firm.hq}</td>
                       <td className={`${td} text-secondary`}>{firm.stage}</td>
+                      <td className={`${td} text-secondary`}>{firm.financingType}</td>
                       <td className={`${td} text-right font-mono`}>{n(firm.contacts)}</td>
                       <td className={`${td} text-right font-mono`}>{n(firm.rounds)}</td>
                       <td className={`${td} text-secondary`}>{firm.lastDeal}</td>
@@ -270,6 +281,7 @@ export default async function FundsDatabasePage({ searchParams }: { searchParams
                 <thead>
                   <tr className="border-b border-border text-label uppercase tracking-label text-muted">
                     <th className={th}>Company</th>
+                    <th className={th}>Sector · Vertical</th>
                     <th className={`${th} text-right`}>Rounds</th>
                     <th className={th}>Last Round</th>
                     <th className={`${th} text-right`}>Investors in DB</th>
@@ -287,11 +299,21 @@ export default async function FundsDatabasePage({ searchParams }: { searchParams
                           {company.variants && company.variants !== company.name ? ` · ${company.variants}` : ""}
                         </span>
                       </td>
+                      <td className={`${td} text-secondary`}>
+                        {company.vertical ? (
+                          <>
+                            {company.sector} · {company.vertical}
+                            {company.aiFilled && /Sector|Vertical/.test(company.aiFilled) ? <span className="ml-xs text-label text-muted">AI</span> : null}
+                          </>
+                        ) : (
+                          <span className="text-muted">to fill</span>
+                        )}
+                      </td>
                       <td className={`${td} text-right font-mono`}>{n(company.rounds)}</td>
                       <td className={`${td} text-secondary`}>{company.lastRound}</td>
                       <td className={`${td} text-right font-mono`}>{n(company.investorsInDb)}</td>
                       <td className={`${td} text-right font-mono`}>{n(company.investorsNamed)}</td>
-                      <td className={`${td} text-secondary`}>{company.status ?? <span className="text-muted">to fill</span>}</td>
+                      <td className={`${td} text-secondary`}>{company.status ?? "active"}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -305,7 +327,7 @@ export default async function FundsDatabasePage({ searchParams }: { searchParams
       } else if (tab === "staged") {
         body = <PublishPanel batches={staging.batches} latest={staging.versions[0]?.version ?? null} publishing={staging.publishing?.version ?? null} />;
       } else if (tab === "review") {
-        body = <ReviewPanel conflicts={staging.conflicts} />;
+        body = <ReviewPanel conflicts={staging.conflicts} proposals={await read.proposals()} lists={(await formLists(supabase)).sectors} />;
       } else {
         body = <VersionsPanel versions={staging.versions} />;
       }
@@ -345,8 +367,12 @@ function OverviewTab({ overview }: { overview: Awaited<ReturnType<ReturnType<typ
     ["Marked Partner", t.partners, "Is Partner = Yes (too broad today)"],
     ["Companies", t.companies],
     ["Rounds", t.rounds, `${n(t.roundsDated)} dated · ${n(t.roundsWithAmount)} with amount · ${n(t.roundsMultiInvestor)} with 2+ investors`],
-    ["Round Investors", t.roundInvestors, `${n(t.nameOnly)} name only · ${n(t.leadFlags)} lead flags`],
-    ["Lookalike Pairs", t.similarityPairs],
+    ["Round Investors", t.roundInvestors, `${n(t.nameOnly)} name only · ${n(t.leadFlags)} lead flags · ${n(t.boardSeats)} board seats`],
+    ["Sibling Pairs", t.similarityPairs, "similar firms, top 20 per firm"],
+    ["Needs Contacts", t.firmsNeedContacts, "firms with no contacts"],
+    ["Invests in Funds", t.firmsInvestInFunds, "Fund of Funds (LP)"],
+    ["Companies Classified", t.companiesWithVertical, `of ${n(t.companies)} have sector and vertical`],
+    ["Verticals Proposed", t.verticalsProposed, "waiting for approval on Review"],
     ["Staged Batches", t.stagedBatches, "waiting for Publish"],
     ["Open Conflicts", t.openConflicts, "waiting for Review"],
   ];

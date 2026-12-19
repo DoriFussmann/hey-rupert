@@ -69,7 +69,7 @@ function tableSql(def: TabDef): string {
   lines.push("row_order integer not null unique");
   const fks = FKS[def.table] ?? [];
   const required = new Set(REQUIRED[def.table] ?? []);
-  for (const header of def.headers) {
+  for (const header of [...def.headers, ...(def.added ?? [])]) {
     const column = columnName(header);
     const fk = fks.find((entry) => entry.column === column);
     const notNull = (!surrogate && keyColumns.includes(column)) || fk?.required || required.has(column);
@@ -92,7 +92,9 @@ function tableSql(def: TabDef): string {
       return `  ${line}${rest ? "," : ""}`;
     })
     .join("\n");
-  return `-- Tab "${def.name}".\ncreate table if not exists public.${def.table} (\n${body}\n);\nalter table public.${def.table} enable row level security;\n`;
+  // Columns added after v13: also added to a table created before them.
+  const later = (def.added ?? []).map((header) => `alter table public.${def.table} add column if not exists ${columnName(header)} text;\n`).join("");
+  return `-- Tab "${def.name}".\ncreate table if not exists public.${def.table} (\n${body}\n);\n${later}alter table public.${def.table} enable row level security;\n`;
 }
 
 export function tablesSql(): string {

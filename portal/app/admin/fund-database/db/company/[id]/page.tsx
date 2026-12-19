@@ -5,7 +5,7 @@ import { requireAdmin } from "@/lib/auth";
 import { isServiceRoleConfigured } from "@/lib/env";
 import { fdbRead } from "@/lib/fdb/read-server";
 import { errorText } from "@/lib/fdb/server";
-import { TABS as TAB_DEFS, columnName } from "@/lib/fdb/tabs";
+import { TABS as TAB_DEFS, allHeaders, columnName } from "@/lib/fdb/tabs";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { AiFill } from "@/app/admin/fund-database/db/ai-fill";
 import { DbNav, Investors, Section, card, money, n, roundDate, td, th } from "@/app/admin/fund-database/db/ui";
@@ -43,12 +43,16 @@ export default async function CompanyPage({ params }: { params: { id: string } }
       <DbNav active={null} />
       <div className={`${card} p-md`}>
         <dl className="grid gap-x-lg gap-y-xs text-body-sm md:grid-cols-2">
-          {COMPANY_DEF.headers.map((header) => {
+          {allHeaders(COMPANY_DEF).map((header) => {
             const value = company[columnName(header)];
+            const byAi = (["Sector", "Vertical", "Description", "Website Domain"].includes(header) && String(company.ai_filled ?? "").split(";").map((part) => part.trim()).includes(header));
             return (
               <div key={header} className="grid grid-cols-[10rem_1fr] gap-sm">
                 <dt className="text-muted">{header}</dt>
-                <dd className={value == null ? "text-muted" : "break-words text-secondary"}>{value == null ? "–" : String(value)}</dd>
+                <dd className={value == null ? "text-muted" : "break-words text-secondary"}>
+                  {value == null ? (header === "Status" ? "active (blank)" : "–") : String(value)}
+                  {byAi ? <span className="ml-xs text-label text-muted">AI · check</span> : null}
+                </dd>
               </div>
             );
           })}

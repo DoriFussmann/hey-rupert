@@ -8,6 +8,8 @@ import { columnName } from "@/lib/fdb/tabs";
 import { promptSystem, type ActivePrompt } from "@/lib/prompts";
 import { loadPrompt } from "@/lib/prompts-server";
 import type { ServiceClient } from "@/lib/fdb/server";
+import { matchVertical, type SectorLists } from "@/lib/fdb/lists";
+import { CLAUDE_USD_PER_MTOK_IN, CLAUDE_USD_PER_MTOK_OUT, USD_PER_SEARCH } from "@/lib/match/verify";
 
 // Fill Required / Fill All with AI on the Funds Database tables. The AI looks
 // a firm (or company) up on the web; what it supports is staged as a fill of
@@ -32,17 +34,17 @@ const V11_NAME: Record<string, DbColumn> = {
 };
 const v11 = (header: string) => (V11_NAME[header] ?? header) as DbColumn;
 
+/** Company fields by scope (brief 4.2: sector and vertical required; Status optional, blank = active). */
 export const COMPANY_FIELDS: Record<FillScope, string[]> = {
-  required: ["Website Domain", "Description", "Sector", "Status"],
+  required: ["Website Domain", "Description", "Sector", "Vertical"],
   all: ["Website Domain", "Description", "Sector", "Vertical", "Niche", "Buyer", "Business Model", "HQ Country", "Status"],
 };
 
 const COMPANY_HELP: Record<string, string> = {
   "Website Domain": "The company's own website domain, without www. and path, e.g. acme.com. Only if you found its site.",
   Description: "One plain sentence: what the company sells and to whom.",
-  Sector: "Broad sector (L1), e.g. Fintech, Healthcare, Climate, Developer Tools.",
-  Vertical: "Narrower vertical (L2), e.g. Accounts payable automation.",
-  Niche: "The specific niche (L3), e.g. AP automation for mid-market construction firms.",
+  Vertical: "The company's vertical: the one from the list that best fits what it sells. Its sector follows from it.",
+  Niche: "The specific niche in your own words, e.g. AP automation for mid-market construction firms.",
   Buyer: "Who buys it, e.g. CFO / finance team at 50–500 employee companies.",
   "Business Model": "e.g. B2B SaaS, Marketplace, B2C subscription.",
   "HQ Country": "Country of the company's headquarters.",
@@ -57,7 +59,17 @@ export async function loadFillPrompt(supabase: ServiceClient, kind: "firm" | "co
   });
 }
 
-export type FillOutcome = { key: string; name: string; ok: boolean; filled: string[]; note: string };
+export type FillOutcome = {
+  key: string;
+  name: string;
+  ok: boolean;
+  filled: string[];
+  note: string;
+  /** What was found (dry runs show it instead of staging it). */
+  values?: Record<string, string>;
+  /** Cost of the lookup in US dollars, estimated from tokens and searches. */
+  usd?: number;
+};
 
 /** Allowed values per list column, from the tables (the AI's answer is kept only when it matches one). */
 export async function valueLists(rpc: Rpc): Promise<ValueLists> {
@@ -139,16 +151,30 @@ export async function fillFirm(
   return { key, name, ok: true, filled: rows.flatMap((row) => Object.keys(row.values)), note: source };
 }
 
-/** Looks one company up and stages what it found. */
-export async function fillCompany(rpc: Rpc, prompt: ActivePrompt, by: string, input: { company: FirmRow; investors: string[]; scope: FillScope }): Promise<FillOutcome> {
+/** Looks one company up and stages what it found; `dryRun` returns it without staging or recording the attempt. */
+export async function fillCompany(
+  rpc: Rpc,
+  prompt: ActivePrompt,
+  by: string,
+  input: { company: FirmRow; investors: string[]; scope: FillScope; lists: SectorLists; dryRun?: boolean },
+): Promise<FillOutcome> {
   const company = input.company;
   const key = String(company.company_id);
   const name = String(company.company_name);
   const wanted = COMPANY_FIELDS[input.scope].filter((header) => !company[columnName(header)]);
   if (!wanted.length) return { key, name, ok: true, filled: [], note: "Nothing missing." };
+  // The AI picks a vertical from the list; the sector follows from it (it is never asked for separately).
+  const verticals = input.lists.verticals.filter((vertical) => vertical.status === "active").map((vertical) => vertical.label);
+  const asked = wanted.filter((header) => header !== "Sector" || !wanted.includes("Vertical"));
+  const needVertical = wanted.includes("Vertical") || wanted.includes("Sector");
   const properties: Record<string, unknown> = { source: { type: "string", description: "The page the values came from, short." } };
-  for (const header of wanted) {
+  for (const header of asked) {
+    if (header === "Sector" || header === "Vertical") continue;
     properties[columnName(header)] = header === "Status" ? { type: "string", enum: ["active", "acquired", "shut down"], description: COMPANY_HELP[header] } : { type: "string", description: `${header}: ${COMPANY_HELP[header]}` };
+  }
+  if (needVertical) {
+    properties.vertical = { type: "string", enum: verticals, description: COMPANY_HELP.Vertical };
+    properties.second_vertical = { type: "string", enum: verticals, description: "Only if the company clearly sits in a second vertical too." };
   }
   const result = await callClaudeAgent<Record<string, unknown>>({
     system: promptSystem(prompt),
@@ -157,7 +183,9 @@ export async function fillCompany(rpc: Rpc, prompt: ActivePrompt, by: string, in
         type: "text",
         text:
           `Company: ${name}\nOther spellings: ${company.name_variants ?? name}\nKnown investors: ${input.investors.slice(0, 12).join(", ") || "none"}\n` +
-          `Latest round: ${company.last_round_date ?? "unknown"}\n\nFields wanted: ${wanted.join(", ")}`,
+          `Latest round: ${company.last_round_date ?? "unknown"}${company.website_domain ? `\nWebsite: ${company.website_domain}` : ""}\n\n` +
+          `Fields wanted: ${asked.map((header) => (header === "Sector" ? "Vertical" : header)).join(", ")}` +
+          (needVertical ? `\nVerticals by sector:\n${input.lists.sectors.map((sector) => `- ${sector.label}: ${input.lists.verticals.filter((vertical) => vertical.status === "active" && vertical.sector === sector.label).map((vertical) => vertical.label).join(", ")}`).join("\n")}` : ""),
       },
     ],
     tool: { name: "company_profile", description: "The company's fields, with where they came from.", input_schema: { type: "object", properties, required: ["source"] } },
@@ -165,12 +193,14 @@ export async function fillCompany(rpc: Rpc, prompt: ActivePrompt, by: string, in
     maxTokens: 2000,
     timeoutMs: 150_000,
   });
+  const usd = (result.usage.inputTokens * CLAUDE_USD_PER_MTOK_IN + result.usage.outputTokens * CLAUDE_USD_PER_MTOK_OUT) / 1_000_000 + result.usage.webSearches * USD_PER_SEARCH;
   if (!result.ok) {
-    await rpc("fdb_ai_attempt", { p_kind: "company", p_key: key, p_scope: input.scope, p_ok: false, p_note: result.reason.slice(0, 300) });
-    return { key, name, ok: false, filled: [], note: result.reason.slice(0, 200) };
+    if (!input.dryRun) await rpc("fdb_ai_attempt", { p_kind: "company", p_key: key, p_scope: input.scope, p_ok: false, p_note: result.reason.slice(0, 300) });
+    return { key, name, ok: false, filled: [], note: result.reason.slice(0, 200), usd };
   }
   const values: Record<string, string> = {};
-  for (const header of wanted) {
+  for (const header of asked) {
+    if (header === "Sector" || header === "Vertical") continue;
     const raw = result.input[columnName(header)];
     if (typeof raw !== "string" || !raw.trim()) continue;
     let value = raw.trim().slice(0, 600);
@@ -178,18 +208,33 @@ export async function fillCompany(rpc: Rpc, prompt: ActivePrompt, by: string, in
     if (header === "Status" && !["active", "acquired", "shut down"].includes(value)) continue;
     if (value) values[columnName(header)] = value;
   }
+  if (needVertical) {
+    const picked = [result.input.vertical, result.input.second_vertical]
+      .map((raw) => (typeof raw === "string" ? matchVertical(raw, input.lists) : null))
+      .filter((match): match is NonNullable<typeof match> => !!match && match.by === "label");
+    const labels = Array.from(new Set(picked.map((match) => match.vertical.label)));
+    if (labels.length && !company.vertical) values.vertical = labels.join("; ");
+    if (picked.length && !company.sector) values.sector = picked[0].vertical.sector;
+  }
   const source = `AI · ${typeof result.input.source === "string" && result.input.source.trim() ? result.input.source.trim().slice(0, 150) : result.serverToolsSkipped ? "no web search" : "web"}`;
+  const filled = Object.keys(values);
+  if (input.dryRun) return { key, name, ok: true, filled, note: source, values, usd };
   await rpc("fdb_ai_attempt", { p_kind: "company", p_key: key, p_scope: input.scope, p_ok: true, p_note: source });
-  if (!Object.keys(values).length) return { key, name, ok: true, filled: [], note: `Nothing found (${source}).` };
+  if (!filled.length) return { key, name, ok: true, filled: [], note: `Nothing found (${source}).`, usd };
+  // AI Filled lists the fields the AI filled, so they can be checked (brief 4.2).
+  const marked = COMPANY_FIELDS.all.filter((header) => values[columnName(header)]);
   await rpc("fdb_stage", {
     p_kind: "ai_fill",
     p_title: `AI ${input.scope === "all" ? "Fill All" : "Fill Required"}: ${name} (${key})`,
     p_source: source,
     p_client_ref: null,
     p_by: by,
-    p_rows: [{ tab: "fdb_companies", action: "update", target_key: key, values, note: source }],
+    p_rows: [
+      { tab: "fdb_companies", action: "update", target_key: key, values, note: source },
+      ...marked.map((header) => ({ tab: "fdb_companies", action: "update", mode: "append", target_key: key, values: { ai_filled: header }, note: "AI filled" })),
+    ],
   });
-  return { key, name, ok: true, filled: Object.keys(values), note: source };
+  return { key, name, ok: true, filled, note: source, values, usd };
 }
 
 // ---------------------------------------------------------------------------
@@ -239,10 +284,13 @@ export type DealSuggestion = {
   Date?: string;
   Amount?: string;
   Currency?: string;
-  Investors?: { name: string; lead: boolean }[];
+  "Company Description"?: string;
+  /** From the vertical list only (the form matches it). */
+  "Company Vertical"?: string;
+  Investors?: { name: string; lead: boolean; boardSeat: boolean }[];
 };
 
-export async function suggestDeal(prompt: ActivePrompt, hints: Record<string, string>) {
+export async function suggestDeal(prompt: ActivePrompt, hints: Record<string, string>, verticals: string[] = []) {
   const known = Object.entries(hints)
     .filter(([, value]) => value?.trim())
     .map(([key, value]) => `${key}: ${value.trim()}`)
@@ -262,7 +310,18 @@ export async function suggestDeal(prompt: ActivePrompt, hints: Record<string, st
           date: { type: "string", description: "YYYY-MM-DD, YYYY-MM or YYYY." },
           amount: { type: "string", description: "Plain number." },
           currency: { type: "string", description: "ISO code." },
-          investors: { type: "array", items: { type: "object", properties: { name: { type: "string" }, lead: { type: "boolean" } }, required: ["name"] } },
+          company_description: { type: "string", description: "What the company does, one plain sentence." },
+          company_vertical: verticals.length
+            ? { type: "string", enum: verticals, description: "The company's vertical: the one from the list that best fits what it sells." }
+            : { type: "string" },
+          investors: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: { name: { type: "string" }, lead: { type: "boolean" }, board_seat: { type: "boolean", description: "True only when a source says this investor (or its partner) joined the board." } },
+              required: ["name"],
+            },
+          },
         },
         required: ["source"],
       },
@@ -279,11 +338,13 @@ export async function suggestDeal(prompt: ActivePrompt, hints: Record<string, st
   if (/^\d{4}(-\d{2}){0,2}$/.test(text("date"))) values.Date = text("date");
   if (/^\d+(\.\d+)?$/.test(text("amount").replace(/[,\s]/g, ""))) values.Amount = text("amount").replace(/[,\s]/g, "");
   if (/^[A-Za-z]{3}$/.test(text("currency"))) values.Currency = text("currency").toUpperCase();
+  if (text("company_description")) values["Company Description"] = text("company_description");
+  if (text("company_vertical") && (!verticals.length || verticals.includes(text("company_vertical")))) values["Company Vertical"] = text("company_vertical");
   if (Array.isArray(result.input.investors)) {
-    values.Investors = (result.input.investors as { name?: unknown; lead?: unknown }[])
+    values.Investors = (result.input.investors as { name?: unknown; lead?: unknown; board_seat?: unknown }[])
       .filter((investor) => typeof investor?.name === "string" && investor.name.trim())
       .slice(0, 30)
-      .map((investor) => ({ name: String(investor.name).trim().slice(0, 200), lead: investor.lead === true }));
+      .map((investor) => ({ name: String(investor.name).trim().slice(0, 200), lead: investor.lead === true, boardSeat: investor.board_seat === true }));
   }
   return { ok: true as const, values, source: text("source") || (result.serverToolsSkipped ? "no web search" : "web") };
 }

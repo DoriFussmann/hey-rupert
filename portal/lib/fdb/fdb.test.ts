@@ -176,7 +176,7 @@ test("versions: v13.0 → v13.1 → v13.10", () => {
     derived: { fdb_firms: 3 },
     similarity: { firms: 2, rows: 40 },
   });
-  assert.equal(line, "2 staged batches merged (firm adds 1, edits 1); 2 rows added; 1 empty fields filled; 1 different values sent to review; 3 derived values recomputed; lookalikes recomputed for 2 firms.");
+  assert.equal(line, "2 staged batches merged (firm adds 1, edits 1); 2 rows added; 1 empty fields filled; 1 different values sent to review; 3 derived values recomputed; siblings recomputed for 2 firms.");
 });
 
 test("lookalikes: profile as in v13, top 20 above 0.2, merged firms left out", () => {
@@ -218,4 +218,36 @@ test("imported cheque sizes are stored in GBP at the database's rates", () => {
   assert.match(unknown.note ?? "", /no currency/);
   assert.match(firmChequesToGbp({ "Cheque Min": "1M", "Cheque Currency": "JPY" }, fx).note ?? "", /No GBP rate known for JPY/);
   assert.deepEqual(firmChequesToGbp({ "Firm Name": "X" }, fx), { record: { "Firm Name": "X" }, note: null });
+});
+
+test("verticals are matched by label, known spelling, then similarity, before one is proposed", async () => {
+  const { matchVertical, matchSector, similarity } = await import("./lists.ts");
+  const lists = {
+    sectors: [{ id: "sector.grp.software", label: "Software & IT" }, { id: "sector.grp.financial", label: "Financial services" }],
+    verticals: [
+      { id: "sector.ai_ml", label: "AI/ML", sector: "Software & IT", sectorId: "sector.grp.software", status: "active" as const, aliases: ["machine learning", "artificial intelligence"] },
+      { id: "sector.fintech", label: "Fintech", sector: "Financial services", sectorId: "sector.grp.financial", status: "active" as const, aliases: [] },
+      { id: "sector.cybersecurity", label: "Cybersecurity", sector: "Software & IT", sectorId: "sector.grp.software", status: "active" as const, aliases: [] },
+    ],
+  };
+  assert.equal(matchVertical("FINTECH", lists)?.by, "label");
+  assert.equal(matchVertical("ai / ml", lists)?.vertical.label, "AI/ML");
+  assert.deepEqual([matchVertical("Machine Learning", lists)?.by, matchVertical("Machine Learning", lists)?.vertical.label], ["alias", "AI/ML"]);
+  assert.equal(matchVertical("Cyber security", lists), null, "two words vs one: not similar enough by tokens");
+  assert.equal(matchVertical("Cybersecurity services", lists)?.by, "similar");
+  assert.equal(matchVertical("Brand visibility for AI assistants", lists), null);
+  assert.equal(matchVertical("", lists), null);
+  assert.equal(matchSector("financial Services", lists), "Financial services");
+  assert.equal(matchSector("Fintech", lists), null);
+  assert.equal(similarity("Real Estate/Construction", "real estate & construction"), 1);
+});
+
+test("columns added after v13 export after the workbook's own and before the tracking columns", () => {
+  const firms = TABS.find((tab) => tab.name === "Firms")!;
+  const headers = exportHeaders(firms);
+  assert.equal(firms.headers.length, 45, "v13's 45 firm columns unchanged");
+  assert.deepEqual(headers.slice(45), ["Financing Type", "Invests in Funds", "Sectors From Deals", "Verticals From Deals", "Added In", "First Added", "Last Updated"]);
+  const investors = TABS.find((tab) => tab.name === "Round Investors")!;
+  assert.deepEqual(exportHeaders(investors).slice(-4), ["Board Seat", "Added In", "First Added", "Last Updated"]);
+  assert.ok(exportHeaders(TABS.find((tab) => tab.name === "Companies")!).includes("AI Filled"));
 });
