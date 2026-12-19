@@ -29,3 +29,17 @@ test("required fields; a proposed vertical blocks the run", () => {
   const ok = engineProfile(base);
   assert.ok(ok.ok && ok.value.stageLabel === "Seed" && ok.value.sectorLabel === "Financial services");
 });
+
+import { nearestVerticals } from "./profile.ts";
+
+test("nearest verticals to a proposal", () => {
+  const lists = { sectors: [], verticals: [
+    { id: "v1", label: "Payments", sector: "Fintech", sectorId: null, status: "active" as const, aliases: ["Payment processing"] },
+    { id: "v2", label: "Lending", sector: "Fintech", sectorId: null, status: "active" as const, aliases: [] },
+    { id: "v3", label: "Clinic Software", sector: "Health", sectorId: null, status: "active" as const, aliases: [] },
+    { id: "v4", label: "Old", sector: "Fintech", sectorId: null, status: "proposed" as const, aliases: [] },
+  ] };
+  const near = nearestVerticals("Clinic payments", lists, 2);
+  assert.equal(near.length, 2);
+  assert.ok(near.every((v) => v.id !== "v4"));
+});

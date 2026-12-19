@@ -131,3 +131,17 @@ export function engineProfile(p: RunProfile): { ok: true; value: ClientProfile }
     },
   };
 }
+
+// ---------------------------------------------------------------------------
+// A vertical that matches none of the list (CEO, 18 Dec 2026): the admin sees
+// the proposal and the 1–3 nearest verticals, and decides on the Step 1 screen.
+
+import { similarity, type SectorLists } from "../fdb/lists.ts";
+
+export function nearestVerticals(label: string, lists: SectorLists, n = 3) {
+  return lists.verticals
+    .filter((v) => v.status === "active")
+    .map((v) => ({ id: v.id, label: v.label, sector: v.sector, score: Math.max(similarity(label, v.label), ...v.aliases.map((a) => similarity(label, a))) }))
+    .sort((a, b) => b.score - a.score || a.label.localeCompare(b.label))
+    .slice(0, n);
+}
