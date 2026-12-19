@@ -595,3 +595,16 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
 - **Why proposals live in `fdb_vertical_proposals`, not `tax_nodes`:** `tax_nodes.status` only allows active / retired and the taxonomy drives live client matching and intake; a separate table keeps live matching untouched until a person approves.
 - **Why auto-publish is batch-scoped and export-free:** a client run must not publish someone else's staged work, and a full 30 MB workbook per step would pile up; the next manual Publish exports.
 - **Rejected:** a round-type list now (not asked; raised as an idea); requiring contacts on every new firm (the queue makes gaps visible instead).
+
+## 2026-12-19 — New matching engine: decisions from the Phase 0 plan and the CEO walkthrough
+- Engine per client via `mx_engine_flags` (current / shadow / new); new code path and new tables only; current clients untouched. Switching to "new" waits for the backtest gate and a CEO yes.
+- Vertical is inferred, never asked of the client. A vertical matching none of the 61 is decided by the admin at Step 1 (the proposal or one of the 1–3 nearest); the run never uses a pending vertical.
+- Geography = the fund's Geography covers one of the client's markets (current or planned). HQ is not used. A fund with blank Geography counts as Global (in the engine; the database is not rewritten). Replaces the brief's "HQ or markets".
+- The client is asked for 3–5 direct competitors as a starting list; tiers are set by what each company is, never by who named it.
+- Step 3 researches rounds of the last 5 years; older rounds already in the database still count.
+- Short description, niche, buyer, business model: drafted by AI, confirmed by the admin, correctable by the client at step 9.
+- Funds of funds dropped for startup clients except approved exceptions (`match_fof_exceptions`). Generalists are not set aside (weight never removes). Today's exclusions kept: hidden for all clients, earlier rejections, existing investors, already pitched, bounce-blocked domains.
+- Stage closeness counts distance either way; Pre-Seed and Seed are one rung. Wave cuts round to the nearest fund (a 3-fund list still has a Wave 1).
+- Funds the client named stay on the list (Wave 1 section) whatever the filters say; exclusions still apply. (Assumed; confirm with the CEO.)
+- Open, assumed for now: a client's monthly Stop halts the next month's sending only; billing unchanged.
+- Declined/not done: send_later check-ins (not available in this chat); an hourly scheduled task on the CEO's computer restarts the company backfill instead.
