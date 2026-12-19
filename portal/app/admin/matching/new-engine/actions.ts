@@ -1,0 +1,123 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { getAuthContext } from "@/lib/auth";
+import { isServiceRoleConfigured } from "@/lib/env";
+import { createServiceClient } from "@/lib/supabase/admin";
+import {
+  buildRun,
+  confirmComparables,
+  confirmDeals,
+  proposeComparables,
+  researchDeals,
+  saveProfile,
+  setClientChoice,
+  setEngine,
+  startRun,
+  type Engine,
+  type ProposedDeal,
+} from "@/lib/mx/server";
+import type { RunProfile } from "@/lib/mx/profile";
+import type { ProposedComparable } from "@/lib/mx/research";
+
+// The new matching engine's internal screens (admin only). Every step is
+// confirmed by Rupert's team; confirming steps 2–3 writes their facts to the
+// Funds Database through its flows, with this client as clientRef.
+
+type Out = { ok: true; message: string } | { ok: false; error: string };
+
+async function admin() {
+  const { user, role } = await getAuthContext();
+  if (!user || role !== "admin") return { ok: false as const, error: "You do not have permission to do that." };
+  if (!isServiceRoleConfigured()) return { ok: false as const, error: "Service role key is not configured." };
+  return { ok: true as const, supabase: createServiceClient(), actor: user.email ?? "admin" };
+}
+
+const PATH = "/admin/matching/new-engine";
+const done = (message: string): Out => {
+  revalidatePath(PATH);
+  return { ok: true, message };
+};
+
+export async function setEngineAction(clientId: string, engine: Engine): Promise<Out> {
+  const a = await admin();
+  if (!a.ok) return a;
+  if (engine === "new") return { ok: false, error: "Switching a client to the new engine waits for the backtest gate and the CEO's yes." };
+  const r = await setEngine(a.supabase, clientId, engine, a.actor);
+  return r.ok ? done(`Engine set to ${engine}.`) : r;
+}
+
+export async function startRunAction(clientId: string): Promise<Out> {
+  const a = await admin();
+  if (!a.ok) return a;
+  const r = await startRun(a.supabase, clientId, a.actor);
+  return r.ok ? done("Run started. Complete and confirm Step 1.") : r;
+}
+
+export async function saveProfileAction(runId: string, json: string, confirm: boolean): Promise<Out> {
+  const a = await admin();
+  if (!a.ok) return a;
+  let profile: RunProfile;
+  try {
+    profile = JSON.parse(json) as RunProfile;
+  } catch {
+    return { ok: false, error: "The profile is not valid JSON." };
+  }
+  const r = await saveProfile(a.supabase, runId, profile, a.actor, confirm);
+  return r.ok ? done(confirm ? "Step 1 confirmed." : "Profile saved.") : r;
+}
+
+export async function proposeComparablesAction(runId: string): Promise<Out> {
+  const a = await admin();
+  if (!a.ok) return a;
+  const r = await proposeComparables(a.supabase, runId, a.actor);
+  return r.ok ? done(`${r.value.length} comparables proposed. Review the tiers, then confirm.`) : r;
+}
+
+export async function confirmComparablesAction(runId: string, json: string): Promise<Out> {
+  const a = await admin();
+  if (!a.ok) return a;
+  let list: ProposedComparable[];
+  try {
+    list = JSON.parse(json) as ProposedComparable[];
+  } catch {
+    return { ok: false, error: "The comparables are not valid JSON." };
+  }
+  const r = await confirmComparables(a.supabase, runId, list, a.actor);
+  return r.ok ? done(`Step 2 confirmed: ${r.value.inDatabase} in the database, ${r.value.new} new.`) : r;
+}
+
+export async function researchDealsAction(runId: string, limit: number): Promise<Out> {
+  const a = await admin();
+  if (!a.ok) return a;
+  const r = await researchDeals(a.supabase, runId, a.actor, { limit: limit > 0 ? limit : undefined });
+  return r.ok ? done(`${r.value.proposed.length} rounds proposed ($${r.value.usd.toFixed(2)}).${r.value.failed.length ? ` Failed: ${r.value.failed.join("; ")}` : ""}`) : r;
+}
+
+export async function confirmDealsAction(runId: string, json: string): Promise<Out> {
+  const a = await admin();
+  if (!a.ok) return a;
+  let deals: ProposedDeal[];
+  try {
+    deals = JSON.parse(json) as ProposedDeal[];
+  } catch {
+    return { ok: false, error: "The deals are not valid JSON." };
+  }
+  const r = await confirmDeals(a.supabase, runId, deals, a.actor);
+  return r.ok ? done(`Step 3 confirmed: ${r.value.batches} deals staged${r.value.version ? `, published as v${r.value.version}` : ""}.${r.value.notes.length ? ` Notes: ${r.value.notes.slice(0, 5).join("; ")}` : ""}`) : r;
+}
+
+export async function buildAction(runId: string): Promise<Out> {
+  const a = await admin();
+  if (!a.ok) return a;
+  const r = await buildRun(a.supabase, runId, a.actor);
+  return r.ok ? done(`List built: ${r.value.counts.onList} funds, ${r.value.counts.removedConflicts} removed for conflicts, ${r.value.plan.months.length} months planned.`) : r;
+}
+
+export async function clientChoiceAction(runId: string, firmId: string, choice: "bring_back" | "undo_bring_back" | "remove" | "undo_remove"): Promise<Out> {
+  const a = await admin();
+  if (!a.ok) return a;
+  const map = { bring_back: { broughtBack: true }, undo_bring_back: { broughtBack: false }, remove: { removed: true }, undo_remove: { removed: false } } as const;
+  const r = await setClientChoice(a.supabase, runId, firmId, map[choice], a.actor);
+  return r.ok ? done("Updated; list and plan rebuilt.") : r;
+}
