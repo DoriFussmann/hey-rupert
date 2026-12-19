@@ -251,3 +251,14 @@ test("columns added after v13 export after the workbook's own and before the tra
   assert.deepEqual(exportHeaders(investors).slice(-4), ["Board Seat", "Added In", "First Added", "Last Updated"]);
   assert.ok(exportHeaders(TABS.find((tab) => tab.name === "Companies")!).includes("AI Filled"));
 });
+
+test("a rejected vertical's label is read as the vertical its companies moved to", async () => {
+  const { matchVertical } = await import("./lists.ts");
+  const lists = {
+    sectors: [{ id: "sector.grp.consumer", label: "Consumer & commerce" }],
+    verticals: [{ id: "sector.e_commerce", label: "E-commerce", sector: "Consumer & commerce", sectorId: "sector.grp.consumer", status: "active" as const, aliases: [] }],
+    moved: [{ label: "Agentic Commerce", to: "E-commerce", sector: "Consumer & commerce" }],
+  };
+  assert.equal(matchVertical("agentic commerce", lists)?.vertical.label, "E-commerce");
+  assert.equal(matchVertical("agentic payments", lists), null);
+});

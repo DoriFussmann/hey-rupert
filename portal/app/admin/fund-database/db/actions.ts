@@ -135,7 +135,11 @@ export async function publishStep(): Promise<Result<{ state: PublishState; done:
       await saveState(access, state);
       return { ok: true, state, done: false };
     }
-    const saved = open.details as Partial<PublishState>;
+    const saved = open.details as Partial<PublishState> & { auto?: boolean; at?: string };
+    // A version a matching run is publishing: leave it to the run unless it stopped long ago.
+    if (saved.auto && saved.step !== "failed" && saved.at && Date.now() - Date.parse(saved.at) < 15 * 60_000) {
+      return { ok: false, error: `Version ${open.version} is being published by a matching run. Try again in a few minutes.` };
+    }
     if (!saved.step) {
       // An earlier attempt stopped while applying: batches it applied are already published with this version.
       const { data } = await access.supabase.from("fdb_batches").select("id, title, kind, result").eq("published_version", open.version);
@@ -236,34 +240,43 @@ export async function aiFillStep(input: { kind: "firm" | "company"; scope: "requ
  * missing sector, vertical, description or website, and returns what it found
  * and what it cost. Writes nothing: no staging, no attempt recorded.
  */
-export async function aiTestCompanies(input: { count: number }): Promise<Result<{ outcomes: FillOutcome[]; usd: number; seconds: number }>> {
+export async function aiTestCompanies(input: { count: number }): Promise<Result<{ outcomes: FillOutcome[]; usd: number; seconds: number; toFill: number }>> {
   const access = await admin();
   if (!access.ok) return access;
   const started = Date.now();
   try {
     const count = Math.min(Math.max(Math.round(Number(input.count) || 20), 1), 20);
     const targets = (await access.rpc("fdb_ai_targets", { p_kind: "company", p_scope: "required", p_keys: null, p_limit: count })) as Record<string, unknown>[];
-    if (!targets.length) return { ok: true, outcomes: [], usd: 0, seconds: 0 };
+    if (!targets.length) return { ok: true, outcomes: [], usd: 0, seconds: 0, toFill: 0 };
     const prompt = await loadFillPrompt(access.supabase, "company", "required", access.email);
     if (!prompt.ok) return prompt;
     const lists = await sectorLists(access.rpc);
     const outcomes: FillOutcome[] = [];
-    for (let start = 0; start < targets.length; start += 5) {
+    // Two groups of 10 at once, each lookup capped at 100 s, so the test ends inside the 300 s limit.
+    for (let start = 0; start < targets.length; start += 10) {
       outcomes.push(
         ...(await Promise.all(
-          targets.slice(start, start + 5).map((target) =>
+          targets.slice(start, start + 10).map((target) =>
             fillCompany(access.rpc, prompt.value, access.email, {
               company: target.company as Record<string, string | null>,
               investors: (target.investors as string[]) ?? [],
               scope: "required",
               lists,
               dryRun: true,
+              timeoutMs: 100_000,
             }),
           ),
         )),
       );
     }
-    return { ok: true, outcomes, usd: outcomes.reduce((total, outcome) => total + (outcome.usd ?? 0), 0), seconds: Math.round((Date.now() - started) / 1000) };
+    const { count: toFill } = await access.supabase.from("fdb_companies").select("company_id", { count: "exact", head: true }).is("vertical", null);
+    return {
+      ok: true,
+      outcomes,
+      usd: outcomes.reduce((total, outcome) => total + (outcome.usd ?? 0), 0),
+      seconds: Math.round((Date.now() - started) / 1000),
+      toFill: toFill ?? 0,
+    };
   } catch (err) {
     return { ok: false, error: errorText(err) };
   }
@@ -365,7 +378,12 @@ export async function importStage(input: {
         differentFund: row.differentFund,
         firmId: row.firmId ?? null,
       });
-      results.push(result.ok ? { ok: true, message: `Staged${Object.keys(result.ids).length ? ` (${Object.entries(result.ids).filter(([key]) => key !== "updated").map(([key, id]) => `${key} ${id}`).join(", ")})` : ""}` } : { ok: false, message: result.error });
+      const notes = result.ok && "notes" in result && Array.isArray(result.notes) ? (result.notes as string[]).filter((note) => /vertical|not staged|Needs Contacts/i.test(note)) : [];
+      results.push(
+        result.ok
+          ? { ok: true, message: `Staged${Object.keys(result.ids).length ? ` (${Object.entries(result.ids).filter(([key]) => key !== "updated").map(([key, id]) => `${key} ${id}`).join(", ")})` : ""}${notes.length ? `. ${notes.join(" ")}` : ""}` }
+          : { ok: false, message: result.error },
+      );
     } catch (err) {
       results.push({ ok: false, message: errorText(err) });
     }
@@ -440,13 +458,22 @@ export async function approveVertical(input: { id: number }): Promise<Result<{ m
     const lists = await sectorLists(access.rpc);
     const sector = lists.sectors.find((entry) => entry.label === proposal.sector);
     if (!sector) return { ok: false, error: `Sector ${proposal.sector} is not in the taxonomy.` };
-    const created = await createNode(
-      access.supabase,
-      { dimension: "sector", label: proposal.label, parentId: sector.id, kind: "sector", description: `Added from the Funds Database (${proposal.example ?? "company vertical"}).` },
-      access.email,
-    );
-    if (!created.ok) return created;
-    await access.rpc("fdb_decide_vertical", { p_id: proposal.id, p_status: "approved", p_node_id: created.value.id, p_note: null, p_by: access.email });
+    // A node with this label may exist already (added in the taxonomy meanwhile, or an earlier approve that stopped half way): link it.
+    const { data: existing } = await access.supabase.from("tax_nodes").select("id, status").eq("dimension", "sector").ilike("label", proposal.label.replace(/[\\%_]/g, "\\$&"));
+    let nodeId: string;
+    if (existing?.length) {
+      if (existing[0].status !== "active") return { ok: false, error: `“${proposal.label}” exists in the taxonomy but is retired: reactivate it on the Taxonomy page, or reject this proposal into another vertical.` };
+      nodeId = String(existing[0].id);
+    } else {
+      const created = await createNode(
+        access.supabase,
+        { dimension: "sector", label: proposal.label, parentId: sector.id, kind: "sector", description: `Added from the Funds Database (${proposal.example ?? "company vertical"}).` },
+        access.email,
+      );
+      if (!created.ok) return created;
+      nodeId = created.value.id;
+    }
+    await access.rpc("fdb_decide_vertical", { p_id: proposal.id, p_status: "approved", p_node_id: nodeId, p_into: null, p_into_sector: null, p_note: null, p_by: access.email });
     revalidatePath(PATH);
     return { ok: true, message: `${proposal.label} is now a vertical under ${proposal.sector}.` };
   } catch (err) {
@@ -464,7 +491,10 @@ export async function rejectVertical(input: { id: number; into: string }): Promi
     const lists = await sectorLists(access.rpc);
     const target = lists.verticals.find((vertical) => vertical.status === "active" && vertical.label === input.into);
     if (!target) return { ok: false, error: "Pick an existing vertical to move its companies to." };
-    const { data } = await access.supabase.from("fdb_companies").select("company_id, company_name, sector, vertical").ilike("vertical", `%${proposal.label}%`);
+    const { data } = await access.supabase
+      .from("fdb_companies")
+      .select("company_id, company_name, sector, vertical")
+      .ilike("vertical", `%${proposal.label.replace(/[\\%_]/g, "\\$&")}%`);
     const rows = (data ?? [])
       .map((company) => {
         const values = String(company.vertical ?? "").split(";").map((part) => part.trim()).filter(Boolean);
@@ -485,9 +515,21 @@ export async function rejectVertical(input: { id: number; into: string }): Promi
         p_rows: rows,
       });
     }
-    await access.rpc("fdb_decide_vertical", { p_id: proposal.id, p_status: "rejected", p_node_id: null, p_note: `Moved to ${target.label}`, p_by: access.email });
+    const decided = (await access.rpc("fdb_decide_vertical", {
+      p_id: proposal.id,
+      p_status: "rejected",
+      p_node_id: null,
+      p_into: target.label,
+      p_into_sector: target.sector,
+      p_note: `Moved to ${target.label}`,
+      p_by: access.email,
+    })) as { stagedRewritten?: number };
     revalidatePath(PATH);
-    return { ok: true, message: `${proposal.label} rejected. ${rows.length ? `${rows.length} compan${rows.length === 1 ? "y is" : "ies are"} staged to move to ${target.label}; Publish to apply.` : "No published company used it."}` };
+    const staged = Number(decided.stagedRewritten ?? 0);
+    return {
+      ok: true,
+      message: `${proposal.label} rejected: it now means ${target.label}. ${rows.length ? `${rows.length} published compan${rows.length === 1 ? "y is" : "ies are"} staged to move; Publish to apply. ` : ""}${staged ? `${staged} staged compan${staged === 1 ? "y was" : "ies were"} changed before Publish.` : ""}`.trim(),
+    };
   } catch (err) {
     return { ok: false, error: errorText(err) };
   }

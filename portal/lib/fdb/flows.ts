@@ -189,7 +189,9 @@ export async function classifyCompany(
   by: string,
   input: { sector?: string | null; vertical?: string | null; example?: string | null },
   lists?: SectorLists,
-): Promise<{ ok: true; sector: string; vertical: string; notes: string[] } | { ok: false; error: string }> {
+  /** Defer: new verticals are returned in `pending` and proposed by the caller once its rows are staged. */
+  options: { defer?: boolean } = {},
+): Promise<{ ok: true; sector: string; vertical: string; notes: string[]; pending: { label: string; sector: string }[] } | { ok: false; error: string }> {
   const all = lists ?? (await sectorLists(rpc));
   const wanted = listValues(input.vertical).slice(0, 3);
   if (!wanted.length) return { ok: false, error: "Required: the company's vertical." };
@@ -198,6 +200,7 @@ export async function classifyCompany(
   if (typedSector && !sector) return { ok: false, error: `“${typedSector}” is not a sector. Sectors: ${all.sectors.map((entry) => entry.label).join(", ")}.` };
   const notes: string[] = [];
   const verticals: string[] = [];
+  const pending: { label: string; sector: string }[] = [];
   let first: string | null = null;
   for (const text of wanted) {
     const match = matchVertical(text, all);
@@ -208,15 +211,35 @@ export async function classifyCompany(
       continue;
     }
     if (!sector) return { ok: false, error: `Vertical “${text}” is not in the list: pick one, or give its sector to propose it as a new vertical.` };
-    const proposal = (await rpc("fdb_propose_vertical", { p_label: text, p_sector: sector, p_example: clean(input.example), p_by: by })) as { label: string };
-    notes.push(`Vertical “${proposal.label}” is new: proposed under ${sector}, waiting for approval on the Review tab.`);
+    const label = text.trim().slice(0, 120);
+    if (options.defer) {
+      pending.push({ label, sector });
+      notes.push(`Vertical “${label}” is new: proposed under ${sector}, waiting for approval on the Review tab.`);
+      if (!verticals.includes(label)) verticals.push(label);
+      first = first ?? sector;
+      continue;
+    }
+    const proposal = (await rpc("fdb_propose_vertical", { p_label: label, p_sector: sector, p_example: clean(input.example), p_by: by })) as {
+      label: string;
+      status: string;
+      moved_to: string | null;
+      moved_to_sector: string | null;
+    };
+    // Decided since the lists were read: follow the decision.
+    if (proposal.status === "rejected" && proposal.moved_to) {
+      notes.push(`Vertical “${label}” was rejected: read as ${proposal.moved_to}.`);
+      if (!verticals.includes(proposal.moved_to)) verticals.push(proposal.moved_to);
+      first = first ?? proposal.moved_to_sector;
+      continue;
+    }
+    notes.push(proposal.status === "approved" ? `Vertical “${proposal.label}” was approved.` : `Vertical “${proposal.label}” is new: proposed under ${sector}, waiting for approval on the Review tab.`);
     if (!verticals.includes(proposal.label)) verticals.push(proposal.label);
     first = first ?? sector;
   }
   const finalSector = sector ?? first;
   if (!finalSector) return { ok: false, error: "Required: the company's sector." };
   if (sector && first && sector !== first) notes.push(`Sector kept as ${sector}; the vertical ${verticals[0]} sits under ${first}.`);
-  return { ok: true, sector: finalSector, vertical: verticals.join("; "), notes };
+  return { ok: true, sector: finalSector, vertical: verticals.join("; "), notes, pending };
 }
 export type DealInput = {
   company: { name: string; website?: string | null; companyId?: string | null; fields?: Record<string, string | null | undefined> };
@@ -301,7 +324,7 @@ export async function addDeal(rpc: Rpc, by: string, input: DealInput): Promise<F
   const companyFields: Record<string, string | null | undefined> = { ...(input.company.fields ?? {}) };
   let classified: Awaited<ReturnType<typeof classifyCompany>> | null = null;
   if (clean(companyFields.Vertical) || clean(companyFields.Sector)) {
-    classified = await classifyCompany(rpc, by, { sector: companyFields.Sector, vertical: companyFields.Vertical, example: companyName });
+    classified = await classifyCompany(rpc, by, { sector: companyFields.Sector, vertical: companyFields.Vertical, example: companyName }, undefined, { defer: true });
     if (!classified.ok) return classified;
     companyFields.Sector = classified.sector;
     companyFields.Vertical = classified.vertical;
@@ -323,6 +346,11 @@ export async function addDeal(rpc: Rpc, by: string, input: DealInput): Promise<F
       const fill = valuesOf(COMPANY_EDITABLE, companyFields);
       if (domain) fill.website_domain = domain;
       delete fill.company_name;
+      // A company that already has a vertical keeps it (and its sector): change it with an edit, not with a deal.
+      if (fill.vertical && clean(await rpc("fdb_val", { p_table: "fdb_companies", p_key_col: "company_id", p_key: companyId, p_col: "vertical" }))) {
+        delete fill.vertical;
+        delete fill.sector;
+      }
       if (Object.keys(fill).length && !found[0].staged) rows.push({ tab: "fdb_companies", action: "update", mode: "fill", target_key: companyId, values: fill });
     } else {
       if (!classified) return { ok: false, error: `Required for a new company (${companyName}): its sector and vertical.` };
@@ -416,6 +444,17 @@ export async function addDeal(rpc: Rpc, by: string, input: DealInput): Promise<F
     });
   }
   const batchId = await stage(rpc, "add_deal", `Add deal ${canonical} ${roundType}${date.date ? ` ${date.date.slice(0, date.precision === "Year" ? 4 : 7)}` : ""}`, input.source, by, rows, input.clientRef);
+  // New verticals are proposed only now, and only when a staged company row carries them.
+  if (classified?.ok && classified.pending.length) {
+    const written = rows.some((row) => row.tab === "fdb_companies" && typeof row.values.vertical === "string");
+    if (written) {
+      for (const proposal of classified.pending) {
+        await rpc("fdb_propose_vertical", { p_label: proposal.label, p_sector: proposal.sector, p_example: canonical, p_by: by });
+      }
+    } else {
+      notes.push(`The new vertical was not proposed: ${canonical} is already in the database and its vertical isn't changed here.`);
+    }
+  }
   return { ok: true, batchId, ids, notes };
 }
 
@@ -518,11 +557,11 @@ export async function checkDeal(rpc: Rpc, record: DealRecord): Promise<ImportChe
   const missing: string[] = [];
   if (!filled(record["Company Name"])) missing.push("Company Name");
   if (!filled(record["Round Type"])) missing.push("Round Type");
-  if (!filled(record.Date)) missing.push("Date");
+  if (!filled(record.Date) || !readDate(record.Date).date) missing.push("Date");
   const investors = (record.Investors ?? []).filter((investor) => filled(investor?.name));
   const notes: string[] = [];
   const date = readDate(record.Date);
-  if (filled(record.Date) && !date.date) notes.push(`Date “${record.Date}” isn't a real date (YYYY-MM-DD, YYYY-MM or YYYY): it is left empty.`);
+  if (filled(record.Date) && !date.date) notes.push(`Date “${record.Date}” isn't a real date: type it as YYYY-MM-DD, YYYY-MM or YYYY.`);
   if (filled(record.Amount) && !readAmount(record.Amount)) notes.push(`Amount “${record.Amount}” isn't a number: it is left empty.`);
   if (readAmount(record.Amount) && !filled(record.Currency)) missing.push("Currency");
   if (!investors.length) return { status: "blocked", missing, found: null, notes: [...notes, "No investors named."] };

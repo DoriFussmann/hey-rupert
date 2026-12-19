@@ -156,7 +156,7 @@ export async function fillCompany(
   rpc: Rpc,
   prompt: ActivePrompt,
   by: string,
-  input: { company: FirmRow; investors: string[]; scope: FillScope; lists: SectorLists; dryRun?: boolean },
+  input: { company: FirmRow; investors: string[]; scope: FillScope; lists: SectorLists; dryRun?: boolean; timeoutMs?: number },
 ): Promise<FillOutcome> {
   const company = input.company;
   const key = String(company.company_id);
@@ -191,7 +191,7 @@ export async function fillCompany(
     tool: { name: "company_profile", description: "The company's fields, with where they came from.", input_schema: { type: "object", properties, required: ["source"] } },
     serverTools: [webSearchTool(3)],
     maxTokens: 2000,
-    timeoutMs: 150_000,
+    timeoutMs: input.timeoutMs ?? 150_000,
   });
   const usd = (result.usage.inputTokens * CLAUDE_USD_PER_MTOK_IN + result.usage.outputTokens * CLAUDE_USD_PER_MTOK_OUT) / 1_000_000 + result.usage.webSearches * USD_PER_SEARCH;
   if (!result.ok) {

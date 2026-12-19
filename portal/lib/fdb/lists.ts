@@ -5,7 +5,12 @@
 // (alias), then by similarity. Pure: no I/O.
 
 export type Vertical = { id: string; label: string; sector: string; sectorId: string | null; status: "active" | "proposed"; aliases: string[] };
-export type SectorLists = { sectors: { id: string; label: string }[]; verticals: Vertical[] };
+export type SectorLists = {
+  sectors: { id: string; label: string }[];
+  verticals: Vertical[];
+  /** Rejected proposals: their label now means the vertical their companies moved to. */
+  moved?: { label: string; to: string; sector: string }[];
+};
 export type VerticalMatch = { vertical: Vertical; by: "label" | "alias" | "similar"; score: number };
 
 /** "Real Estate/Construction" → "real estate construction"; "&" reads as "and". */
@@ -50,6 +55,9 @@ export function matchVertical(text: string | null | undefined, lists: SectorList
   if (byLabel) return { vertical: byLabel, by: "label", score: 1 };
   const byAlias = lists.verticals.find((vertical) => vertical.aliases.some((alias) => normalizeLabel(alias) === wanted));
   if (byAlias) return { vertical: byAlias, by: "alias", score: 1 };
+  const moved = lists.moved?.find((entry) => normalizeLabel(entry.label) === wanted);
+  const movedTo = moved ? lists.verticals.find((vertical) => vertical.label === moved.to) : undefined;
+  if (movedTo) return { vertical: movedTo, by: "alias", score: 1 };
   let best: VerticalMatch | null = null;
   for (const vertical of lists.verticals) {
     const score = Math.max(similarity(text ?? "", vertical.label), ...vertical.aliases.map((alias) => similarity(text ?? "", alias)));

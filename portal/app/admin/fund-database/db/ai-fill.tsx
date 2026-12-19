@@ -107,7 +107,7 @@ export function AiFill({ kind: fixedKind, keys, compact }: { kind?: "firm" | "co
  */
 export function CompanyTest() {
   const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<{ outcomes: FillOutcome[]; usd: number; seconds: number } | null>(null);
+  const [result, setResult] = useState<{ outcomes: FillOutcome[]; usd: number; seconds: number; toFill: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   async function run() {
     setBusy(true);
@@ -132,7 +132,8 @@ export function CompanyTest() {
         <div className="mt-md text-body-sm">
           <p className="text-heading">
             {found} of {result.outcomes.length} got a vertical · cost ${result.usd.toFixed(2)} (${(result.usd / Math.max(result.outcomes.length, 1)).toFixed(3)} per company) ·{" "}
-            {result.seconds}s. All 1,425 would cost about ${((result.usd / Math.max(result.outcomes.length, 1)) * 1425).toFixed(0)}.
+            {result.seconds}s. The {result.toFill.toLocaleString("en-US")} companies without a vertical would cost about $
+            {((result.usd / Math.max(result.outcomes.length, 1)) * result.toFill).toFixed(0)}.
           </p>
           <ul className="mt-xs space-y-xs text-secondary">
             {result.outcomes.map((outcome) => (
