@@ -589,3 +589,9 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
 - **Decision:** add from a file or pasted text through AI reading plus the same checks as the forms, staged like any add; Fill With AI moved inside each Add form (empty fields only, marked); firm form uses the database's own value lists, Stage as checkboxes; Geography and Industry-or-Vertical required; cheques stored in GBP with a currency converter. CEO asked for all of these.
 - **Why:** one path for every add (find first, stage, Publish), whatever the source; values chosen from the database's lists keep matching clean.
 - **Rejected:** importing straight into the tables (no review); a separate import page (the CEO wants it inside each Add); free-text Stage and Financing (spelling drift).
+
+## 2026-12-18 — Funds Database ready for the new matching engine
+- **Decisions (CEO):** Sector = the taxonomy's 13 groups, Vertical = the categories under them; new verticals proposed, not active, until approved. Companies need sector + vertical (AI backfill after a 20-company priced test). Mezzanine, Royalties, Leases count as debt; Fund of Funds flagged (Invests in Funds). Matching auto-publishes its own batches. Board Seat on round investors.
+- **Why proposals live in `fdb_vertical_proposals`, not `tax_nodes`:** `tax_nodes.status` only allows active / retired and the taxonomy drives live client matching and intake; a separate table keeps live matching untouched until a person approves.
+- **Why auto-publish is batch-scoped and export-free:** a client run must not publish someone else's staged work, and a full 30 MB workbook per step would pile up; the next manual Publish exports.
+- **Rejected:** a round-type list now (not asked; raised as an idea); requiring contacts on every new firm (the queue makes gaps visible instead).
