@@ -104,3 +104,8 @@ test("waves: 20% / 30% / rest", () => {
   assert.equal(waveOf(50, 100), 3);
   assert.equal(SCORING.perSource, 5);
 });
+
+test("stage rungs read taxonomy ids", () => {
+  assert.equal(stageRung("stage.pre_seed"), 0);
+  assert.equal(stageRung("stage.series_a"), 1);
+});

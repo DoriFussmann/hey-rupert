@@ -31,9 +31,15 @@ import {
 export type Tier = 1 | 2 | 3 | 4;
 
 export type ClientProfile = {
+  /** Taxonomy node id (the resolvers read it). */
   sector: string;
+  /** Labels, as funds' sectors and verticals from deals are stored (vertical fit reads them). */
+  sectorLabel?: string;
   vertical: string;
+  /** Taxonomy node id (the resolvers read it). */
   stage: string;
+  /** Its label, for stage closeness. */
+  stageLabel?: string;
   /** Where the company sells now or plans to (step 1); the geography filter reads these. */
   markets: string[];
   financing: "equity" | "debt";
@@ -257,7 +263,7 @@ export function megaList(
     }
   }
   const evidence = new Map<string, { value: number; parts: RoundPart[] }>();
-  perFund.forEach((list, firmId) => evidence.set(firmId, fundEvidence(list, { clientStage: client.stage, asOf }, c)));
+  perFund.forEach((list, firmId) => evidence.set(firmId, fundEvidence(list, { clientStage: client.stageLabel ?? client.stage, asOf }, c)));
   return { evidence, nameOnly: Array.from(nameOnly.values()) };
 }
 
@@ -393,7 +399,7 @@ export function build(input: BuildInput): BuildResult {
   const dealScore = (x: Candidate) => x.ways.find((w) => w.how === "deal")?.score ?? 0;
   // Step 6: siblings of every step 4 fund that passed the filters, including conflicted ones.
   const step4Sources = Array.from(cands.values()).filter(passes);
-  const fitOf = (f: Fund | undefined) => (f ? verticalFit({ verticals: f.verticals, sectors: f.sectors }, { vertical: client.vertical, sector: client.sector }, c) : c.verticalFit.unknown);
+  const fitOf = (f: Fund | undefined) => (f ? verticalFit({ verticals: f.verticals, sectors: f.sectors }, { vertical: client.vertical, sector: client.sectorLabel ?? client.sector }, c) : c.verticalFit.unknown);
   for (const src of step4Sources) {
     const f = funds.get(src.firmId);
     if (!f) continue;

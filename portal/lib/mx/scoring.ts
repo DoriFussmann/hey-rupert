@@ -50,7 +50,7 @@ const LADDER: [RegExp, number][] = [
 
 /** A stage or round type → its rung; null when it says nothing about stage ("Undisclosed round", "Debt"). */
 export function stageRung(text: string | null | undefined): number | null {
-  const t = (text ?? "").trim();
+  const t = (text ?? "").replace(/[_.]/g, " ").trim();
   if (!t) return null;
   for (const [pattern, rung] of LADDER) if (pattern.test(t)) return rung;
   return null;
