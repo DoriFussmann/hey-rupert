@@ -1,0 +1,596 @@
+// The new matching engine, steps 4 to 8 (Build Brief, section 4). Pure module:
+// every input is passed in (rounds, funds, the client's profile, and the
+// checks that need the taxonomy as functions), so the same inputs always give
+// the same list. The server layer (lib/mx/server.ts) loads the inputs from the
+// Funds Database and the live profile, and saves the result in mx_*.
+//
+// Words: "tier" = a comparable's tier (1 direct … 4 up/downstream) only.
+// "wave" = the list's Wave 1 / 2 / 3 (shares of the ranked list), not
+// outreach's first/second contact.
+
+import {
+  SCORING,
+  adjust,
+  combineWays,
+  coinvestorScore,
+  fundEvidence,
+  fundLeads,
+  shownScore,
+  siblingScore,
+  topPerSource,
+  verticalFit,
+  waveOf,
+  type EvidenceRound,
+  type RoundPart,
+  type ScoringConfig,
+} from "./scoring.ts";
+
+// ---------------------------------------------------------------------------
+// Inputs
+
+export type Tier = 1 | 2 | 3 | 4;
+
+export type ClientProfile = {
+  /** Taxonomy node id (the resolvers read it). */
+  sector: string;
+  /** Labels, as funds' sectors and verticals from deals are stored (vertical fit reads them). */
+  sectorLabel?: string;
+  vertical: string;
+  /** Taxonomy node id (the resolvers read it). */
+  stage: string;
+  /** Its label, for stage closeness. */
+  stageLabel?: string;
+  /** Where the company sells now or plans to (step 1); the geography filter reads these. */
+  markets: string[];
+  financing: "equity" | "debt";
+  /** GBP; null = no cheque-size filter. */
+  roundSizeGbp: number | null;
+  needsLead: boolean | null;
+  /** The client is a startup (funds of funds are dropped). */
+  startup: boolean;
+};
+
+export type Comparable = { companyId: string; name: string; tier: Tier; status: "active" | "acquired" | "shut_down" };
+
+export type DealInvestor = { firmId: string | null; name: string; lead: boolean; boardSeat: boolean };
+export type DealRound = { roundId: string; companyId: string; roundType: string | null; date: string | null; investors: DealInvestor[] };
+
+/** A fund as the engine reads it (from fdb_firms_bulk). Lists are already split on "; ". */
+export type Fund = {
+  firmId: string;
+  name: string;
+  geography: string[];
+  stages: string[];
+  /** From deals first, else stated industry/vertical. Empty = unknown. */
+  sectors: string[];
+  verticals: string[];
+  financingType: "Equity" | "Debt" | "Equity & Debt" | null;
+  investsInFunds: boolean;
+  chequeMinGbp: number | null;
+  chequeMaxGbp: number | null;
+  leads: boolean;
+  domain: string | null;
+  siblings: { firmId: string; score: number }[];
+  /** Usable contacts, partners first (from the database). */
+  contacts: { id: string; name: string; title: string | null; email: string; partner: boolean; emailCheck: string | null }[];
+};
+
+export type Check = "pass" | "fail" | "unknown";
+
+/**
+ * The checks that need the taxonomy, passed in by the server: they wrap the
+ * live engine's approved mappings (geography hierarchy, stage mappings with
+ * Pre-Seed and Seed as one, sector groups).
+ */
+export type Resolvers = {
+  /** Does the fund's geography cover this market? Blank fund geography counts as Global (CEO, 18 Dec 2026). */
+  geographyCovers(fundGeography: string[], market: string): Check;
+  stageIncludes(fundStages: string[], clientStage: string): Check;
+  sectorIncludes(fundSectors: string[], clientSector: string): Check;
+};
+
+/** Why a fund is off this client's list before scoring (never removed from the database). */
+export type Exclusions = {
+  /** FirmIDs: the client's exclusions, existing investors, already pitched, earlier rejections, hidden for all clients. */
+  firmIds: Map<string, string>;
+  /** Email domains blocked after bounces (shared firm block). */
+  blockedDomains: Set<string>;
+};
+
+// ---------------------------------------------------------------------------
+// Step 4D: the filters
+
+export type FilterResult = {
+  passed: boolean;
+  /** The first filter that failed. */
+  failedBy: string | null;
+  checks: Record<string, Check>;
+  /** Filters whose value was unknown: kept, flagged, ×0.95 each. */
+  unknown: string[];
+};
+
+const DEBT_ROUND = /\b(debt|loan|credit|venture debt|convertible debt)\b/i;
+
+export function isDebtRound(roundType: string | null) {
+  return DEBT_ROUND.test(roundType ?? "");
+}
+
+export function filterFund(fund: Fund, client: ClientProfile, r: Resolvers): FilterResult {
+  const checks: Record<string, Check> = {};
+
+  // Geography: covers at least one market. Blank fund geography = Global (passes).
+  if (fund.geography.length === 0) checks.geography = "pass";
+  else {
+    const results = client.markets.map((m) => r.geographyCovers(fund.geography, m));
+    checks.geography = results.includes("pass") ? "pass" : results.includes("unknown") ? "unknown" : "fail";
+  }
+
+  checks.stage = fund.stages.length === 0 ? "unknown" : r.stageIncludes(fund.stages, client.stage);
+  checks.sector = fund.sectors.length === 0 ? "unknown" : r.sectorIncludes(fund.sectors, client.sector);
+
+  // Financing: equity client drops Debt-only; debt client keeps Debt and Equity & Debt.
+  if (!fund.financingType) checks.financing = "unknown";
+  else if (client.financing === "equity") checks.financing = fund.financingType === "Debt" ? "fail" : "pass";
+  else checks.financing = fund.financingType === "Equity" ? "fail" : "pass";
+
+  // Funds of funds: dropped for a startup client (exceptions are applied by the server through `investsInFunds`).
+  checks.fund_of_funds = client.startup && fund.investsInFunds ? "fail" : "pass";
+
+  // Cheque size: only when both sides are known.
+  if (client.roundSizeGbp === null || (fund.chequeMinGbp === null && fund.chequeMaxGbp === null)) checks.cheque = "pass";
+  else {
+    const min = fund.chequeMinGbp ?? 0;
+    const max = fund.chequeMaxGbp ?? Infinity;
+    // A fund fits when its cheque could be a part of the round: min ≤ round size.
+    checks.cheque = min <= client.roundSizeGbp && max > 0 ? "pass" : "fail";
+  }
+
+  const order = ["geography", "stage", "sector", "financing", "fund_of_funds", "cheque"];
+  const failedBy = order.find((k) => checks[k] === "fail") ?? null;
+  // Fund of funds and cheque are never "unknown".
+  const unknown = order.filter((k) => checks[k] === "unknown");
+  return { passed: failedBy === null, failedBy, checks, unknown };
+}
+
+export function excludedBy(fund: Fund, ex: Exclusions): string | null {
+  const reason = ex.firmIds.get(fund.firmId);
+  if (reason) return reason;
+  if (fund.domain && ex.blockedDomains.has(fund.domain.toLowerCase())) return "Email domain blocked after bounces";
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// The candidate list
+
+export type FoundHow = "deal" | "sibling" | "coinvestor" | "client_named";
+
+export type Way = {
+  how: FoundHow;
+  score: number;
+  /** Deal: the rounds; sibling / co-investor: the source fund. */
+  rounds?: RoundPart[];
+  sourceFirmId?: string;
+  sourceName?: string;
+  similarity?: number;
+  sharedRounds?: number;
+  fit?: number;
+};
+
+export type Conflict =
+  | { kind: "removed"; role: "lead" | "board"; competitorId: string; competitor: string; roundId: string; roundType: string | null; date: string | null }
+  | { kind: "follower"; competitors: string[] };
+
+export type Candidate = {
+  firmId: string;
+  name: string;
+  ways: Way[];
+  filter: FilterResult | null;
+  excludedBy: string | null;
+  conflict: Conflict | null;
+  broughtBack: boolean;
+  removedByClient: boolean;
+  clientNamed: boolean;
+  /** Before adjustments: best way + 0.1 × the others. */
+  base: number;
+  score: number;
+  adjustments: { lead: number; unknown: number };
+  reasons: string[];
+  /** Shown to the client, 0–100. */
+  shown: number;
+  rank: number;
+  wave: 1 | 2 | 3 | null;
+  contact: Fund["contacts"][number] | null;
+};
+
+function candidate(firmId: string, name: string): Candidate {
+  return {
+    firmId,
+    name,
+    ways: [],
+    filter: null,
+    excludedBy: null,
+    conflict: null,
+    broughtBack: false,
+    removedByClient: false,
+    clientNamed: false,
+    base: 0,
+    score: 0,
+    adjustments: { lead: 1, unknown: 1 },
+    reasons: [],
+    shown: 0,
+    rank: 0,
+    wave: null,
+    contact: null,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Step 4A–B: every investor in the step 3 rounds, with its evidence
+
+export type MegaList = {
+  /** firmId → its deal evidence. */
+  evidence: Map<string, { value: number; parts: RoundPart[] }>;
+  /** Investors without a FirmID: to be linked or added (step 4C), not scored yet. */
+  nameOnly: { name: string; roundIds: string[] }[];
+};
+
+export function megaList(
+  rounds: DealRound[],
+  comparables: Comparable[],
+  client: ClientProfile,
+  asOf: string,
+  c: ScoringConfig = SCORING,
+): MegaList {
+  const tierOf = new Map(comparables.map((x) => [x.companyId, x.tier]));
+  const perFund = new Map<string, EvidenceRound[]>();
+  const nameOnly = new Map<string, { name: string; roundIds: string[] }>();
+  for (const round of rounds) {
+    const tier = tierOf.get(round.companyId);
+    if (!tier) continue;
+    // Debt rounds count as evidence only for a debt client.
+    if (isDebtRound(round.roundType) && client.financing !== "debt") continue;
+    for (const inv of round.investors) {
+      if (!inv.firmId) {
+        const key = inv.name.trim().toLowerCase();
+        const had = nameOnly.get(key) ?? { name: inv.name.trim(), roundIds: [] };
+        had.roundIds.push(round.roundId);
+        nameOnly.set(key, had);
+        continue;
+      }
+      const list = perFund.get(inv.firmId) ?? [];
+      list.push({ roundId: round.roundId, tier, date: round.date, roundType: round.roundType, led: inv.lead });
+      perFund.set(inv.firmId, list);
+    }
+  }
+  const evidence = new Map<string, { value: number; parts: RoundPart[] }>();
+  perFund.forEach((list, firmId) => evidence.set(firmId, fundEvidence(list, { clientStage: client.stageLabel ?? client.stage, asOf }, c)));
+  return { evidence, nameOnly: Array.from(nameOnly.values()) };
+}
+
+// ---------------------------------------------------------------------------
+// Step 5: conflicts with direct (tier 1) competitors
+
+/** A board seat known from outside the rounds (e.g. SEC Form D): a fund's partner on a direct competitor's board. */
+export type KnownBoardSeat = { companyId: string; firmId: string; person: string; date: string | null; source: string };
+
+export function conflictsOf(rounds: DealRound[], comparables: Comparable[], boards: KnownBoardSeat[] = []): Map<string, Conflict> {
+  const direct = new Map(comparables.filter((x) => x.tier === 1).map((x) => [x.companyId, x]));
+  const out = new Map<string, Conflict>();
+  // Newest first, so a removal names the latest round.
+  const sorted = [...rounds].sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""));
+  for (const round of sorted) {
+    const comp = direct.get(round.companyId);
+    if (!comp) continue; // a blank status counts as active; any status still counts as a competitor
+    for (const inv of round.investors) {
+      if (!inv.firmId) continue;
+      const had = out.get(inv.firmId);
+      if (inv.lead || inv.boardSeat) {
+        if (had?.kind === "removed") continue;
+        out.set(inv.firmId, {
+          kind: "removed",
+          role: inv.boardSeat ? "board" : "lead",
+          competitorId: comp.companyId,
+          competitor: comp.name,
+          roundId: round.roundId,
+          roundType: round.roundType,
+          date: round.date,
+        });
+      } else if (!had) {
+        out.set(inv.firmId, { kind: "follower", competitors: [comp.name] });
+      } else if (had.kind === "follower" && !had.competitors.includes(comp.name)) {
+        had.competitors.push(comp.name);
+      }
+    }
+  }
+  // Board seats from filings: removed, whatever the rounds say.
+  for (const b of boards) {
+    const comp = direct.get(b.companyId);
+    if (!comp || out.get(b.firmId)?.kind === "removed") continue;
+    out.set(b.firmId, { kind: "removed", role: "board", competitorId: comp.companyId, competitor: comp.name, roundId: `board:${b.person}`, roundType: `board (${b.person})`, date: b.date });
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Steps 4 to 7 together
+
+export type BuildInput = {
+  client: ClientProfile;
+  comparables: Comparable[];
+  /** Step 3 rounds (the comparables' deals). */
+  rounds: DealRound[];
+  /** Other rounds of the step 4–6 funds (for co-investors, step 7A). */
+  coRounds: DealRound[];
+  /** Every fund the build may meet: mega list, siblings, co-investors, client-named. */
+  funds: Map<string, Fund>;
+  /** FirmIDs of funds the client named (added last, step 7B). */
+  clientNamed: string[];
+  /** Board seats at direct competitors found outside the rounds (SEC Form D, Companies House). */
+  boardSeats?: KnownBoardSeat[];
+  /** The client's choices from the review screen. */
+  broughtBack: Set<string>;
+  removedByClient: Set<string>;
+  exclusions: Exclusions;
+  resolvers: Resolvers;
+  asOf: string;
+  config?: ScoringConfig;
+};
+
+export type BuildResult = {
+  /** On the list, in order: client-named section first, then ranked. */
+  list: Candidate[];
+  /** Removed by step 5 (lead or board seat at a direct competitor), not brought back. */
+  removedConflicts: Candidate[];
+  /** Did not pass a filter or an exclusion (this client only). */
+  filteredOut: Candidate[];
+  /** Removed by the client on the review screen. */
+  removedByClient: Candidate[];
+  nameOnly: MegaList["nameOnly"];
+  /** FirmIDs referenced but not in `funds` (the server must load or add them). */
+  missingFunds: string[];
+  counts: Record<string, number>;
+};
+
+const fmtDate = (d: string | null) => {
+  if (!d) return "undated";
+  const [y, m] = d.split("-");
+  return `${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][Number(m) - 1] ?? ""} ${y}`.trim();
+};
+
+export function build(input: BuildInput): BuildResult {
+  const c = input.config ?? SCORING;
+  const { client, funds } = input;
+  const missing = new Set<string>();
+  const cands = new Map<string, Candidate>();
+  const get = (firmId: string) => {
+    let x = cands.get(firmId);
+    if (!x) {
+      const f = funds.get(firmId);
+      if (!f) missing.add(firmId);
+      x = candidate(firmId, f?.name ?? firmId);
+      cands.set(firmId, x);
+    }
+    return x;
+  };
+  const roundById = new Map([...input.rounds, ...input.coRounds].map((r) => [r.roundId, r]));
+  const companyName = new Map(input.comparables.map((x) => [x.companyId, x.name]));
+
+  // Step 4: evidence from the comparables' deals.
+  const mega = megaList(input.rounds, input.comparables, client, input.asOf, c);
+  mega.evidence.forEach((ev, firmId) => {
+    const x = get(firmId);
+    x.ways.push({ how: "deal", score: ev.value, rounds: ev.parts });
+    for (const p of ev.parts.slice(0, 3)) {
+      const r = roundById.get(p.roundId);
+      if (!r) continue;
+      const led = r.investors.some((i) => i.firmId === firmId && i.lead);
+      x.reasons.push(`${led ? "Led" : "In"} ${r.roundType ?? "a round"} of ${companyName.get(r.companyId) ?? r.companyId}, ${fmtDate(r.date)}`);
+    }
+    if (ev.parts.length > 3) x.reasons.push(`+${ev.parts.length - 3} more rounds of comparables`);
+  });
+
+  // Filters and exclusions for the step 4 funds.
+  const check = (x: Candidate) => {
+    const f = funds.get(x.firmId);
+    if (!f) return;
+    x.filter = filterFund(f, client, input.resolvers);
+    x.excludedBy = excludedBy(f, input.exclusions);
+  };
+  cands.forEach(check);
+  const passes = (x: Candidate) => Boolean(x.filter?.passed) && !x.excludedBy;
+
+  // Step 5: conflicts (direct competitors).
+  const conflicts = conflictsOf(input.rounds, input.comparables, input.boardSeats ?? []);
+  conflicts.forEach((conf, firmId) => {
+    const x = cands.get(firmId);
+    if (x) x.conflict = conf;
+  });
+
+  // The step 4 sources' scores (deal evidence), for siblings and co-investors.
+  const dealScore = (x: Candidate) => x.ways.find((w) => w.how === "deal")?.score ?? 0;
+  // Step 6: siblings of every step 4 fund that passed the filters, including conflicted ones.
+  const step4Sources = Array.from(cands.values()).filter(passes);
+  const fitOf = (f: Fund | undefined) => (f ? verticalFit({ verticals: f.verticals, sectors: f.sectors }, { vertical: client.vertical, sector: client.sectorLabel ?? client.sector }, c) : c.verticalFit.unknown);
+  for (const src of step4Sources) {
+    const f = funds.get(src.firmId);
+    if (!f) continue;
+    const scored = f.siblings
+      .filter((s) => s.firmId !== src.firmId)
+      .map((s) => {
+        const fit = fitOf(funds.get(s.firmId));
+        if (!funds.get(s.firmId)) missing.add(s.firmId);
+        return { firmId: s.firmId, similarity: s.score, fit, score: siblingScore(s.score, dealScore(src), fit) };
+      });
+    // Siblings must pass the filters and exclusions before the top 5 are taken.
+    const eligible = scored.filter((s) => {
+      const sf = funds.get(s.firmId);
+      return sf && filterFund(sf, client, input.resolvers).passed && !excludedBy(sf, input.exclusions);
+    });
+    for (const s of topPerSource(eligible, c)) {
+      const x = get(s.firmId);
+      x.ways.push({ how: "sibling", score: s.score, sourceFirmId: src.firmId, sourceName: src.name, similarity: s.similarity, fit: s.fit });
+    }
+  }
+
+  // Score so far, per fund (several ways: best + 0.1 × the rest), used as source scores for co-investors.
+  const waysScore = (x: Candidate) => combineWays(x.ways.filter((w) => w.how !== "client_named").map((w) => w.score), c);
+
+  // Step 7A: co-investors of step 4, 5 and 6 funds in their other deals.
+  const comparableRounds = new Set(input.rounds.map((r) => r.roundId));
+  const sources = Array.from(cands.values()).filter((x) => x.ways.length > 0 && (x.ways.some((w) => w.how === "sibling") || passes(x)));
+  const sourceIds = new Set(sources.map((s) => s.firmId));
+  const shared = new Map<string, Map<string, number>>(); // source → co-investor → shared rounds
+  for (const r of input.coRounds) {
+    if (comparableRounds.has(r.roundId)) continue;
+    const ids = Array.from(new Set(r.investors.map((i) => i.firmId).filter((v): v is string => Boolean(v))));
+    for (const s of ids) {
+      if (!sourceIds.has(s)) continue;
+      for (const o of ids) {
+        if (o === s) continue;
+        const m = shared.get(s) ?? new Map<string, number>();
+        m.set(o, (m.get(o) ?? 0) + 1);
+        shared.set(s, m);
+      }
+    }
+  }
+  const coWays: { firmId: string; way: Way }[] = [];
+  for (const src of sources) {
+    const m = shared.get(src.firmId);
+    if (!m) continue;
+    const srcScore = waysScore(src);
+    const scored = Array.from(m.entries()).map(([firmId, n]) => {
+      const fit = fitOf(funds.get(firmId));
+      if (!funds.get(firmId)) missing.add(firmId);
+      return { firmId, sharedRounds: n, fit, score: coinvestorScore(n, srcScore, fit, c) };
+    });
+    const eligible = scored.filter((s) => {
+      const sf = funds.get(s.firmId);
+      return sf && filterFund(sf, client, input.resolvers).passed && !excludedBy(sf, input.exclusions);
+    });
+    for (const s of topPerSource(eligible, c)) {
+      coWays.push({ firmId: s.firmId, way: { how: "coinvestor", score: s.score, sourceFirmId: src.firmId, sourceName: src.name, sharedRounds: s.sharedRounds, fit: s.fit } });
+    }
+  }
+  for (const { firmId, way } of coWays) get(firmId).ways.push(way);
+
+  // Filters for funds first met as siblings or co-investors (they passed already; record the checks).
+  cands.forEach((x) => {
+    if (!x.filter) check(x);
+  });
+
+  // Reasons for siblings and co-investors; conflict marks on new candidates.
+  cands.forEach((x) => {
+    for (const w of x.ways) {
+      if (w.how === "sibling") x.reasons.push(`Sibling of ${w.sourceName}`);
+      if (w.how === "coinvestor") x.reasons.push(`Co-invested with ${w.sourceName} in ${w.sharedRounds} round${w.sharedRounds === 1 ? "" : "s"}`);
+    }
+    const conf = conflicts.get(x.firmId);
+    if (conf && !x.conflict) x.conflict = conf;
+    if (x.conflict?.kind === "follower") x.reasons.push(`Follower of ${x.conflict.competitors.join(", ")}`);
+  });
+
+  // Score: ways combined, then adjustments (multiply, never remove).
+  cands.forEach((x) => {
+    x.base = waysScore(x);
+    const f = funds.get(x.firmId);
+    const adj = adjust(x.base, { clientNeedsLead: client.needsLead, fundLeads: f?.leads ?? false, unknownFilters: x.filter?.unknown.length ?? 0 }, c);
+    x.score = adj.value;
+    x.adjustments = { lead: adj.lead, unknown: adj.unknown };
+  });
+
+  // Step 7B: funds the client named, added last; they don't change anyone else's score.
+  const named = new Set(input.clientNamed);
+  for (const firmId of input.clientNamed) {
+    const x = get(firmId);
+    x.clientNamed = true;
+    if (!x.filter) check(x);
+    const conf = conflicts.get(firmId);
+    if (conf) x.conflict = conf;
+    x.reasons.unshift("Named by the client");
+  }
+
+  // Client choices.
+  cands.forEach((x) => {
+    x.broughtBack = input.broughtBack.has(x.firmId);
+    x.removedByClient = input.removedByClient.has(x.firmId);
+  });
+
+  const list: Candidate[] = [];
+  const removedConflicts: Candidate[] = [];
+  const filteredOut: Candidate[] = [];
+  const removedByClient: Candidate[] = [];
+  cands.forEach((x) => {
+    if (x.removedByClient) return removedByClient.push(x);
+    // Funds the client named stay on the list (marked), whatever the filters say; exclusions still apply.
+    if (x.clientNamed) return x.excludedBy ? filteredOut.push(x) : list.push(x);
+    if (!passes(x)) return filteredOut.push(x);
+    if (x.conflict?.kind === "removed" && !x.broughtBack) return removedConflicts.push(x);
+    list.push(x);
+  });
+
+  const byScore = (a: Candidate, b: Candidate) => b.score - a.score || a.firmId.localeCompare(b.firmId);
+  const namedSection = list.filter((x) => named.has(x.firmId)).sort(byScore);
+  const ranked = list.filter((x) => !named.has(x.firmId)).sort(byScore);
+  // Scaled to the run's top fund, the client-named section included, so no score passes 100.
+  const top = Math.max(0, ...namedSection.map((x) => x.score), ...ranked.map((x) => x.score));
+  namedSection.forEach((x, i) => {
+    x.rank = i + 1;
+    x.wave = 1;
+    x.shown = shownScore(x.score, top);
+  });
+  ranked.forEach((x, i) => {
+    x.rank = namedSection.length + i + 1;
+    x.wave = waveOf(i, ranked.length, c);
+    x.shown = shownScore(x.score, top);
+  });
+  [...removedConflicts, ...filteredOut, ...removedByClient].forEach((x) => (x.shown = shownScore(x.score, top)));
+  for (const x of removedConflicts) {
+    const conf = x.conflict as Extract<Conflict, { kind: "removed" }>;
+    x.reasons.unshift(
+      conf.roundId.startsWith("board:")
+        ? `Board seat at ${conf.competitor} (${conf.roundId.slice(6)}), filing of ${fmtDate(conf.date)}`
+        : `${conf.role === "board" ? "Board seat at" : "Led"} ${conf.roundType ?? "a round"} of ${conf.competitor}, ${fmtDate(conf.date)}`,
+    );
+  }
+
+  return {
+    list: [...namedSection, ...ranked],
+    removedConflicts: removedConflicts.sort(byScore),
+    filteredOut: filteredOut.sort(byScore),
+    removedByClient: removedByClient.sort(byScore),
+    nameOnly: mega.nameOnly,
+    missingFunds: Array.from(missing).sort(),
+    counts: {
+      megaList: mega.evidence.size,
+      nameOnly: mega.nameOnly.length,
+      onList: namedSection.length + ranked.length,
+      clientNamed: namedSection.length,
+      removedConflicts: removedConflicts.length,
+      filteredOut: filteredOut.length,
+      removedByClient: removedByClient.length,
+      wave1: ranked.filter((x) => x.wave === 1).length + namedSection.length,
+      wave2: ranked.filter((x) => x.wave === 2).length,
+      wave3: ranked.filter((x) => x.wave === 3).length,
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Step 8: one contact per fund
+
+/** Email check values that rule a contact out. */
+const BAD_EMAIL = /^(bad|invalid|bounced|left|not.?found)/i;
+
+export function chooseContact(fund: Fund | undefined): Fund["contacts"][number] | null {
+  if (!fund) return null;
+  const usable = fund.contacts.filter((x) => x.email && !BAD_EMAIL.test(x.emailCheck ?? ""));
+  // The database gives partners first; keep its order.
+  return usable[0] ?? null;
+}
+
+export function assignContacts(list: Candidate[], funds: Map<string, Fund>) {
+  for (const x of list) x.contact = chooseContact(funds.get(x.firmId));
+  return { noContact: list.filter((x) => !x.contact).map((x) => x.firmId) };
+}
+
+export { fundLeads };
