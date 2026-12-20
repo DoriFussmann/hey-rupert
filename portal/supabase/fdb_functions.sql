@@ -1457,7 +1457,7 @@ language sql stable as $$
           and (f.website is null or f.type_of_firm is null or f.stage is null or f.hq_country is null
             or (p_scope = 'all' and (f.region is null or f.geography is null or f.hq_city is null or f.industry_self_declared is null
               or f.financing is null or f.fund_description is null or f.linkedin is null or f.leads_rounds is null)))
-          and not exists (select 1 from public.fdb_ai_attempts a where a.kind = 'firm' and a.key = f.firm_id and a.scope = p_scope and a.at > now() - interval '30 days')
+          and not exists (select 1 from public.fdb_ai_attempts a where a.kind = 'firm' and a.key = f.firm_id and a.scope = p_scope and a.ok and a.at > now() - interval '30 days')
           and not exists (select 1 from public.fdb_staged s join public.fdb_batches b on b.id = s.batch_id
             where b.kind = 'ai_fill' and s.status = 'staged' and s.tab = 'fdb_firms' and s.target_key = f.firm_id))
     order by (select count(*) from public.fdb_contacts c where c.firm_id = f.firm_id) > 0 desc, f.rounds_in_db is not null desc, f.row_order
@@ -1470,7 +1470,7 @@ language sql stable as $$
         or p_keys is null
           and (co.website_domain is null or co.description is null or co.sector is null or co.vertical is null
             or (p_scope = 'all' and (co.niche is null or co.buyer is null or co.business_model is null or co.hq_country is null or co.status is null)))
-          and not exists (select 1 from public.fdb_ai_attempts a where a.kind = 'company' and a.key = co.company_id and a.scope = p_scope and a.at > now() - interval '30 days')
+          and not exists (select 1 from public.fdb_ai_attempts a where a.kind = 'company' and a.key = co.company_id and a.scope = p_scope and a.ok and a.at > now() - interval '30 days')
           and not exists (select 1 from public.fdb_staged s join public.fdb_batches b on b.id = s.batch_id
             where b.kind = 'ai_fill' and s.status = 'staged' and s.tab = 'fdb_companies' and s.target_key = co.company_id))
     order by exists (select 1 from public.fdb_client_comparables cc where cc.company_id = co.company_id) desc,
