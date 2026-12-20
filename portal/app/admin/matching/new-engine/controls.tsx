@@ -164,14 +164,32 @@ export function ChoiceButton({ runId, firmId, choice, label }: { runId: string; 
 }
 
 export function SourcesControls({ techeu }: { techeu: string }) {
-  const a = useAction();
+  const [running, setRunning] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  // One press reads what fits in one request; this keeps pressing until the copy is up to date or an error stops it.
+  const syncAll = async () => {
+    setRunning(true);
+    try {
+      for (let i = 0; i < 200; i += 1) {
+        const r = await syncTecheuAction();
+        if (!r.ok) {
+          setMsg({ ok: false, text: r.error });
+          return;
+        }
+        setMsg({ ok: true, text: r.message });
+        if (r.message.includes("Up to date")) return;
+      }
+    } finally {
+      setRunning(false);
+    }
+  };
   return (
     <div>
       <div className="flex flex-wrap items-center gap-sm">
         <span className="text-body-sm text-secondary">Tech.eu Funding Explorer (CC BY 4.0): {techeu}</span>
-        <button className={btn} disabled={a.pending} onClick={() => a.run(() => syncTecheuAction())}>Sync Tech.eu</button>
+        <button className={btn} disabled={running} onClick={syncAll}>{running ? "Syncing… keep this page open" : "Sync Tech.eu"}</button>
       </div>
-      {a.note}
+      {msg && <p className={`mt-sm text-body-sm ${msg.ok ? "text-secondary" : "text-red-700"}`}>{msg.text}</p>}
     </div>
   );
 }
