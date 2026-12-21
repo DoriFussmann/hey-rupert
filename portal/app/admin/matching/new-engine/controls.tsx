@@ -170,14 +170,16 @@ export function SourcesControls({ techeu }: { techeu: string }) {
   const syncAll = async () => {
     setRunning(true);
     try {
-      for (let i = 0; i < 200; i += 1) {
+      // Keeps going until the copy is up to date; waits out Tech.eu's rate limit; stops on a real error.
+      for (let i = 0; i < 500; i += 1) {
         const r = await syncTecheuAction();
         if (!r.ok) {
           setMsg({ ok: false, text: r.error });
           return;
         }
         setMsg({ ok: true, text: r.message });
-        if (r.message.includes("Up to date")) return;
+        if (r.done) return;
+        if (r.waitSeconds) await new Promise((res) => setTimeout(res, r.waitSeconds! * 1000));
       }
     } finally {
       setRunning(false);

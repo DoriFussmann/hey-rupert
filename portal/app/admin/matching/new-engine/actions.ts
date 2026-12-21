@@ -125,10 +125,14 @@ export async function clientChoiceAction(runId: string, firmId: string, choice: 
   return r.ok ? done("Updated; list and plan rebuilt.") : r;
 }
 
-export async function syncTecheuAction(): Promise<Out> {
+export async function syncTecheuAction(): Promise<Out & { done?: boolean; waitSeconds?: number }> {
   const a = await admin();
   if (!a.ok) return a;
   const r = await syncTechEu(a.supabase);
   if (!r.ok) return r;
-  return done(`Tech.eu: ${r.value.added} rounds read, ${r.value.total} in the copy.${r.value.done ? " Up to date." : " Press again to carry on."}`);
+  revalidatePath(PATH);
+  const total = r.value.total.toLocaleString("en-US");
+  if (r.value.done) return { ok: true, message: `Tech.eu: up to date, ${total} rounds in the copy.`, done: true };
+  if (r.value.waitSeconds) return { ok: true, message: `Tech.eu: ${total} rounds so far. Waiting ${r.value.waitSeconds}s for Tech.eu's rate limit, then carrying on…`, waitSeconds: r.value.waitSeconds };
+  return { ok: true, message: `Tech.eu: ${total} rounds so far, carrying on…` };
 }

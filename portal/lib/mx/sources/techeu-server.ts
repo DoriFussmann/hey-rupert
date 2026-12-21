@@ -11,10 +11,18 @@ import { TECHEU_API, companyKey, readTecheuRound, roundsForComparable, type ExtR
 
 type Result<T> = { ok: true; value: T } | { ok: false; error: string };
 const PAGE = 100;
+/** Under Tech.eu's 120 calls a minute: one call every 0.6 s at most. */
+const PACE_MS = 600;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function getJson(url: string): Promise<Result<Record<string, unknown>>> {
+/** A rate-limit answer: not an error, the sync waits and carries on. */
+class RateLimited {
+  constructor(public seconds: number) {}
+}
+
+async function getJson(url: string): Promise<Result<Record<string, unknown>> | RateLimited> {
   const res = await fetch(url, { headers: { Accept: "application/json", "User-Agent": "Hey Rupert matching (heyrupert.com)" }, cache: "no-store" });
-  if (res.status === 429) return { ok: false, error: `Tech.eu rate limit reached; try again in ${res.headers.get("retry-after") ?? "a few"} seconds.` };
+  if (res.status === 429) return new RateLimited(Math.min(3600, Math.max(5, Number(res.headers.get("retry-after")) || 60)));
   if (!res.ok) return { ok: false, error: `Tech.eu answered ${res.status}.` };
   try {
     return { ok: true, value: (await res.json()) as Record<string, unknown> };
@@ -29,6 +37,11 @@ async function upsert(supabase: ServiceClient, rows: ExtRound[]) {
   return error ? { ok: false as const, error: error.message } : { ok: true as const };
 }
 
+async function copiedRows(supabase: ServiceClient) {
+  const { count } = await supabase.from("mx_ext_rounds").select("ext_round_id", { count: "exact", head: true }).eq("source", "techeu");
+  return count ?? 0;
+}
+
 export type SyncState = { cursor: string | null; changes_since: string | null; full_started_at: string | null; rows: number; last_run: string | null; last_error: string | null };
 
 export async function techeuState(supabase: ServiceClient): Promise<SyncState | null> {
@@ -40,7 +53,7 @@ export async function techeuState(supabase: ServiceClient): Promise<SyncState | 
  * One press of "Sync Tech.eu". Full sync until the last page (then the
  * changes feed takes over from the time the full sync started).
  */
-export async function syncTechEu(supabase: ServiceClient, options: { budgetMs?: number } = {}): Promise<Result<{ added: number; total: number; done: boolean }>> {
+export async function syncTechEu(supabase: ServiceClient, options: { budgetMs?: number } = {}): Promise<Result<{ added: number; total: number; done: boolean; waitSeconds: number }>> {
   const started = Date.now();
   const budget = options.budgetMs ?? 240_000;
   const state = (await techeuState(supabase)) ?? { cursor: null, changes_since: null, full_started_at: null, rows: 0, last_run: null, last_error: null };
@@ -57,10 +70,16 @@ export async function syncTechEu(supabase: ServiceClient, options: { budgetMs?: 
     while (Date.now() - started < budget) {
       const url = `${TECHEU_API}/rounds?limit=${PAGE}${cursor ? `&after=${encodeURIComponent(cursor)}` : ""}`;
       const page = await getJson(url);
+      if (page instanceof RateLimited) {
+        const total = await copiedRows(supabase);
+        await save({ cursor, rows: total, last_error: null });
+        return { ok: true, value: { added, total, done: false, waitSeconds: page.seconds } };
+      }
       if (!page.ok) {
         await save({ cursor, last_error: page.error });
         return { ok: false, error: page.error };
       }
+      await sleep(PACE_MS);
       const rows = (Array.isArray(page.value.data) ? page.value.data : []).map(readTecheuRound).filter((r): r is ExtRound => r !== null);
       const up = await upsert(supabase, rows);
       if (!up.ok) {
@@ -70,15 +89,15 @@ export async function syncTechEu(supabase: ServiceClient, options: { budgetMs?: 
       added += rows.length;
       const next = typeof page.value.nextCursor === "string" && page.value.nextCursor ? page.value.nextCursor : null;
       if (!next || rows.length === 0) {
-        state.rows += added;
-        await save({ cursor: null, changes_since: fullStartedAt, rows: state.rows, last_error: null });
-        return { ok: true, value: { added, total: state.rows, done: true } };
+        const total = await copiedRows(supabase);
+        await save({ cursor: null, changes_since: fullStartedAt, rows: total, last_error: null });
+        return { ok: true, value: { added, total, done: true, waitSeconds: 0 } };
       }
       cursor = next;
     }
-    state.rows += added;
-    await save({ cursor, rows: state.rows, last_error: null });
-    return { ok: true, value: { added, total: state.rows, done: false } };
+    const total = await copiedRows(supabase);
+    await save({ cursor, rows: total, last_error: null });
+    return { ok: true, value: { added, total, done: false, waitSeconds: 0 } };
   }
   // Incremental: the changes feed since the last sync.
   const since = state.changes_since;
@@ -87,10 +106,12 @@ export async function syncTechEu(supabase: ServiceClient, options: { budgetMs?: 
   while (Date.now() - started < budget) {
     const url = `${TECHEU_API}/changes?type=rounds&since=${encodeURIComponent(since)}&limit=${PAGE}${after ? `&after=${encodeURIComponent(after)}` : ""}`;
     const page = await getJson(url);
+    if (page instanceof RateLimited) return { ok: true, value: { added, total: await copiedRows(supabase), done: false, waitSeconds: page.seconds } };
     if (!page.ok) {
       await save({ last_error: page.error });
       return { ok: false, error: page.error };
     }
+    await sleep(PACE_MS);
     const rows = (Array.isArray(page.value.data) ? page.value.data : []).map(readTecheuRound).filter((r): r is ExtRound => r !== null);
     const up = await upsert(supabase, rows);
     if (!up.ok) return up;
@@ -98,15 +119,15 @@ export async function syncTechEu(supabase: ServiceClient, options: { budgetMs?: 
     // Rounds Tech.eu removed are kept here (a copy is never the master); they are simply no longer refreshed.
     const next = typeof page.value.nextCursor === "string" && page.value.nextCursor ? page.value.nextCursor : null;
     if (!next) {
-      state.rows += added;
-      await save({ changes_since: startedAt, rows: state.rows, last_error: null });
-      return { ok: true, value: { added, total: state.rows, done: true } };
+      const total = await copiedRows(supabase);
+      await save({ changes_since: startedAt, rows: total, last_error: null });
+      return { ok: true, value: { added, total, done: true, waitSeconds: 0 } };
     }
     after = next;
   }
-  state.rows += added;
-  await save({ rows: state.rows, last_error: null });
-  return { ok: true, value: { added, total: state.rows, done: false } };
+  const total = await copiedRows(supabase);
+  await save({ rows: total, last_error: null });
+  return { ok: true, value: { added, total, done: false, waitSeconds: 0 } };
 }
 
 /** A comparable's Tech.eu rounds from the local copy (by name; ambiguous names are not guessed). */
