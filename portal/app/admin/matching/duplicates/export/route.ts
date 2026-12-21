@@ -1,6 +1,6 @@
-import { NextResponse, type NextRequest } from "next/server";
+import { pathRedirect } from "@/lib/path-redirect";
 
 /** The duplicate report moved to Taxonomy. */
-export function GET(request: NextRequest) {
-  return NextResponse.redirect(new URL("/admin/taxonomy/duplicates/export", request.url));
+export function GET() {
+  return pathRedirect("/admin/taxonomy/duplicates/export");
 }

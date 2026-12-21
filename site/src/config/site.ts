@@ -10,7 +10,10 @@ export const SITE_TAGLINE = "The right investors. Reached right.";
 export const ARTICLES_BASE = "articles";
 
 /** Portal sign-in. The site Login button goes here, not through an interstitial. */
-export const PORTAL_LOGIN_URL = "https://hey-rupert-portal.vercel.app/login";
+// The portal's sign-in, served on www.heyrupert.com/login (vercel.json passes it
+// through to the portal). Written without "www" because the dist audit takes any
+// www link for a page of this site; heyrupert.com forwards to www in one step.
+export const PORTAL_LOGIN_URL = "https://heyrupert.com/login";
 
 /** Public LinkedIn profile for Dori. Used on Person schema, not as a company profile. */
 export const DORI_LINKEDIN =

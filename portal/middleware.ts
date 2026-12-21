@@ -1,5 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import { middlewareRedirect, pathOf } from "@/lib/path-redirect";
 import { getRole, homePathForRole, roleFromUser } from "@/lib/roles";
 import { isSupabaseConfigured } from "@/lib/env";
 import { isPublicPath } from "@/lib/public-paths";
@@ -72,20 +73,20 @@ export async function middleware(request: NextRequest) {
     const url = request.nextUrl.clone();
     url.pathname = "/login";
     url.searchParams.set("next", pathname);
-    return NextResponse.redirect(url);
+    return middlewareRedirect(request, pathOf(url));
   }
 
   if (user && pathname === "/login") {
     const url = request.nextUrl.clone();
     url.pathname = homePathForRole(role);
     url.search = "";
-    return NextResponse.redirect(url);
+    return middlewareRedirect(request, pathOf(url));
   }
 
   if (user && isAdminRoute && role !== "admin") {
     const url = request.nextUrl.clone();
     url.pathname = homePathForRole(role);
-    return NextResponse.redirect(url);
+    return middlewareRedirect(request, pathOf(url));
   }
 
   if (
@@ -97,7 +98,7 @@ export async function middleware(request: NextRequest) {
   ) {
     const url = request.nextUrl.clone();
     url.pathname = "/login";
-    return NextResponse.redirect(url);
+    return middlewareRedirect(request, pathOf(url));
   }
 
   return supabaseResponse;

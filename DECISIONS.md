@@ -633,3 +633,8 @@ The entry above was a misread. CEO: remove the filter; "action is the proof". A 
 - **Claude's choices:** green stays for "done" only; no grid behind long reading; the admin gets the colors but keeps its white top bar; the sidebar's blue runs to the window's edge on wide screens.
 - **Rejected:** an all-blue "done" state (finished steps stop standing out).
 - **Emails (CEO, same day):** moved to the same palette, colors only.
+
+## 2026-12-21 · Portal on www.heyrupert.com; Cal.com in Rupert blue
+- **Decided (CEO):** clients sign in at heyrupert.com, not `hey-rupert-portal.vercel.app`; the booking calendar uses Rupert blue.
+- **How (Claude):** no DNS or settings change. The site already passed `/portal`, `/admin`, `/auth`, `/api` and `/_next` to the portal; `/login` was redirected to vercel.app, and the portal's middleware built its redirects from its own host, so www visitors ended up on vercel.app. Now `/login` passes through, the header's Login link is `https://heyrupert.com/login` (bare domain because the dist audit takes www links for site pages), and portal redirects are path-only. `NEXT_PUBLIC_PORTAL_URL` is unset, so emails and webhooks already used www.
+- **Rejected:** a `portal.heyrupert.com` subdomain (DNS and Supabase settings for no gain over the pass-through that already existed); loosening the shared seo-core audit for `/login`.

@@ -258,7 +258,7 @@ Last updated: 2026-12-21 (Blueprint redesign, branch `blueprint-rebrand`). Befor
 - `site`: Astro 5, Tailwind 4, content collections in `src/content.config.ts` (`articles` with ~45 files, `services`, `team`). Site config is in `src/config/site.ts`.
 - `portal`: Next 14 App Router, Tailwind 3, Supabase via `@supabase/ssr`. Clients are in `portal/lib/supabase/{client,server,admin}.ts`, auth and role gating in `portal/middleware.ts`.
 - Shared: `seo-core` pinned as `github:DoriFussmann/seo-core#v1.11.1`. It is used in `astro.config.mjs` (sitemap, rehype/remark), `scripts/audit-dist.ts` and `site/middleware.js`.
-- Hosting: Vercel, as two projects. The site's production environment is `Production – hey-rupert-site`, and the portal is at `hey-rupert-portal.vercel.app`.
+- Hosting: Vercel, as two projects. The site's production environment is `Production – hey-rupert-site`, and the portal is at `hey-rupert-portal.vercel.app`. Clients use it on **www.heyrupert.com** (since 2026-12-21): the site's `vercel.json` passes `/login`, `/portal`, `/admin`, `/auth`, `/api`, `/_next` and `/rupert.png` through to the portal. The portal's redirects are path-only (`lib/path-redirect.ts`; middleware hands them to `/auth/go`, since Next only allows full addresses in middleware) so visitors stay on www. The vercel.app address still works. Signing in on www is a separate session from vercel.app (cookies are per address).
 
 ## How to build / check
 | Where | Command | Notes |

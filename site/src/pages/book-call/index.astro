@@ -171,6 +171,15 @@ const lenses = [
   if (embed instanceof HTMLElement && calendarUrl) {
     ensureCal();
     window.Cal?.("init", { origin: "https://cal.com" });
+    // Rupert blue for the selected day, buttons and links.
+    window.Cal?.("ui", {
+      theme: "light",
+      cssVarsPerTheme: {
+        light: { "cal-brand": "#2C4A6E", "cal-brand-emphasis": "#1F3856", "cal-brand-text": "#FFFFFF" },
+        dark: { "cal-brand": "#2C4A6E", "cal-brand-emphasis": "#1F3856", "cal-brand-text": "#FFFFFF" },
+      },
+      styles: { branding: { brandColor: "#2C4A6E" } },
+    });
     window.Cal?.("inline", {
       elementOrSelector: embed,
       calLink: new URL(calendarUrl).pathname.replace(/^\/+|\/+$/g, ""),
