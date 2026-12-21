@@ -5,7 +5,7 @@ Last updated: 2026-12-21 (Blueprint redesign, branch `blueprint-rebrand`). Befor
 
 ## Blueprint redesign (CEO, 2026-12-21, branch `blueprint-rebrand`)
 - **What:** the login's blue, light and 48px grid across the public site, client portal and admin. Colors only: no wording, layout, font or logic change. Palette and rules: top of the palette section in `Design Guide.md`.
-- **Portal:** color values are CSS variables in `portal/app/globals.css` (`--c-*`), read by `tailwind.config.ts`. `.bp-nav` (sidebar) redefines them as light-on-blue, so nav components need no blue-specific classes. `.bp-hero` is the "Live" banner. On screens over 1160px the sidebar's blue runs to the window's edge.
+- **Portal:** color values are CSS variables in `portal/app/globals.css` (`--c-*`), read by `tailwind.config.ts`. `.bp-nav` (sidebar) redefines them as light-on-blue, so nav components need no blue-specific classes. `.bp-hero` is the "Live" banner.
 - **Site:** values in `site/tailwind.config.mjs`; the blueprint rules are at the end of `site/src/styles/global.css` (`.bp-band` = full-width panel behind a centered section). `og-default.png` is redrawn from the svg.
 - **Newsletter:** the admin's site preview and the public confirm/unsubscribe page follow the new colors. Emails (`lib/email-html.ts`, `lib/newsletter/send.ts`, `lib/investor-list-email.ts`, `lib/prospects/core.ts`) use the same palette.
 - **Checked:** see the PR. Admin pages that need live data were not seen filled in.
