@@ -7,7 +7,8 @@ import { stopReasonLabel } from "@/lib/outreach/stop";
 import { formatDateTime } from "@/lib/format";
 import { getPortalSetup } from "@/lib/portal-setup";
 import { StopCampaignCard } from "@/app/portal/live-campaign/stop-campaign-card";
-import { clockIn, isWeekendDay, localDate } from "@/lib/outreach/live";
+import { clockIn, EASTERN, isWeekendDay, localDate } from "@/lib/outreach/live";
+import { returnDate } from "@/lib/outreach/evening-email";
 import { DaySummaryCard } from "@/components/day-summary-card";
 import { clientAnalytics, loadCampaignData } from "@/lib/outreach/analytics-server";
 import { daySummary, rangeFrom } from "@/lib/outreach/day-summary";
@@ -26,6 +27,15 @@ import { softLaunchReleased } from "@/lib/outreach/soft-launch-story-server";
 export const dynamic = "force-dynamic";
 
 const note = "rounded-card border border-border bg-surface px-lg py-md text-body-sm text-muted";
+
+const BACK_DAY = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
+
+/** The client's note for Rupert's holiday break: festive, when sending starts again, and no charge for the break. */
+function holidayNote(note: string | null, stoppedAt: string) {
+  const back = returnDate([note], localDate(stoppedAt, EASTERN));
+  const when = back?.exact ? `on ${BACK_DAY.format(new Date(`${back.day}T12:00:00Z`))}` : "in the new year";
+  return `Ho ho ho! 🎄 Your campaign is taking a holiday break, so no emails go out over the holidays. We're back to sending ${when}. You won't be charged for the break. Happy holidays from all of us at Rupert!`;
+}
 
 export default async function LiveCampaignPage({
   searchParams,
@@ -112,7 +122,11 @@ export default async function LiveCampaignPage({
           (about a minute).
         </p>
       ) : null}
-      {stopState?.stoppedAt ? (
+      {stopState?.stoppedAt && stopState.stop?.reason === "holiday" ? (
+        <p role="status" className="mb-lg rounded-card border border-primary bg-surface px-lg py-md text-body-sm text-heading">
+          {holidayNote(stopState.stop.note, stopState.stoppedAt)}
+        </p>
+      ) : stopState?.stoppedAt ? (
         <p role="status" className="mb-lg rounded-card border border-error bg-surface px-lg py-md text-body-sm text-heading">
           The campaign is stopped{stopState.stop ? ` (${stopState.stop.by === "client" ? "by you" : "by Rupert"}, ${formatDateTime(stopState.stoppedAt)})` : ` since ${formatDateTime(stopState.stoppedAt)}`}. No
           emails are going out.{stopState.stop ? ` Reason: ${stopReasonLabel(stopState.stop.reason)}.` : ""} Only Rupert can start it again.

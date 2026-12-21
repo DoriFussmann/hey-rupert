@@ -12,6 +12,10 @@ test("a stop needs a reason from the list; only Other needs a note", () => {
   assert.deepEqual(checkStop({ reason: undefined, note: undefined }), { ok: false, error: "Choose a reason." });
   assert.equal(checkStop({ reason: "explain_later", note: "x".repeat(STOP_NOTE_MAX + 1) }).ok, false);
   assert.equal(DEFAULT_STOP_REASON, "explain_later");
+  // The holiday break is Rupert's only.
+  assert.deepEqual(checkStop({ reason: "holiday", note: "" }), { ok: false, error: "Choose a reason." });
+  assert.deepEqual(checkStop({ reason: "holiday", note: "Back Jan 4" }, "admin"), { ok: true, reason: "holiday", note: "Back Jan 4" });
+  assert.equal(stopReasonLabel("holiday"), "Holiday break");
 });
 
 test("a stop in words", () => {

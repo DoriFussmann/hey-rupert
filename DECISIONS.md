@@ -642,3 +642,7 @@ The entry above was a misread. CEO: remove the filter; "action is the proof". A 
 ## 2026-12-21 — Sidebar blue stops at the sidebar
 - **Decision:** removed the rule that ran the sidebar's blue out to the window's left edge.
 - **Why:** on wide screens it made a ~700px blue block with the menu pushed to its right side (CEO flagged it). The space beside the centered page is page background again, as before the redesign.
+
+## 2026-12-21 — Holiday break instead of "stopped" on the client's page
+- **Decided (CEO):** the December pause reads as a holiday break to clients ("Ho ho ho!"), back to sending Mon Jan 4, 2027, with no charge for the break. Applies to Argentl, Dex World and Aegis360; Aegis360's return moves from Jan 15 to Jan 4.
+- **Decided (Claude):** a new admin-only stop reason rather than a special case per client, so the next holiday is one click; the return day lives in the stop note. Campaigns don't resume by themselves.
