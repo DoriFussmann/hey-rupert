@@ -162,7 +162,7 @@ export function CampaignSummaryView({
               <li key={p.fund} className="border-t border-border py-xs text-body-sm">
                 <span className="font-medium text-heading">{p.fund}</span>
                 {p.notNow ? <span className="text-muted"> · not now</span> : null}
-                <span className="text-secondary">{p.said ? `: “${p.said}”` : ""}</span>
+                <span className="text-secondary">{p.said ? `: “${p.said}”` : ": marked Passed by you"}</span>
               </li>
             ))}
           </ul>
