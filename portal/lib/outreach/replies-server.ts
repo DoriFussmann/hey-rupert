@@ -449,8 +449,13 @@ export async function decideReply(
   if (decision.visibility === "released") {
     await supabase.from("outreach_replies").update({ client_notified_at: null }).eq("id", id).neq("visibility", "released");
   }
-  const { data: row, error } = await supabase.from("outreach_replies").update(patch).eq("id", id).select("client_id, firm_id").maybeSingle();
+  const { data: row, error } = await supabase.from("outreach_replies").update(patch).eq("id", id).select("client_id, firm_id, message_id, received_at, auto_reply").maybeSingle();
   if (error) return { ok: false, error: error.message };
+  // A reply from another address wasn't written on the contact when it arrived: it is now that it counts.
+  if (patch.not_investor === false && row?.message_id && !row.auto_reply) {
+    const { error: marked } = await supabase.from("outreach_messages").update({ replied_at: row.received_at }).eq("id", row.message_id).is("replied_at", null);
+    if (marked) console.error(`Reply ${id}: the contact couldn't be marked replied: ${marked.message}`);
+  }
   // A changed label, or withholding the reply as someone else's mail, may stop the fund's other
   // contacts or let them go again.
   if ((patch.label || patch.visibility) && row?.firm_id) await syncFundStop(supabase, String(row.client_id), String(row.firm_id));

@@ -79,7 +79,7 @@ test("daySummary: a pass counts on the day its first email goes out once pushed,
   assert.equal(daySummary({ messages: fail, events: [], replies: [], timeZone: tz, period: wed }).checks.caught, 1);
 });
 
-import { stoppedFollowups } from "./day-summary.ts";
+import { stoppedFollowups, withCountedReplies } from "./day-summary.ts";
 
 test("stoppedFollowups: a follow-up due today that Instantly stopped on a reply Rupert didn't count", () => {
   // Dex, Dec 10, 2026: 15 first emails on Thu Dec 3, follow-up 7 days later; two leads got a "reply"
@@ -140,4 +140,11 @@ test("firstDayOf: the real first send beats the weekly push's planned day", () =
 test("deliveryPatch: a step-1 send records the first send", () => {
   assert.deepEqual(deliveryPatch("email_sent", "t", 1), { sent_at: "t", last_step: 1, first_sent_at: "t" });
   assert.deepEqual(deliveryPatch("email_sent", "t", 2), { sent_at: "t", last_step: 2 });
+});
+
+test("withCountedReplies: a reply from another address counts; the first one, never an automatic one", () => {
+  const messages = [{ id: "m1", replied_at: null }, { id: "m2", replied_at: "2026-12-01T00:00:00Z" }, { id: "m3", replied_at: null }];
+  const at = (message_id: string | null, day: string, auto = false) => ({ message_id, at: `${day}T12:00:00Z`, auto });
+  const out = withCountedReplies(messages, [at("m1", "2026-12-12"), at("m1", "2026-12-11"), at("m2", "2026-12-12"), at("m3", "2026-12-12", true), at(null, "2026-12-12")]);
+  assert.deepEqual(out.map((m) => m.replied_at), ["2026-12-11T12:00:00Z", "2026-12-01T00:00:00Z", null]);
 });
