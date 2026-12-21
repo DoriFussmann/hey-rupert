@@ -177,7 +177,7 @@ Not every service ties its pay to your raise. Some outreach and advisory service
 
 "I know success fees well; they're standard in banking. But investor outreach is a different professional service. We're responsible for identifying the right investors, matching, organizing and running the outreach. We're not the company, the product or the founders, and we don't control whether investors like the business or whether the valuation works. There's also proportionality: a company raises a few million dollars, and a success fee for outreach can run to tens of thousands. That doesn't reflect the work involved. So we charge for the work, the expertise and the execution. The outcome belongs to the company."
 
-If you're weighing the two models, compare the all-in cost at your expected raise size, and remember that a success fee keeps applying through the tail. Rupert's [pricing page](/pricing/) shows how one flat-fee model works.
+If you're weighing the two models, compare the all-in cost at your expected raise size, and remember that a success fee keeps applying through the tail. Rupert's [pricing page](/pricing/) shows how one flat-fee model works, and [fixed-fee fundraising advisory for pre-seed and seed founders](/fixed-fee-fundraising-advisory/) covers what it includes and the rounds it has closed.
 
 ---
 

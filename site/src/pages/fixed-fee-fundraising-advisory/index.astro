@@ -1,0 +1,375 @@
+---
+/**
+ * Service page for founders searching for a fixed-fee fundraising advisor with a track record
+ * (recommendation F003). Deliberately not in the header menu: it is reached from the footer,
+ * Pricing, Case Studies and related articles, and is in sitemap.xml and llms.txt.
+ *
+ * Facts here repeat other pages. If one changes, change it here too: fees and setup (Pricing),
+ * case figures (Case Studies), fund counts (Our Database), track record (home page FAQ).
+ */
+import { orgId } from "seo-core";
+import BaseLayout from "../../layouts/BaseLayout.astro";
+import CtaBanner from "../../components/CtaBanner.astro";
+import FaqBlock from "../../components/FaqBlock.astro";
+import { SITE_URL } from "../../config/site";
+import { absoluteUrl, sitePath } from "../../lib/url";
+
+const path = "/fixed-fee-fundraising-advisory/";
+const title = "Fixed-Fee Fundraising Advisory for Pre-Seed & Seed | Rupert";
+const description =
+  "Fixed-fee fundraising advisory for pre-seed and seed founders: a setup fee, then a flat monthly fee. No success fee, no equity. See the rounds it closed.";
+
+const glance = [
+  { value: "Setup fee", label: "One-time, covering two to four weeks of preparation" },
+  { value: "Flat monthly fee", label: "From go-live, month to month, cancel at any time" },
+  { value: "0%", label: "Success fee or share of your raise" },
+  { value: "No equity", label: "Rupert takes no stake in your company" },
+];
+
+const included = [
+  {
+    title: "Investor research",
+    body: "A list built for your company and your round, which you review and approve.",
+  },
+  {
+    title: "Narrative and messaging",
+    body: "The story investors will hear, and how it is told to each type of investor.",
+  },
+  {
+    title: "Expert feedback on your deck",
+    body: "A review of your deck and materials, with the fixes that matter most to investors, ranked.",
+  },
+  {
+    title: "Personalized outreach",
+    body: "Sent from your own inbox. Every critical email is written for the investor receiving it.",
+  },
+  {
+    title: "Follow-up and replies",
+    body: "Follow-up on a schedule, and replies sorted in your portal so you see the real interest.",
+  },
+  {
+    title: "Meeting preparation",
+    body: "The questions that investor is likely to ask, and the proof points that matter to them.",
+  },
+];
+
+const fitYes = [
+  "You're raising Pre-Seed, Seed or Series A for a venture-scale company",
+  "It's your first outside round, and you don't have an investor network",
+  "You have a product and early customers, and you're ready to raise",
+  "You want to know the fees before you commit",
+];
+
+const fitNo = [
+  "You want guaranteed meetings or funding",
+  "You want someone else to negotiate and close the round",
+  "You only want to pay if the round closes",
+];
+
+const stages = [
+  {
+    title: "Discovery & Strategy",
+    timing: "Setup · 2 to 4 weeks",
+    body: "Rupert learns the company and the round, shapes the narrative, reviews your materials and builds the investor list. You approve the list, the strategy and the messaging.",
+  },
+  {
+    title: "Campaign Launch",
+    timing: "From go-live",
+    body: "Outreach goes out from your own inbox, in waves, with follow-up on a schedule. You approve each critical email before it is sent.",
+  },
+  {
+    title: "Meetings & Momentum",
+    timing: "While the round is open",
+    body: "Rupert sorts the replies and prepares you for the meetings worth taking. You take the calls, and you negotiate and close the round.",
+  },
+];
+
+// Figures from the Case Studies page.
+const cases = [
+  {
+    id: "healthcare-seed",
+    round: "$2M Seed",
+    who: "First-time healthcare founder, US & Canada",
+    targeted: "50+",
+    time: "3 months",
+    result: "Closed in full",
+  },
+  {
+    id: "accessibility-pre-seed",
+    round: "$500K Pre-Seed",
+    who: "New accessibility product with two paying clients, Israel",
+    targeted: "150",
+    time: "6 months",
+    result: "Closed",
+  },
+  {
+    id: "veterinary-seed",
+    round: "$1.5M Seed",
+    who: "Veterinary care company buying its clinic, Sweden",
+    targeted: "Not published",
+    time: "4 months",
+    result: "Closed",
+  },
+  {
+    id: "sustainable-finance-series-a",
+    round: "$10M Series A",
+    who: "Sustainable-finance company reorganized before the raise, US",
+    targeted: "Not published",
+    time: "4 months",
+    result: "Closed in full",
+  },
+];
+
+const passes = [
+  {
+    title: "Funds that fit",
+    body: "Filtered by your stage, sector, geography, check size and type of financing.",
+  },
+  {
+    title: "Your competitors' investors",
+    body: "Your funded competitors, and the investors behind each of their rounds.",
+  },
+  {
+    title: "Funds that resemble them",
+    body: "The funds that look most like the investors already backing companies like yours.",
+  },
+];
+
+const faqs = [
+  {
+    question: "What does \"fixed fee\" mean at Rupert?",
+    answer:
+      "Two fees, both agreed before you commit: a one-time setup fee, and a flat monthly fee from go-live. Neither depends on whether you raise or how much. The total depends on how many months you run outreach, and you can stop at any time.",
+  },
+  {
+    question: "How much does it cost?",
+    answer:
+      "Rupert quotes both fees after a free consultation, because the scope depends on the company, the round and the size of the investor list. You'll know the setup fee and the monthly fee before you commit to anything.",
+  },
+  {
+    question: "Can Rupert help if I have no investor network and have never raised before?",
+    answer:
+      "Yes. The investor list comes from research, not from your contacts. In one published case, a first-time founder who had never raised before closed a $2M Seed round in three months, with more than 50 investors targeted.",
+  },
+  {
+    question: "Does Rupert make warm introductions to investors?",
+    answer:
+      "Rupert doesn't sell introductions. It finds the investors who fit and writes to them from your own inbox, in your name, so the relationship is yours from the first email.",
+  },
+  {
+    question: "How can I check Rupert's track record before I commit?",
+    answer:
+      "Read the case studies, which give the round, stage, timeline and result for each raise, and ask for references, which are available on request. Clients are anonymous in the case studies at their request.",
+  },
+  {
+    question: "Is Rupert a broker-dealer or a placement agent?",
+    answer:
+      "No. Rupert is an investor outreach service. It charges for research, preparation and outreach, takes no percentage of the round, and doesn't negotiate or close it.",
+  },
+];
+
+const jsonLd: Record<string, unknown>[] = [
+  {
+    "@context": "https://schema.org",
+    "@type": "Service",
+    name: "Fixed-Fee Fundraising Advisory",
+    provider: { "@id": orgId(SITE_URL) },
+    serviceType: "Startup fundraising advisory and investor outreach",
+    description,
+    url: absoluteUrl(path),
+    areaServed: "Worldwide",
+    audience: {
+      "@type": "Audience",
+      audienceType: "Pre-Seed, Seed and Series A startup founders",
+    },
+  },
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    mainEntity: faqs.map((faq) => ({
+      "@type": "Question",
+      name: faq.question,
+      acceptedAnswer: { "@type": "Answer", text: faq.answer },
+    })),
+  },
+];
+---
+
+<BaseLayout title={title} description={description} canonicalPath={path} jsonLd={jsonLd}>
+  <main id="main-content" class="flex-1">
+    <section class="site-wrap pb-xl pt-2xl lg:pb-2xl lg:pt-3xl">
+      <p class="type-label">For pre-seed and seed founders</p>
+      <h1 class="type-h1 mt-md">Fixed-fee fundraising advisory.</h1>
+      <p class="type-body-lg mt-lg max-w-prose">
+        Rupert is a fixed-fee fundraising advisory and investor outreach
+        service for startup founders. You pay a setup fee, then a flat monthly
+        fee. There is no success fee and Rupert takes no equity. Rupert finds
+        the investors, writes the outreach and runs the follow-up, and you
+        approve the work before it goes out.
+      </p>
+      <ul class="glance-grid mt-2xl" aria-label="Fees at a glance">
+        {
+          glance.map((item) => (
+            <li class="experience-card experience-card--compact">
+              <p class="experience-card__value">{item.value}</p>
+              <p class="type-h4">{item.label}</p>
+            </li>
+          ))
+        }
+      </ul>
+      <p class="mt-2xl flex flex-wrap items-center gap-md">
+        <a class="btn-primary" href={sitePath("/book-call/")}>Book a Free Consultation</a>
+        <a class="btn-quiet" href="#track-record">See the track record</a>
+      </p>
+    </section>
+
+    <section class="site-wrap section-block rule" aria-labelledby="included-heading">
+      <p class="type-label">What's included</p>
+      <h2 id="included-heading" class="type-h2 mt-md">What the fees cover.</h2>
+      <ul class="step-grid mt-2xl">
+        {
+          included.map((item) => (
+            <li class="experience-card experience-card--compact">
+              <p class="experience-card__value">{item.title}</p>
+              <p class="type-h4">{item.body}</p>
+            </li>
+          ))
+        }
+      </ul>
+      <p class="type-body mt-xl max-w-prose">
+        Building or rebuilding a deck or a financial model isn't part of the
+        standard fees. If you want it, it's agreed separately. The
+        <a href={sitePath("/pricing/")}>pricing page</a> shows what falls under
+        setup and what falls under the monthly fee.
+      </p>
+    </section>
+
+    <section id="track-record" class="site-wrap section-block rule" aria-labelledby="record-heading">
+      <p class="type-label">Track record</p>
+      <h2 id="record-heading" class="type-h2 mt-md">Rounds that closed.</h2>
+      <p class="type-body mt-md max-w-prose">
+        <a href={sitePath("/about/")}>Dori Fussmann</a>, Rupert's founder, is a
+        former investment banker and the founder and former CEO of The Vets. As
+        a fractional CFO and advisor he has helped companies raise over $250m.
+        Rupert, launched in 2026, is the name that work now runs under.
+      </p>
+      <div class="compare-table mt-2xl">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Round</th>
+              <th scope="col">Company</th>
+              <th scope="col">Investors targeted</th>
+              <th scope="col">Start to close</th>
+              <th scope="col">Result</th>
+            </tr>
+          </thead>
+          <tbody>
+            {
+              cases.map((c) => (
+                <tr>
+                  <td><a href={`${sitePath("/case-studies/")}#${c.id}`}><strong>{c.round}</strong></a></td>
+                  <td>{c.who}</td>
+                  <td>{c.targeted}</td>
+                  <td>{c.time}</td>
+                  <td>{c.result}</td>
+                </tr>
+              ))
+            }
+          </tbody>
+        </table>
+      </div>
+      <p class="type-body mt-xl max-w-prose">
+        Some of these raises included work beyond the standard service, such as
+        rebuilding the financial model. Results depend on the company, the
+        round and the market. Clients stay anonymous, and references are
+        available on request.
+      </p>
+      <p class="mt-xl">
+        <a class="btn-quiet" href={sitePath("/case-studies/")}>Read all the case studies</a>
+      </p>
+    </section>
+
+    <section class="site-wrap section-block rule" aria-labelledby="fit-heading">
+      <p class="type-label">Who it's for</p>
+      <h2 id="fit-heading" class="type-h2 mt-md">First-time founders included.</h2>
+      <p class="type-body mt-md max-w-prose">
+        Rupert works with founders from Pre-Seed through Series A. You don't
+        need an investor network or a previous raise behind you. You do need a
+        company that is ready to raise.
+      </p>
+      <div class="fit-grid mt-2xl">
+        <div class="plan-card">
+          <p class="plan-card__label">A good fit if</p>
+          <ul class="fit-list">
+            {fitYes.map((line) => <li>{line}</li>)}
+          </ul>
+        </div>
+        <div class="plan-card plan-card--plain">
+          <p class="plan-card__label" style="color: #56667b">Not the right fit if</p>
+          <ul class="fit-list fit-list--no">
+            {fitNo.map((line) => <li>{line}</li>)}
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="site-wrap section-block rule" aria-labelledby="process-heading">
+      <p class="type-label">How it works</p>
+      <h2 id="process-heading" class="type-h2 mt-md">Three stages, with your approval before launch.</h2>
+      <ol class="step-grid mt-2xl">
+        {
+          stages.map((stage, index) => (
+            <li class="experience-card experience-card--compact">
+              <p class="step-card__step">Step {index + 1} · {stage.timing}</p>
+              <p class="experience-card__value">{stage.title}</p>
+              <p class="type-h4">{stage.body}</p>
+            </li>
+          ))
+        }
+      </ol>
+      <p class="type-body mt-xl max-w-prose">
+        Once outreach is live, expect to spend about one to two hours a week on
+        approvals, replies and preparation, plus the investor meetings.
+      </p>
+      <p class="mt-xl">
+        <a class="btn-quiet" href={sitePath("/how-it-works/")}>See the full process</a>
+      </p>
+    </section>
+
+    <section class="site-wrap section-block rule" aria-labelledby="investors-heading">
+      <p class="type-label">Reaching investors</p>
+      <h2 id="investors-heading" class="type-h2 mt-md">How Rupert finds investors when you don't know any.</h2>
+      <p class="type-body mt-md max-w-prose">
+        Rupert matches your company against a database of more than 10,000
+        equity and debt funds. More than 4,200 of them say they invest at
+        Pre-Seed, Seed or Series A. The matching runs in three passes, a person
+        reviews the result, and you approve the final list.
+      </p>
+      <ol class="step-grid mt-2xl">
+        {
+          passes.map((pass, index) => (
+            <li class="experience-card experience-card--compact">
+              <p class="step-card__step">Pass {index + 1}</p>
+              <p class="experience-card__value">{pass.title}</p>
+              <p class="type-h4">{pass.body}</p>
+            </li>
+          ))
+        }
+      </ol>
+      <p class="type-body mt-xl max-w-prose">
+        Outreach then goes out from your own inbox, so every reply comes to you
+        and every investor relationship stays yours.
+      </p>
+      <p class="mt-xl flex flex-wrap items-center gap-md">
+        <a class="btn-primary" href={sitePath("/book-call/")}>Book a Free Consultation</a>
+        <a class="btn-quiet" href={sitePath("/database/")}>See the investor database</a>
+      </p>
+    </section>
+
+    <section class="site-wrap section-block rule" aria-labelledby="faq-heading">
+      <FaqBlock faqs={faqs} bordered={false} />
+    </section>
+  </main>
+  <CtaBanner />
+</BaseLayout>
