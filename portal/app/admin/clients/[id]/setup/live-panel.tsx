@@ -564,6 +564,7 @@ export function LivePanel({ clientId }: { clientId: string }) {
                   </div>
                   {!live.pausedAt ? (
                     <StopCampaign
+                      admin
                       disabled={busy}
                       explain="No emails go out from the client's inbox, first emails or follow-ups, and no new contacts are added, until you click Resume. The client isn't emailed about it."
                       onStop={async (input) => {

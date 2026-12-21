@@ -1751,7 +1751,7 @@ export async function stopCampaign(
   by: StoppedBy,
   input: { reason: unknown; note: unknown },
 ): Promise<Result<{ reason: StopReason; note: string; at: string }>> {
-  const checked = checkStop(input);
+  const checked = checkStop(input, by);
   if (!checked.ok) return checked;
   const row = await loadLiveRow(supabase, clientId);
   if (!row.ok) return row;

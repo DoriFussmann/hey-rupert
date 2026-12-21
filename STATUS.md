@@ -336,6 +336,8 @@ There are no site lint, typecheck or test scripts, and no CI build workflow.
 - Numbers on this page are Inter (a wrapper overrides `.font-mono`); admin pages keep IBM Plex Mono.
 - Code: `components/live-view-toggle.tsx`, `components/pipeline-board.tsx`, `components/day-summary-card.tsx`.
 
+- **Holiday break (2026-12-21):** an admin-only stop reason `holiday` ("Holiday break", `ADMIN_STOP_REASONS` in `stop.ts`; the client's Stop button never offers it). The client's Live Campaign page then shows a festive note instead of the red "stopped" box: back to sending on the day read from the stop note ("Back Jan 4", `returnDate`), else "in the new year", and no charge for the break. Billing is by hand (no automatic invoices), so "no charge" means don't invoice the break. Resuming stays manual.
+
 ## Day done email (since 2026-12-02)
 - **Layout since 2026-12-21 (`evening-email.ts`):** DECIDE (bounce rate, a client's stop, a restart coming up, replies to review), FIX (inbox, shortfall, Daily Check, jobs), CHASE (released replies labelled interested / question / other that the client hasn't opened a day later, for 30 days), TODAY, REPLIES SINCE THE LAST EMAIL, TO DATE (per investor: first emails that arrived, and investors who replied), PAUSED. Empty sections are left out.
   - **Bounces:** a decision from 10% of first emails and 3 bounces over the last 3 sending days with 10+ first emails, shown against the rate before; causes from Instantly's reason (often absent: "no reason given"). Per-fund detail is on the client's analytics page.

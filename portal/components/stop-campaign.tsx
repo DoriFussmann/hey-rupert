@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { DEFAULT_STOP_REASON, STOP_NOTE_MAX, STOP_REASONS, type StopReason } from "@/lib/outreach/stop";
+import { ADMIN_STOP_REASONS, DEFAULT_STOP_REASON, STOP_NOTE_MAX, STOP_REASONS, type StopReason } from "@/lib/outreach/stop";
 
 // The red Stop Campaign button, for the client (Live Campaign page) and for
 // Rupert (Go Live panel). One click opens the reason; the second stops it.
@@ -19,8 +19,11 @@ export function StopCampaign({
   disabled,
   explain,
   onStop,
+  admin = false,
 }: {
   disabled?: boolean;
+  /** Rupert's button: his own reasons too (a holiday break). */
+  admin?: boolean;
   /** What stopping does and who restarts it, in the reader's terms. */
   explain: string;
   onStop: (input: { reason: StopReason; note: string }) => Promise<{ ok: true } | { ok: false; error: string }>;
@@ -60,7 +63,7 @@ export function StopCampaign({
       <label className="mt-md block text-secondary">
         Reason
         <select className={field} value={reason} disabled={stopping} onChange={(e) => setReason(e.target.value as StopReason)}>
-          {STOP_REASONS.map((option) => (
+          {(admin ? ADMIN_STOP_REASONS : STOP_REASONS).map((option) => (
             <option key={option.id} value={option.id}>
               {option.label}
             </option>
@@ -68,7 +71,7 @@ export function StopCampaign({
         </select>
       </label>
       <label className="mt-sm block text-secondary">
-        {reason === "other" ? "A few words on why" : "Anything to add (optional)"}
+        {reason === "other" ? "A few words on why" : reason === "holiday" ? 'When it is back ("Back Jan 4"): the client sees the day' : "Anything to add (optional)"}
         <textarea className={field} rows={3} maxLength={STOP_NOTE_MAX} value={note} disabled={stopping} onChange={(e) => setNote(e.target.value)} />
       </label>
       {problem ? (
