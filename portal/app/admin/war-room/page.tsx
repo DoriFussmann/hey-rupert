@@ -3,6 +3,7 @@ import Link from "next/link";
 import { AttentionHeadline, AttentionProvider, NeedsYou, Watching, type Waiting } from "@/app/admin/war-room/attention";
 import { readiness } from "@/app/admin/war-room/next-day";
 import { PlanNote } from "@/app/admin/war-room/plan-note";
+import { SummaryNote } from "@/app/admin/war-room/summary-note";
 import { StateIcon } from "@/app/admin/war-room/state-icon";
 import { CARD, CARD_HEAD, COUNT, H2, NOTE, ROW, TABLE, TD, THEAD_ROW, TH } from "@/app/admin/war-room/ui";
 import { WarRoomGrid } from "@/app/admin/war-room/war-room-grid";
@@ -175,6 +176,9 @@ export default async function WarRoomPage({ searchParams }: { searchParams?: { c
                     <span className="text-[#2D2D2D]">{laterDays(c) || "No sending days in the rest of the week."}</span>
                     <span className="block">
                       <PlanNote clientId={c.id} company={c.company} note={c.planNote} />
+                    </span>
+                    <span className="block">
+                      <SummaryNote clientId={c.id} company={c.company} note={c.summaryNote} />
                     </span>
                   </span>
                 </li>

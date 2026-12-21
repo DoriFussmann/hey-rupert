@@ -10,7 +10,9 @@ import { GoLiveView } from "@/app/portal/setup/go-live/go-live-view";
 import { LiveBanner } from "@/components/live-banner";
 import { LiveViewToggle, liveViewFrom, liveViewPath } from "@/components/live-view-toggle";
 import { CampaignAnalyticsView } from "@/components/campaign-analytics-view";
-import { PipelineBoard } from "@/components/pipeline-board";
+import { CampaignSummaryView } from "@/components/campaign-summary-view";
+import { campaignSummary } from "@/lib/outreach/campaign-summary";
+import { investorsReached } from "@/lib/outreach/evening-email";
 import { InboxView } from "@/app/portal/(live)/inbox/inbox-view";
 import { DaySummaryCard } from "@/components/day-summary-card";
 import { UpcomingDaysTable } from "@/components/upcoming-days-table";
@@ -201,7 +203,7 @@ function GoLivePage({ sample }: { sample: Sample }) {
 function LivePage({ sample, params }: { sample: Sample; params: { view?: string; range?: string; tier?: string } }) {
   const base = tourHref("live");
   const view = liveViewFrom(params.view);
-  const { data, replies, tracker, upcoming, sendingNow } = sample.live;
+  const { data, replies, upcoming, sendingNow } = sample.live;
   const day = rangeFrom({}, data.today, data.launchDay, "day");
   const summary = day
     ? daySummary({
@@ -237,7 +239,19 @@ function LivePage({ sample, params }: { sample: Sample; params: { view?: string;
           </>
         ) : null}
         {view === "inbox" ? <InboxView replies={replies} readOnly /> : null}
-        {view === "tracker" ? <PipelineBoard funds={tracker} tier={Number(params.tier) || null} basePath={liveViewPath("tracker", base)} /> : null}
+        {view === "summary" ? (
+          <CampaignSummaryView
+            summary={campaignSummary({
+              replies: replies.inbox,
+              reached: investorsReached(data.events, data.settings.timezone),
+              meetingFirms: data.messages.filter((m) => m.meeting_at).map((m) => m.firm_id),
+              now: Date.parse(`${data.today}T20:00:00Z`),
+            })}
+            note={"Answer interested funds within a day: replies cool fast.\nA fund that says \"not now\" is worth a short update when your numbers move."}
+            inboxHref={liveViewPath("inbox", base)}
+            readOnly
+          />
+        ) : null}
       </section>
       {day && summary ? (
         <DaySummaryCard summary={summary} dayLabel={day.label} live={day.to === data.today && sendingNow} isToday={day.to === data.today} />

@@ -27,7 +27,7 @@ export async function stopCampaignAction(input: { reason: string; note: string }
   return { ok: true };
 }
 
-/** The client marks what they did with a reply in their Investor Inbox: replied, meeting booked, closed, or back to "to handle". */
+/** The client sets where a fund stands (Investor Inbox or Campaign Summary): To Reply through Term Sheet, or Passed. */
 export async function setReplyStatusAction(replyId: string, status: ClientReplyStatus): Promise<{ ok: true } | { ok: false; error: string }> {
   const access = await requirePortalService();
   if (!access.ok) return access;

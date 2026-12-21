@@ -484,6 +484,11 @@ export async function bouncedContacts(supabase: ServiceClient) {
 
 export type ClientReply = {
   id: string;
+  firm_id: string;
+  /** Rupert's label as stored ("interested", "pass"…); `label` is its text. */
+  label_key: string | null;
+  /** When the client last set its status; null: never. */
+  status_at: string | null;
   /** Who wrote the reply. */
   investor: string;
   fund: string;
@@ -545,6 +550,9 @@ export async function clientRepliesFor(supabase: ServiceClient, clientId: string
     const message = released && row.message_id ? sentRows.get(String(row.message_id)) : undefined;
     (released ? inbox : other).push({
       id: String(row.id),
+      firm_id: str(row.firm_id, 200),
+      label_key: row.label ? String(row.label) : null,
+      status_at: row.client_status_at ? String(row.client_status_at) : null,
       // Who wrote it: a colleague may have answered for the contact Rupert emailed.
       investor: str(row.sender_name, 200) || (senderEmail !== lead ? senderEmail : str(row.person_name, 200) || lead),
       fund: str(row.fund_name, 300),
@@ -597,17 +605,19 @@ export async function setClientReplyStatus(supabase: ServiceClient, clientId: st
   if (!reply) return { ok: false, error: "Reply not found." };
   if (reply.client_status === status) return { ok: true, value: null };
   const now = new Date().toISOString();
+  const meetingOrLater = (s: unknown) => s === "meeting" || s === "due_diligence" || s === "term_sheet";
   const saved = await supabase
     .from("outreach_replies")
-    .update({ client_status: status, client_status_at: now, client_read_at: now })
+    // Moving within meeting-or-later keeps the time the meeting was marked, so a later undo still finds it.
+    .update({ client_status: status, client_status_at: meetingOrLater(status) && meetingOrLater(reply.client_status) && reply.client_status_at ? reply.client_status_at : now, client_read_at: now })
     .eq("id", id)
     .eq("client_id", clientId)
     .eq("visibility", "released");
   if (saved.error) return { ok: false, error: saved.error.message };
   if (reply.message_id) {
-    if (status === "meeting") {
+    if (meetingOrLater(status)) {
       await supabase.from("outreach_messages").update({ meeting_at: now }).eq("id", reply.message_id).eq("client_id", clientId).is("meeting_at", null);
-    } else if (status !== "closed" && reply.client_status === "meeting" && reply.client_status_at) {
+    } else if (status !== "closed" && meetingOrLater(reply.client_status) && reply.client_status_at) {
       // Back to "to handle" or "I replied": the meeting was marked by mistake. Closed keeps it: it happened.
       await supabase.from("outreach_messages").update({ meeting_at: null }).eq("id", reply.message_id).eq("client_id", clientId).eq("meeting_at", reply.client_status_at);
     }

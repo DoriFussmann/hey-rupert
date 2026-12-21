@@ -6,20 +6,21 @@ import { LiveViewLinks } from "@/components/live-view-links";
 // thousand contacts that was eight full loads of the page at once, each
 // slowing the others and the page the person actually asked for.
 
-// The toggle beside the "Live Campaign" title: Campaign Analytics, Investor Inbox or Engagement
-// Tracker. The chosen one shows right under the Live banner. The links are in `live-view-links`
+// The toggle beside the "Live Campaign" title: Campaign Analytics, Investor Inbox or Campaign
+// Summary (which replaced the Engagement Tracker on 2026-12-21; ?view=tracker opens it). The chosen one shows right under the Live banner. The links are in `live-view-links`
 // (a client component, so a click is answered at once); the names and paths stay here for the server.
 
 export const LIVE_VIEWS = [
   { value: "analytics", label: "Campaign Analytics" },
   { value: "inbox", label: "Investor Inbox" },
-  { value: "tracker", label: "Engagement Tracker" },
+  { value: "summary", label: "Campaign Summary" },
 ] as const;
 
 export type LiveView = (typeof LIVE_VIEWS)[number]["value"];
 
 export function liveViewFrom(value: string | string[] | undefined): LiveView {
-  const asked = Array.isArray(value) ? value[0] : value;
+  const raw = Array.isArray(value) ? value[0] : value;
+  const asked = raw === "tracker" ? "summary" : raw;
   return LIVE_VIEWS.find((v) => v.value === asked)?.value ?? "analytics";
 }
 

@@ -107,6 +107,20 @@ export async function savePlanNoteAction(clientId: string, note: string): Promis
   return { ok: true };
 }
 
+/** Saves Rupert's "Worth Knowing" note, shown to the client on their Campaign Summary (one point per line); empty clears it. */
+export async function saveSummaryNoteAction(clientId: string, note: string): Promise<ActionResult> {
+  await requireAdmin();
+  if (!isServiceRoleConfigured()) return { ok: false, error: "The War Room needs the service role key." };
+  const id = text(clientId, 64);
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return { ok: false, error: "Unknown client." };
+  const value = text(note, 1500).trim();
+  const { error } = await createServiceClient().from("outreach_campaigns").update({ summary_note: value || null }).eq("client_id", id);
+  if (error) return { ok: false, error: /summary_note/.test(error.message) ? "Run portal/supabase/campaign_summary.sql in Supabase first." : error.message };
+  revalidatePath("/admin/war-room");
+  revalidatePath("/portal/live-campaign");
+  return { ok: true };
+}
+
 // ---------------------------------------------------------------------------
 // This Week (the Send Day Guard): switch live clients' days off or back on.
 

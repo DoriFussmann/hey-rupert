@@ -18,15 +18,25 @@ import { isSupabaseConfigured } from "@/lib/env";
 import { LiveBanner } from "@/components/live-banner";
 import { LiveViewToggle, liveViewFrom, liveViewPath } from "@/components/live-view-toggle";
 import { CampaignAnalyticsView } from "@/components/campaign-analytics-view";
-import { PipelineBoard } from "@/components/pipeline-board";
+import { CampaignSummaryView } from "@/components/campaign-summary-view";
+import { campaignSummary } from "@/lib/outreach/campaign-summary";
+import { investorsReached } from "@/lib/outreach/evening-email";
 import { InboxView } from "@/app/portal/(live)/inbox/inbox-view";
-import { clientLiveData, clientRepliesFor } from "@/lib/outreach/replies-server";
+import { clientRepliesFor } from "@/lib/outreach/replies-server";
 import { isLiveUnlocked } from "@/lib/checklists";
 import { softLaunchReleased } from "@/lib/outreach/soft-launch-story-server";
 
 export const dynamic = "force-dynamic";
 
 const note = "rounded-card border border-border bg-surface px-lg py-md text-body-sm text-muted";
+
+/** Rupert's "Worth Knowing" note for the client (null: none, or the column isn't there yet). */
+async function loadSummaryNote(supabase: ReturnType<typeof createServiceClient>, clientId: string): Promise<string | null> {
+  const { data, error } = await supabase.from("outreach_campaigns").select("summary_note").eq("client_id", clientId).maybeSingle();
+  if (error || !data) return null;
+  const value = (data as { summary_note?: unknown }).summary_note;
+  return typeof value === "string" && value.trim() ? value : null;
+}
 
 const BACK_DAY = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
 
@@ -53,14 +63,14 @@ export default async function LiveCampaignPage({
     supabase && client ? loadStopState(supabase, client.id) : null,
     getPortalSetup(),
     // Only the chosen view's data is loaded.
-    supabase && client && view === "inbox" ? clientRepliesFor(supabase, client.id) : { inbox: [], other: [] },
+    supabase && client && (view === "inbox" || view === "summary") ? clientRepliesFor(supabase, client.id) : { inbox: [], other: [] },
   ]);
   // A failed read leaves each loader to read (and report) for itself, as before.
   const messages = messagesRead?.ok ? messagesRead.value : undefined;
-  const [upcoming, campaign, tracker, softLaunchOpen] = await Promise.all([
+  const [upcoming, campaign, summaryNote, softLaunchOpen] = await Promise.all([
     supabase && client ? loadUpcoming(supabase, client.id, messages) : null,
     supabase && client ? loadCampaignData(supabase, client.id, messages) : null,
-    supabase && client && view === "tracker" ? clientLiveData(supabase, client.id, messages) : null,
+    supabase && client && view === "summary" ? loadSummaryNote(supabase, client.id) : null,
     supabase && client ? softLaunchReleased(supabase, client.id) : false,
   ]);
   const next = upcoming?.ok ? upcoming.value : null;
@@ -154,8 +164,20 @@ export default async function LiveCampaignPage({
             </p>
           ) : null}
           {view === "inbox" ? <InboxView replies={replies} readOnly={viewAs} /> : null}
-          {view === "tracker" ? (
-            <PipelineBoard funds={tracker?.funds ?? []} tier={Number(searchParams?.tier) || null} basePath={liveViewPath("tracker")} />
+          {view === "summary" && data ? (
+            <CampaignSummaryView
+              summary={campaignSummary({
+                replies: replies.inbox,
+                reached: investorsReached(data.events, data.settings.timezone),
+                meetingFirms: data.messages.filter((m) => m.meeting_at).map((m) => m.firm_id),
+                now: Date.now(),
+              })}
+              note={summaryNote}
+              inboxHref={liveViewPath("inbox")}
+              readOnly={viewAs}
+            />
+          ) : view === "summary" ? (
+            <p className={note}>{campaign && !campaign.ok ? "The summary couldn't load. Rupert has been told." : "Your summary starts once your campaign is live."}</p>
           ) : null}
         </section>
       ) : null}

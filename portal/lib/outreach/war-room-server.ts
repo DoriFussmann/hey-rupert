@@ -61,6 +61,8 @@ export type WarRoomClient = {
   nextDay: { day: string; firsts: number; loaded: number; followups: number; cap: number; ready: number } | null;
   /** Rupert's note on the client's plan ("December wave of 39 funds, pause from Dec 18"): planned gaps aren't alarms. */
   planNote: string | null;
+  /** Rupert's "Worth Knowing" note on the client's Campaign Summary. */
+  summaryNote: string | null;
   health: ClientHealth;
 };
 
@@ -321,6 +323,7 @@ function liveClient(input: {
     remaining,
     nextDay: next ? { day: next.day, firsts: next.firsts, loaded: next.loaded, followups: next.followups, cap: next.cap, ready: waiting.filter((m) => m.send_check === "pass").length } : null,
     planNote,
+    summaryNote: s(campaign.summary_note)?.trim() || null,
     health,
     line: `Live ${shortDay(data.launchDay)} · ${sendingDay > 0 ? `sending day ${sendingDay}` : `starts ${shortDay(startDay)}`} · ${cap} a day`,
     numbers: [

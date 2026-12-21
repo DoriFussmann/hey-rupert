@@ -850,6 +850,9 @@ export function sampleLive(now: number, matching: Pick<SampleMatching, "funds" |
       const sentList = sentEmails(r.c);
       return {
         id: `reply-${r.c.id}`,
+        firm_id: r.c.fund.firmId,
+        label_key: r.label,
+        status_at: t.status === "new" ? null : r.at,
         investor: r.c.person,
         fund: r.c.fund.name,
         email: r.c.email,
@@ -874,6 +877,9 @@ export function sampleLive(now: number, matching: Pick<SampleMatching, "funds" |
     .filter((r) => r.visibility === "other")
     .map((r) => ({
       id: `reply-${r.message_id}`,
+      firm_id: "",
+      label_key: r.label,
+      status_at: null,
       investor: ruth?.person ?? "",
       fund: r.fund_name,
       email: r.lead_email,
