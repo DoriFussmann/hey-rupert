@@ -88,13 +88,17 @@ export async function confirmComparablesAction(runId: string, json: string): Pro
   return r.ok ? done(`Step 2 confirmed: ${r.value.inDatabase} in the database, ${r.value.new} new.`) : r;
 }
 
-export async function researchDealsAction(runId: string, limit: number): Promise<Out> {
+export async function researchDealsAction(runId: string, limit: number): Promise<Out & { left?: number }> {
   const a = await admin();
   if (!a.ok) return a;
   const r = await researchDeals(a.supabase, runId, a.actor, { limit: limit > 0 ? limit : undefined });
-  return r.ok
-    ? done(`${r.value.researched} companies researched, ${r.value.left} left · ${r.value.proposed.length} rounds proposed · $${r.value.usd.toFixed(2)} so far.${r.value.left ? " Press again to carry on." : ""}${r.value.failed.length ? ` Failed: ${r.value.failed.join("; ")}` : ""}`)
-    : r;
+  if (!r.ok) return r;
+  revalidatePath(PATH);
+  return {
+    ok: true,
+    left: r.value.left,
+    message: `${r.value.researched} companies researched, ${r.value.left} left · ${r.value.proposed.length} rounds proposed · $${r.value.usd.toFixed(2)} so far.${r.value.failed.length ? ` Failed: ${r.value.failed.join("; ")}` : ""}`,
+  };
 }
 
 export async function confirmDealsAction(runId: string, json: string): Promise<Out> {

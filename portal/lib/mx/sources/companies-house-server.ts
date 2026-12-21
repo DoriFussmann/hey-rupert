@@ -14,7 +14,11 @@ type Result<T> = { ok: true; value: T } | { ok: false; error: string };
 async function ch(path: string, key: string): Promise<Result<unknown>> {
   const res = await fetch(`${CH_API}${path}`, { headers: { Authorization: `Basic ${Buffer.from(`${key}:`).toString("base64")}`, Accept: "application/json" }, cache: "no-store" });
   if (res.status === 404) return { ok: true, value: { items: [] } };
-  if (!res.ok) return { ok: false, error: `Companies House answered ${res.status}.` };
+  if (!res.ok) {
+    // Show what Companies House says (never the key), so a refusal can be fixed.
+    const body = (await res.text().catch(() => "")).replace(/\s+/g, " ").slice(0, 160);
+    return { ok: false, error: `Companies House answered ${res.status}${body ? `: ${body}` : ""} (${path.split("?")[0].replace(/\/company\/[^/]+/, "/company/…")}).` };
+  }
   return { ok: true, value: await res.json().catch(() => ({})) };
 }
 

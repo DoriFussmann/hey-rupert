@@ -121,17 +121,33 @@ export function ComparablesStep({ runId, json, hasProposal }: { runId: string; j
 }
 
 export function DealsStep({ runId, json, hasProposal }: { runId: string; json: string; hasProposal: boolean }) {
-  const a = useAction();
-  const [limit, setLimit] = useState(5);
+  const [running, setRunning] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  // Researches every comparable, a few per request, until none is left (direct competitors first). Keep the page open.
+  const researchAll = async () => {
+    setRunning(true);
+    try {
+      for (let i = 0; i < 100; i += 1) {
+        const r = await researchDealsAction(runId, 0);
+        if (!r.ok) {
+          setMsg({ ok: false, text: r.error });
+          return;
+        }
+        setMsg({ ok: true, text: r.message });
+        if (!r.left) return;
+      }
+    } finally {
+      setRunning(false);
+    }
+  };
   return (
     <div className="space-y-md">
-      <div className="flex items-center gap-sm">
-        <input type="number" min={0} className="w-20 rounded-md border border-border px-sm py-xs text-body-sm" value={limit} onChange={(e) => setLimit(Number(e.target.value))} />
-        <span className="text-body-sm text-secondary">companies per press (direct competitors first; already researched ones are skipped; each press runs at most about 4 minutes)</span>
-        <button className={btn} disabled={a.pending} onClick={() => a.run(() => researchDealsAction(runId, limit))}>Research Rounds</button>
+      <div className="flex flex-wrap items-center gap-sm">
+        <button className={btn} disabled={running} onClick={researchAll}>{running ? "Researching… keep this page open" : "Research All Rounds"}</button>
+        <span className="text-body-sm text-secondary">Direct competitors first; companies already researched are skipped, so it can be pressed again after a stop.</span>
       </div>
-      {a.note}
-      {hasProposal && (
+      {msg && <p className={`text-body-sm ${msg.ok ? "text-secondary" : "text-red-700"}`}>{msg.text}</p>}
+      {hasProposal && !running && (
         <JsonStep
           label="Researched rounds: fix or remove rows, then confirm (writes to the Funds Database through Add a Deal and publishes this run's batches)"
           initial={json}
