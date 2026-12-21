@@ -115,7 +115,11 @@ export function isDebtRound(roundType: string | null) {
   return DEBT_ROUND.test(roundType ?? "");
 }
 
-export function filterFund(fund: Fund, client: ClientProfile, r: Resolvers): FilterResult {
+/**
+ * The fund filters. With `dealProof` (the fund was found through a comparable's
+ * round), sector always passes: the deal is the proof (CEO, 2026-12-20).
+ */
+export function filterFund(fund: Fund, client: ClientProfile, r: Resolvers, options: { dealProof?: boolean } = {}): FilterResult {
   const checks: Record<string, Check> = {};
 
   // Geography: covers at least one market. Blank fund geography = Global (passes).
@@ -126,7 +130,7 @@ export function filterFund(fund: Fund, client: ClientProfile, r: Resolvers): Fil
   }
 
   checks.stage = fund.stages.length === 0 ? "unknown" : r.stageIncludes(fund.stages, client.stage);
-  checks.sector = fund.sectors.length === 0 ? "unknown" : r.sectorIncludes(fund.sectors, client.sector);
+  checks.sector = options.dealProof ? "pass" : fund.sectors.length === 0 ? "unknown" : r.sectorIncludes(fund.sectors, client.sector);
 
   // Financing: equity client drops Debt-only; debt client keeps Debt and Equity & Debt.
   if (!fund.financingType) checks.financing = "unknown";
@@ -393,7 +397,7 @@ export function build(input: BuildInput): BuildResult {
   const check = (x: Candidate) => {
     const f = funds.get(x.firmId);
     if (!f) return;
-    x.filter = filterFund(f, client, input.resolvers);
+    x.filter = filterFund(f, client, input.resolvers, { dealProof: x.ways.some((w) => w.how === "deal") });
     x.excludedBy = excludedBy(f, input.exclusions);
   };
   cands.forEach(check);

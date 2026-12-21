@@ -83,6 +83,9 @@ test("filters: blank geography is Global; unknowns are flagged; debt-only droppe
   assert.equal(u.passed, true);
   assert.deepEqual(u.unknown, ["stage", "financing"]);
   assert.equal(filterFund(fund("X", { financingType: "Debt" }), client, resolvers).failedBy, "financing");
+  // Found through a comparable's deal: sector passes whatever the fund's sectors say.
+  assert.equal(filterFund(fund("X", { sectors: ["somewhere-else"] }), client, resolvers, { dealProof: true }).checks.sector, "pass");
+  assert.equal(filterFund(fund("X", { sectors: [] }), client, resolvers, { dealProof: true }).checks.sector, "pass");
   assert.equal(filterFund(fund("X", { investsInFunds: true }), client, resolvers).failedBy, "fund_of_funds");
   assert.equal(filterFund(fund("X", { chequeMinGbp: 5_000_000 }), { ...client, roundSizeGbp: 1_000_000 }, resolvers).failedBy, "cheque");
 });

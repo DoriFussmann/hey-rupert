@@ -617,3 +617,7 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
 ## 2026-12-20 — New engine: sector filter stays on for funds found through deals
 
 CEO said no to turning off the sector filter for funds found through comparables' deals. Funds whose sectors do not include the client's sector stay filtered out even when they backed a comparable. Rejected: no sector filter on deal-found funds.
+
+## 2026-12-20 — Correction: no sector filter for funds found through deals
+
+The entry above was a misread. CEO: remove the filter; "action is the proof". A fund that invested in a comparable passes the sector filter whatever its declared sectors. Siblings and co-investors keep the sector filter (no deal proves them). All other filters (geography, stage, financing, funds of funds, cheque) still apply to deal-found funds.
