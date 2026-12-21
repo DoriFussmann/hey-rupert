@@ -44,6 +44,8 @@ export type EveningClient = {
   firsts: number;
   followups: number;
   planned: number;
+  /** Same-day Swaps that went today: they fill a bounce's place, so they don't count toward `planned`. */
+  swapsSent: number;
   bounced: number;
   /** Today's bounces by cause. */
   bounceKinds: Record<BounceKind, number>;
@@ -51,7 +53,7 @@ export type EveningClient = {
   /** Follow-ups due today that Instantly stopped on a reply Rupert didn't count. */
   stopped: { person: string; fund: string }[];
   pendingReplies: number;
-  /** Investor replies since the last evening email (auto-replies left out). */
+  /** Investor replies since the last evening email (auto-replies left out), and those from another address accepted since. */
   replies: { fund: string; label: string | null }[];
   /** Replies passed to the client over a day ago that need an answer and that they haven't opened. */
   chase: { fund: string; label: string | null; day: string; summary: string }[];
@@ -160,26 +162,30 @@ function bounceText(c: EveningClient): string {
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const BACK = new RegExp(
   `\\b(?:[Bb]ack|[Rr]esum(?:e|es|ing)|[Rr]estart(?:s|ing)?|[Rr]eturn(?:s|ing)?)\\b[^.;\\n]{0,30}?\\b(${MONTHS.map((m) => (m.length > 3 ? `${m.slice(0, 3)}(?:${m.slice(3)})?` : m)).join("|")}|Sept)\\b\\.?(?:\\s+(\\d{1,2})(?:st|nd|rd|th)?(?!\\d))?(?:,?\\s+(\\d{4}))?`,
+  "g",
 );
 
+/** A date read with no year is only believed this close: further off, it was a date already past (a stale note). */
+const BACK_WITHIN_DAYS = 183;
+
 /**
- * When a paused campaign is due back, from the first note that says so: "back Jan 15", "Resume on
- * January 5, 2027", "back in January 2027" (only the month). With no year: the first such date from
- * the day it was paused.
+ * When a paused campaign is due back, from the first mention that makes sense: "back Jan 15", "Resume
+ * on January 5, 2027", "back in January 2027" (only the month). With no year: the first such date from
+ * the day it was paused, if within BACK_WITHIN_DAYS. A date before the pause is a stale note: skipped,
+ * so the pause counts as having no date (raised on Mondays) rather than staying quiet.
  */
 export function returnDate(notes: (string | null | undefined)[], pausedDay: string): ReturnDate | null {
-  for (const note of notes) {
-    const m = BACK.exec(note ?? "");
-    if (!m) continue;
+  const pausedYear = Number(pausedDay.slice(0, 4));
+  for (const m of notes.flatMap((note) => Array.from((note ?? "").matchAll(BACK)))) {
     const month = MONTHS.findIndex((name) => name.startsWith(m[1].slice(0, 3))) + 1;
     const exact = Boolean(m[2]);
     const at = (year: number) => `${year}-${String(month).padStart(2, "0")}-${String(exact ? Number(m[2]) : 1).padStart(2, "0")}`;
-    const pausedYear = Number(pausedDay.slice(0, 4));
     // A month on its own is still ahead while it lasts.
-    const passed = exact ? at(pausedYear) < pausedDay : at(pausedYear).slice(0, 7) < pausedDay.slice(0, 7);
-    const day = at(m[3] ? Number(m[3]) : passed ? pausedYear + 1 : pausedYear);
+    const passed = (day: string) => (exact ? day < pausedDay : day.slice(0, 7) < pausedDay.slice(0, 7));
+    const day = at(m[3] ? Number(m[3]) : passed(at(pausedYear)) ? pausedYear + 1 : pausedYear);
     const real = new Date(`${day}T12:00:00Z`);
     if (Number.isNaN(real.getTime()) || real.toISOString().slice(0, 10) !== day) continue;
+    if (passed(day) || (!m[3] && day > addDays(pausedDay, BACK_WITHIN_DAYS))) continue;
     return { day, exact };
   }
   return null;
@@ -242,8 +248,9 @@ export function clientDecisions(c: EveningClient, day: string): string[] {
 export function clientFixes(c: EveningClient): string[] {
   if (c.pause) return [];
   const out: string[] = [];
-  const sent = c.firsts + c.followups;
-  if (c.running.state !== "ok" && c.running.state !== "na") out.push(`Campaign: ${c.running.detail}`);
+  const sent = c.firsts + c.followups - c.swapsSent;
+  // "pending": held for the day on purpose (a holiday, a day turned off).
+  if (!["ok", "na", "pending"].includes(c.running.state)) out.push(`Campaign: ${c.running.detail}`);
   if (c.inbox.state !== "ok" && c.inbox.state !== "na") out.push(`Inbox: ${c.inbox.detail}`);
   if (c.off) return out;
   if (c.planned > 0 && sent < c.planned) out.push(`${num(sent)} of ${num(c.planned)} planned emails went out.`);

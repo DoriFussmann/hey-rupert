@@ -13,6 +13,7 @@ const client = (over: Partial<EveningClient> = {}): EveningClient => ({
   firsts: 10,
   followups: 5,
   planned: 15,
+  swapsSent: 0,
   bounced: 0,
   bounceKinds: { address: 0, firm: 0, unknown: 0 },
   trend: null,
@@ -116,6 +117,9 @@ test("what broke, one sentence each; nothing for a paused client", () => {
     "The daily limit is 17. Fix: Raise it to 30.",
   ]);
   assert.deepEqual(clientFixes(client({ ...over, pause: pause() })), []);
+  // Swaps don't hide a shortfall; a day held on purpose isn't one.
+  assert.deepEqual(clientFixes(client({ firsts: 30, followups: 0, planned: 30, bounced: 4, swapsSent: 4 })), ["26 of 30 planned emails went out."]);
+  assert.deepEqual(clientFixes(client({ off: "Off today", firsts: 0, followups: 0, running: { state: "pending", value: "Holiday", detail: "Paused for a holiday." } })), []);
   assert.deepEqual(clientFixes(client({ check: null })), ["Daily Check couldn't run."]);
   assert.deepEqual(clientFixes(client({ check: null, off: "Not a sending day", firsts: 0, followups: 0 })), []);
 });
@@ -155,6 +159,12 @@ test("return date read from the notes", () => {
   assert.equal(on("Back when the deck is ready, we may restart marketing"), null);
   assert.equal(on("back Feb 31"), null);
   assert.equal(on("pause from Dec 18"), null);
+  // Stale or loose notes: a past date never becomes next year's; a later mention or note still counts.
+  assert.equal(returnDate(["back Jan 5"], "2027-01-20"), null);
+  assert.equal(on("back Jan 5, 2026"), null);
+  assert.equal(on("Resume once the Nov 30 batch is reviewed"), null);
+  assert.deepEqual(on("Wave 2 resumes Dec 7, then holiday pause. Back Jan 5"), { day: "2027-01-05", exact: true });
+  assert.deepEqual(on("back Dec 1", "back Jan 5"), { day: "2027-01-05", exact: true });
 });
 
 test("quiet: every client paused and nothing happened; anything new sends it", () => {
