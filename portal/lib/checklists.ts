@@ -38,8 +38,8 @@ export const LIVE_ITEMS: PhaseItem<LiveStatusColumn>[] = [
   },
   {
     column: "engagement_tracker_status",
-    title: "Engagement Tracker",
-    href: "/portal/live-campaign?view=tracker",
+    title: "Campaign Summary",
+    href: "/portal/live-campaign?view=summary",
   },
 ];
 

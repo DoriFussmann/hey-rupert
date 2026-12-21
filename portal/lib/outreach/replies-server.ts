@@ -484,6 +484,9 @@ export async function bouncedContacts(supabase: ServiceClient) {
 
 export type ClientReply = {
   id: string;
+  firm_id: string;
+  /** Rupert's label as stored ("interested", "pass"…); `label` is its text. */
+  label_key: string | null;
   /** Who wrote the reply. */
   investor: string;
   fund: string;
@@ -545,6 +548,8 @@ export async function clientRepliesFor(supabase: ServiceClient, clientId: string
     const message = released && row.message_id ? sentRows.get(String(row.message_id)) : undefined;
     (released ? inbox : other).push({
       id: String(row.id),
+      firm_id: str(row.firm_id, 200),
+      label_key: row.label ? String(row.label) : null,
       // Who wrote it: a colleague may have answered for the contact Rupert emailed.
       investor: str(row.sender_name, 200) || (senderEmail !== lead ? senderEmail : str(row.person_name, 200) || lead),
       fund: str(row.fund_name, 300),
@@ -605,7 +610,8 @@ export async function setClientReplyStatus(supabase: ServiceClient, clientId: st
     .eq("visibility", "released");
   if (saved.error) return { ok: false, error: saved.error.message };
   if (reply.message_id) {
-    if (status === "meeting") {
+    const meetingOrLater = (s: unknown) => s === "meeting" || s === "due_diligence" || s === "term_sheet";
+    if (meetingOrLater(status)) {
       await supabase.from("outreach_messages").update({ meeting_at: now }).eq("id", reply.message_id).eq("client_id", clientId).is("meeting_at", null);
     } else if (status !== "closed" && reply.client_status === "meeting" && reply.client_status_at) {
       // Back to "to handle" or "I replied": the meeting was marked by mistake. Closed keeps it: it happened.

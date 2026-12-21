@@ -646,3 +646,8 @@ The entry above was a misread. CEO: remove the filter; "action is the proof". A 
 ## 2026-12-21 — Holiday break instead of "stopped" on the client's page
 - **Decided (CEO):** the December pause reads as a holiday break to clients ("Ho ho ho!"), back to sending Mon Jan 4, 2027, with no charge for the break. Applies to Argentl, Dex World and Aegis360; Aegis360's return moves from Jan 15 to Jan 4.
 - **Decided (Claude):** a new admin-only stop reason rather than a special case per client, so the next holiday is one click; the return day lives in the stop note. Campaigns don't resume by themselves.
+
+## 2026-12-21 — Campaign Summary replaces the Engagement Tracker
+- **Decided (CEO):** a Campaign Summary tab with the highlights since launch, the replies waiting on the founder, a mini CRM of funds that answered, why funds passed and a note from Rupert. Not the default tab; it sits last on the right. Headers in title case.
+- **Decided (Claude):** the CRM stage is the existing per-reply client status, widened (In Discussions, Due Diligence, Term Sheet) and relabelled, so the Inbox and the Summary never disagree; no separate table. "Worth Knowing" is written by Rupert in the War Room (no AI draft yet). Pass reasons are shown in the investors' own words, not categorised.
+- **Rejected:** a separate per-fund stage table (two sources of truth with the Inbox); AI-categorised pass reasons (unreliable on 6 replies; revisit with volume); listing funds that never answered.

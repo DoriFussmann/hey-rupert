@@ -1123,12 +1123,18 @@ export function asReplyVisibility(value: unknown): ReplyVisibility {
   return REPLY_VISIBILITIES.includes(value as ReplyVisibility) ? (value as ReplyVisibility) : "pending";
 }
 
-/** What the client did with a reply in their Investor Inbox. */
+/**
+ * Where a fund stands, set by the client on a reply (Investor Inbox and Campaign Summary, one value):
+ * the Campaign Summary's stages since 2026-12-21. "closed" reads Passed.
+ */
 export const CLIENT_REPLY_STATUSES = [
-  { value: "new", label: "To Handle" },
-  { value: "replied", label: "I Replied" },
-  { value: "meeting", label: "Meeting Booked" },
-  { value: "closed", label: "Closed" },
+  { value: "new", label: "To Reply" },
+  { value: "replied", label: "Emailed Back" },
+  { value: "in_discussions", label: "In Discussions" },
+  { value: "meeting", label: "Meeting" },
+  { value: "due_diligence", label: "Due Diligence" },
+  { value: "term_sheet", label: "Term Sheet" },
+  { value: "closed", label: "Passed" },
 ] as const;
 export type ClientReplyStatus = (typeof CLIENT_REPLY_STATUSES)[number]["value"];
 
