@@ -7,6 +7,12 @@ import { engineFor, latestRun, type RunRow } from "@/lib/mx/server";
 import { missingRequired } from "@/lib/mx/profile";
 import { BuildButton, ChoiceButton, ComparablesStep, DealsStep, EngineControls, ProfileStep, SourcesControls } from "./controls";
 import { techeuState } from "@/lib/mx/sources/techeu-server";
+import { loadTaxonomy } from "@/lib/taxonomy/server";
+import { sectorLists } from "@/lib/fdb/matching";
+import { supabaseRpc } from "@/lib/fdb/server";
+import { ComparablesMap, ComparablesTable, DealsReview, ProfileForm } from "./review";
+import type { ProposedComparable } from "@/lib/mx/research";
+import type { ProposedDeal } from "@/lib/mx/server";
 
 // The new matching engine, internal screens (Build Brief, section 4). Admin
 // only. Nothing here is shown to clients or sent: a client sees this engine's
@@ -105,6 +111,9 @@ export default async function NewEnginePage({ searchParams }: { searchParams: Pa
     }
     months = Array.from(byMonth.values()).sort((a, b) => a.month - b.month);
   }
+  const comps: ProposedComparable[] = run && Array.isArray(run.steps["2"]?.proposed) ? (run.steps["2"]!.proposed as ProposedComparable[]) : [];
+  const deals: ProposedDeal[] = run && Array.isArray(run.steps["3"]?.proposed) ? (run.steps["3"]!.proposed as ProposedDeal[]) : [];
+  const opts = run ? await reviewOptions(supabase) : null;
   const onList = candidates.filter((c) => c.rank);
   // Removed for a conflict = passed the filters and exclusions (bring back would put it on the list).
   const removed = candidates.filter((c) => !c.rank && c.conflict?.kind === "removed" && !c.excluded_by && !c.brought_back && !c.removed_by_client);
@@ -135,17 +144,34 @@ export default async function NewEnginePage({ searchParams }: { searchParams: Pa
           <div className={card}>
             <StepHead n="1" title="Profile" state={run.steps["1"]} />
             {missingRequired(run.profile).length > 0 && <p className="mb-sm text-body-sm text-red-700">Missing: {missingRequired(run.profile).join(", ")}</p>}
-            <ProfileStep runId={run.id} json={JSON.stringify(run.profile, null, 2)} />
+            {opts ? (
+              <ProfileForm runId={run.id} initial={run.profile} confirmed={run.steps["1"]?.status === "confirmed"} {...opts} />
+            ) : (
+              <p className="text-body-sm text-red-700">The taxonomy lists could not be read; use the JSON below.</p>
+            )}
+            <details className="mt-md"><summary className="cursor-pointer text-body-sm text-secondary">Advanced: edit as JSON</summary>
+              <ProfileStep runId={run.id} json={JSON.stringify(run.profile, null, 2)} />
+            </details>
           </div>
 
           <div className={card}>
             <StepHead n="2" title="Comparables" state={run.steps["2"]} />
-            <ComparablesStep runId={run.id} json={JSON.stringify(run.steps["2"]?.proposed ?? [], null, 2)} hasProposal={Array.isArray(run.steps["2"]?.proposed)} />
+            {comps.length > 0 && (
+              <>
+                <ComparablesTable key={JSON.stringify(comps).length} runId={run.id} initial={comps} verticals={opts?.verticals ?? []} confirmed={run.steps["2"]?.status === "confirmed"} />
+                <h3 className="mt-lg text-body font-semibold text-heading">Map</h3>
+                <ComparablesMap client={run.profile.company?.name ?? "Client"} comparables={comps} deals={deals} />
+              </>
+            )}
+            <details className="mt-md" open={comps.length === 0}><summary className="cursor-pointer text-body-sm text-secondary">{comps.length ? "Propose again, or edit as JSON" : "Propose"}</summary>
+              <ComparablesStep runId={run.id} json={JSON.stringify(run.steps["2"]?.proposed ?? [], null, 2)} hasProposal={Array.isArray(run.steps["2"]?.proposed)} />
+            </details>
           </div>
 
           <div className={card}>
             <StepHead n="3" title="The comparables' deals" state={run.steps["3"]} />
             <DealsStep runId={run.id} json={JSON.stringify(run.steps["3"]?.proposed ?? [], null, 2)} hasProposal={Array.isArray(run.steps["3"]?.proposed)} />
+            {deals.length > 0 && <div className="mt-md"><DealsReview key={deals.length} runId={run.id} initial={deals} confirmed={run.steps["3"]?.status === "confirmed"} /></div>}
             {(run.steps["3"]?.boards ?? []).length > 0 && (
               <div className="mt-md">
                 <h3 className="text-body font-semibold text-heading">Board Seats at Direct Competitors (SEC Form D, UK Companies House)</h3>
@@ -227,4 +253,23 @@ export default async function NewEnginePage({ searchParams }: { searchParams: Pa
       )}
     </div>
   );
+}
+
+/** The option lists for the Step 1 form and the Step 2 vertical picker (from the taxonomy). */
+async function reviewOptions(supabase: ReturnType<typeof createServiceClient>) {
+  try {
+    const [tax, lists] = await Promise.all([loadTaxonomy(supabase), sectorLists(supabaseRpc(supabase), "company")]);
+    if (!tax.ok) return null;
+    const nodes = Array.from(tax.value.nodes.values()).filter((n) => n.status === "active");
+    const sorted = (dim: string, kinds?: string[]) =>
+      nodes.filter((n) => n.dimension === dim && (!kinds || kinds.includes(n.kind))).sort((a, b) => a.sort - b.sort || a.label.localeCompare(b.label)).map((n) => ({ id: n.id, label: n.label }));
+    return {
+      sectors: lists.sectors.map((x) => ({ id: x.id, label: x.label })),
+      verticals: lists.verticals.filter((v) => v.status === "active").map((v) => ({ id: v.id, label: v.label, group: v.sector })).sort((a, b) => a.group.localeCompare(b.group) || a.label.localeCompare(b.label)),
+      stages: sorted("stage", ["stage"]),
+      geographies: sorted("geography"),
+    };
+  } catch {
+    return null;
+  }
 }
