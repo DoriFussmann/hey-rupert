@@ -104,7 +104,7 @@ export default async function LiveCampaignPage({
         </Link>
       ) : null}
       {inboxDownEmail ? (
-        <p role="alert" className="mb-lg max-w-prose rounded-card border border-error bg-surface px-lg py-md text-body-sm text-heading">
+        <p role="alert" className="mb-lg rounded-card border border-error bg-surface px-lg py-md text-body-sm text-heading">
           Your sending inbox {inboxDownEmail} is no longer connected, so no emails are going out.{" "}
           <Link prefetch={false} href="/portal/setup/go-live" className="text-primary underline underline-offset-2 hover:text-primary-hover">
             Reconnect it
@@ -113,7 +113,7 @@ export default async function LiveCampaignPage({
         </p>
       ) : null}
       {stopState?.stoppedAt ? (
-        <p role="status" className="mb-lg max-w-prose rounded-card border border-error bg-surface px-lg py-md text-body-sm text-heading">
+        <p role="status" className="mb-lg rounded-card border border-error bg-surface px-lg py-md text-body-sm text-heading">
           The campaign is stopped{stopState.stop ? ` (${stopState.stop.by === "client" ? "by you" : "by Rupert"}, ${formatDateTime(stopState.stoppedAt)})` : ` since ${formatDateTime(stopState.stoppedAt)}`}. No
           emails are going out.{stopState.stop ? ` Reason: ${stopReasonLabel(stopState.stop.reason)}.` : ""} Only Rupert can start it again.
         </p>

@@ -630,7 +630,7 @@ The entry above was a misread. CEO: remove the filter; "action is the proof". A 
 ## 2026-12-21 · Blueprint redesign across the site, portal and admin
 - **Decided (CEO):** the login screen's direction (blue `#2C4A6E`, blueprint grid) replaces the site's ink, brass and mint and the portal's sage. Approved on a side-by-side of ten pages, then "across the site". Font, sizes and no-bold stay.
 - **Includes:** a full blue home hero; the "Live" card in blue (it was a fixed green the CEO had picked); lighter colors for the rotating "AI Slop" words, for contrast on blue.
-- **Claude's choices:** green stays for "done" only; no grid behind long reading; the admin gets the colors but keeps its white top bar; the sidebar's blue runs to the window's edge on wide screens.
+- **Claude's choices:** green stays for "done" only; no grid behind long reading; the admin gets the colors but keeps its white top bar.
 - **Rejected:** an all-blue "done" state (finished steps stop standing out).
 - **Emails (CEO, same day):** moved to the same palette, colors only.
 
@@ -638,3 +638,7 @@ The entry above was a misread. CEO: remove the filter; "action is the proof". A 
 - **Decided (CEO):** clients sign in at heyrupert.com, not `hey-rupert-portal.vercel.app`; the booking calendar uses Rupert blue.
 - **How (Claude):** no DNS or settings change. The site already passed `/portal`, `/admin`, `/auth`, `/api` and `/_next` to the portal; `/login` was redirected to vercel.app, and the portal's middleware built its redirects from its own host, so www visitors ended up on vercel.app. Now `/login` passes through, the header's Login link is `https://heyrupert.com/login` (bare domain because the dist audit takes www links for site pages), and portal redirects are path-only. `NEXT_PUBLIC_PORTAL_URL` is unset, so emails and webhooks already used www.
 - **Rejected:** a `portal.heyrupert.com` subdomain (DNS and Supabase settings for no gain over the pass-through that already existed); loosening the shared seo-core audit for `/login`.
+
+## 2026-12-21 — Sidebar blue stops at the sidebar
+- **Decision:** removed the rule that ran the sidebar's blue out to the window's left edge.
+- **Why:** on wide screens it made a ~700px blue block with the menu pushed to its right side (CEO flagged it). The space beside the centered page is page background again, as before the redesign.
