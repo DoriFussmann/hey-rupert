@@ -31,16 +31,6 @@
       "permanent": true
     },
     {
-      "source": "/login",
-      "destination": "https://hey-rupert-portal.vercel.app/login",
-      "permanent": false
-    },
-    {
-      "source": "/login/",
-      "destination": "https://hey-rupert-portal.vercel.app/login",
-      "permanent": false
-    },
-    {
       "source": "/blog",
       "destination": "/articles/",
       "permanent": true
@@ -519,6 +509,10 @@
     {
       "source": "/auth/:path*",
       "destination": "https://hey-rupert-portal.vercel.app/auth/:path*"
+    },
+    {
+      "source": "/rupert.png",
+      "destination": "https://hey-rupert-portal.vercel.app/rupert.png"
     },
     {
       "source": "/_next/:path*",

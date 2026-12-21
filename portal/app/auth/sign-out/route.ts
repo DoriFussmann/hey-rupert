@@ -1,12 +1,12 @@
-import { NextResponse } from "next/server";
 import { isSupabaseConfigured } from "@/lib/env";
 import { createClient } from "@/lib/supabase/server";
+import { pathRedirect } from "@/lib/path-redirect";
 
-export async function POST(request: Request) {
+export async function POST() {
   if (isSupabaseConfigured()) {
     const supabase = createClient();
     await supabase.auth.signOut();
   }
 
-  return NextResponse.redirect(new URL("/login", request.url), { status: 302 });
+  return pathRedirect("/login", 302);
 }
