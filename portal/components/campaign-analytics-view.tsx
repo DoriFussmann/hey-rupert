@@ -9,8 +9,17 @@ import type { CampaignData, ClientAnalytics } from "@/lib/outreach/analytics-ser
 // page. `people`: show the investors' names under each fund (Rupert only; the
 // client sees funds, as on the Engagement Tracker).
 
-function dayLabel(day: string) {
-  return new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`));
+/** Sending days the Emails Sent per Day chart shows: enough to read the trend, few enough to fit a phone without scrolling. */
+const CHART_DAYS = 14;
+/** On a phone (below md), the last this many. */
+const CHART_DAYS_SMALL = 7;
+const WEEKDAY = new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone: "UTC" });
+const MONTH_DAY = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+
+/** ["Wed", "Dec 2"]: two short lines, so 14 labels fit under their bars. */
+function dayParts(day: string): [string, string] {
+  const at = new Date(`${day}T12:00:00Z`);
+  return [WEEKDAY.format(at), MONTH_DAY.format(at)];
 }
 
 function BreakdownTable({ title, first, rows }: { title: string; first: string; rows: AnalyticsRow[] }) {
@@ -72,7 +81,9 @@ export function CampaignAnalyticsView({
   header: ReactNode;
 }) {
   const { totals, tiers, types, daily } = view.analytics;
-  const max = Math.max(1, ...daily.map((d) => d.sent));
+  // The chart fits the card: the last CHART_DAYS sending days of the period.
+  const shown = daily.slice(-CHART_DAYS);
+  const max = Math.max(1, ...shown.map((d) => d.sent));
 
   // A count on each card, and under it the rate it is judged by. Opened and Replied are of delivered
   // emails; their footnotes are at the bottom of the page.
@@ -124,27 +135,28 @@ export function CampaignAnalyticsView({
       <section className="mt-lg rounded-card border border-border bg-surface px-lg py-lg">
         <div className="flex flex-wrap items-baseline justify-between gap-sm">
           <h2 className="text-h4">Emails Sent per Day</h2>
-          <p className="text-body-sm text-muted">First emails and follow-ups · weekdays, 9am–5pm Eastern</p>
+          <p className="text-body-sm text-muted">First emails and follow-ups · {daily.length > CHART_DAYS_SMALL ? <span className="md:hidden">last {CHART_DAYS_SMALL} sending days · </span> : null}{daily.length > CHART_DAYS ? <span className="hidden md:inline">last {CHART_DAYS} sending days · </span> : null}weekdays, 9am–5pm Eastern</p>
         </div>
         {daily.length === 0 ? (
           <p className="mt-sm text-body-sm text-muted">No sending days in this period yet.</p>
         ) : (
-          <div className="mt-md overflow-x-auto">
-            <div className="flex h-[170px] items-end gap-sm border-b border-border" style={{ minWidth: `${Math.max(320, daily.length * 44)}px` }}>
-              {daily.map((d) => (
-                <div key={d.day} className="flex h-full flex-1 flex-col items-center justify-end gap-xs">
-                  <span className="font-mono text-[12px] text-secondary">{d.sent}</span>
-                  <div className="w-full max-w-[44px] rounded-t bg-primary" style={{ height: `${Math.max(3, Math.round((d.sent / max) * 130))}px` }} />
+          // Bars and labels share a column each, so they always line up; never wider than the card.
+          <div className="mt-md flex items-end gap-xs sm:gap-sm">
+            {shown.map((d, i) => {
+              const [weekday, date] = dayParts(d.day);
+              return (
+                <div key={d.day} className={`min-w-0 flex-1 flex-col items-center ${i < shown.length - CHART_DAYS_SMALL ? "hidden md:flex" : "flex"}`}>
+                  <div className="flex h-[170px] w-full flex-col items-center justify-end gap-xs border-b border-border">
+                    <span className="font-mono text-[12px] text-secondary">{d.sent}</span>
+                    <div className="w-full max-w-[44px] rounded-t bg-primary" style={{ height: `${Math.max(3, Math.round((d.sent / max) * 130))}px` }} />
+                  </div>
+                  <span className="mt-xs text-center text-[11px] leading-tight text-muted">
+                    <span className="block">{weekday}</span>
+                    <span className="block whitespace-nowrap">{date}</span>
+                  </span>
                 </div>
-              ))}
-            </div>
-            <div className="mt-xs flex gap-sm" style={{ minWidth: `${Math.max(320, daily.length * 44)}px` }}>
-              {daily.map((d) => (
-                <span key={d.day} className="flex-1 whitespace-nowrap text-center text-[11px] text-muted">
-                  {dayLabel(d.day)}
-                </span>
-              ))}
-            </div>
+              );
+            })}
           </div>
         )}
       </section>
