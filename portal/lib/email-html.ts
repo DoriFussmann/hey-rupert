@@ -11,10 +11,10 @@ function escapeHtml(value: string) {
     .replace(/"/g, "&quot;");
 }
 
-const P_STYLE = "margin:0 0 16px;font-size:16px;line-height:1.6;color:#2D2D2D";
-const UL_STYLE = "margin:0 0 16px;padding-left:20px;font-size:16px;line-height:1.6;color:#2D2D2D";
+const P_STYLE = "margin:0 0 16px;font-size:16px;line-height:1.6;color:#2B3645";
+const UL_STYLE = "margin:0 0 16px;padding-left:20px;font-size:16px;line-height:1.6;color:#2B3645";
 const SUB_UL_STYLE = "margin:8px 0 0;padding-left:20px;list-style-type:circle";
-const LINK_STYLE = "color:#5C7A5E";
+const LINK_STYLE = "color:#2C4A6E";
 
 /** Escapes a line and turns each web address in it into a link. Punctuation after an address stays outside it. */
 function lineHtml(line: string) {
@@ -70,7 +70,7 @@ function blockHtml(lines: string[]) {
 /** A line that is only "///" opens or closes a framed section (the portal link in the welcome email). */
 const BOX_MARK = /^[ \t]*\/\/\/[ \t]*$/;
 
-const BOX_STYLE = "margin:0 0 16px;padding:16px 20px 0;border:1px solid #D9D6CC;border-radius:8px;background:#FFFFFF";
+const BOX_STYLE = "margin:0 0 16px;padding:16px 20px 0;border:1px solid #D8E1EB;border-radius:8px;background:#FFFFFF";
 
 /** The text without its "///" lines, for the plain-text part of an email. */
 export function withoutBoxMarks(text: string) {
@@ -92,7 +92,7 @@ function blocksHtml(text: string) {
       const lines = block.split("\n");
       const cta = lines.length === 1 ? lines[0].match(/^\[(.+?)\]\s*→\s*(https?:\/\/\S+)\s*$/) : null;
       if (cta) {
-        return `<p style="margin:24px 0"><a href="${escapeHtml(cta[2])}" style="display:inline-block;background:#5C7A5E;color:#ffffff;text-decoration:none;font-size:16px;line-height:1.4;padding:12px 20px;border-radius:6px">${escapeHtml(cta[1])}</a></p>`;
+        return `<p style="margin:24px 0"><a href="${escapeHtml(cta[2])}" style="display:inline-block;background:#2C4A6E;color:#ffffff;text-decoration:none;font-size:16px;line-height:1.4;padding:12px 20px;border-radius:6px">${escapeHtml(cta[1])}</a></p>`;
       }
       return blockHtml(lines);
     })
@@ -115,5 +115,5 @@ export function plainEmailHtml(text: string) {
       return section.boxed && inner ? `<div style="${BOX_STYLE}">${inner}</div>` : inner;
     })
     .join("");
-  return `<!DOCTYPE html><html><body style="margin:0;padding:24px;background:#FAF9F5;color:#2D2D2D;font-family:Inter,Helvetica,Arial,sans-serif">${html}</body></html>`;
+  return `<!DOCTYPE html><html><body style="margin:0;padding:24px;background:#F4F7FB;color:#2B3645;font-family:Inter,Helvetica,Arial,sans-serif">${html}</body></html>`;
 }

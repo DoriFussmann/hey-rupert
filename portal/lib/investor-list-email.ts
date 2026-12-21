@@ -131,8 +131,8 @@ function escapeHtml(value: string) {
     .replace(/"/g, "&quot;");
 }
 
-const P_STYLE = "margin:0 0 16px;font-size:16px;line-height:1.6;color:#2D2D2D";
-const UL_STYLE = "margin:0 0 16px;padding-left:20px;font-size:16px;line-height:1.6;color:#2D2D2D";
+const P_STYLE = "margin:0 0 16px;font-size:16px;line-height:1.6;color:#2B3645";
+const UL_STYLE = "margin:0 0 16px;padding-left:20px;font-size:16px;line-height:1.6;color:#2B3645";
 const SUB_UL_STYLE = "margin:8px 0 0;padding-left:20px;list-style-type:circle";
 
 /** One paragraph block: its plain lines as a paragraph, its bullet lines ("• ", "  ◦ ", "- ") as a list, nested by level. */
@@ -181,10 +181,10 @@ export function investorListEmailHtml(text: string) {
       if (cta) {
         const label = escapeHtml(cta[1]);
         const href = escapeHtml(cta[2]);
-        return `<p style="margin:24px 0"><a href="${href}" style="display:inline-block;background:#5C7A5E;color:#ffffff;text-decoration:none;font-size:16px;line-height:1.4;padding:12px 20px;border-radius:6px">${label}</a></p>`;
+        return `<p style="margin:24px 0"><a href="${href}" style="display:inline-block;background:#2C4A6E;color:#ffffff;text-decoration:none;font-size:16px;line-height:1.4;padding:12px 20px;border-radius:6px">${label}</a></p>`;
       }
       return blockHtml(lines);
     })
     .join("");
-  return `<!DOCTYPE html><html><body style="margin:0;padding:24px;background:#FAF9F5;color:#2D2D2D;font-family:Inter,Helvetica,Arial,sans-serif">${html}</body></html>`;
+  return `<!DOCTYPE html><html><body style="margin:0;padding:24px;background:#F4F7FB;color:#2B3645;font-family:Inter,Helvetica,Arial,sans-serif">${html}</body></html>`;
 }

@@ -7,7 +7,7 @@ Last updated: 2026-12-21 (Blueprint redesign, branch `blueprint-rebrand`). Befor
 - **What:** the login's blue, light and 48px grid across the public site, client portal and admin. Colors only: no wording, layout, font or logic change. Palette and rules: top of the palette section in `Design Guide.md`.
 - **Portal:** color values are CSS variables in `portal/app/globals.css` (`--c-*`), read by `tailwind.config.ts`. `.bp-nav` (sidebar) redefines them as light-on-blue, so nav components need no blue-specific classes. `.bp-hero` is the "Live" banner. On screens over 1160px the sidebar's blue runs to the window's edge.
 - **Site:** values in `site/tailwind.config.mjs`; the blueprint rules are at the end of `site/src/styles/global.css` (`.bp-band` = full-width panel behind a centered section). `og-default.png` is redrawn from the svg.
-- **Newsletter:** the admin's site preview and the public confirm/unsubscribe page follow the new colors. **Emails are still sage** (`lib/email-html.ts`, `lib/newsletter/send.ts`, `lib/investor-list-email.ts`, `lib/prospects/core.ts`): waiting for the CEO.
+- **Newsletter:** the admin's site preview and the public confirm/unsubscribe page follow the new colors. Emails (`lib/email-html.ts`, `lib/newsletter/send.ts`, `lib/investor-list-email.ts`, `lib/prospects/core.ts`) use the same palette.
 - **Checked:** see the PR. Admin pages that need live data were not seen filled in.
 
 ## New matching engine (CEO, 2026-12-18/20; merged to main 2026-12-20 with CEO yes, live as an internal admin screen; prompts seeded 2026-12-20; `portal/supabase/mx_engine.sql` applied 2026-12-18 with CEO yes; `portal/supabase/mx_prompts.sql` applied 2026-12-20)
