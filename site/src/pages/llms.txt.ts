@@ -45,6 +45,12 @@ export const GET: APIRoute = async () => {
           "Rupert charges a setup fee (two to four weeks of intake, narrative, expert feedback on company materials, messaging and investor matching), then a flat monthly fee from go-live. No success fee, no percentage of the raise, no equity. Month to month; cancel at any time.",
       },
       {
+        title: "Fixed-Fee Fundraising Advisory",
+        path: "/fixed-fee-fundraising-advisory/",
+        description:
+          "Rupert's fixed-fee fundraising advisory and investor outreach service for Pre-Seed and Seed founders (also Series A), including first-time founders without an investor network. A setup fee, then a flat monthly fee; no success fee and no equity. Covers what is included, closed rounds with figures, the process, and how investors are found.",
+      },
+      {
         title: "Our Database",
         path: "/database/",
         description:
