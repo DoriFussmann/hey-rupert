@@ -45,6 +45,9 @@ type Batch = { id: string; title: string; kind: string };
  * earlier attempt stopped); batches applied then are not applied again, since
  * only batches still staged are passed in.
  */
+/** Derived values recomputed per call (each call is its own statement). */
+export const DERIVED_PIECE = 1000;
+
 export async function applyStep(
   rpc: Rpc,
   by: string,
@@ -56,7 +59,17 @@ export async function applyStep(
     const result = (await rpc("fdb_apply_batch", { p_batch: batch.id, p_version: input.version, p_by: by })) as Record<string, unknown>;
     applied.push({ batch: batch.id, title: batch.title, kind: batch.kind, result });
   }
-  const derived = (await rpc("fdb_recompute_derived", { p_build: input.build, p_version: input.version })) as Record<string, number>;
+  // In pieces of DERIVED_PIECE values, each its own statement, so a large recompute never hits the statement timeout.
+  const derived: Record<string, number> = {};
+  for (let i = 0; i < 500; i += 1) {
+    const piece = (await rpc("fdb_recompute_derived_piece", { p_build: input.build, p_version: input.version, p_limit: DERIVED_PIECE })) as Record<string, number>;
+    let written = 0;
+    for (const [tab, n] of Object.entries(piece ?? {})) {
+      derived[tab] = (derived[tab] ?? 0) + Number(n);
+      written += Number(n);
+    }
+    if (written < DERIVED_PIECE) break;
+  }
   return { version: input.version, build: input.build, step: "applied", applied, derived };
 }
 
