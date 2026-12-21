@@ -90,10 +90,10 @@ function Section({ eyebrow, title, children, tone = "plain" }: { eyebrow: string
 function Hero({ s }: { s: SoftLaunchStory }) {
   const [ref, seen] = useSeen<HTMLDivElement>(0.1);
   return (
-    <div ref={ref} className="relative overflow-hidden rounded-card bg-heading px-lg py-xl text-white md:px-xl md:py-[56px]">
+    <div ref={ref} className="relative overflow-hidden rounded-card bg-primary px-lg py-xl text-white md:px-xl md:py-[56px]">
       <div
         aria-hidden
-        className={`pointer-events-none absolute -right-24 -top-24 h-[340px] w-[340px] rounded-full bg-primary/40 blur-3xl transition-all duration-[1600ms] ${seen ? "scale-100 opacity-100" : "scale-50 opacity-0"}`}
+        className={`pointer-events-none absolute -right-24 -top-24 h-[340px] w-[340px] rounded-full bg-white/10 blur-3xl transition-all duration-[1600ms] ${seen ? "scale-100 opacity-100" : "scale-50 opacity-0"}`}
       />
       <p className="relative text-label uppercase text-white/60">Soft Launch · {s.company}</p>
       <h1 className={`relative mt-sm max-w-[18ch] text-h1 font-light leading-tight transition-all delay-150 duration-700 md:text-display ${seen ? "translate-y-0 opacity-100" : "translate-y-4 opacity-0"}`}>
@@ -352,7 +352,7 @@ function Next({ s }: { s: SoftLaunchStory }) {
   }, [seen, s.fullPace]);
   const ratio = pace / s.fullPace;
   return (
-    <div ref={ref} className="overflow-hidden rounded-card bg-heading px-lg py-xl text-white md:px-xl">
+    <div ref={ref} className="overflow-hidden rounded-card bg-primary px-lg py-xl text-white md:px-xl">
       <p className="text-label uppercase text-white/60">What happens next</p>
       <div className="mt-md grid items-center gap-xl md:grid-cols-[220px_1fr]">
         <div className="relative mx-auto h-[200px] w-[200px]">
@@ -363,7 +363,7 @@ function Next({ s }: { s: SoftLaunchStory }) {
               cy="60"
               r="52"
               fill="none"
-              stroke="#8FB08F"
+              stroke="#9DB8D4"
               strokeWidth="10"
               strokeLinecap="round"
               strokeDasharray={2 * Math.PI * 52}
@@ -382,22 +382,22 @@ function Next({ s }: { s: SoftLaunchStory }) {
           </h2>
           <ul className="mt-lg space-y-md">
             <li className="flex gap-md">
-              <span className="mt-[9px] h-[6px] w-[6px] shrink-0 rounded-full bg-[#8FB08F]" />
+              <span className="mt-[9px] h-[6px] w-[6px] shrink-0 rounded-full bg-[#9DB8D4]" />
               <span className="text-body text-white/80">
                 <span className="font-medium text-white">{s.remaining.toLocaleString("en-US")} investors</span> are still to
                 receive a first email{s.doneBy ? `; at full pace the first emails should all be out by about ${dayText(s.doneBy)}` : ""}.
               </span>
             </li>
             <li className="flex gap-md">
-              <span className="mt-[9px] h-[6px] w-[6px] shrink-0 rounded-full bg-[#8FB08F]" />
+              <span className="mt-[9px] h-[6px] w-[6px] shrink-0 rounded-full bg-[#9DB8D4]" />
               <span className="text-body text-white/80">Each investor gets one follow-up in the same thread a week later. Follow-ups go first each day.</span>
             </li>
             <li className="flex gap-md">
-              <span className="mt-[9px] h-[6px] w-[6px] shrink-0 rounded-full bg-[#8FB08F]" />
+              <span className="mt-[9px] h-[6px] w-[6px] shrink-0 rounded-full bg-[#9DB8D4]" />
               <span className="text-body text-white/80">Every address is still checked the evening before it goes out, and a bounce is re-routed the same day.</span>
             </li>
             <li className="flex gap-md">
-              <span className="mt-[9px] h-[6px] w-[6px] shrink-0 rounded-full bg-[#8FB08F]" />
+              <span className="mt-[9px] h-[6px] w-[6px] shrink-0 rounded-full bg-[#9DB8D4]" />
               <span className="text-body text-white/80">
                 Replies reach your Investor Inbox once Rupert has read them. Answer the interested ones within a day: speed is
                 what turns a reply into a meeting.

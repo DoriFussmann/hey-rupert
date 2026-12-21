@@ -34,7 +34,7 @@ export function WeekStrip({ week }: { week: WeekDay[] }) {
             <div className="mb-[2px] text-[10px] text-secondary">{weekdayOf(d.day)}</div>
             <div
               className={`grid h-[28px] w-[34px] place-items-center rounded-md font-mono text-[11px] ${
-                !d.sending ? "bg-background text-secondary" : mostlyFollowups ? "bg-[#DFE5F0] text-[#34466B]" : "bg-primary-tint text-[#2F5A3F]"
+                !d.sending ? "bg-background text-secondary" : mostlyFollowups ? "bg-[#FBF3E2] text-[#7A4E10]" : "bg-primary-tint text-primary-hover"
               }`}
             >
               {d.sending ? total : "–"}

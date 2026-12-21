@@ -94,7 +94,7 @@ export default async function LiveCampaignPage({
         <Link
           prefetch={false}
           href="/portal/live-campaign/soft-launch"
-          className="group mb-lg flex items-center justify-between gap-md rounded-card bg-heading px-lg py-md text-white transition-colors duration-hover hover:bg-[#25253d]"
+          className="group mb-lg flex items-center justify-between gap-md rounded-card bg-primary px-lg py-md text-white transition-colors duration-hover hover:bg-primary-hover"
         >
           <span>
             <span className="block text-label uppercase text-white/60">Soft Launch complete</span>

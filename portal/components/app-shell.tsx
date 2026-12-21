@@ -50,7 +50,7 @@ export function AppShell({
   return (
     <div className="mx-auto min-h-screen w-full max-w-container lg:flex">
       <aside
-        className={`flex w-full flex-col border-b border-border bg-surface px-md py-lg lg:border-b-0 lg:border-r lg:px-md ${
+        className={`bp-nav flex w-full flex-col border-b px-md py-lg lg:border-b-0 lg:border-r lg:px-md ${
           collapsed ? "lg:w-16" : "lg:w-60"
         }`}
       >

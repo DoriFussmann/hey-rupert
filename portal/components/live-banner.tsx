@@ -2,9 +2,8 @@
 
 import { useEffect, useState } from "react";
 
-// The green "Live" card the client sees once their campaign is live.
-// Colors are fixed on purpose (Dori picked them): pale green card, mint
-// border, deep green "Live", blue eyebrow.
+// The "Live" card the client sees once their campaign is live: a blueprint
+// panel (`bp-hero`), white on blue. Children sit on blue, so their text is white.
 
 function startedText(at: string, prefix: string) {
   const date = new Date(at);
@@ -38,15 +37,15 @@ export function LiveBanner({
   }, [since, sincePrefix]);
 
   return (
-    <section className="rounded-[20px] border px-lg py-xl sm:px-xl" style={{ backgroundColor: "#eaf4ee", borderColor: "#a8d2c6" }}>
-      <p className="flex items-center gap-sm text-label uppercase tracking-[0.2em]" style={{ color: "#155eef" }}>
-        <span aria-hidden="true" className="inline-block h-px w-8" style={{ backgroundColor: "#155eef" }} />
+    <section className="bp-hero rounded-[20px] border px-lg py-xl sm:px-xl">
+      <p className="flex items-center gap-sm text-label uppercase tracking-[0.2em] text-[#c3d5e8]">
+        <span aria-hidden="true" className="inline-block h-px w-8 bg-[#c3d5e8]" />
         {label}
       </p>
-      <p className="mt-sm text-[64px] font-light leading-none tracking-[-0.03em] sm:text-[88px]" style={{ color: "#0e816c" }}>
+      <p className="mt-sm text-[64px] font-light leading-none tracking-[-0.03em] sm:text-[88px] text-white">
         {word}
       </p>
-      {started ? <p className="mt-md text-body text-heading">{started}</p> : null}
+      {started ? <p className="mt-md text-body text-white">{started}</p> : null}
       {children ? <div className="mt-md">{children}</div> : null}
     </section>
   );

@@ -236,7 +236,7 @@ export function LivePanel({ clientId }: { clientId: string }) {
                   <button
                     type="button"
                     className="w-full rounded-md px-lg py-sm text-body text-white disabled:opacity-40"
-                    style={{ backgroundColor: "#0e816c" }}
+                    style={{ backgroundColor: "#2c4a6e" }}
                     disabled={busy || state.gaps.length > 0 || !batchComplete(state.nextBatch)}
                     title={state.gaps.join(" ") || (!batchComplete(state.nextBatch) ? "Check the next batch first: Add Leads opens once it is ready." : undefined)}
                     onClick={async () => {
@@ -275,7 +275,7 @@ export function LivePanel({ clientId }: { clientId: string }) {
                   <button
                     type="button"
                     className="w-full rounded-md px-lg py-sm text-body text-white disabled:opacity-40"
-                    style={{ backgroundColor: "#0e816c" }}
+                    style={{ backgroundColor: "#2c4a6e" }}
                     disabled={busy}
                     onClick={async () => {
                       if (!(await askConfirm(`Activate the campaign? The first emails go out ${firstSendText(settings)}, and the client is emailed that they're live.`))) return;
@@ -718,7 +718,7 @@ export function LivePanel({ clientId }: { clientId: string }) {
               <LiveBanner since={live.at} label="Investor campaign" />
             ) : state.requested && !state.testMode ? (
               <LiveBanner since={state.requested.at} label="The client approved the launch" word="Ready" sincePrefix="Approved">
-                <p className="text-body text-heading">
+                <p className="text-body text-white">
                   They were told: live within 24 hours. Due by {formatDateTime(new Date(Date.parse(state.requested.at) + 86_400_000).toISOString())}.
                 </p>
                 {!state.testMode ? (

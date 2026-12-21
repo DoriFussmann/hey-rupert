@@ -20,16 +20,16 @@ export type PageForm = { action: string; button: string };
 /** A short page in the brand colours. Every value is escaped. */
 export function publicPage({ title, message, form, note }: { title: string; message: string; form?: PageForm; note?: string }): string {
   const button = form
-    ? `<form method="post" action="${escapeHtml(form.action)}" style="margin:24px 0 0"><button type="submit" style="background:#5C7A5E;color:#FFFFFF;border:0;border-radius:6px;padding:12px 20px;font:inherit;font-size:16px;cursor:pointer">${escapeHtml(form.button)}</button></form>`
+    ? `<form method="post" action="${escapeHtml(form.action)}" style="margin:24px 0 0"><button type="submit" style="background:#2C4A6E;color:#FFFFFF;border:0;border-radius:6px;padding:12px 20px;font:inherit;font-size:16px;cursor:pointer">${escapeHtml(form.button)}</button></form>`
     : "";
-  const small = note ? `<p style="margin:16px 0 0;font-size:14px;line-height:1.5;color:#2D2D2D">${escapeHtml(note)}</p>` : "";
+  const small = note ? `<p style="margin:16px 0 0;font-size:14px;line-height:1.5;color:#2B3645">${escapeHtml(note)}</p>` : "";
   return (
     `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${escapeHtml(title)} · Rupert</title></head>` +
-    `<body style="margin:0;padding:0;background:#FAF9F5;color:#2D2D2D;font-family:Inter,Helvetica,Arial,sans-serif">` +
-    `<main style="max-width:480px;margin:64px auto;padding:32px 24px;background:#FFFFFF;border:1px solid #D9D6CC;border-radius:8px">` +
-    `<p style="margin:0 0 16px;font-size:13px;letter-spacing:0.08em;text-transform:uppercase;color:#5C7A5E">Rupert Newsletter</p>` +
-    `<h1 style="margin:0 0 12px;font-size:24px;line-height:1.3;font-weight:600;color:#2D2D2D">${escapeHtml(title)}</h1>` +
-    `<p style="margin:0;font-size:16px;line-height:1.6;color:#2D2D2D">${escapeHtml(message)}</p>${button}${small}` +
+    `<body style="margin:0;padding:0;background:#F4F7FB;color:#2B3645;font-family:Inter,Helvetica,Arial,sans-serif">` +
+    `<main style="max-width:480px;margin:64px auto;padding:32px 24px;background:#FFFFFF;border:1px solid #D8E1EB;border-radius:8px">` +
+    `<p style="margin:0 0 16px;font-size:13px;letter-spacing:0.08em;text-transform:uppercase;color:#2C4A6E">Rupert Newsletter</p>` +
+    `<h1 style="margin:0 0 12px;font-size:24px;line-height:1.3;font-weight:600;color:#2B3645">${escapeHtml(title)}</h1>` +
+    `<p style="margin:0;font-size:16px;line-height:1.6;color:#2B3645">${escapeHtml(message)}</p>${button}${small}` +
     `</main></body></html>`
   );
 }

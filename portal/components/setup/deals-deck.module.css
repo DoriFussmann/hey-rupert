@@ -3,18 +3,18 @@
    page. The palette is the deck's own (navy, mint, orange on warm paper). */
 
 .slide {
-  --deck-bg: #f3f1eb;
+  --deck-bg: #eef3f8;
   --deck-navy: #152239;
   --deck-ink: #1b2740;
   --deck-body: #46526a;
   --deck-muted: #6b7689;
-  --deck-teal: #1f7a63;
-  --deck-mint: #cfe7e0;
-  --deck-mint-ink: #14594a;
+  --deck-teal: #2c4a6e;
+  --deck-mint: #d3e0ed;
+  --deck-mint-ink: #1f3856;
   --deck-grey: #e2e5e9;
   --deck-orange: #e4994a;
-  --deck-line: #e4e1d9;
-  --deck-rule: #efede7;
+  --deck-line: #d8e1eb;
+  --deck-rule: #e6edf5;
 
   position: relative;
   width: 1280px;
@@ -329,7 +329,7 @@
   aspect-ratio: 16 / 9;
   overflow: hidden;
   border-radius: 8px;
-  background: #f3f1eb;
+  background: #eef3f8;
 }
 
 .stage .slide {

@@ -35,7 +35,7 @@ export function LiveViewLinks({ view, views }: { view: string; views: { value: s
               setAsked(v.value);
               startTransition(() => router.push(v.href));
             }}
-            className={`inline-flex min-h-[40px] items-center rounded-md px-md text-body-sm transition-colors duration-hover ${on ? "bg-heading text-white" : "text-secondary hover:text-heading"} ${waitingFor === v.value ? "animate-pulse" : ""}`}
+            className={`inline-flex min-h-[40px] items-center rounded-md px-md text-body-sm transition-colors duration-hover ${on ? "bg-primary text-white" : "text-secondary hover:text-heading"} ${waitingFor === v.value ? "animate-pulse" : ""}`}
           >
             {v.label}
           </Link>

@@ -84,7 +84,7 @@ export function WeekGrid({ week }: { week: ThisWeek }) {
   return (
     <>
       {done ? (
-        <div role="status" className="mb-sm rounded-card border border-primary/30 bg-primary-tint px-md py-sm text-[13px] text-[#2F5A3F]">
+        <div role="status" className="mb-sm rounded-card border border-primary/30 bg-primary-tint px-md py-sm text-[13px] text-primary-hover">
           <p className="font-medium">Saved. The admin was emailed this list:</p>
           <ul className="mt-xs list-disc pl-lg">
             {done.lines.map((l) => (

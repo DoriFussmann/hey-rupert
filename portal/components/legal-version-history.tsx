@@ -64,7 +64,7 @@ export function LegalVersionHistory({
                 Version {version.version}
               </p>
               {active ? (
-                <span className="rounded-full px-sm py-[1px] text-[12px]" style={{ backgroundColor: "#eaf4ee", color: "#0e5e4f", border: "1px solid #a8d2c6" }}>
+                <span className="rounded-full px-sm py-[1px] text-[12px]" style={{ backgroundColor: "#e6edf5", color: "#1f3856", border: "1px solid #b9cbde" }}>
                   In use
                 </span>
               ) : null}
@@ -90,7 +90,7 @@ export function LegalVersionHistory({
                       key={lineIndex}
                       style={
                         line.kind === "added"
-                          ? { backgroundColor: "#eaf4ee", color: "#0e5e4f" }
+                          ? { backgroundColor: "#e6edf5", color: "#1f3856" }
                           : { backgroundColor: "#fbeeee", color: "#8a2a2a", textDecoration: "line-through" }
                       }
                       className="rounded px-sm py-[2px]"

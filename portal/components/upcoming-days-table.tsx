@@ -39,8 +39,8 @@ export function UpcomingDaysTable({ days, today, paused }: { days: UpcomingDay[]
               const more = d.fundCount - shown.length;
               const funds = shown.length ? `${shown.join(", ")}${more > 0 ? ` +${more} more` : ""}` : d.followups ? "Follow-ups only" : "—";
               return (
-                <tr key={d.day} className="border-t" style={on ? { backgroundColor: "#eaf4ee", borderColor: "#a8d2c6" } : { borderColor: "#e4e4de" }}>
-                  <td className="whitespace-nowrap py-sm pl-sm pr-lg" style={on ? { color: "#0e5e4f", fontWeight: 500 } : undefined} aria-current={on ? "date" : undefined}>
+                <tr key={d.day} className="border-t" style={on ? { backgroundColor: "#e6edf5", borderColor: "#b9cbde" } : { borderColor: "#d8e1eb" }}>
+                  <td className="whitespace-nowrap py-sm pl-sm pr-lg" style={on ? { color: "#1f3856", fontWeight: 500 } : undefined} aria-current={on ? "date" : undefined}>
                     {dayText(d.day)}
                   </td>
                   <td className="px-md py-sm text-right font-mono text-mono">{d.firsts}</td>

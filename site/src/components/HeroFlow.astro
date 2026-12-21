@@ -18,8 +18,8 @@
 
 <style is:global>
   .rhf-rh {
-    --ink: #1a1a2e; --body: #2d2d2d; --surface: #ffffff; --border: #e4e2de; --muted: #5c5c5c; --ash: #8a8a8a;
-    --brass: #b5935a; --brass-text: #7a5c28; --brass-tint: #f3ece0; --moss: #2f6b4f; --moss-tint: #e4efe8; --tint: #f3f1ec;
+    --ink: #14253b; --body: #2b3645; --surface: #ffffff; --border: #d8e1eb; --muted: #56667b; --ash: #6b7b90;
+    --brass: #6e94bd; --brass-text: #2f5c92; --brass-tint: #e6edf5; --moss: #247164; --moss-tint: #dcebe8; --tint: #e6edf5;
     --ease: cubic-bezier(0.22, 0.61, 0.36, 1); --t: 700ms;
     color: var(--body);
   }
@@ -45,7 +45,7 @@
 
   .rhf-chip { height: 26px; padding: 0 12px; border-radius: 13px; border: 1px solid var(--border); background: var(--surface); font-size: 12px; color: var(--muted); display: flex; align-items: center; white-space: nowrap; }
   .rhf-chip.is-on { border-color: var(--brass); color: var(--brass-text); background: var(--brass-tint); }
-  .rhf-dot { width: 9px; height: 9px; border-radius: 50%; background: #cfcac0; }
+  .rhf-dot { width: 9px; height: 9px; border-radius: 50%; background: #b9c6d4; }
   .rhf-dot.is-keep { background: var(--brass); }
 
   .rhf-co { height: 46px; width: 168px; border: 1px solid var(--border); border-radius: 10px; background: var(--tint); padding: 7px 12px; }
@@ -61,12 +61,12 @@
   .rhf-tag--comp { background: var(--brass-tint); color: var(--brass-text); }
   .rhf-tag--peer { background: var(--moss-tint); color: var(--moss); }
   .rhf-tag--proof { background: var(--tint); color: var(--muted); }
-  .rhf-tag--none { background: transparent; color: var(--ash); border: 1px dashed #d6d2ca; }
+  .rhf-tag--none { background: transparent; color: var(--ash); border: 1px dashed #c3d2e2; }
   .rhf-fund.is-row { border-radius: 8px; }
   .rhf-fund.is-row .rhf-fund__tags { opacity: 1; }
   .rhf-fund.is-also .rhf-fund__also { opacity: 1; }
-  .rhf-fund.is-dim { background: #fbfaf8; }
-  .rhf-fund.is-dim .rhf-fund__name { color: var(--ash); text-decoration: line-through; text-decoration-color: #c9c4ba; }
+  .rhf-fund.is-dim { background: #eef3f8; }
+  .rhf-fund.is-dim .rhf-fund__name { color: var(--ash); text-decoration: line-through; text-decoration-color: #b9c6d4; }
   .rhf-fund.is-sel { border-color: var(--brass); }
 
   .rhf-tray-label, .rhf-tier { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; font-weight: 500; color: var(--muted); }
@@ -79,7 +79,7 @@
   .rhf-cap__fill { height: 100%; width: 0; background: var(--brass); border-radius: 4px; transition: width 900ms var(--ease) 150ms; }
   .rhf-cap.is-on .rhf-cap__fill { width: 78%; }
 
-  .rhf-mail { width: 552px; height: 180px; border: 1px solid var(--border); border-radius: 10px; background: #fdfcfa; padding: 14px 16px; font-family: "IBM Plex Mono", "Courier New", monospace; font-size: 12px; line-height: 1.6; color: var(--body); }
+  .rhf-mail { width: 552px; height: 180px; border: 1px solid var(--border); border-radius: 10px; background: #f7f9fc; padding: 14px 16px; font-family: "IBM Plex Mono", "Courier New", monospace; font-size: 12px; line-height: 1.6; color: var(--body); }
   .rhf-mail__meta { color: var(--muted); }
   .rhf-mail__line { white-space: nowrap; overflow: hidden; }
   .rhf-mail__body { margin-top: 8px; }
@@ -91,7 +91,7 @@
   .rhf-approve { height: 30px; padding: 0 14px; border-radius: 15px; display: flex; align-items: center; gap: 8px; font-size: 12.5px; border: 1px solid var(--border); color: var(--muted); background: var(--surface); }
   .rhf-check { height: 26px; display: flex; align-items: center; gap: 7px; padding: 0 12px 0 10px; border-radius: 13px; background: var(--moss-tint); color: var(--moss); font-size: 11.5px; white-space: nowrap; }
   .rhf-check__who { font-weight: 500; }
-  .rhf-check__what { color: #3d5c4c; }
+  .rhf-check__what { color: #2f5f57; }
   .rhf-check__tick { width: 16px; height: 16px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 10px; background: transparent; border: 1px solid var(--moss); color: transparent; transition: background-color 300ms var(--ease), color 300ms var(--ease); }
   .rhf-check.is-on .rhf-check__tick { background: var(--moss); color: #fff; }
   .rhf-approve.is-on { background: var(--moss); border-color: var(--moss); color: #fff; }

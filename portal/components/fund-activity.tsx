@@ -40,14 +40,14 @@ function Status({ row, people }: { row: ActivityRow; people: boolean }) {
       }
     : row.status === "Sent" || row.alert
       ? {
-          backgroundColor: "#f3f3ee",
-          color: "#4a5568",
-          border: "1px solid #e4e4de",
+          backgroundColor: "#eef2f7",
+          color: "#47586e",
+          border: "1px solid #d8e1eb",
         }
       : {
-          backgroundColor: "#eaf4ee",
-          color: "#0e5e4f",
-          border: "1px solid #a8d2c6",
+          backgroundColor: "#e6edf5",
+          color: "#1f3856",
+          border: "1px solid #b9cbde",
         };
   return (
     <span className="rounded-full px-sm py-[2px] text-[12px]" style={style}>
@@ -134,7 +134,7 @@ function ActivityTable({
       id={id}
       className="group/panel mt-md scroll-mt-lg rounded-card border border-border bg-surface"
     >
-      <summary className="flex min-h-[52px] cursor-pointer list-none items-center justify-between gap-md px-lg py-sm transition-colors duration-hover hover:bg-[#f7f7f2] [&::-webkit-details-marker]:hidden">
+      <summary className="flex min-h-[52px] cursor-pointer list-none items-center justify-between gap-md px-lg py-sm transition-colors duration-hover hover:bg-[#f4f7fb] [&::-webkit-details-marker]:hidden">
         <span className="flex min-w-0 flex-wrap items-baseline gap-x-sm">
           <span className="text-h4 text-heading">{title}</span>
           <span

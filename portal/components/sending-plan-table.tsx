@@ -37,16 +37,16 @@ export function SendingPlanTable({ weeks, note }: { weeks: PlanWeek[]; note?: st
                 <tr
                   key={week.week}
                   className="border-t"
-                  style={on ? { backgroundColor: "#eaf4ee", borderColor: "#a8d2c6" } : { borderColor: "#e4e4de" }}
+                  style={on ? { backgroundColor: "#e6edf5", borderColor: "#b9cbde" } : { borderColor: "#d8e1eb" }}
                 >
-                  <td className="py-sm pl-sm pr-sm" style={on ? { color: "#0e5e4f", fontWeight: 500 } : undefined}>
+                  <td className="py-sm pl-sm pr-sm" style={on ? { color: "#1f3856", fontWeight: 500 } : undefined}>
                     Week {week.week}
                   </td>
                   <td className="px-sm py-sm text-secondary">{weekLabel(week.start, week.end)}</td>
                   <td className="px-sm py-sm">
                     <span
                       className="rounded-full px-sm py-[2px] text-[12px]"
-                      style={on ? { backgroundColor: "#ffffff", color: "#0e5e4f", border: "1px solid #a8d2c6" } : { backgroundColor: "#f3f3ee", color: "#4a5568" }}
+                      style={on ? { backgroundColor: "#ffffff", color: "#1f3856", border: "1px solid #b9cbde" } : { backgroundColor: "#eef2f7", color: "#47586e" }}
                     >
                       {week.phase}
                     </span>
@@ -57,7 +57,7 @@ export function SendingPlanTable({ weeks, note }: { weeks: PlanWeek[]; note?: st
                   </td>
                   <td className="px-sm py-sm text-right font-mono text-mono">{week.newInvestors}</td>
                   <td className="px-sm py-sm text-right font-mono text-mono">~{week.emails}</td>
-                  <td className="py-sm pl-sm pr-sm" style={on ? { color: "#0e5e4f", fontWeight: 500 } : { color: "#5f5f5a" }}>
+                  <td className="py-sm pl-sm pr-sm" style={on ? { color: "#1f3856", fontWeight: 500 } : { color: "#5b6b80" }}>
                     {on ? "● " : ""}
                     {STATUS[week.status]}
                   </td>

@@ -14,7 +14,7 @@ type Opt = { id: string; label: string; group?: string };
 type Out = { ok: true; message: string } | { ok: false; error: string };
 
 const btn = "rounded-md border border-border bg-surface px-md py-sm text-body-sm text-heading hover:bg-surface-muted disabled:opacity-50";
-const primary = "rounded-md bg-heading px-md py-sm text-body-sm text-surface disabled:opacity-50";
+const primary = "rounded-md bg-primary px-md py-sm text-body-sm text-surface disabled:opacity-50";
 const field = "w-full rounded-md border border-border bg-surface px-sm py-xs text-body-sm";
 const lab = "text-caption uppercase tracking-wide text-secondary";
 const TIERS: Record<number, string> = { 1: "Direct", 2: "Adjacent", 3: "Analog", 4: "Up/downstream" };
@@ -347,7 +347,7 @@ export function ComparablesMap({ client, comparables, deals }: { client: string;
             </g>
           ))}
         </svg>
-        <div className="absolute flex h-16 w-16 items-center justify-center rounded-full bg-heading text-center text-caption text-surface" style={{ left: c - 32, top: c - 32 }}>{client}</div>
+        <div className="absolute flex h-16 w-16 items-center justify-center rounded-full bg-primary text-center text-caption text-surface" style={{ left: c - 32, top: c - 32 }}>{client}</div>
         {placed.map((p) => (
           <button
             key={`${p.tier}-${p.name}`}

@@ -30,7 +30,7 @@ import type { CellState } from "@/lib/outreach/war-room";
 // Read-only.
 
 const TONE: Record<LeadProgress["tone"], string> = {
-  ok: "text-[#2F5A3F]",
+  ok: "text-success",
   running: "text-heading",
   waiting: "text-secondary",
   out: "text-secondary line-through",

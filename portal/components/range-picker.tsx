@@ -28,7 +28,7 @@ export function RangePicker({
             key={p.value}
             href={`${basePath}${join}range=${p.value}${anchor}`}
             aria-current={on ? "page" : undefined}
-            className={`${chip} ${on ? "bg-heading text-white" : "text-secondary hover:text-heading"}`}
+            className={`${chip} ${on ? "bg-primary text-white" : "text-secondary hover:text-heading"}`}
           >
             {p.label}
           </Link>

@@ -511,7 +511,7 @@ export function InvestorListReview({
                 tabIndex={selected ? 0 : -1}
                 className={`min-h-[44px] rounded-md border px-md text-body-sm motion-reduce:transition-none ${
                   selected
-                    ? "border-heading bg-primary-tint text-heading"
+                    ? "border-primary bg-primary-tint text-heading"
                     : "border-border bg-surface text-secondary"
                 }`}
                 onClick={() => {
