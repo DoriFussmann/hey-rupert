@@ -215,6 +215,21 @@ export function bounceShort(b: DaySummary["bounces"]) {
 }
 
 /**
+ * Contacts with their reply counted: one that came from another address (a personal one, say) isn't
+ * written on the contact when it arrives, only once Rupert passes it on (replies-server.ts
+ * decideReply), and never was before 2026-12-21. `replies`: the investors' replies (CampaignData's).
+ */
+export function withCountedReplies<M extends { id: string; replied_at?: string | null }>(messages: M[], replies: { message_id: string | null; at: string; auto: boolean }[]): M[] {
+  const first = new Map<string, string>();
+  for (const r of replies) {
+    if (r.auto || !r.message_id) continue;
+    const had = first.get(r.message_id);
+    if (!had || Date.parse(r.at) < Date.parse(had)) first.set(r.message_id, r.at);
+  }
+  return messages.map((m) => (m.replied_at || !first.has(m.id) ? m : { ...m, replied_at: first.get(m.id)! }));
+}
+
+/**
  * Follow-ups due on `day` that Instantly stopped on its own: it logged a reply for the lead
  * (reply_received) that Rupert didn't count as the investor's (no replied_at), so stop_on_reply
  * ended the sequence and the follow-up never went out. Rupert still counts them as due, so the

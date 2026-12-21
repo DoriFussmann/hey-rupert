@@ -622,6 +622,11 @@ CEO said no to turning off the sector filter for funds found through comparables
 
 The entry above was a misread. CEO: remove the filter; "action is the proof". A fund that invested in a comparable passes the sector filter whatever its declared sectors. Siblings and co-investors keep the sector filter (no deal proves them). All other filters (geography, stage, financing, funds of funds, cheque) still apply to deal-found funds.
 
+## 2026-12-21 — Day done email: only what needs the CEO, and quiet while everyone is paused
+- **Decided (CEO):** remove the false alarms (planned pauses, advice for paused clients, replies from a second address), lay the email out as Decide / Fix / Chase then the numbers, and send nothing while every client is paused unless there is a reply, a failed job or a restart coming up.
+- **Decided (Claude):** rates per investor, not per email (follow-ups diluted them); the return date is read from the plan note or stop note instead of a new field; a pause with no date at all is raised on Mondays so it can't be forgotten; replies are listed since the last email, so weekend and late replies show up; a reply to chase doesn't break the quiet on its own.
+- **Rejected:** a `resume_on` column and form field (the notes already carry it); backfilling `replied_at` on the two contacts who answered from another address (a data rewrite; counted on load instead).
+
 ## 2026-12-21 · Blueprint redesign across the site, portal and admin
 - **Decided (CEO):** the login screen's direction (blue `#2C4A6E`, blueprint grid) replaces the site's ink, brass and mint and the portal's sage. Approved on a side-by-side of ten pages, then "across the site". Font, sizes and no-bold stay.
 - **Includes:** a full blue home hero; the "Live" card in blue (it was a fixed green the CEO had picked); lighter colors for the rotating "AI Slop" words, for contrast on blue.

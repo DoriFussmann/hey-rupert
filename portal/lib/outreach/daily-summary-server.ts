@@ -1,12 +1,12 @@
 import "server-only";
 import type { createServiceClient } from "@/lib/supabase/admin";
 import { sendAdminEmail } from "@/lib/email";
-import { computeAnalytics } from "@/lib/outreach/analytics";
 import type { CampaignData } from "@/lib/outreach/analytics-server";
-import { checkDay } from "@/lib/outreach/daily-check";
+import { checkDay, daySplit } from "@/lib/outreach/daily-check";
 import { loadDailyCheck } from "@/lib/outreach/daily-check-server";
 import { stoppedFollowups } from "@/lib/outreach/day-summary";
-import { eveningEmail, type EveningClient } from "@/lib/outreach/evening-email";
+import { bounceTrend, eveningEmail, investorsReached, quietReason, returnDate, type EveningClient, type EveningInput, type EveningPause } from "@/lib/outreach/evening-email";
+import { classifyBounce, type BounceKind } from "@/lib/outreach/firm-block";
 import { EASTERN, firstDayOf, goLiveReached, isWeekendDay, localDate, newInvestorRoom, paceCap } from "@/lib/outreach/live";
 import { jobStatuses, resultHadErrors, SCHEDULED_JOBS, type JobRunRow } from "@/lib/outreach/scheduled-jobs";
 import { loadDayChoices } from "@/lib/outreach/sending-days-server";
@@ -14,7 +14,6 @@ import { federalHolidayOn } from "@/lib/outreach/holidays";
 import { dayText, softLaunchProgress, todayDone } from "@/lib/outreach/soft-launch";
 import type { WarRoomClientData } from "@/lib/outreach/war-room-server";
 import { PORTAL_URL } from "@/lib/portal-url";
-import { CLAIM_NOTE } from "@/lib/outreach/bounce";
 
 // Rupert's evening email (CEO, 2026-12-11): one email a weekday (cron 00:45 UTC Tue–Sat, 4:45 pm
 // Pacific Mon–Fri) to ADMIN_NOTIFY_EMAIL for every live client, built by evening-email.ts. Each run
@@ -22,20 +21,20 @@ import { CLAIM_NOTE } from "@/lib/outreach/bounce";
 // days only, no Test Pilot, not for a client Instantly couldn't be read for). Claimed once per Eastern
 // day in evening_emails (supabase/evening_email.sql), just before sending; without that table it sends
 // without the claim. A federal holiday is skipped unless some client sends on it (day choices).
-// Replaces the per-client Day done emails (and the webhook's kick that sent them).
+// With every client paused and nothing new, no email goes (evening-email.ts quietReason); the job still
+// runs, and the button always sends. Replaces the per-client Day done emails (and the webhook's kick that sent them).
 
 type ServiceClient = ReturnType<typeof createServiceClient>;
 
 const EVENING_TABLE = "evening_emails";
 
-/** The Day done numbers for one client's today: the same sums as the War Room (war-room-server.ts). */
+/** The Day done numbers for one client's today: `planned` is the War Room's sum (war-room-server.ts). */
 function dayNumbers(d: WarRoomClientData) {
   const data: CampaignData = d.data;
   const tz = data.settings.timezone;
   const today = data.today;
   const sameDay = (at: string | null | undefined) => Boolean(at) && localDate(at as string, tz) === today;
-  const todayStats = computeAnalytics({ messages: data.messages, events: data.events, replies: data.replies, timeZone: tz, period: { from: today, to: today }, days: [today] }).totals;
-  const toDate = computeAnalytics({ messages: data.messages, events: data.events, replies: data.replies, timeZone: tz, period: { from: null, to: today }, days: [] }).totals;
+  const split = daySplit(data.events, today, tz);
   const bouncedToday = data.messages.filter((m) => sameDay(m.bounced_at));
   const stopped = isWeekendDay(today)
     ? []
@@ -51,20 +50,90 @@ function dayNumbers(d: WarRoomClientData) {
   const todayCap = paceCap(data.settings, data.paceStart, today, data.holds);
   // What the day was set to deliver: a same-day Swap fills its bounce's place, it doesn't add one.
   const bouncedIds = new Set(bouncedToday.map((m) => m.id));
-  const swapsAddedToday = data.messages.filter((m) => m.replaces_message_id && bouncedIds.has(m.replaces_message_id) && m.pushed_at && firstDayOf(m, data.settings) === today).length;
+  const swaps = data.messages.filter((m) => m.replaces_message_id && bouncedIds.has(m.replaces_message_id) && m.pushed_at && firstDayOf(m, data.settings) === today);
   const planned = isWeekendDay(today)
     ? 0
-    : Math.max(0, todayCap - newInvestorRoom(data.messages, today, data.settings, todayCap, data.followups, data.sendStartDay) - swapsAddedToday - stopped.length);
+    : Math.max(0, todayCap - newInvestorRoom(data.messages, today, data.settings, todayCap, data.followups, data.sendStartDay) - swaps.length - stopped.length);
+  const bounceKinds: Record<BounceKind, number> = { address: 0, firm: 0, unknown: 0 };
+  for (const m of bouncedToday) {
+    // What Instantly said, or a corrected address. A fund Rupert blocked on its own inference isn't a stated reason.
+    bounceKinds[classifyBounce({ email: m.bounce?.email || m.email, reason: m.bounce?.reason, action: m.bounce?.action }, new Set())] += 1;
+  }
+  const replies = data.replies.filter((r) => !r.auto);
   return {
-    sent: todayStats.sent,
-    bounced: todayStats.bounced,
+    firsts: split.firsts,
+    followups: split.followups,
+    bounced: split.bounced,
+    bounceKinds,
+    trend: bounceTrend(data.events, tz),
     planned,
-    unhandled: bouncedToday.filter((m) => !m.bounce || m.bounce.note === CLAIM_NOTE).length,
-    pending: data.replies.filter((r) => r.visibility === "pending" && !r.auto).length,
+    swapsSent: swaps.filter((m) => sameDay(m.first_sent_at)).length,
     stopped: stopped.map((m) => ({ person: m.person_name || "Contact", fund: m.fund_name })),
-    repliesToday: data.replies.filter((r) => !r.auto && sameDay(r.at)).map((r) => ({ fund: r.fund_name, label: r.label })),
-    toDate: { sent: toDate.sent, bounced: toDate.bounced, replies: toDate.replies },
+    toDate: {
+      reached: investorsReached(data.events, tz),
+      repliedBy: new Set(replies.map((r) => r.message_id ?? r.lead_email.toLowerCase())).size,
+      interested: new Set(replies.filter((r) => r.label === "interested").map((r) => r.message_id ?? r.lead_email.toLowerCase())).size,
+    },
   };
+}
+
+const text = (v: unknown) => (v == null || v === "" ? null : String(v));
+
+/** The client's pause, if it is paused: who, why, when it is due back (its plan note first, then the stop's own note). */
+function pauseOf(d: WarRoomClientData, since: string | null): EveningPause | null {
+  const at = d.data.pausedAt;
+  if (!at) return null;
+  const note = text(d.campaign.stop_note);
+  return {
+    by: text(d.campaign.stopped_by),
+    reason: text(d.campaign.stop_reason),
+    note,
+    back: returnDate([text(d.campaign.plan_note), note], localDate(at, d.data.settings.timezone)),
+    isNew: !since || Date.parse(at) > Date.parse(since),
+  };
+}
+
+/** A reply the client hasn't opened is chased from a day after it was passed on, for a month. */
+const CHASE_AFTER_MS = 24 * 60 * 60 * 1000;
+const CHASE_FOR_MS = 30 * 24 * 60 * 60 * 1000;
+const CHASE_LABELS = ["interested", "question", "other"];
+
+type ClientReplyNews = Pick<EveningClient, "pendingReplies" | "replies" | "chase">;
+
+/**
+ * Per client, read directly (loadCampaignData leaves out mail not yet accepted as an investor's):
+ * replies waiting for review, that mail included; replies since the last email, and those from another
+ * address accepted since; replies that want an answer and that the client hasn't opened.
+ */
+async function replyNews(supabase: ServiceClient, clientIds: string[], since: string | null, now: number): Promise<{ map: Map<string, ClientReplyNews>; error: string | null }> {
+  const map = new Map<string, ClientReplyNews>();
+  if (!clientIds.length) return { map, error: null };
+  const { data, error } = await supabase
+    .from("outreach_replies")
+    .select("client_id, fund_name, label, received_at, summary, visibility, not_investor, sender_email, lead_email, decided_at, client_status, client_read_at")
+    .in("client_id", clientIds)
+    .eq("auto_reply", false)
+    .order("received_at", { ascending: false })
+    .limit(1000);
+  if (error) return { map, error: error.message };
+  const ms = (v: unknown) => (v ? Date.parse(String(v)) : NaN);
+  const isNew = (v: unknown) => (since ? ms(v) > Date.parse(since) : Boolean(v) && localDate(String(v), EASTERN) === localDate(now, EASTERN));
+  for (const r of ((data ?? []) as Record<string, unknown>[]).reverse()) {
+    const id = String(r.client_id);
+    const news = map.get(id) ?? { pendingReplies: 0, replies: [], chase: [] };
+    map.set(id, news);
+    const fund = String(r.fund_name ?? "");
+    const label = text(r.label);
+    if (r.visibility === "pending") news.pendingReplies += 1;
+    if (r.not_investor === true) continue;
+    const elsewhere = Boolean(r.sender_email) && String(r.sender_email).toLowerCase() !== String(r.lead_email ?? "").toLowerCase();
+    if (isNew(r.received_at) || (elsewhere && isNew(r.decided_at))) news.replies.push({ fund, label });
+    const waiting = r.visibility === "released" && (r.client_status ?? "new") === "new" && !r.client_read_at && CHASE_LABELS.includes(label ?? "");
+    if (waiting && now - ms(r.decided_at) >= CHASE_AFTER_MS && now - ms(r.received_at) <= CHASE_FOR_MS) {
+      news.chase.push({ fund, label, day: localDate(String(r.received_at), EASTERN), summary: String(r.summary ?? "") });
+    }
+  }
+  return { map, error: null };
 }
 
 /** "Soft Launch day 4 of 10" while in it; after it, until Go Live, that the pace holds. */
@@ -139,32 +208,31 @@ export async function sendDailySummary(
   {
     const keep = new Map<string, WarRoomClientData>();
     // A federal holiday some client sends on: the Daily Check is about today (the others show as off).
-    const [check, runs] = await Promise.all([loadDailyCheck(supabase, now, { testPilots: true, keep, forceToday: when.holidaySending }), recentRuns(supabase, now)]);
+    const [check, runs, last] = await Promise.all([
+      loadDailyCheck(supabase, now, { testPilots: true, keep, forceToday: when.holidaySending }),
+      recentRuns(supabase, now),
+      // The last email before today's: replies and pauses since then are new. Unreadable: today's replies, and a pause counts as new.
+      supabase.from(EVENING_TABLE).select("sent_at").lt("day", day).order("day", { ascending: false }).limit(1).maybeSingle(),
+    ]);
+    const since = text((last.data as { sent_at?: unknown } | null)?.sent_at);
+    const news = await replyNews(supabase, check.rows.map((r) => r.id), since, now);
     const { data: clientRows } = await supabase.from("clients").select("id, is_test_pilot").in("id", check.rows.map((r) => r.id));
     const pilots = new Set(((clientRows ?? []) as { id: unknown; is_test_pilot: unknown }[]).filter((c) => c.is_test_pilot === true).map((c) => String(c.id)));
-    const errors = [...check.errors];
+    const errors = [...check.errors, ...(news.error ? [`the replies: ${news.error}`] : []), ...(last.error && !tableMissing(last.error) ? [`the last email's time: ${last.error.message}`] : [])];
     const clients: EveningClient[] = [];
     for (const r of check.rows) {
       const d = keep.get(r.id);
       if (!d) continue;
       try {
-        const n = dayNumbers(d);
         clients.push({
           id: r.id,
           company: r.company,
           testPilot: pilots.has(r.id),
-          paused: Boolean(d.data.pausedAt),
+          pause: pauseOf(d, since),
           // Rupert's button at the weekend or on a holiday: the Daily Check is about the next sending day.
           off: check.isToday ? r.off : "Not a sending day",
-          sent: n.sent,
-          planned: n.planned,
-          bounced: n.bounced,
-          bounces: r.bounces,
-          unhandledBounces: n.unhandled,
-          stopped: n.stopped,
-          pendingReplies: n.pending,
-          repliesToday: n.repliesToday,
-          toDate: n.toDate,
+          ...dayNumbers(d),
+          ...(news.map.get(r.id) ?? { pendingReplies: 0, replies: [], chase: [] }),
           inbox: r.inbox,
           running: r.running,
           check: check.isToday ? { verdict: r.result.verdict, label: r.result.label, findings: r.result.findings } : null,
@@ -176,14 +244,17 @@ export async function sendDailySummary(
       }
     }
     const jobs = jobStatuses(runs.map, now);
-    const email = eveningEmail({ day, clients, errors, jobs, warRoomLink: `${PORTAL_URL}/admin/war-room` });
+    const input: EveningInput = { day, clients, errors, jobs, warRoomLink: `${PORTAL_URL}/admin/war-room` };
+    const quiet = force || runs.error ? null : quietReason(input);
+    if (quiet) return { sent: false, clients: clients.length, reason: quiet, errors };
+    const email = eveningEmail(input);
 
     // The claim, just before sending (a run that times out while building leaves none): one email per
-    // Eastern day; the button resends without it. Given back if the send fails.
+    // Eastern day, stamped with the time its data was read (what comes in while it builds is new to the next). The button resends without it. Given back if the send fails.
     let claimed = false;
     let claimNote: string | null = null;
     if (!resend) {
-      const { error } = await supabase.from(EVENING_TABLE).insert({ day, sent_at: new Date().toISOString() });
+      const { error } = await supabase.from(EVENING_TABLE).insert({ day, sent_at: new Date(now).toISOString() });
       if (error) {
         if (error.code === "23505") return { sent: false, clients: clients.length, reason: "already sent today", errors };
         if (!tableMissing(error)) return { sent: false, clients: clients.length, reason: error.message, errors: [...errors, error.message] };

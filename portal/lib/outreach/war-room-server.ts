@@ -5,7 +5,7 @@ import { getAccount, getCampaignsAnalytics, getWarmupAnalytics, isInstantlyConfi
 import { computeAnalytics } from "@/lib/outreach/analytics";
 import { loadCampaignData, type CampaignData } from "@/lib/outreach/analytics-server";
 import { CLAIM_NOTE } from "@/lib/outreach/bounce";
-import { stoppedFollowups } from "@/lib/outreach/day-summary";
+import { stoppedFollowups, withCountedReplies } from "@/lib/outreach/day-summary";
 import { fillEmailFingerprints, loadOutreachMessages, loadOutreachMessagesSlim, type OutreachMessageView, type SlimOutreachMessageView } from "@/lib/outreach/core-server";
 import { isApproved } from "@/lib/outreach/core";
 import { federalHolidayOn } from "@/lib/outreach/holidays";
@@ -444,8 +444,15 @@ export async function loadWarRoom(
         const data = await loadCampaignData(supabase, id, messages.value);
         if (!data.ok) return { c, error: data.error };
         if (!data.value) return { c, error: "live, but no Instantly campaign is linked" };
+        // A reply from another address counts as the contact's: no follow-up is due, and none was "stopped".
+        const replies = data.value.replies;
         // `kept`: the contacts with their text, for `keep`. Null when they were read without it.
-        return { c, messages: messages.value, kept: full?.ok ? full.value : null, data: data.value };
+        return {
+          c,
+          messages: withCountedReplies<RoomMessage>(messages.value, replies),
+          kept: full?.ok ? withCountedReplies(full.value, replies) : null,
+          data: { ...data.value, messages: withCountedReplies(data.value.messages, replies) },
+        };
       }),
     ).finally(() => {
       split.contacts = Date.now() - split.started;
