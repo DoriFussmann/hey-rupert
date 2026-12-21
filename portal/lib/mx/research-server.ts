@@ -101,7 +101,8 @@ export async function findComparables(
                 status: { type: "string", enum: ["active", "acquired", "shut down"] },
                 vertical: verticals.length ? { type: "string", enum: verticals, description: "This company's own vertical, from the list: what it sells, not the startup's." } : { type: "string" },
               },
-              required: ["name", "tier", "why"],
+              // Every company carries its own vertical: a new company can't enter the Funds Database without one.
+              required: verticals.length ? ["name", "tier", "why", "vertical"] : ["name", "tier", "why"],
             },
           },
         },
