@@ -613,3 +613,7 @@ Append-only log. Newest at the bottom. Format: date · decision · why · altern
 - Added (CEO yes to incorporate): Tech.eu Funding Explorer (free, CC BY 4.0) for step 3 deals and the backtest; SEC Form D and UK Companies House for board seats at direct competitors; Exa (pay as you go) for step 2 comparables; an email-finder credit pack (Anymail Finder or Icypeas) as Hunter's fallback once step 8's contact search is built.
 - Considered, not used for matching: FundingData free tier (12 months only; kept as the Funds DB "Find New Data" idea), FundFinder (its 359 funds already in the DB; Tech.eu supersedes its deals), People Data Labs (contacts hidden on free, Pro is a fixed monthly fee), Firecrawl (pay-as-you-go needs a paid plan), Fireround (pricing unpublished, feed offline when checked), Companies House/Visible/Mercury as deal sources (no investors).
 - Board seats from filings: a director matches a fund only when the name matches contacts at exactly one fund; ambiguous names are not guessed. A seat is written to the Funds Database only on the round-investor row of a fund already in that company's round.
+
+## 2026-12-20 — New engine: sector filter stays on for funds found through deals
+
+CEO said no to turning off the sector filter for funds found through comparables' deals. Funds whose sectors do not include the client's sector stay filtered out even when they backed a comparable. Rejected: no sector filter on deal-found funds.
