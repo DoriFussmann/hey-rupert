@@ -93,7 +93,7 @@ function Hero({ s }: { s: SoftLaunchStory }) {
     <div ref={ref} className="relative overflow-hidden rounded-card bg-primary px-lg py-xl text-white md:px-xl md:py-[56px]">
       <div
         aria-hidden
-        className={`pointer-events-none absolute -right-24 -top-24 h-[340px] w-[340px] rounded-full bg-primary/40 blur-3xl transition-all duration-[1600ms] ${seen ? "scale-100 opacity-100" : "scale-50 opacity-0"}`}
+        className={`pointer-events-none absolute -right-24 -top-24 h-[340px] w-[340px] rounded-full bg-white/10 blur-3xl transition-all duration-[1600ms] ${seen ? "scale-100 opacity-100" : "scale-50 opacity-0"}`}
       />
       <p className="relative text-label uppercase text-white/60">Soft Launch · {s.company}</p>
       <h1 className={`relative mt-sm max-w-[18ch] text-h1 font-light leading-tight transition-all delay-150 duration-700 md:text-display ${seen ? "translate-y-0 opacity-100" : "translate-y-4 opacity-0"}`}>

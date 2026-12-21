@@ -2631,7 +2631,7 @@
     box-shadow: inset 3px 0 0 #2c4a6e;
   }
 
-  /* Step cards (How it works, Database): three green cards in a row. */
+  /* Step cards (How it works, Database): three white cards in a row. */
   .step-grid {
     display: grid;
     grid-template-columns: 1fr;
@@ -2993,6 +2993,13 @@ body:has(.toc, .prose-article, .article-body) {
 .site-header :focus-visible,
 .cta-banner :focus-visible,
 .site-footer :focus-visible,
-.bp-band .hero-reveal :focus-visible {
+.bp-band .btn-primary:focus-visible,
+.bp-band .btn-quiet:focus-visible,
+.bp-band .hero-stack__tab:focus-visible {
   outline-color: #fff;
+}
+
+/* The phone menu opens as a light panel. */
+.site-header .site-menu__panel :focus-visible {
+  outline-color: #2c4a6e;
 }

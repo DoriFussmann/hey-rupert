@@ -14,5 +14,5 @@ export const TD = "px-md py-[7px]";
 export const TD_NUM = "px-md py-[7px] text-right font-mono text-[12px] tabular-nums text-heading";
 export const NOTE = "text-[12px] text-secondary";
 export const CHIP = "rounded-full border border-border px-[10px] py-[2px] text-[12px] transition-colors duration-hover";
-export const chip = (active: boolean) => `${CHIP} ${active ? "border-primary/30 bg-primary-tint text-[#2F5A3F]" : "bg-surface text-secondary hover:text-heading"}`;
+export const chip = (active: boolean) => `${CHIP} ${active ? "border-primary/30 bg-primary-tint text-primary-hover" : "bg-surface text-secondary hover:text-heading"}`;
 export const SMALL_BUTTON = "rounded-md border border-border bg-surface px-sm py-[2px] text-[11px] text-secondary transition-colors duration-hover hover:border-secondary/40 hover:text-heading disabled:opacity-50";
