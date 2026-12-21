@@ -44,7 +44,7 @@ export function PipelineBoard({
               key={f.label}
               href={f.tier ? `${basePath}${join}tier=${f.tier}` : basePath}
               aria-current={on ? "page" : undefined}
-              className={`inline-flex min-h-[40px] items-center rounded-md px-md text-body-sm ${on ? "bg-heading text-white" : "text-secondary hover:text-heading"}`}
+              className={`inline-flex min-h-[40px] items-center rounded-md px-md text-body-sm ${on ? "bg-primary text-white" : "text-secondary hover:text-heading"}`}
             >
               {f.label}
             </Link>

@@ -99,7 +99,7 @@ function Detail({ reply, readOnly, onStatus }: { reply: ClientReply; readOnly: b
                 aria-pressed={on}
                 disabled={busy || readOnly || on}
                 onClick={() => set(item.value)}
-                className={`inline-flex min-h-[40px] items-center rounded-md border px-md text-body-sm transition-colors duration-hover ${on ? "border-heading bg-heading text-white" : "border-border bg-surface text-secondary hover:text-heading disabled:opacity-50"}`}
+                className={`inline-flex min-h-[40px] items-center rounded-md border px-md text-body-sm transition-colors duration-hover ${on ? "border-primary bg-primary text-white" : "border-border bg-surface text-secondary hover:text-heading disabled:opacity-50"}`}
               >
                 {item.label}
               </button>

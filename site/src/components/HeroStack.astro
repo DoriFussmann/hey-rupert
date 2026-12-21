@@ -171,12 +171,12 @@ const result = {
 
 <style>
   .hero-stack {
-    --ink: #1a1a2e;
-    --body: #2d2d2d;
-    --muted: #5c5c5c;
-    --line: #e4e2de;
-    --accent-text: #7a5c28;
-    --accent: #b5935a;
+    --ink: #14253b;
+    --body: #2b3645;
+    --muted: #56667b;
+    --line: #d8e1eb;
+    --accent-text: #2f5c92;
+    --accent: #6e94bd;
     --pen: #2b4a8b;
     max-width: 520px;
     margin-left: auto;
@@ -209,7 +209,7 @@ const result = {
     bottom: -12px;
     left: 20px;
     right: 20px;
-    background: #fbfaf8;
+    background: #eef3f8;
   }
 
   .hero-card {
@@ -242,7 +242,7 @@ const result = {
   }
 
   .hero-card--paper {
-    background: #fdfcfa;
+    background: #f7f9fc;
   }
 
   .hero-card p {
@@ -349,7 +349,7 @@ const result = {
   }
 
   .hero-mail s {
-    color: #9a9a9a;
+    color: #6b7b90;
     text-decoration-color: var(--pen);
   }
 
@@ -581,6 +581,10 @@ const result = {
       transition: none;
     }
   }
+
+  /* The tabs sit on the blueprint hero. */
+  .hero-stack__tab { color: rgb(255 255 255 / 0.72); }
+  .hero-stack__tab[aria-pressed="true"] { color: #fff; border-color: #fff; }
 </style>
 
 <script>

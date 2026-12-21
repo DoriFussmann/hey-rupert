@@ -5,17 +5,17 @@ import { weekLabel, type PlanWeek } from "@/lib/outreach/live";
 // only follow-ups are left. The week in progress (or, before launch, the
 // first) is marked in the Live banner's green.
 
-const GREEN = "#0e816c";
-const GREEN_DARK = "#0e5e4f";
-const MINT = "#a8d2c6";
-const PALE = "#eaf4ee";
+const GREEN = "#2c4a6e";
+const GREEN_DARK = "#1f3856";
+const MINT = "#b9cbde";
+const PALE = "#e6edf5";
 
 function Dot({ on, done }: { on: boolean; done: boolean }) {
   return (
     <span
       aria-hidden="true"
       className="absolute left-0 top-[6px] flex h-[14px] w-[14px] items-center justify-center rounded-full border-2"
-      style={{ borderColor: on || done ? GREEN : "#c9c9c2", backgroundColor: done ? GREEN : on ? "#ffffff" : "#ffffff" }}
+      style={{ borderColor: on || done ? GREEN : "#b9c6d4", backgroundColor: done ? GREEN : on ? "#ffffff" : "#ffffff" }}
     >
       {on ? <span className="h-[6px] w-[6px] rounded-full" style={{ backgroundColor: GREEN }} /> : null}
     </span>
@@ -28,7 +28,7 @@ function Entry({ on, done, children }: { on: boolean; done: boolean; children: R
       <Dot on={on} done={done} />
       <div
         className="rounded-card border px-lg py-md"
-        style={on ? { backgroundColor: PALE, borderColor: MINT } : { backgroundColor: "#ffffff", borderColor: "#e4e4de" }}
+        style={on ? { backgroundColor: PALE, borderColor: MINT } : { backgroundColor: "#ffffff", borderColor: "#d8e1eb" }}
       >
         {children}
       </div>
@@ -57,7 +57,7 @@ export function LaunchTimeline({
   return (
     <ol className="relative mt-md before:absolute before:bottom-[20px] before:left-[6px] before:top-[12px] before:w-px before:bg-border">
       <Entry on={!live && requested} done={live}>
-        <p className="text-label uppercase tracking-label" style={{ color: live || requested ? GREEN_DARK : "#5f5f5a" }}>
+        <p className="text-label uppercase tracking-label" style={{ color: live || requested ? GREEN_DARK : "#5b6b80" }}>
           {live ? "Started" : requested ? "Now" : "When you approve"}
         </p>
         <p className="mt-xs text-h4 text-heading">{live ? "Rupert started your campaign" : "Within 24 hours, Rupert starts sending"}</p>
@@ -80,7 +80,7 @@ export function LaunchTimeline({
               </p>
               <span
                 className="rounded-full px-sm py-[2px] text-[12px]"
-                style={on ? { backgroundColor: "#ffffff", color: GREEN_DARK, border: `1px solid ${MINT}` } : { backgroundColor: "#f3f3ee", color: "#4a5568" }}
+                style={on ? { backgroundColor: "#ffffff", color: GREEN_DARK, border: `1px solid ${MINT}` } : { backgroundColor: "#eef2f7", color: "#47586e" }}
               >
                 {week.status === "current" ? "This week · " : done ? "Done · " : ""}
                 {week.phase}

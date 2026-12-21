@@ -14,25 +14,26 @@ const config: Config = {
       xl: "1280px",
     },
     extend: {
+      // Values live in app/globals.css (:root), so the blueprint sidebar can redefine them.
       colors: {
         primary: {
-          DEFAULT: "#5C7A5E",
-          hover: "#476148",
-          tint: "#E6EDE3",
+          DEFAULT: "rgb(var(--c-primary) / <alpha-value>)",
+          hover: "rgb(var(--c-primary-hover) / <alpha-value>)",
+          tint: "rgb(var(--c-primary-tint) / <alpha-value>)",
         },
-        secondary: "#4A5568",
-        heading: "#1A1A2E",
-        body: "#2D2D2D",
-        background: "#FAF9F5",
-        surface: "#FFFFFF",
-        border: "#E4E4DE",
+        secondary: "rgb(var(--c-secondary) / <alpha-value>)",
+        heading: "rgb(var(--c-heading) / <alpha-value>)",
+        body: "rgb(var(--c-body) / <alpha-value>)",
+        background: "rgb(var(--c-background) / <alpha-value>)",
+        surface: "rgb(var(--c-surface) / <alpha-value>)",
+        border: "rgb(var(--c-border) / <alpha-value>)",
         muted: {
-          DEFAULT: "#8A8A8A",
-          text: "#8A8A8A",
+          DEFAULT: "rgb(var(--c-muted) / <alpha-value>)",
+          text: "rgb(var(--c-muted) / <alpha-value>)",
         },
-        success: "#2F6B4F",
-        warning: "#C07C2A",
-        error: "#C0392B",
+        success: "rgb(var(--c-success) / <alpha-value>)",
+        warning: "rgb(var(--c-warning) / <alpha-value>)",
+        error: "rgb(var(--c-error) / <alpha-value>)",
       },
       fontFamily: {
         sans: [

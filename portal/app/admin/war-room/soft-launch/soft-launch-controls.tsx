@@ -184,7 +184,7 @@ export function SoftLaunchControls({ clientId, company, tableReady, testPilot, w
       {goLive.approved && goLive.undo ? <p className="text-[12px] text-secondary">{goLive.undo}</p> : null}
 
       {message ? (
-        <p role={message.error ? "alert" : "status"} className={message.error ? "text-error" : "text-[#2F6B4F]"}>
+        <p role={message.error ? "alert" : "status"} className={message.error ? "text-error" : "text-success"}>
           {message.text}
         </p>
       ) : null}

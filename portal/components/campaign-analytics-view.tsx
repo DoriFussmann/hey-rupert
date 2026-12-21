@@ -40,7 +40,7 @@ function BreakdownTable({ title, first, rows }: { title: string; first: string; 
                   <td className="px-sm py-sm text-right font-mono text-mono">{row.delivered}</td>
                   <td className="px-sm py-sm">
                     <span className="flex items-center gap-sm">
-                      <span className="h-[6px] flex-1 overflow-hidden rounded-full bg-[#efefea]">
+                      <span className="h-[6px] flex-1 overflow-hidden rounded-full bg-[#e3eaf2]">
                         <span className="block h-[6px] bg-primary" style={{ width: `${Math.round((row.openRate ?? 0) * 100)}%` }} />
                       </span>
                       <span className="w-12 text-right font-mono text-mono">{percent(row.openRate)}</span>

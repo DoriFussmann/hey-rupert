@@ -308,7 +308,7 @@ export function StepView({
                       {d.perCampaign && Object.keys(d.perCampaign).length ? ` · this run: ${Object.entries(d.perCampaign).map(([k, v]) => `${k} ${v}`).join(", ")}` : ""}
                     </p>
                     {d.waitGoLive ? (
-                      <p className="mt-xs text-[12px] text-[#2F5A3F]" title={d.waitGoLiveLeads?.join("; ")}>
+                      <p className="mt-xs text-[12px] text-success" title={d.waitGoLiveLeads?.join("; ")}>
                         Waiting for Go Live: <span className="font-mono">{d.waitGoLive}</span> verified {d.waitGoLive === 1 ? "lead" : "leads"}
                         {d.waitGoLiveByDay ? ` (planned ${d.waitGoLiveByDay})` : ""}, not pushed: the evening push adds them once Go Live is approved on the day-10 email.
                       </p>
@@ -345,7 +345,7 @@ export function StepView({
                       </p>
                     ) : null}
                     {p.waiting?.length ? (
-                      <p className="text-[13px] text-[#2F5A3F]">
+                      <p className="text-[13px] text-success">
                         {p.waiting.length} verified {p.waiting.length === 1 ? "lead waits" : "leads wait"} for Go Live: {p.waiting.length === 1 ? "its day is" : "their days are"} planned at full pace from Send Day 11, but Instantly&apos;s cap stays 15 until Go Live is approved on the day-10 email. They stay verified and unpushed; the evening push adds them once it is approved.
                       </p>
                     ) : null}
@@ -377,7 +377,7 @@ export function StepView({
                               <td className={td}>{l.fund}</td>
                               <td className={td}>{l.campaign}</td>
                               <td className={`${td} font-mono text-[12px]`}>
-                                {dayShort(l.plannedDay)} {l.plannedDay.slice(5)} <span className="font-sans text-[#2F5A3F]">· waits for Go Live</span>
+                                {dayShort(l.plannedDay)} {l.plannedDay.slice(5)} <span className="font-sans text-success">· waits for Go Live</span>
                               </td>
                             </tr>
                           ))}
@@ -433,7 +433,7 @@ export function StepView({
         <Frame n={19} view={view} note={`Send Summary emails this to ${view.adminTo.length ? view.adminTo.join(", ") : "the admin address (not set)"} only. Nothing goes to clients.`}>
           {preview?.text ? (
             <>
-              {preview.sentAt ? <p className="mb-sm text-[13px] text-[#2F5A3F]">Sent {new Date(preview.sentAt).toLocaleString("en-US", { timeZone: "America/New_York" })} ET.</p> : null}
+              {preview.sentAt ? <p className="mb-sm text-[13px] text-success">Sent {new Date(preview.sentAt).toLocaleString("en-US", { timeZone: "America/New_York" })} ET.</p> : null}
               <p className="text-body-sm font-medium text-heading">{preview.subject}</p>
               <pre className="mt-sm whitespace-pre-wrap rounded-md bg-background p-md font-sans text-[13px] text-body">{preview.text}</pre>
             </>

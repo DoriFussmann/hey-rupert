@@ -280,11 +280,11 @@ export function GoLiveView({
         {reconnectBlock}
         <div className="mb-lg">{doneRow(false)}</div>
         <LiveBanner since={live.at}>
-          <p className="max-w-prose text-body-sm text-secondary">
+          <p className="max-w-prose text-body-sm text-white/80">
             New investors are added each weekday, mixed across your tiers; the second contact at a fund follows a few days
             after the first. Replies that need you appear in your Investor Inbox.
           </p>
-          <Link prefetch={false} href="/portal/live-campaign" className={`${primary} mt-md inline-block`}>
+          <Link prefetch={false} href="/portal/live-campaign" className="mt-md inline-block rounded-md bg-white px-lg py-sm text-body-sm text-primary no-underline transition-colors duration-hover hover:bg-primary-tint">
             Open Live Campaign
           </Link>
         </LiveBanner>
@@ -301,7 +301,7 @@ export function GoLiveView({
         <div className="mb-lg">{doneRow(celebrating)}</div>
         <div className={celebrating ? "launch-rise launch-rise-1" : ""}>
           <LiveBanner since={approved.at} word="Ready" sincePrefix="You approved the launch on">
-            <p className="max-w-prose text-body text-body">
+            <p className="max-w-prose text-body text-white/80">
               Rupert runs a final check and starts sending within 24 hours. You&apos;ll get an email the moment your campaign is
               live, and this page turns Live.
             </p>

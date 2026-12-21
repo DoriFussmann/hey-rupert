@@ -129,8 +129,8 @@ function GoLiveForecastIcon({ hint }: { hint: string }) {
   return (
     <svg role="img" aria-label={hint} width="12" height="12" viewBox="0 0 12 12" className="inline-block">
       <title>{hint}</title>
-      <circle cx="6" cy="6" r="5.25" fill="none" stroke="#2F5A3F" strokeWidth="1.2" />
-      <path d="M6 8.6V3.6M3.9 5.6 6 3.4l2.1 2.2" fill="none" stroke="#2F5A3F" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="6" cy="6" r="5.25" fill="none" stroke="#247164" strokeWidth="1.2" />
+      <path d="M6 8.6V3.6M3.9 5.6 6 3.4l2.1 2.2" fill="none" stroke="#247164" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }

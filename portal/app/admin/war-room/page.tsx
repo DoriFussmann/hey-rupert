@@ -157,7 +157,7 @@ export default async function WarRoomPage({ searchParams }: { searchParams?: { c
                         <td className={TD}>{n ? n.firsts : "–"}</td>
                         <td className={TD}>{n ? n.followups : "–"}</td>
                         <td className={TD}>
-                          <span className={r.ok ? "text-[#2F5A3F]" : "text-[#7A4E10]"}>{r.text}</span>
+                          <span className={r.ok ? "text-success" : "text-[#7A4E10]"}>{r.text}</span>
                         </td>
                       </tr>
                     );

@@ -621,3 +621,10 @@ CEO said no to turning off the sector filter for funds found through comparables
 ## 2026-12-20 — Correction: no sector filter for funds found through deals
 
 The entry above was a misread. CEO: remove the filter; "action is the proof". A fund that invested in a comparable passes the sector filter whatever its declared sectors. Siblings and co-investors keep the sector filter (no deal proves them). All other filters (geography, stage, financing, funds of funds, cheque) still apply to deal-found funds.
+
+## 2026-12-21 · Blueprint redesign across the site, portal and admin
+- **Decided (CEO):** the login screen's direction (blue `#2C4A6E`, blueprint grid) replaces the site's ink, brass and mint and the portal's sage. Approved on a side-by-side of ten pages, then "across the site". Font, sizes and no-bold stay.
+- **Includes:** a full blue home hero; the "Live" card in blue (it was a fixed green the CEO had picked); lighter colors for the rotating "AI Slop" words, for contrast on blue.
+- **Claude's choices:** green stays for "done" only; no grid behind long reading; the admin gets the colors but keeps its white top bar; the sidebar's blue runs to the window's edge on wide screens.
+- **Rejected:** an all-blue "done" state (finished steps stop standing out).
+- **Open:** emails still use the old palette.

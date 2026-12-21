@@ -15,7 +15,7 @@ import {
 } from "./actions";
 
 const btn = "rounded-md border border-border bg-surface px-md py-sm text-body-sm text-heading hover:bg-surface-muted disabled:opacity-50";
-const primary = "rounded-md bg-heading px-md py-sm text-body-sm text-surface disabled:opacity-50";
+const primary = "rounded-md bg-primary px-md py-sm text-body-sm text-surface disabled:opacity-50";
 
 type Out = { ok: true; message: string } | { ok: false; error: string };
 

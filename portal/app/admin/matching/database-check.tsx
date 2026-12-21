@@ -922,7 +922,7 @@ function DecisionSummary({
                     if (event.key === "Enter" && event.target === event.currentTarget) toggle();
                   }}
                 >
-                  <td className={`px-md py-md ${isOpen ? "shadow-[inset_3px_0_0_#5C7A5E]" : ""}`}>
+                  <td className={`px-md py-md ${isOpen ? "shadow-[inset_3px_0_0_#2C4A6E]" : ""}`}>
                     <p className="text-body font-medium text-heading">{r.label}</p>
                     <p className="text-secondary">{r.why}</p>
                     <p className="mt-xs flex flex-wrap items-center gap-sm">
@@ -968,7 +968,7 @@ function DecisionSummary({
                 </tr>
                 {isOpen ? (
                   <tr>
-                    <td colSpan={6} className="border-t border-border bg-background/60 px-md pb-md pt-sm shadow-[inset_3px_0_0_#5C7A5E]">
+                    <td colSpan={6} className="border-t border-border bg-background/60 px-md pb-md pt-sm shadow-[inset_3px_0_0_#2C4A6E]">
                       <div className="rounded-card border border-border bg-surface px-md pb-sm">
                         <DecisionQueue rows={r.rows} busy={busy} onDecide={(row, p) => onDecide(row.investor.id, p)} onSubmit={onSubmit} fixOptions={fixOptions} />
                       </div>
@@ -1522,7 +1522,7 @@ function AddMissingCard({
                       if (event.key === "Enter") toggle();
                     }}
                   >
-                    <td className={`px-md py-sm ${isOpen && count ? "shadow-[inset_3px_0_0_#5C7A5E]" : ""}`}>
+                    <td className={`px-md py-sm ${isOpen && count ? "shadow-[inset_3px_0_0_#2C4A6E]" : ""}`}>
                       <div className={`flex items-start gap-sm ${count ? "" : "opacity-50"}`}>
                         <span className={`mt-[9px] block h-[8px] w-[8px] shrink-0 rounded-full ${g.dot}`} aria-hidden="true" />
                         <div className="min-w-0">
@@ -1987,7 +1987,7 @@ export function DatabaseCheck({ clientId }: { clientId: string }) {
                       if (event.key === "Enter") toggle();
                     }}
                   >
-                    <td className={`px-md py-sm ${current === b && count ? "shadow-[inset_3px_0_0_#5C7A5E]" : ""}`}>
+                    <td className={`px-md py-sm ${current === b && count ? "shadow-[inset_3px_0_0_#2C4A6E]" : ""}`}>
                       <div className={`flex items-start gap-sm ${count ? "" : "opacity-50"}`}>
                         <span className={`mt-[9px] block h-[8px] w-[8px] shrink-0 rounded-full ${DOT[b]}`} aria-hidden="true" />
                         <div className="min-w-0">

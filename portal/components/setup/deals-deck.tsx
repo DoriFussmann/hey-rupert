@@ -12,7 +12,7 @@ const SLIDE_HEIGHT = 720;
 // page prints the slides, one per 16:9 page, and nothing else.
 const PRINT_CSS = `@page { size: ${SLIDE_WIDTH}px ${SLIDE_HEIGHT}px; margin: 0; }
 @media print {
-  html, body { margin: 0 !important; padding: 0 !important; min-height: 0 !important; background: #f3f1eb !important; }
+  html, body { margin: 0 !important; padding: 0 !important; min-height: 0 !important; background: #eef3f8 !important; }
   body > *:not([data-deals-print]) { display: none !important; }
 }`;
 

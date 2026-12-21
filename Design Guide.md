@@ -33,7 +33,34 @@
 
 ---
 
-## Color palette
+## Blueprint palette (CEO, 2026-12-21): this is the current design
+
+Replaces every color rule below (Sage, Linen, Brass) and the bans on blue and on tinted or gradient fields. Fonts, sizes, spacing and the no-bold rule are unchanged. Same system on the public site, the client portal, the admin and the login.
+
+| Role | Hex |
+|---|---|
+| Primary (buttons, active tabs, charts, blueprint panels) | `#2C4A6E` |
+| Primary hover | `#1F3856` |
+| Primary tint ("Your turn" panels, active rows) | `#E6EDF5` |
+| Links on the public site | `#2F5C92` |
+| Heading | `#14253B` |
+| Body | `#2B3645` |
+| Muted | `#5B6B80` portal, `#56667B` site |
+| Page background | `#F4F7FB` |
+| Card | `#FFFFFF` |
+| Border | `#D8E1EB` |
+| Site footer | `#213A59` |
+| Success / warning / error | `#247164` / `#A66518` / `#B83226` |
+
+- **Blueprint panel:** `#2C4A6E` with a 48px white grid (about 7%) and one soft light. Used on the login, the portal sidebar, the "Live" banner, and the site's header, home hero and closing banner. Text on it is white.
+- **Page grid:** the same 48px grid in blue at 4.5%. Cards are solid, so it never runs behind tables. Off on pages of long reading (articles, privacy, terms).
+- **Green** means done, nothing else.
+- **Photos:** slightly less saturated, no warm tint.
+- **Emails** still use the old sage palette (not decided yet).
+
+---
+
+## Color palette (superseded 2026-12-21, kept for history)
 
 **Mode:** Light mode only. Dark mode would undermine the clean, trustworthy, document-quality feel that differentiates Rupert from automation-heavy competitors.
 
