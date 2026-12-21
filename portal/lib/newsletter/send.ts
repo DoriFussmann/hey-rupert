@@ -234,10 +234,10 @@ export function isArticleUrl(raw: unknown): raw is string {
 // ---------------------------------------------------------------------------
 // Markdown to email
 
-const TEXT_COLOR = "#2D2D2D";
-const LINK_COLOR = "#5C7A5E";
-const BORDER_COLOR = "#D9D6CC";
-const BACKGROUND = "#FAF9F5";
+const TEXT_COLOR = "#2B3645";
+const LINK_COLOR = "#2C4A6E";
+const BORDER_COLOR = "#D8E1EB";
+const BACKGROUND = "#F4F7FB";
 
 const P_STYLE = `margin:0 0 16px;font-size:16px;line-height:1.6;color:${TEXT_COLOR}`;
 const H2_STYLE = `margin:28px 0 12px;font-size:20px;line-height:1.3;font-weight:600;color:${TEXT_COLOR}`;

@@ -81,12 +81,12 @@ test("markdownToEmail: paragraphs, headings, bold, italic, links, lists, quotes"
   assert.match(html, /<em>italic<\/em>/);
   assert.match(html, /<strong>strong<\/strong>/);
   assert.match(html, /<em>em<\/em>/);
-  assert.match(html, /<ul style="[^"]+"><li style="[^"]+">one<\/li><li style="[^"]+">two with <a href="https:\/\/example.com\/x" style="color:#5C7A5E">a link<\/a><\/li><\/ul>/);
+  assert.match(html, /<ul style="[^"]+"><li style="[^"]+">one<\/li><li style="[^"]+">two with <a href="https:\/\/example.com\/x" style="color:#2C4A6E">a link<\/a><\/li><\/ul>/);
   assert.match(html, /<ol style="[^"]+"><li[^>]*>first<\/li><li[^>]*>second<\/li><\/ol>/);
   assert.match(html, /<blockquote[^>]*><p[^>]*>quoted<br>more<\/p><\/blockquote>/);
   assert.match(html, /<a href="https:\/\/www.heyrupert.com\/articles\/x"[^>]*>https:\/\/www.heyrupert.com\/articles\/x<\/a>\./, "the dot stays outside the link");
   assert.match(html, /<hr /);
-  assert.match(html, /color:#2D2D2D/);
+  assert.match(html, /color:#2B3645/);
 
   assert.match(text, /^Why Now\n\nA bold and italic and strong and em line\nthat continues\./);
   assert.match(text, /- one\n- two with a link \(https:\/\/example.com\/x\)/);

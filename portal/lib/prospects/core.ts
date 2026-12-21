@@ -590,9 +590,9 @@ const esc = (value: string) =>
   value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 const FONT = "font-family:Inter,Helvetica,Arial,sans-serif";
-const INK = "#2D2D2D";
-const MUTED = "#6B6B6B";
-const ACCENT = "#5C7A5E";
+const INK = "#2B3645";
+const MUTED = "#5B6B80";
+const ACCENT = "#2C4A6E";
 
 function section(title: string, inner: string) {
   if (!inner.trim()) return "";
@@ -606,7 +606,7 @@ const button = (href: string, label: string) =>
   `<a href="${esc(href)}" style="display:inline-block;background:${ACCENT};color:#fff;text-decoration:none;font-size:14px;padding:10px 16px;border-radius:6px;margin:0 8px 8px 0">${esc(label)}</a>`;
 
 function shell(preheader: string, rows: string) {
-  return `<!DOCTYPE html><html><body style="margin:0;padding:24px 12px;background:#FAF9F5;${FONT}"><span style="display:none;max-height:0;overflow:hidden">${esc(preheader)}</span><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;margin:0 auto;background:#fff;border:1px solid #E7E4DC;border-radius:10px"><tbody>${rows}<tr><td style="padding:24px 28px 28px"></td></tr></tbody></table></body></html>`;
+  return `<!DOCTYPE html><html><body style="margin:0;padding:24px 12px;background:#F4F7FB;${FONT}"><span style="display:none;max-height:0;overflow:hidden">${esc(preheader)}</span><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;margin:0 auto;background:#fff;border:1px solid #D8E1EB;border-radius:10px"><tbody>${rows}<tr><td style="padding:24px 28px 28px"></td></tr></tbody></table></body></html>`;
 }
 
 const roundLine = (r: BriefRound) => [r.round, r.amount, r.date].filter(Boolean).join(", ") + (r.investors ? `: ${r.investors}` : "");

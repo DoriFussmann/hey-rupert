@@ -56,7 +56,7 @@ Replaces every color rule below (Sage, Linen, Brass) and the bans on blue and on
 - **Page grid:** the same 48px grid in blue at 4.5%. Cards are solid, so it never runs behind tables. Off on pages of long reading (articles, privacy, terms).
 - **Green** means done, nothing else.
 - **Photos:** slightly less saturated, no warm tint.
-- **Emails** still use the old sage palette (not decided yet).
+- **Emails** use the same palette, with no grid: button `#2C4A6E`, page `#F4F7FB`, white panels.
 
 ---
 

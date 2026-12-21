@@ -632,4 +632,4 @@ The entry above was a misread. CEO: remove the filter; "action is the proof". A 
 - **Includes:** a full blue home hero; the "Live" card in blue (it was a fixed green the CEO had picked); lighter colors for the rotating "AI Slop" words, for contrast on blue.
 - **Claude's choices:** green stays for "done" only; no grid behind long reading; the admin gets the colors but keeps its white top bar; the sidebar's blue runs to the window's edge on wide screens.
 - **Rejected:** an all-blue "done" state (finished steps stop standing out).
-- **Open:** emails still use the old palette.
+- **Emails (CEO, same day):** moved to the same palette, colors only.
