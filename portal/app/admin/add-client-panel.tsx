@@ -462,7 +462,7 @@ export function AddClientButton({
                     />
                     {matchOnly ? (
                       <span className="mt-xs block text-body-sm normal-case tracking-normal text-muted">
-                        Kept in the notes. They get no login and no email.
+                        Kept in the notes. You can share the matching with them later.
                       </span>
                     ) : null}
                   </label>
