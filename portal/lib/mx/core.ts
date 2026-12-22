@@ -15,6 +15,7 @@ import {
   coinvestorScore,
   fundEvidence,
   fundLeads,
+  mandateScore,
   shownScore,
   siblingScore,
   topPerSource,
@@ -24,6 +25,7 @@ import {
   type RoundPart,
   type ScoringConfig,
 } from "./scoring.ts";
+import { mandateMatch } from "../fdb/mandates.ts";
 
 // ---------------------------------------------------------------------------
 // Inputs
@@ -46,6 +48,11 @@ export type ClientProfile = {
   /** GBP; null = no cheque-size filter. */
   roundSizeGbp: number | null;
   needsLead: boolean | null;
+  /**
+   * Mandate Match: the boxes confirmed at Step 1 (lib/fdb/mandates.ts).
+   * Undefined = the run's profile predates the boxes (nothing is concluded from it).
+   */
+  mandates?: string[];
   /** The client is a startup (funds of funds are dropped). */
   startup: boolean;
 };
@@ -73,6 +80,11 @@ export type Fund = {
   siblings: { firmId: string; score: number }[];
   /** Usable contacts, partners first (from the database). */
   contacts: { id: string; name: string; title: string | null; email: string; partner: boolean; emailCheck: string | null }[];
+  /** Mandate Match (lib/fdb/mandates.ts). Empty = unknown. */
+  mandates?: string[];
+  mandateStrength?: "Exclusive" | "Priority" | null;
+  /** Sectors the fund limits its mandate to, in its own words. Empty = any industry. */
+  mandateSectors?: string[];
 };
 
 export type Check = "pass" | "fail" | "unknown";
@@ -118,8 +130,12 @@ export function isDebtRound(roundType: string | null) {
 /**
  * The fund filters. With `dealProof` (the fund was found through a comparable's
  * round), sector always passes: the deal is the proof (CEO, 2026-12-20).
+ * With `mandate` (the client meets the fund's mandate), the fund is taken as
+ * industry-agnostic: sector passes unless the fund states a sector limit
+ * (Mandate Sectors), which is then what is checked (CEO, 2026-12-22). Every
+ * other filter applies as usual.
  */
-export function filterFund(fund: Fund, client: ClientProfile, r: Resolvers, options: { dealProof?: boolean } = {}): FilterResult {
+export function filterFund(fund: Fund, client: ClientProfile, r: Resolvers, options: { dealProof?: boolean; mandate?: boolean } = {}): FilterResult {
   const checks: Record<string, Check> = {};
 
   // Geography: covers at least one market. Blank fund geography = Global (passes).
@@ -130,7 +146,9 @@ export function filterFund(fund: Fund, client: ClientProfile, r: Resolvers, opti
   }
 
   checks.stage = fund.stages.length === 0 ? "unknown" : r.stageIncludes(fund.stages, client.stage);
-  checks.sector = options.dealProof ? "pass" : fund.sectors.length === 0 ? "unknown" : r.sectorIncludes(fund.sectors, client.sector);
+  if (options.dealProof) checks.sector = "pass";
+  else if (options.mandate) checks.sector = (fund.mandateSectors ?? []).length === 0 ? "pass" : r.sectorIncludes(fund.mandateSectors ?? [], client.sector);
+  else checks.sector = fund.sectors.length === 0 ? "unknown" : r.sectorIncludes(fund.sectors, client.sector);
 
   // Financing: equity client drops Debt-only; debt client keeps Debt and Equity & Debt.
   if (!fund.financingType) checks.financing = "unknown";
@@ -166,7 +184,7 @@ export function excludedBy(fund: Fund, ex: Exclusions): string | null {
 // ---------------------------------------------------------------------------
 // The candidate list
 
-export type FoundHow = "deal" | "sibling" | "coinvestor" | "client_named";
+export type FoundHow = "deal" | "sibling" | "coinvestor" | "client_named" | "mandate";
 
 export type Way = {
   how: FoundHow;
@@ -178,6 +196,9 @@ export type Way = {
   similarity?: number;
   sharedRounds?: number;
   fit?: number;
+  /** Mandate: the fund's mandates the client meets, and how firm the mandate is. */
+  mandates?: string[];
+  strength?: "Exclusive" | "Priority" | null;
 };
 
 export type Conflict =
@@ -194,10 +215,12 @@ export type Candidate = {
   broughtBack: boolean;
   removedByClient: boolean;
   clientNamed: boolean;
+  /** The fund invests only in founders or businesses the client did not tick: kept, flagged for a look. */
+  mandateMismatch: boolean;
   /** Before adjustments: best way + 0.1 × the others. */
   base: number;
   score: number;
-  adjustments: { lead: number; unknown: number };
+  adjustments: { lead: number; unknown: number; mandate?: number };
   reasons: string[];
   /** Shown to the client, 0–100. */
   shown: number;
@@ -217,6 +240,7 @@ function candidate(firmId: string, name: string): Candidate {
     broughtBack: false,
     removedByClient: false,
     clientNamed: false,
+    mandateMismatch: false,
     base: 0,
     score: 0,
     adjustments: { lead: 1, unknown: 1 },
@@ -397,7 +421,7 @@ export function build(input: BuildInput): BuildResult {
   const check = (x: Candidate) => {
     const f = funds.get(x.firmId);
     if (!f) return;
-    x.filter = filterFund(f, client, input.resolvers, { dealProof: x.ways.some((w) => w.how === "deal") });
+    x.filter = filterFund(f, client, input.resolvers, { dealProof: x.ways.some((w) => w.how === "deal"), mandate: x.ways.some((w) => w.how === "mandate") });
     x.excludedBy = excludedBy(f, input.exclusions);
   };
   cands.forEach(check);
@@ -477,6 +501,28 @@ export function build(input: BuildInput): BuildResult {
   }
   for (const { firmId, way } of coWays) get(firmId).ways.push(way);
 
+  // Step 7C: Mandate Match (CEO, 2026-12-22). A fund whose mandate the client
+  // meets gets a way of its own, whatever its industry; it is not a source for
+  // siblings or co-investors (its mandate says nothing about their sector).
+  // A fund already on the list another way whose mandate is limited to sectors
+  // the client is not in gains nothing from it and is judged on its other ways.
+  const clientMandates = client.mandates ?? [];
+  if (clientMandates.length) {
+    Array.from(funds.values())
+      .sort((a, b) => a.firmId.localeCompare(b.firmId))
+      .forEach((f) => {
+        const met = mandateMatch(f.mandates ?? [], clientMandates);
+        if (!met.length) return;
+        const limit = f.mandateSectors ?? [];
+        const outside = limit.length > 0 && input.resolvers.sectorIncludes(limit, client.sector) === "fail";
+        const had = cands.get(f.firmId);
+        if (outside && had && had.ways.length > 0) return;
+        const x = get(f.firmId);
+        x.ways.push({ how: "mandate", score: mandateScore(f.mandateStrength ?? null, c), mandates: met, strength: f.mandateStrength ?? null });
+        check(x);
+      });
+  }
+
   // Filters for funds first met as siblings or co-investors (they passed already; record the checks).
   cands.forEach((x) => {
     if (!x.filter) check(x);
@@ -487,6 +533,7 @@ export function build(input: BuildInput): BuildResult {
     for (const w of x.ways) {
       if (w.how === "sibling") x.reasons.push(`Sibling of ${w.sourceName}`);
       if (w.how === "coinvestor") x.reasons.push(`Co-invested with ${w.sourceName} in ${w.sharedRounds} round${w.sharedRounds === 1 ? "" : "s"}`);
+      if (w.how === "mandate") x.reasons.push(`Mandate Match: ${(w.mandates ?? []).join(", ")} (${w.strength === "Exclusive" ? "invests only in them" : "a priority"})`);
     }
     const conf = conflicts.get(x.firmId);
     if (conf && !x.conflict) x.conflict = conf;
@@ -497,10 +544,24 @@ export function build(input: BuildInput): BuildResult {
   cands.forEach((x) => {
     x.base = waysScore(x);
     const f = funds.get(x.firmId);
-    const adj = adjust(x.base, { clientNeedsLead: client.needsLead, fundLeads: f?.leads ?? false, unknownFilters: x.filter?.unknown.length ?? 0 }, c);
+    const byMandate = x.ways.some((w) => w.how === "mandate");
+    const mandateAlso = byMandate && x.ways.some((w) => w.how !== "mandate" && w.how !== "client_named");
+    const adj = adjust(x.base, { clientNeedsLead: client.needsLead, fundLeads: f?.leads ?? false, unknownFilters: x.filter?.unknown.length ?? 0, mandateAlso }, c);
     x.score = adj.value;
-    x.adjustments = { lead: adj.lead, unknown: adj.unknown };
+    x.adjustments = { lead: adj.lead, unknown: adj.unknown, mandate: adj.mandate };
   });
+
+  // A fund that invests only in founders or businesses the client did not tick
+  // is kept and flagged for a look (never removed). Only when the run has the boxes.
+  const flagMismatch = (x: Candidate) => {
+    const f = funds.get(x.firmId);
+    if (!client.mandates || !f || x.mandateMismatch || f.mandateStrength !== "Exclusive" || !(f.mandates ?? []).length) return;
+    // Met, but limited to sectors the client is not in: not a mismatch of founders.
+    if (x.ways.some((w) => w.how === "mandate") || mandateMatch(f.mandates ?? [], client.mandates).length) return;
+    x.mandateMismatch = true;
+    x.reasons.push(`Check: invests only in ${(f.mandates ?? []).join(", ")}`);
+  };
+  cands.forEach(flagMismatch);
 
   // Step 7B: funds the client named, added last; they don't change anyone else's score.
   const named = new Set(input.clientNamed);
@@ -510,6 +571,7 @@ export function build(input: BuildInput): BuildResult {
     if (!x.filter) check(x);
     const conf = conflicts.get(firmId);
     if (conf) x.conflict = conf;
+    flagMismatch(x);
     x.reasons.unshift("Named by the client");
   }
 
@@ -569,6 +631,8 @@ export function build(input: BuildInput): BuildResult {
       nameOnly: mega.nameOnly.length,
       onList: namedSection.length + ranked.length,
       clientNamed: namedSection.length,
+      mandate: [...namedSection, ...ranked].filter((x) => x.ways.some((w) => w.how === "mandate")).length,
+      mandateOnly: [...namedSection, ...ranked].filter((x) => x.ways.length > 0 && x.ways.every((w) => w.how === "mandate")).length,
       removedConflicts: removedConflicts.length,
       filteredOut: filteredOut.length,
       removedByClient: removedByClient.length,

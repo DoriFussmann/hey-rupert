@@ -320,6 +320,13 @@ export const DEFAULT_INTAKE_TOPICS: IntakeTopic[] = [
     required: true,
   },
   {
+    id: "dedicated_funds",
+    title: "Dedicated funds",
+    guidance:
+      "Optional: the founder can skip it. First say why Rupert asks: besides funds chosen by sector and stage, some funds are set up to back particular founders or companies whatever the industry, for example funds that invest only in women-led companies, funds for immigrant founders, or funds for military veterans, and Rupert adds those to the list when they apply. Then ask whether anything like that applies to the founding team or the company, and let them name only what they want to share: women, Black, Latino, Asian or AAPI, Indigenous, LGBTQ+, immigrant, military veteran, a founder with a disability, a founder aged 50 or over, a student or recent graduate, a first-time founder, a company based outside the main tech hubs, or one that serves underserved communities. Record only what the founder says, in their words; never guess or infer any of it from a name, a photo or anything else. \"None\" or \"prefer not to say\" is a valid answer and needs no follow-up.",
+    required: false,
+  },
+  {
     id: "anything_else",
     title: "Anything else",
     guidance:
@@ -469,10 +476,26 @@ export function matchingUse(topicId: string): string | null {
  * from the defaults, at the end. Other topics are kept as they are.
  */
 export function withMatchingTopics(topics: IntakeTopic[]): IntakeTopic[] {
-  const kept = topics.map((topic) => (matchingUse(topic.id) ? { ...topic, required: true } : topic));
+  const kept = withMandateTopic(topics).map((topic) => (matchingUse(topic.id) ? { ...topic, required: true } : topic));
   const present = new Set(kept.map((topic) => topic.id));
   const missing = DEFAULT_INTAKE_TOPICS.filter((topic) => matchingUse(topic.id) && !present.has(topic.id));
   return [...kept, ...missing.map((topic) => ({ ...topic, required: true }))];
+}
+
+/**
+ * The topic Mandate Match's suggested boxes are read from (CEO, 22 Dec 2026).
+ * Always optional for the founder. A saved list without it gets the default
+ * one, before "Anything else" (or at the end); its title and wording can be
+ * edited like any topic's.
+ */
+export const MANDATE_TOPIC_ID = "dedicated_funds";
+
+function withMandateTopic(topics: IntakeTopic[]): IntakeTopic[] {
+  const fallback = DEFAULT_INTAKE_TOPICS.find((topic) => topic.id === MANDATE_TOPIC_ID);
+  if (!fallback) return topics;
+  if (topics.some((topic) => topic.id === MANDATE_TOPIC_ID)) return topics.map((topic) => (topic.id === MANDATE_TOPIC_ID ? { ...topic, required: false } : topic));
+  const at = topics.findIndex((topic) => topic.id === "anything_else");
+  return at < 0 ? [...topics, fallback] : [...topics.slice(0, at), fallback, ...topics.slice(at)];
 }
 
 const TOPIC_ID_PATTERN = /^[a-z0-9_]{1,40}$/;

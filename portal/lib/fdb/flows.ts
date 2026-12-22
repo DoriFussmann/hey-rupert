@@ -8,6 +8,7 @@ import { domainOf } from "../fund-db/schema.ts";
 import type { Rpc } from "./engine.ts";
 import type { DealRecord, ImportCheck } from "./import.ts";
 import { listValues, matchSector, matchVertical, type SectorLists } from "./lists.ts";
+import { checkMandateFields } from "./mandates.ts";
 import { TABS, columnName } from "./tabs.ts";
 
 export type Found = { id: string; name: string; matchedBy: string; staged: boolean; [key: string]: unknown };
@@ -24,7 +25,7 @@ const CONTACTS = TABS.find((tab) => tab.name === "Contacts")!;
 const COMPANIES = TABS.find((tab) => tab.name === "Companies")!;
 
 /** Firm columns a person may type: not the ID, derived, audit or system columns. */
-export const FIRM_EDITABLE = FIRMS.headers.filter(
+export const FIRM_EDITABLE = [...FIRMS.headers, ...(FIRMS.added ?? [])].filter(
   (header) => header !== "FirmID" && header !== "Source" && header !== "Changed In" && !FIRMS.derived.includes(header) && !FIRMS.audit.includes(header) && header !== "Website Domain",
 );
 export const CONTACT_EDITABLE = CONTACTS.headers.filter(
@@ -85,7 +86,9 @@ export async function addFirm(
     contacts?: Record<string, string | null | undefined>[];
   },
 ): Promise<FlowResult & { notes?: string[] }> {
-  const fields = input.fields;
+  const mandate = checkMandateFields(input.fields);
+  if (!mandate.ok) return mandate;
+  const fields = { ...input.fields, ...mandate.values };
   const missing = firmMissing(fields);
   if (missing.length) return { ok: false, error: `Required: ${missing.join(", ")}.` };
   const people = (input.contacts ?? []).filter((person) => Object.values(person).some((value) => clean(value)));
@@ -124,7 +127,9 @@ export async function updateFirm(
   by: string,
   input: { firmId: string; fields: Record<string, string | null | undefined>; source: string; asEdit: boolean; note?: string },
 ): Promise<FlowResult> {
-  const values = valuesOf(FIRM_EDITABLE, input.fields);
+  const mandate = checkMandateFields(input.fields);
+  if (!mandate.ok) return mandate;
+  const values = valuesOf(FIRM_EDITABLE, { ...input.fields, ...mandate.values });
   if (input.fields.Website && domainOf(String(input.fields.Website))) values.website_domain = domainOf(String(input.fields.Website));
   if (!Object.keys(values).length) return { ok: false, error: "No field to change." };
   const batchId = await stage(rpc, "edit", `${input.asEdit ? "Edit" : "Update"} firm ${input.firmId}: ${Object.keys(values).join(", ")}`, input.source, by, [

@@ -22,6 +22,9 @@ import { mergeRounds } from "@/lib/mx/sources/techeu";
 import { researchSince } from "@/lib/mx/research";
 import type { ProposedComparable, ResearchedRound } from "@/lib/mx/research";
 import { CONFIG_VERSION, SCORING } from "@/lib/mx/scoring";
+import { UMBRELLA, mandateMatch } from "@/lib/fdb/mandates";
+import { MANDATE_TOPIC_ID } from "@/lib/intake";
+import { suggestMandates } from "@/lib/mx/mandate-suggest";
 
 // The new matching engine's server layer: reads the live profile and the
 // Funds Database, runs the pure steps, and keeps a run's working data in
@@ -96,7 +99,12 @@ export async function startRun(supabase: ServiceClient, clientId: string, actor:
   if (!state.value) return { ok: false, error: "The client has no profile yet. Fill the company profile first." };
   const company = await loadCompanyProfile(supabase, clientId, state.value);
   if (!company.ok) return company;
-  const profile = snapshotFromCompanyProfile(company.value.profile, company.value.index);
+  // Mandate Match: boxes suggested from the founder's own answer to the onboarding topic (never ticked for the admin).
+  const { data: intake } = await supabase.from("intake_interviews").select("summary, topic_status").eq("client_id", clientId).maybeSingle<{ summary: unknown; topic_status: unknown }>();
+  const said =
+    (Array.isArray(intake?.summary) ? (intake.summary as { topic_id?: string; answer?: string }[]).find((item) => item?.topic_id === MANDATE_TOPIC_ID)?.answer : null) ??
+    ((intake?.topic_status as Record<string, { note?: string }> | null)?.[MANDATE_TOPIC_ID]?.note ?? null);
+  const profile = snapshotFromCompanyProfile(company.value.profile, company.value.index, { mandateSuggestions: suggestMandates(said) });
   const { data: version } = await supabase.from("fdb_versions").select("version").eq("status", "published").order("seq", { ascending: false }).limit(1).maybeSingle<{ version: string }>();
   const engine = await engineFor(supabase, clientId);
   // Earlier open runs of this client are superseded (kept, never deleted).
@@ -491,6 +499,18 @@ export async function buildRun(supabase: ServiceClient, runId: string, actor: st
     }
   }
   await load(namedIds);
+  // Mandate Match: every fund whose mandate holds a box the client ticked (or the umbrella), loaded like the others.
+  const ticked = prof.value.mandates ?? [];
+  if (ticked.length) {
+    const wanted = Array.from(new Set([...ticked, ...(mandateMatch([UMBRELLA], ticked).length ? [UMBRELLA] : [])]));
+    let mandateIds: string[];
+    try {
+      mandateIds = (await rpc("fdb_firms_with_mandate", { p_mandates: wanted })) as string[];
+    } catch (err) {
+      return { ok: false, error: `Mandate Match could not read the Funds Database (${(err as Error)?.message ?? err}). Re-run portal/supabase/fdb_tables.sql and fdb_functions.sql.` };
+    }
+    await load(mandateIds);
+  }
   const named = Array.from(new Set([...namedIds, ...matchNamedFunds(run.value.profile.namedFunds, funds)]));
   const excluded = await exclusionsFor(supabase, run.value.client_id, run.value.profile, funds);
   if (!excluded.ok) return excluded;
@@ -510,6 +530,9 @@ export async function buildRun(supabase: ServiceClient, runId: string, actor: st
     return comp ? b.seats.map((seat) => ({ companyId: comp.companyId, firmId: seat.firmId, person: seat.person, date: seat.filed || null, source: seat.source })) : [];
   });
   await load(boardSeats.map((b) => b.firmId));
+
+  // Again, for the funds loaded after the first pass (client-named, mandate, board seats).
+  if (fof.ok) applyFofExceptions(funds, new Set(Array.from(fof.value.values()).filter((f) => f.status === "approved").map((f) => f.firmId)));
 
   const result = build({
     boardSeats,
@@ -562,10 +585,10 @@ function candidateRow(runId: string, x: Candidate) {
   return {
     run_id: runId,
     firm_id: x.firmId,
-    found: x.ways.map((w) => ({ how: w.how, score: w.score, source_firm_id: w.sourceFirmId ?? null, rounds: w.rounds?.map((r) => r.roundId) ?? null, shared: w.sharedRounds ?? null, similarity: w.similarity ?? null })),
+    found: x.ways.map((w) => ({ how: w.how, score: w.score, source_firm_id: w.sourceFirmId ?? null, rounds: w.rounds?.map((r) => r.roundId) ?? null, shared: w.sharedRounds ?? null, similarity: w.similarity ?? null, mandates: w.mandates ?? null, strength: w.strength ?? null })),
     parts: { base: x.base, adjustments: x.adjustments, ways: x.ways },
     filters: x.filter?.checks ?? {},
-    flags: x.filter?.unknown.map((u) => `unknown_${u}`) ?? [],
+    flags: [...(x.filter?.unknown.map((u) => `unknown_${u}`) ?? []), ...(x.mandateMismatch ? ["mandate_mismatch"] : [])],
     excluded_by: x.excludedBy ?? x.filter?.failedBy ?? null,
     conflict: x.conflict,
     brought_back: x.broughtBack,

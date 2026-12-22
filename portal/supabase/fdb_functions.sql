@@ -878,6 +878,14 @@ begin
             'financing_type', 'invests_in_funds', 'sectors_from_deals', 'verticals_from_deals') loop
         val := public.fdb_val('fdb_firms', 'firm_id', s.target_key, col);
         cur := public.fdb_val('fdb_firms', 'firm_id', survivor, col);
+        -- Mandate, its strength and its sectors are one unit: the survivor takes the other
+        -- row's strength and sectors only with its mandate, never beside a mandate of its own.
+        if col in ('mandate_strength', 'mandate_sectors')
+          and coalesce(public.fdb_val('fdb_firms', 'firm_id', survivor, 'mandate'), '') <> ''
+          and public.fdb_val('fdb_firms', 'firm_id', survivor, 'mandate')
+            is distinct from public.fdb_val('fdb_firms', 'firm_id', s.target_key, 'mandate') then
+          continue;
+        end if;
         if val is not null and val <> '' and (cur is null or cur = '') then
           perform public.fdb_set_value('fdb_firms', 'firm_id', survivor, col, val, p_version, p_batch, 'merge fill', p_by);
           filled := filled + 1;
@@ -1048,6 +1056,9 @@ returns jsonb language sql stable as $$
       and (p_filters ->> 'industry' is null or ('; ' || f.industry_self_declared || ';') like '%; ' || (p_filters ->> 'industry') || ';%')
       and (p_filters ->> 'websiteCheck' is null or split_part(f.website_check, ':', 1) = p_filters ->> 'websiteCheck')
       and (p_filters ->> 'financingType' is null or f.financing_type = p_filters ->> 'financingType')
+      -- Mandate Match: 'any' = every firm with a mandate; otherwise one value of the list.
+      and (p_filters ->> 'mandate' is null or (p_filters ->> 'mandate' = 'any' and coalesce(f.mandate, '') <> '')
+        or ('; ' || f.mandate || ';') like '%; ' || (p_filters ->> 'mandate') || ';%')
       -- The Needs Contacts queue: no usable contact (an email and no Contact Status), not merged away or inactive.
       and (p_filters ->> 'needsContacts' is null or (coalesce(f.activity_status, '') <> 'inactive'
         and not exists (select 1 from public.fdb_contacts c where c.firm_id = f.firm_id and c.contact_status is null and c.work_email is not null)))
@@ -1661,6 +1672,18 @@ create or replace function public.fdb_firms_bulk(p_ids text[], p_siblings intege
   from public.fdb_firms f where f.firm_id = any (p_ids)
 $$;
 
+-- Mandate Match (22 Dec 2026): FirmIDs of the firms whose Mandate holds any of the given values
+-- (lib/fdb/mandates.ts), merged-away and inactive firms left out. The engine then reads them through fdb_firms_bulk.
+create or replace function public.fdb_firms_with_mandate(p_mandates text[]) returns jsonb language sql stable as $$
+  select coalesce(jsonb_agg(f.firm_id order by f.firm_id), '[]'::jsonb)
+  from public.fdb_firms f
+  where coalesce(f.mandate, '') <> ''
+    and coalesce(f.status_note, '') not like 'Merged into %'
+    and coalesce(f.activity_status, '') <> 'inactive'
+    and exists (select 1 from unnest(string_to_array(f.mandate, ';')) m
+      where lower(btrim(m)) in (select lower(btrim(w)) from unnest(p_mandates) w))
+$$;
+
 -- Rounds of the given companies, or of the rounds the given firms were in, each with every investor.
 create or replace function public.fdb_rounds_bulk(p_company_ids text[], p_firm_ids text[]) returns jsonb language sql stable as $$
   with rounds as (
@@ -1723,6 +1746,7 @@ begin
     'fdb_ai_attempt(text, text, text, boolean, text)', 'fdb_value_list(text)', 'fdb_ai_targets(text, text, text[], integer)',
     'fdb_accept_direct(text)', 'fdb_safe_date(text)', 'fdb_sector_lists(text)', 'fdb_propose_vertical(text, text, text, text)',
     'fdb_decide_vertical(bigint, text, text, text, text, text, text)', 'fdb_vertical_proposals_list()', 'fdb_firms_bulk(text[], integer)',
+    'fdb_firms_with_mandate(text[])',
     'fdb_rounds_bulk(text[], text[])', 'fdb_companies_bulk(text[], text[])', 'fdb_publish_status(uuid[])',
     'fdb_set_publish_details(text, jsonb)'] loop
     execute format('revoke all on function public.%s from public', f);

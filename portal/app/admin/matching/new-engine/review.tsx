@@ -2,6 +2,7 @@
 /* eslint-disable @next/next/no-img-element -- small favicons from Google, not worth next/image config */
 
 import { useMemo, useState, useTransition } from "react";
+import { MANDATES, MANDATE_LABELS } from "@/lib/fdb/mandates";
 import type { RunProfile } from "@/lib/mx/profile";
 import type { ProposedComparable } from "@/lib/mx/research";
 import type { ProposedDeal } from "@/lib/mx/server";
@@ -57,7 +58,7 @@ export function ProfileForm({
   const [marketPick, setMarketPick] = useState("");
   const a = useRun();
   const set = <K extends keyof RunProfile>(k: K, v: RunProfile[K]) => setP((x) => ({ ...x, [k]: v }));
-  const save = (confirm: boolean) => a.run(() => saveProfileAction(runId, JSON.stringify(p), confirm));
+  const save = (confirm: boolean) => a.run(() => saveProfileAction(runId, JSON.stringify({ ...p, mandates: p.mandates ?? [] }), confirm));
   const text = (k: "description" | "niche" | "buyer" | "businessModel" | "technology" | "foundersBackground", label: string, rows = 1) => (
     <label className="block">
       <span className={lab}>{label}</span>
@@ -153,6 +154,11 @@ export function ProfileForm({
           </select>
         </label>
       </div>
+      <MandateBoxes
+        ticked={p.mandates ?? []}
+        suggestions={p.mandateSuggestions ?? []}
+        onChange={(next) => set("mandates", next)}
+      />
       <div className="grid gap-md md:grid-cols-3">
         <label className="block">
           <span className={lab}>Direct competitors (client&apos;s list, one per line)</span>
@@ -180,6 +186,45 @@ export function ProfileForm({
       </div>
       {a.note}
     </div>
+  );
+}
+
+/**
+ * Mandate Match (CEO, 22 Dec 2026): what the client has told us about the
+ * founders and the business. Funds whose mandate covers a ticked box join the
+ * list whatever their industry. Saved and confirmed with the rest of Step 1.
+ */
+function MandateBoxes({ ticked, suggestions, onChange }: { ticked: string[]; suggestions: { label: string; why: string }[]; onChange: (next: string[]) => void }) {
+  const has = (label: string) => ticked.includes(label);
+  const toggle = (label: string, on: boolean) => onChange(MANDATE_LABELS.filter((l) => (l === label ? on : has(l))));
+  const why = (label: string) => suggestions.find((s) => s.label === label)?.why ?? null;
+  const group = (key: "founder" | "business", title: string) => (
+    <div>
+      <p className="text-body-sm text-heading">{title}</p>
+      <div className="mt-xs grid gap-x-md gap-y-xs sm:grid-cols-2 lg:grid-cols-3">
+        {MANDATES.filter((m) => m.group === key).map((m) => (
+          <label key={m.label} className="flex items-start gap-xs text-body-sm text-secondary">
+            <input type="checkbox" className="mt-[3px]" checked={has(m.label)} onChange={(e) => toggle(m.label, e.target.checked)} />
+            <span>
+              {m.label}
+              {why(m.label) ? <span className="block text-caption text-secondary">Suggested: {why(m.label)}</span> : null}
+            </span>
+          </label>
+        ))}
+      </div>
+    </div>
+  );
+  return (
+    <fieldset className="rounded-md border border-border p-md">
+      <legend className={`${lab} px-xs`}>Mandate Match</legend>
+      <p className="text-body-sm text-secondary">
+        Funds that back these founders or businesses whatever the industry. Tick only what the client has told us; never guess from a name or a photo. Nothing ticked adds no funds. {ticked.length} ticked.
+      </p>
+      <div className="mt-sm space-y-sm">
+        {group("founder", "Founders")}
+        {group("business", "Business")}
+      </div>
+    </fieldset>
   );
 }
 

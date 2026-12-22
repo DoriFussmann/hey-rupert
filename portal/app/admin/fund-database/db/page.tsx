@@ -3,6 +3,7 @@ import { PageHeader } from "@/components/page-header";
 import { requireAdmin } from "@/lib/auth";
 import { isServiceRoleConfigured } from "@/lib/env";
 import { fdbRead, formLists, pickFilters, PAGE_SIZE } from "@/lib/fdb/read-server";
+import { MANDATE_LABELS } from "@/lib/fdb/mandates";
 import { loadStaging } from "@/lib/fdb/staging-server";
 import { FDB_SQL_NOTE, errorText } from "@/lib/fdb/server";
 import { createServiceClient } from "@/lib/supabase/admin";
@@ -76,7 +77,7 @@ export default async function FundsDatabasePage({ searchParams }: { searchParams
       counts = { staged: staging.batches.length, review: staging.conflictCount };
       if (tab === "overview") body = <OverviewTab overview={await read.overview()} />;
       else if (tab === "firms" || tab === "needs") {
-        const filters = pickFilters(searchParams, ["type", "region", "hqCountry", "source", "stage", "industry", "websiteCheck", "contacts", "deals", "financingType"]);
+        const filters = pickFilters(searchParams, ["type", "region", "hqCountry", "source", "stage", "industry", "websiteCheck", "contacts", "deals", "financingType", "mandate"]);
         // Needs Contacts (brief 4.6): firms with no contacts, not merged away or inactive.
         if (tab === "needs") filters.needsContacts = "yes";
         const [facets, result] = await Promise.all([read.facets(), read.firms(query, filters, page)]);
@@ -102,6 +103,7 @@ export default async function FundsDatabasePage({ searchParams }: { searchParams
               <Select name="source" label="Source" value={filters.source} options={facets.source} />
               <Select name="websiteCheck" label="Website Check" value={filters.websiteCheck} options={facets.websiteCheck} />
               <Select name="financingType" label="Financing Type" value={filters.financingType} options={["Equity", "Debt", "Equity & Debt"]} />
+              <Select name="mandate" label="Mandate" value={filters.mandate} options={["any", ...MANDATE_LABELS]} />
               {tab === "firms" ? <Select name="contacts" label="Has Contacts" value={filters.contacts} options={["yes", "no"]} /> : null}
               <Select name="deals" label="Has Deals" value={filters.deals} options={["yes", "no"]} />
               <button className={buttonClass} type="submit">

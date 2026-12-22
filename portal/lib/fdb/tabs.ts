@@ -91,7 +91,8 @@ export const TABS: readonly TabDef[] = [
       "Rounds in DB", "Companies in DB", "Last Deal Date", "Deals Last 12m", "Leads in DB", "Contacts",
       "Financing Type", "Invests in Funds", "Sectors From Deals", "Verticals From Deals",
     ],
-    added: ["Financing Type", "Invests in Funds", "Sectors From Deals", "Verticals From Deals"],
+    // Mandate Match (22 Dec 2026): typed or researched, not derived. Values: lib/fdb/mandates.ts.
+    added: ["Financing Type", "Invests in Funds", "Sectors From Deals", "Verticals From Deals", "Mandate", "Mandate Strength", "Mandate Sectors"],
     tracked: true,
   },
   {

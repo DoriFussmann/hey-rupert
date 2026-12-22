@@ -58,7 +58,7 @@ create table if not exists public.mx_comparables (
 );
 
 -- One row per run and fund (steps 4 to 8).
--- found: [{ how: 'deal'|'sibling'|'coinvestor'|'client_named', source_firm_ids[], round_ids[], score }]
+-- found: [{ how: 'deal'|'sibling'|'coinvestor'|'client_named'|'mandate', source_firm_ids[], round_ids[], score }]
 -- parts: the score's parts (evidence per round, multipliers) so the score can be explained and re-run.
 -- filters: { geography, stage, sector, financing, fund_of_funds, cheque: 'pass'|'fail'|'unknown' }
 -- conflict: { kind: 'removed'|'follower', reason, competitor, company_id, round_id, role: 'lead'|'board', date }
