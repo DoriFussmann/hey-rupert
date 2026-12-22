@@ -124,7 +124,7 @@ The [fee is fixed](/fixed-fee-fundraising-advisory/): a setup fee followed by a 
 
 What this means in practice is that the founder approves every message before it goes out and owns every investor relationship from the first email onward. The firm sits behind the founder, not between the founder and the investor. That structure is deliberate: investors are funding the founder and the company, not the outreach firm, and the relationship has to reflect that from the start.
 
-The case studies published at heyrupert.com include three rounds closed in full: a $2M Seed round for a first-time healthcare founder covering the US and Canada, with more than 50 investors targeted and a three-month timeline from start to close; a $100M Series B for a US FinTech company with about 25 investors targeted over three months; and a $10M Series A for a US sustainable-finance company that required two months of reorganization before the raise, with four months end to end. Clients are anonymous at their request.
+The case studies published at heyrupert.com include three rounds closed in full: a $2M Seed round for a first-time healthcare founder covering the US and Canada, with more than 50 investors targeted and a three-month timeline from start to close; a $100M financing facility for a US FinTech company with about 25 investors targeted over three months; and a $10M Series A for a US sustainable-finance company that required two months of reorganization before the raise, with four months end to end. Clients are anonymous at their request.
 
 ## Managed Service or Self-Serve Database: How to Choose
 

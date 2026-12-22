@@ -17,7 +17,7 @@ import { absoluteUrl, sitePath } from "../../lib/url";
 const path = "/case-studies/";
 const title = "Fixed-Fee Startup Fundraising Advisory Track Record | Rupert";
 const description =
-  "Rupert's track record in fixed-fee startup fundraising advisory: five raises closed in 2025 and 2026, from a $500K pre-seed to over $110M, case by case.";
+  "The track record behind Rupert, a fixed-fee startup fundraising advisory service: five raises closed in 2025 and 2026, from a $500K pre-seed to over $110M.";
 
 const SNOUT_RELEASE =
   "https://www.prnewswire.com/news-releases/snout-secures-over-110-million-in-capital-to-make-preventive-pet-care-accessible-for-every-pet-302672412.html";
@@ -186,14 +186,14 @@ const cases: CaseStudy[] = [
     result: "Closed in full, announced January 2026",
     situation: [
       "Snout had outgrown its investor network. A $100M facility meant going to a new kind of capital provider: institutional funds it had no relationships with.",
-      "Those funds also brought a very different due diligence process, with a much higher bar for reporting, data quality and professionalism. The company's financial model was a simplified one that couldn't answer the questions they would ask. The team wasn't ready for that level of scrutiny.",
+      "Those funds also brought a very different due diligence process, with a much higher bar for reporting, data quality and professionalism. The financial model and the reporting had to be built to that standard before the first conversation.",
       "Dori Fussmann, Rupert's founder, did this work as Snout's Fractional CFO, before the Rupert name launched.",
     ],
     didLabel: "What Dori did as Fractional CFO",
     steps: [
       {
-        title: "Rebuilt the financial model",
-        body: "Replaced the simplified model with a full one, built to answer the questions institutional funds ask before they commit.",
+        title: "Built the institutional financial model",
+        body: "A full model, built to answer the questions institutional funds ask before they commit.",
       },
       {
         title: "Got the company diligence-ready",
@@ -279,7 +279,7 @@ const faqs = [
   {
     question: "Were these raises run under the Rupert name?",
     answer:
-      "Not all of them. Rupert launched in 2026, and the five raises on this page closed in 2025 and 2026. Each was run by Dori Fussmann, in most cases with the same tools and process Rupert uses today. Rupert is the name that work now runs under. Where his role was Fractional CFO, as at Snout, the case says so.",
+      "Not all of them. Rupert launched in 2026, and the five raises on this page closed in 2025 and 2026. Dori Fussmann worked on each one, as fractional CFO or advisor, in most cases with the same tools and process Rupert uses today. Rupert is the name that work now runs under. Where his role was Fractional CFO, as at Snout, the case says so.",
   },
   {
     question: "How can I check these results?",
@@ -363,7 +363,7 @@ const jsonLd: Record<string, unknown>[] = [
             {
               cases.map((c) => (
                 <tr>
-                  <td><a class="cs-jump" href={`#${c.id}`}><strong>{c.summary.raise}</strong></a></td>
+                  <td><a href={`#${c.id}`}><strong>{c.summary.raise}</strong></a></td>
                   <td>{c.summary.company}</td>
                   <td>{c.summary.targeted}</td>
                   <td>{c.summary.time}</td>
@@ -408,9 +408,9 @@ const jsonLd: Record<string, unknown>[] = [
               <p class="cs-eyebrow">
                 {c.tag}
               </p>
-              <h2 id={`${c.id}-title`} class="type-h2 mt-sm">
+              <h3 id={`${c.id}-title`} class="type-h2 mt-sm">
                 {c.title}
-              </h2>
+              </h3>
             </header>
 
             <dl class="cs-facts">
@@ -428,14 +428,14 @@ const jsonLd: Record<string, unknown>[] = [
 
             <div class="cs-body">
               <div>
-                <h3 class="type-h3">The situation</h3>
+                <h4 class="type-h3">The situation</h4>
                 {c.situation.map((p) => (
                   <p class="type-body mt-md max-w-prose">{p}</p>
                 ))}
               </div>
 
               <div>
-                <h3 class="type-h3">{c.didLabel ?? "What Rupert did"}</h3>
+                <h4 class="type-h3">{c.didLabel ?? "What Rupert did"}</h4>
                 <ol class="cs-steps">
                   {c.steps.map((s, i) => (
                     <li class="cs-step">
@@ -509,8 +509,11 @@ const jsonLd: Record<string, unknown>[] = [
     buttons.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.round === round)));
     sections.forEach((s) => (s.hidden = s.dataset.round !== round));
   };
+  // Links to the Snout raise from before it was named still open it.
+  const old: Record<string, string> = { "fintech-series-b": "snout-growth-financing", "series-b": "growth" };
   const fromHash = () => {
-    const h = location.hash.slice(1);
+    const raw = location.hash.slice(1);
+    const h = old[raw] || raw;
     const hit = sections.find((s) => s.id === h || s.dataset.round === h);
     return hit?.dataset.round;
   };
@@ -522,7 +525,8 @@ const jsonLd: Record<string, unknown>[] = [
       if (!r) return;
       show(r);
       // The raise was hidden when the browser tried to scroll to it.
-      document.getElementById(location.hash.slice(1))?.scrollIntoView();
+      const raw = location.hash.slice(1);
+      document.getElementById(old[raw] || raw)?.scrollIntoView();
     });
     buttons.forEach((b) =>
       b.addEventListener("click", () => {
