@@ -27,9 +27,43 @@ export type ProposedComparable = {
   vertical: string | null;
 };
 
+/**
+ * The list inside the AI's answer. Usually `{ companies: [...] }`; a long list
+ * sometimes arrives as JSON text, under "comparables", or as the array itself.
+ */
+export function comparableRows(input: unknown): unknown[] {
+  let value: unknown = input;
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    const o = value as Record<string, unknown>;
+    value = o.companies ?? o.comparables ?? null;
+  }
+  if (typeof value === "string") {
+    try {
+      value = JSON.parse(value);
+    } catch {
+      return [];
+    }
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      const o = value as Record<string, unknown>;
+      value = o.companies ?? o.comparables ?? null;
+    }
+  }
+  return Array.isArray(value) ? value : [];
+}
+
+/** What the answer looked like, for the log when nothing could be read: field names, types and sizes only. */
+export function answerShape(input: unknown): string {
+  if (Array.isArray(input)) return `array(${input.length})`;
+  if (!input || typeof input !== "object") return typeof input;
+  const parts = Object.entries(input as Record<string, unknown>).map(([k, v]) =>
+    Array.isArray(v) ? `${k}: array(${v.length})` : typeof v === "string" ? `${k}: text(${v.length})` : `${k}: ${v === null ? "null" : typeof v}`,
+  );
+  return parts.length ? parts.join(", ") : "empty object";
+}
+
 /** The AI's comparables: one per company (first tier wins), capped per tier, in the order given. */
 export function readComparables(input: unknown, origin: (name: string, domain: string | null) => ProposedComparable["source"], verticals: string[] = []): ProposedComparable[] {
-  const rows = Array.isArray((input as { companies?: unknown })?.companies) ? ((input as { companies: unknown[] }).companies) : [];
+  const rows = comparableRows(input);
   const seen = new Set<string>();
   const count: Record<Tier, number> = { 1: 0, 2: 0, 3: 0, 4: 0 };
   const out: ProposedComparable[] = [];
