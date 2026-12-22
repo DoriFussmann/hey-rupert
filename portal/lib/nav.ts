@@ -19,7 +19,8 @@ export const adminNavGroups: readonly AdminNavGroup[] = [
     id: "matching",
     label: "Matching",
     items: [
-      { href: "/admin/matching", label: "Matching" },
+      { href: "/admin/matching", label: "Matching (Legacy)", exact: true },
+      { href: "/admin/matching/new-engine", label: "Matching (New Engine)" },
       { href: "/admin/fund-database", label: "Fund Database" },
       { href: "/admin/taxonomy", label: "Taxonomy" },
     ],
