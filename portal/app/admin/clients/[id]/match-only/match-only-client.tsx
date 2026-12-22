@@ -4,6 +4,7 @@ import { AdminMaterialUpload } from "@/app/admin/clients/[id]/admin-material-upl
 import { MaterialFileList } from "@/app/admin/clients/[id]/company-materials-card";
 import { BuildProfile } from "@/app/admin/clients/[id]/match-only/build-profile";
 import { RecordActions } from "@/app/admin/clients/[id]/match-only/record-actions";
+import { ShareWithPartner, type SharedPerson } from "@/app/admin/clients/[id]/match-only/share-with-partner";
 import { ProfileWorkspace } from "@/app/admin/clients/[id]/profile/profile-workspace";
 import { ViewAsClientLink } from "@/components/eye-icon";
 import { flowButton } from "@/components/flow/flow-layout";
@@ -21,6 +22,7 @@ import { adminFileLinks } from "@/lib/setup-server";
 import { createServiceClient } from "@/lib/supabase/admin";
 import type { Client } from "@/lib/types";
 import { listViewerComments } from "@/lib/viewer-comments-server";
+import { listClientViewers, type ClientViewer } from "@/lib/viewers";
 
 const primaryLink =
   "inline-flex min-h-[40px] items-center justify-center rounded-md bg-primary px-md py-sm text-body-sm text-white no-underline transition-colors duration-hover hover:bg-primary-hover";
@@ -28,6 +30,24 @@ const primaryLink =
 function answer(answers: MatchAnswers, id: string) {
   const raw = answers[id];
   return (Array.isArray(raw) ? raw.join(", ") : (raw ?? "")).trim();
+}
+
+/** What the list shows: never the link itself, which is fetched when asked for. */
+function sharedPerson(viewer: ClientViewer): SharedPerson {
+  const { access } = viewer;
+  const sent = viewer.welcomeSentAt ? `Email sent ${formatDate(viewer.welcomeSentAt)}` : "No email sent from here";
+  return {
+    id: viewer.id,
+    name: `${viewer.firstName} ${viewer.lastName}`.trim(),
+    email: viewer.email,
+    hasPassword: access.status === "set",
+    status:
+      access.status === "set"
+        ? `Set their password ${formatDate(access.usedAt)}`
+        : access.status === "pending"
+          ? `${sent} · Link valid until ${formatDate(access.expiresAt)}`
+          : `${sent} · Link expired`,
+  };
 }
 
 function Part({ number, title, children, action }: { number: number; title: string; children: React.ReactNode; action?: React.ReactNode }) {
@@ -54,12 +74,13 @@ export async function MatchOnlyClient({ client }: { client: Client }) {
   const rows = client.setup_steps ?? [];
   const { files } = materialsView(rows.find((row) => row.step === "materials"));
   const list = rows.find((row) => row.step === "investor_list");
-  const [links, loaded, comments] = await Promise.all([
+  const [links, loaded, comments, viewers] = await Promise.all([
     service && files.length > 0 ? adminFileLinks(service, client.id, files) : ({} as Record<string, string>),
     service
       ? loadProfileState(service, client.id)
       : Promise.resolve({ ok: false as const, error: "Service role key is not configured." }),
     listViewerComments(client.id, "investor_list"),
+    listClientViewers(client.id),
   ]);
   const profile = loaded.ok ? loaded.value : null;
   const website = client.company_website ?? "";
@@ -83,7 +104,7 @@ export async function MatchOnlyClient({ client }: { client: Client }) {
       </p>
       <PageHeader
         title={client.company_name}
-        description={`${client.archived_at ? "Archived. " : ""}Added ${formatDate(client.created_at)}. Upload their files, build the profile, run the matching. Nothing is sent to them.`}
+        description={`${client.archived_at ? "Archived. " : ""}Added ${formatDate(client.created_at)}. Upload their files, build the profile, run the matching. Nothing is sent to them unless you share it.`}
         actions={<ClientBadge client={client} />}
       />
 
@@ -173,6 +194,16 @@ export async function MatchOnlyClient({ client }: { client: Client }) {
               ) : null}
             </div>
           </div>
+        </Part>
+
+        <Part number={4} title="Share With Partner">
+          <ShareWithPartner
+            clientId={client.id}
+            company={client.company_name}
+            onPortal={onPortal}
+            people={viewers.ok ? viewers.viewers.map(sharedPerson) : []}
+            loadError={viewers.ok ? null : viewers.error}
+          />
         </Part>
       </section>
 

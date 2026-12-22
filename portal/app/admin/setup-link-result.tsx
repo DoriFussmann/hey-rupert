@@ -93,6 +93,7 @@ export function SetupLinkResult({
   emailDraft,
   setEmailDraft,
   send,
+  onSend,
 }: {
   details: SetupLinkDetails;
   subject?: string;
@@ -100,6 +101,8 @@ export function SetupLinkResult({
   setEmailDraft: (value: string) => void;
   /** The client and which email this is, to send it from the portal. */
   send?: { clientId: string; kind: SetupEmailKind };
+  /** Sends it some other way (a partner a matching is shared with), in place of `send`. */
+  onSend?: (subject: string, body: string) => Promise<{ ok: true; to: string } | { ok: false; error: string }>;
 }) {
   const { copied, copy } = useCopy();
   const [sending, setSending] = useState(false);
@@ -108,13 +111,15 @@ export function SetupLinkResult({
   const alreadySent = sentDraft !== null && sentDraft === emailDraft;
 
   async function sendToClient() {
-    if (!send) return;
+    if (!send && !onSend) return;
     const again = sentDraft !== null ? " again" : "";
     if (!(await askConfirm(`Send this email${again} to ${details.email} now, from the portal's address?`))) return;
     setSending(true);
     setSendMessage(null);
     try {
-      const result = await sendSetupEmail(send.clientId, send.kind, subject, emailDraft);
+      const result = onSend
+        ? await onSend(subject, emailDraft)
+        : await sendSetupEmail(send!.clientId, send!.kind, subject, emailDraft);
       if (result.ok) {
         setSentDraft(emailDraft);
         setSendMessage({ kind: "ok", text: `Sent to ${result.to}. It's in the client's email history.` });
@@ -171,14 +176,14 @@ export function SetupLinkResult({
             >
               {copied === "body" ? "Copied" : "Copy Email"}
             </button>
-            {send ? (
+            {send || onSend ? (
               <button
                 type="button"
                 className={sendButtonClass}
                 disabled={sending || alreadySent}
                 onClick={() => void sendToClient()}
               >
-                {sending ? "Sending…" : alreadySent ? "Sent" : "Send to Client"}
+                {sending ? "Sending…" : alreadySent ? "Sent" : onSend ? "Send Email" : "Send to Client"}
               </button>
             ) : null}
           </span>
