@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cleanDomain, readComparables, readProfileDraft, readRoundDate, readRounds, researchSince } from "./research.ts";
+import { answerShape, cleanDomain, comparableRows, readComparables, readProfileDraft, readRoundDate, readRounds, researchSince } from "./research.ts";
 
 test("comparables: one per company, capped per tier, statuses cleaned", () => {
   const companies = [
@@ -59,4 +59,17 @@ test("comparables keep their own vertical from the list; year-dated rounds in th
   assert.equal(out[1].vertical, null);
   const { rounds } = readRounds({ rounds: [{ round_type: "Seed", date: "2021", investors: [{ name: "A" }] }] }, "2021-12-18");
   assert.equal(rounds.length, 1);
+});
+
+test("the comparables list is read when it arrives as JSON text, under another name, or bare", () => {
+  const list = [{ name: "A", tier: 1, why: "x" }, { name: "B", tier: 2, why: "y" }];
+  const origin = () => "research" as const;
+  assert.equal(readComparables({ companies: JSON.stringify(list) }, origin).length, 2);
+  assert.equal(readComparables({ comparables: list }, origin).length, 2);
+  assert.equal(readComparables(list, origin).length, 2);
+  assert.equal(readComparables({ companies: JSON.stringify({ companies: list }) }, origin).length, 2);
+  assert.equal(readComparables({ companies: "not json" }, origin).length, 0);
+  assert.equal(comparableRows({}).length, 0);
+  assert.equal(answerShape({ companies: "abc", note: null }), "companies: text(3), note: null");
+  assert.equal(answerShape({ companies: [] }), "companies: array(0)");
 });

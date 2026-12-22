@@ -5,7 +5,7 @@ import { CLAUDE_USD_PER_MTOK_IN, CLAUDE_USD_PER_MTOK_OUT, USD_PER_SEARCH } from 
 import { promptSystem } from "@/lib/prompts";
 import { loadPrompt } from "@/lib/prompts-server";
 import type { ServiceClient } from "@/lib/fdb/server";
-import { readComparables, readProfileDraft, readRounds, researchSince, type ProposedComparable } from "@/lib/mx/research";
+import { answerShape, comparableRows, readComparables, readProfileDraft, readRounds, researchSince, type ProposedComparable } from "@/lib/mx/research";
 import type { RunProfile } from "@/lib/mx/profile";
 
 // The AI calls of steps 1–3 (prompts on Agents → Matching). Each returns
@@ -118,7 +118,10 @@ export async function findComparables(
     const k = name.trim().toLowerCase();
     return named.has(k) ? "client" : inDb.has(k) ? "database" : "research";
   };
-  return { ok: true as const, value: readComparables(result.input, origin, verticals), usd: usd(result.usage), webSearch: !result.serverToolsSkipped };
+  const value = readComparables(result.input, origin, verticals);
+  // Nothing readable: say what came back, so an empty answer and a misread one can be told apart.
+  const empty = value.length === 0 ? { rows: comparableRows(result.input).length, shape: answerShape(result.input) } : null;
+  return { ok: true as const, value, usd: usd(result.usage), webSearch: !result.serverToolsSkipped, empty };
 }
 
 /** Step 3: one comparable's rounds of the research period. Direct competitors: leads and board seats searched for. */

@@ -177,6 +177,16 @@ export async function proposeComparables(supabase: ServiceClient, runId: string,
     similar?.ok ? similar.value : [],
   );
   if (!found.ok) return found;
+  if (found.empty) {
+    // The AI ran (and cost money) but gave nothing usable: keep the step as it was and say so.
+    await log(supabase, runId, 2, "propose", { comparables: 0, usd: found.usd, databaseInVertical: db.length, similarFound: similar?.ok ? similar.value.length : 0 }, actor, { empty: found.empty });
+    return {
+      ok: false,
+      error: found.empty.rows === 0
+        ? `The AI finished its research but returned no list of comparables (cost $${found.usd.toFixed(2)}). Press Propose again. If it happens twice, add one or two competitors to the profile in Step 1 first.`
+        : `The AI returned ${found.empty.rows} companies but none had a name and a tier 1 to 4 (cost $${found.usd.toFixed(2)}). Press Propose again.`,
+    };
+  }
   const steps = { ...run.value.steps, "2": { status: "open" as const, proposed: found.value, usd: found.usd } };
   const saved = await saveSteps(supabase, runId, steps);
   if (!saved.ok) return saved;
