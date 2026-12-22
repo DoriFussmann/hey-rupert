@@ -2,6 +2,7 @@
 // decide whose turn each step is. Pure module: safe on the server and in the
 // browser. Every screen, email and reminder reads from here.
 
+import { asPartnerDedicated, type PartnerDedicatedFund } from "./match/dedicated.ts";
 import { dropSectorFocus } from "./match/shared.ts";
 import type { Summary } from "./match/summary/core.ts";
 import { asTypedCopy, typedCopyIssues, typedHasContent, type TypedCopy } from "./outreach/copy.ts";
@@ -489,6 +490,8 @@ export type InvestorListPayload = {
   questions?: SetupQuestion[];
   /** The new matching: the Matching Summary, the Competitive Landscape Overview and the Peers Landscape Overview, as pushed from Matching. */
   summaries?: InvestorSummaries;
+  /** Matching Only: the Dedicated Funds as published (lib/match/dedicated.ts). Never on a real client's list. */
+  dedicated?: PartnerDedicatedFund[];
 };
 
 export type InvestorSummaries = { matching: Summary; landscape: Summary | null; peers?: Summary | null };
@@ -1364,6 +1367,7 @@ export function asInvestorList(value: unknown): InvestorListPayload {
   const rulesVersion = str(raw.rules_version, 60).trim();
   const perFirmRaw = Math.round(Number(raw.contacts_per_firm));
   const perFirm = Number.isFinite(perFirmRaw) && perFirmRaw >= 1 && perFirmRaw <= 10 ? perFirmRaw : 0;
+  const dedicated = asPartnerDedicated(raw.dedicated);
   return {
     rows,
     source_file: str(raw.source_file, 255),
@@ -1374,6 +1378,7 @@ export function asInvestorList(value: unknown): InvestorListPayload {
     removed_flags: asRemovedFlags(raw.removed_flags),
     ...withQuestions(asQuestions(raw.questions)),
     ...(asInvestorSummaries(raw.summaries) ? { summaries: asInvestorSummaries(raw.summaries) } : {}),
+    ...(dedicated ? { dedicated } : {}),
     ...(scheme === "four"
       ? {
           tier_scheme: "four" as const,

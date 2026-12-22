@@ -23,6 +23,7 @@ export function ShareWithPartner({
   clientId,
   company,
   onPortal,
+  warning,
   people,
   loadError,
 }: {
@@ -30,6 +31,8 @@ export function ShareWithPartner({
   company: string;
   /** The matching was pushed: there is something for them to see. */
   onPortal: boolean;
+  /** What sharing would give away, when boxes are ticked. */
+  warning: string | null;
   people: SharedPerson[];
   loadError: string | null;
 }) {
@@ -95,6 +98,7 @@ export function ShareWithPartner({
         Gives them their own login to this portal: the investor matching and the company files, to read. They can leave a
         comment on the matching. No email goes out unless you send it.
       </p>
+      {warning ? <p className="mt-sm text-body-sm text-warning">{warning}</p> : null}
       {!onPortal ? (
         <p className="mt-sm text-body-sm text-warning">
           The matching is not on the portal yet, so they would only see the files. Push it from Matching first.
