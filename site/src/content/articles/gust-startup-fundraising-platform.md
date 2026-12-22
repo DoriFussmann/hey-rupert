@@ -4,7 +4,7 @@ h1: What the Gust Startup Fundraising Platform Actually Does
 description: "Gust helps founders connect with angel groups and accelerators. See how it compares to OpenVC, Y Combinator Startup School, and managed outreach services."
 slug: gust-startup-fundraising-platform
 date: "2026-12-16"
-updatedDate: "2026-12-16"
+updatedDate: "2026-12-21"
 author: dori-fussmann
 category: capital raising services
 pillarKeyword: capital raising services
@@ -118,7 +118,7 @@ For founders, the implication is clear: being active on Gust makes your company 
 
 For founders who are new to raising investment, three other services come up consistently when evaluating how to get started. **OpenVC** is a free investor database and direct-outreach platform. OpenVC's investor database page shows 20,920 investors, with filters for geography, check size, stage, and industry.
 
-The platform is free to browse, with roughly one platform outreach per day on the free tier; Premium costs $99 per month or $299 per year and unlocks up to five outreach introductions per day, ten extra filters, and an intro finder. OpenVC suits founders who want to search a large investor list themselves and send their own emails. The outreach runs through the platform rather than the founder's own inbox, and the founder does all the filtering, writing, and follow-up.
+The platform is free to browse, with one pitch a day on the free plan. Premium costs $99 per month or $299 per year for 300 pitches a month, 10 filters and an intro finder; Ultra costs $299 per month or $899 per year for 1,000 pitches a month. OpenVC suits founders who want to search a large investor list themselves and send their own emails. The founder does the filtering, the writing and the replies, which is the work a managed service such as Rupert takes on.
 
 **Y Combinator's Startup School** is a free online course covering how to build a startup, modern funding mechanics, and how to launch. Startup School is a free online course on how to start a startup, self-paced, and published as taking approximately 7 weeks at 1–2 hours per week.
 
@@ -141,7 +141,7 @@ The right starting point depends on what is actually limiting you. **If you are 
 | Service | What it is | Who does the work | What it costs | Success fee |
 |---|---|---|---|---|
 | **Gust** | Startup platform: incorporation, cap table, angel group and accelerator applications | Founder creates profile and submits to programs | Free to start; Launch plans $450–$3,500/year (published at gust.com, Sep 2026) | No |
-| **OpenVC** | Investor database and direct-outreach platform | Founder searches, filters, and writes their own emails | Free core plan; Premium $99/month or $299/year (as of Oct 2026) | No |
+| **OpenVC** | Investor database and direct-outreach platform | Founder searches, filters, and writes their own emails | Free core plan; Premium $99/month or $299/year; Ultra $299/month or $899/year (as of Dec 2026) | No |
 | **Y Combinator's Startup School** | Free online course from Y Combinator on how to start and fund a startup | Founder works through the curriculum independently | Free | No |
 | **Rupert** | Managed investor outreach service | Rupert researches investors, writes messages, and sends from the founder's inbox; founder approves before anything is sent | Setup fee then flat monthly fee, month to month (quoted after a free consultation; not published) | No |
 

@@ -4,7 +4,7 @@ h1: "The Best Investor Outreach Services and Tools for 2026"
 description: "The best investor outreach services and tools for 2026, by what you need: done-for-you outreach, investor databases, CRMs, warm intros and full advisory."
 slug: best-investor-outreach-services
 date: 2026-11-02
-updatedDate: "2026-12-01"
+updatedDate: "2026-12-21"
 author: dori-fussmann
 category: capital raising services
 tags:
@@ -34,7 +34,7 @@ faqs:
   - question: "What is an investor matchmaking service?"
     answer: "An investor matchmaking service filters investors by fit (stage, sector, geography, check size and thesis) and then connects you with the ones that match, either by running outreach for you or by making introductions through its network. Some are software that suggests matches you contact yourself; others are managed services that do the matching and the outreach."
   - question: "How much do investor outreach services cost?"
-    answer: "Software runs from free to a few hundred dollars a month. Signal by NFX is free. OpenVC is free, with Premium at $99 a month or $299 a year. Foundersuite has a free Basic plan (75 investors per pipeline) and paid plans at $69, $99 and $149 a month. Managed services cost more because people do the work: Waveup's outreach page cites $5,000 and $10,000 monthly retainers and its pricing page $7,500 and $12,500 a month, and Fundex's managed service starts at $6,000 a month plus a 3% success fee. Several providers, including Rupert and Qubit Capital, set fees after a call."
+    answer: "Software runs from free to a few hundred dollars a month. Signal by NFX is free. OpenVC is free, with Premium at $99 a month or $299 a year and Ultra at $299 a month or $899 a year. Foundersuite has a free Basic plan (75 investors per pipeline) and paid plans at $69, $99 and $149 a month. Managed services cost more because people do the work: Waveup's outreach page cites $5,000 and $10,000 monthly retainers and its pricing page $7,500 and $12,500 a month, and Fundex's managed service starts at $6,000 a month plus a 3% success fee. Several providers, including Rupert and Qubit Capital, set fees after a call."
   - question: "Should I pay an investor outreach service a success fee?"
     answer: "Think carefully before you do. A success fee ties the provider's pay to the size of your round, and a tail period can make you owe it on money raised after the engagement ends. Many outreach services charge flat fees instead. Whatever the model, get the fee terms, including any tail, in writing before you start."
   - question: "How do I run investor outreach without sending generic mass emails?"
@@ -57,7 +57,7 @@ externalLinks:
     url: "https://waveup.com/pricing/"
     addedAt: 2026-11-02
   - label: "OpenVC help center"
-    url: "https://openvc.app/help"
+    url: "https://docs.openvc.app/en"
     addedAt: 2026-11-02
   - label: "Metal pricing"
     url: "https://metal.so/pricing"
@@ -126,7 +126,7 @@ Software does part of job 1 and helps you organize the rest. Managed services do
 <tr><td><strong>Qubit Capital</strong></td><td>Managed outreach with AI matching</td><td>Take the meetings</td><td>Research, outreach, follow-up, materials</td><td>Not published</td></tr>
 <tr><td><strong>Funden</strong></td><td>Introductions through a VC network</td><td>Prepare, take introductions</td><td>Distribute your deal, double opt-in intros, coaching</td><td>Unclear; sources conflict</td></tr>
 <tr><td><strong>Fundex</strong></td><td>CRM, or managed outreach with a success fee</td><td>Platform: everything. FaaS: meetings</td><td>FaaS: targeting, campaigns, scheduling</td><td>$100–$500/month; FaaS from $6,000/month + 3%</td></tr>
-<tr><td><strong>OpenVC</strong></td><td>A free start</td><td>Research, write, submit</td><td>Database of 16,000+ investors; sends your submission (1 a day free, 5 a day Premium); 2 follow-ups with Decks</td><td>Free; Premium $99/month or $299/year</td></tr>
+<tr><td><strong>OpenVC</strong></td><td>A free start</td><td>Research, write, submit</td><td>Database of 20,000+ investors; 1 pitch a day free, 300 a month on Premium, 1,000 on Ultra</td><td>Free; Premium $99/month or $299/year; Ultra $299/month or $899/year</td></tr>
 <tr><td><strong>Foundersuite</strong></td><td>Organizing a DIY raise</td><td>Research, write, send and track, in its CRM</td><td>Database of 150,000+ investors, CRM pipeline, deck hosting, investor updates</td><td>Free (75 investors per pipeline); Silver $69, Gold $99, Platinum $149/month</td></tr>
 <tr><td><strong>Signal by NFX</strong></td><td>Free investor research and warm paths</td><td>Research, write, send, follow up</td><td>Investor profiles by sector and stage; finds investor contacts through your Gmail; intro lists</td><td>Free</td></tr>
 <tr><td><strong>Metal</strong></td><td>AI-assisted DIY with optional help</td><td>Outreach, with AI drafts</td><td>Discovery, warm-intro mapping; Autopilot adds strategy and pipeline work</td><td>Custom</td></tr>
@@ -158,7 +158,7 @@ Choose this if the bottleneck is time: you know you should be contacting 100 inv
 
 Choose this if you have the time and want to keep costs down.
 
-**OpenVC** is the best-known free option: an investor database of more than 16,000 investors (company-reported) and a deck-submission flow. According to its [help center](https://openvc.app/help), submissions go out from OpenVC's address, with replies coming to you; free users can send one a day and Premium users five, at $99 a month or $299 a year.
+**OpenVC** is the best-known free option: an investor database of more than 20,000 investors (company-reported) with outreach built in. Depending on the investor, you [submit your deck through OpenVC, email from your own account or fill in a form](https://docs.openvc.app/en/articles/13228251-reaching-out-to-investors). Free users get one pitch a day. Premium ($99 a month or $299 a year) includes 300 a month, and Ultra ($299 a month or $899 a year) 1,000. The research, the writing and the replies stay with you, which is the part a managed service such as Rupert takes over.
 
 **Signal by NFX** is free, and NFX says it will never charge for it. It profiles investors by sector and stage, connects to your Gmail to find investors you're already in touch with, and lets you build intro lists. It doesn't send anything for you, and NFX doesn't publish a count of investor profiles.
 
@@ -172,7 +172,7 @@ Choose this if you have the time and want to keep costs down.
 <tr><th scope="col">Tool</th><th scope="col">Investors in database</th><th scope="col">Free plan</th><th scope="col">Paid plans</th></tr>
 </thead>
 <tbody>
-<tr><td><strong>OpenVC</strong></td><td>16,000+</td><td>Search, CRM, deck tracking; 1 deck submission a day</td><td>Premium $99/month or $299/year: 5 submissions a day, 10 extra filters, intro finder</td></tr>
+<tr><td><strong>OpenVC</strong></td><td>20,000+</td><td>Search with 4 filters, CRM, deck tracking; 1 pitch a day</td><td>Premium $99/month or $299/year: 300 pitches a month, 10 filters, intro finder. Ultra $299/month or $899/year: 1,000 pitches a month, one human deck review</td></tr>
 <tr><td><strong>Signal by NFX</strong></td><td>Not published</td><td>Everything; no paid tier</td><td>None</td></tr>
 <tr><td><strong>Foundersuite</strong></td><td>150,000+</td><td>CRM, 75 investors per pipeline, unlimited users</td><td>Silver $69/month (full database), Gold $99 (adds export), Platinum $149 (adds Get Intro)</td></tr>
 <tr><td><strong>Fundex</strong></td><td>Not published</td><td>None listed</td><td>Platform $100–$500/month; managed service from $6,000/month + 3% success fee</td></tr>

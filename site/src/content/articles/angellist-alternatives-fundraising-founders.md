@@ -139,9 +139,9 @@ Whether an investor is running a rolling fund that might invest in your company 
 
 For founders who want to build a target list themselves, three self-serve options come up frequently: OpenVC, Foundersuite, and a leading startup data platform used widely for investor research. Each gives you data and, in some cases, workflow tools. None of them writes your outreach, evaluates investor fit beyond filters, or follows up on your behalf.
 
-**OpenVC** is an investor directory with a free plan and one paid tier. The core product is free to browse, with roughly one platform outreach per day on the free tier; Premium costs $99 per month or $299 per year and unlocks up to five outreach intros a day, ten extra filters, and an intro finder.
+**OpenVC** is an investor directory with a free plan and two paid plans. The free plan covers investor search and one pitch a day. Premium costs $99 per month or $299 per year for 300 pitches a month, 10 filters and an intro finder. Ultra costs $299 per month or $899 per year for 1,000 pitches a month.
 
-OpenVC routes your deck through its platform—you submit your deck, submissions to its verified investors are screened for fit, and the pitch goes out through OpenVC rather than from your own inbox. That is worth noting: outreach goes through the platform, not directly from you. The free plan suits founders building a first investor list on a budget; the daily outreach cap means a systematic campaign takes time.
+How you reach an investor on OpenVC depends on what that investor accepts: a deck submission through the platform, which an AI filter screens first, an email from your own account, or the investor's own form. The free plan suits founders building a first investor list on a budget; at one pitch a day, a systematic campaign takes time. On the paid plans the limit is no longer sending but the hours it takes to research each investor and write to them.
 
 **Foundersuite** combines an investor CRM with a database of investors, pitch deck hosting, email outreach tools, and investor update features. Foundersuite has a free Basic plan, and paid plans are $69, $99, and $149 a month, or $745, $1,069, and $1,609 a year; the database lists 200,000+ investors.
 
@@ -155,7 +155,7 @@ The honest trade-off with all three: the tool gives you access to data, but the 
 
 The alternative to doing it yourself is a service where an experienced person or team takes on the investor research, message writing, and outreach cadence—and the founder reviews and approves, rather than executes, the work.
 
-Rupert is an expert-managed investor outreach service run by Dori Fussmann, a former investment banker at Citi, Morgan Stanley, and Ion Pacific, and a founder who has raised institutional capital herself. The service works in two parts: a setup phase (2–4 weeks) covering company intake, narrative, investor matching across a database of over 10,000 funds, and messaging per investor type; and a monthly outreach phase where every critical email is written for the specific investor, sent from the founder's own inbox, and followed up on a schedule—with nothing sent without the founder's approval. Pricing is a setup fee then a flat monthly fee, month to month, cancel any time. No success fee, no percentage of the raise, no equity. Most outsourced fundraising firms blend a retainer with a 2–5% success fee, and retainer-only deals are rare above Series A.
+Rupert is an expert-managed investor outreach service run by Dori Fussmann, a former investment banker at Citi, Morgan Stanley, and Ion Pacific, and a founder who has raised institutional capital himself. The service works in two parts: a setup phase (2–4 weeks) covering company intake, narrative, investor matching across a database of over 10,000 funds, and messaging per investor type; and a monthly outreach phase where every critical email is written for the specific investor, sent from the founder's own inbox, and followed up on a schedule—with nothing sent without the founder's approval. Pricing is a setup fee then a flat monthly fee, month to month, cancel any time. No success fee, no percentage of the raise, no equity. Most outsourced fundraising firms blend a retainer with a 2–5% success fee, and retainer-only deals are rare above Series A.
 
 Published 2026 price points put a typical managed fundraising firm at $5K–$20K per month with a 2–5% success fee and a three-month exclusivity minimum. Those structures create a meaningful cost on the raise itself—a percentage of whatever you close, in cash, before you deploy a dollar of it.
 
@@ -183,7 +183,7 @@ The table below summarizes the main options with published fees where available,
 |---|---|---|---|---|
 | AngelList (syndicates) | Investment vehicle infrastructure | Syndicate lead + founder | ~$8K setup + ~$2K state filing per SPV | 5% platform carry on platform-sourced LP capital; syndicate lead typically adds ~20% carry |
 | AngelList (rolling funds) | Fund infrastructure | Fund manager (GP) | ~2% of quarterly fund size + ~$25K per quarterly fund (admin); GP typically also charges 2% mgmt fee | 20% carry (GP); paid by LPs |
-| OpenVC | Self-serve software | Founder | Free; Premium $99/mo or $299/yr | None |
+| OpenVC | Self-serve software | Founder | Free; Premium $99/mo or $299/yr; Ultra $299/mo or $899/yr | None |
 | Foundersuite | Self-serve software + CRM | Founder | Free Basic; paid from $69/mo or $745/yr | None |
 | Investor research database | Research database | Founder | Free tier available; Pro ~$49/mo annual or ~$99/mo monthly | None |
 | Equity crowdfunding (platform A) | Crowdfunding platform | Platform + founder | ~7% cash + ~2% securities (Reg CF) | No carry on direct Reg CF; SPV carry varies |

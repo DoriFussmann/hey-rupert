@@ -4,7 +4,7 @@ h1: "Which Investor Database or Outreach Platform Fits Your Raise?"
 description: Investor databases and managed outreach services compared for founders raising Pre-Seed to Series A. Find the right platform for your 2026 raise.
 slug: investor-database-outreach-platforms
 date: "2026-12-18"
-updatedDate: "2026-12-18"
+updatedDate: "2026-12-21"
 author: dori-fussmann
 category: how to find investors
 pillarKeyword: how to find investors
@@ -130,7 +130,7 @@ Crunchbase's pricing page lists Business from $199 a month billed annually, sold
 
 | Platform | Type | Who does the work | Pricing model | Where to find current pricing |
 |---|---|---|---|---|
-| OpenVC | Self-serve database | Founder | Free core; Premium $99/mo or $299/yr | openvc.app/pricing |
+| OpenVC | Self-serve database | Founder | Free core; Premium $99/mo or $299/yr; Ultra $299/mo or $899/yr | openvc.app/pricing |
 | Harmonic | Discovery / signals tool | Founder | Quote only; no published price | harmonic.ai |
 | Crunchbase | Self-serve database | Founder | Subscription; Pro $49–$99/mo | crunchbase.com/pricing |
 | Affinity | Relationship CRM | Founder | Annual subscription; from $2,000/user/yr | affinity.co/pricing |
@@ -139,13 +139,13 @@ Crunchbase's pricing page lists Business from $199 a month billed annually, sold
 
 For Rupert's current fees, [book a free consultation](/book-call/) — both the setup fee and the monthly fee are quoted after a 30-minute call, with no obligation.
 
-## OpenVC: Free and Premium Tiers
+## OpenVC: Free, Premium and Ultra Plans
 
-OpenVC is free to browse, with roughly one platform outreach per day on the free tier. Premium costs $99 per month or $299 per year and unlocks up to 5 outreach intros a day, 10 extra filters and an intro finder. The free plan also includes a CRM, deck sharing with analytics, and team seats — features useful for building an initial target list without any subscription commitment.
+OpenVC is free to browse, with one pitch a day on the free plan. Premium costs $99 per month or $299 per year for 300 pitches a month, 10 filters and an intro finder. Ultra costs $299 per month or $899 per year for 1,000 pitches a month and a one-time human deck review. The free plan also includes a CRM, deck sharing with analytics, and team seats — features useful for building an initial target list without any subscription commitment.
 
-What the founder still does on OpenVC: submit a startup profile, browse matched investors, apply filters, and initiate or respond to contact through the platform. Outreach runs through OpenVC's interface, not from the founder's own inbox. For founders building an initial target list on a limited budget, or running early research before engaging a broader process, the free tier is a rational starting point.
+What the founder still does on OpenVC: submit a startup profile, browse matched investors, apply filters, and contact each one in the way that investor accepts: a deck submission through OpenVC, an email from the founder's own account, or a form. For founders building an initial target list on a limited budget, or running early research before engaging a broader process, the free tier is a rational starting point.
 
-The constraint to understand is daily volume. On OpenVC's free plan, 1 deck submission a day; on Premium, 5 a day — about 150 a month. For a disciplined Seed or Series A campaign targeting 50 or more relevant funds, that volume is workable, but only if the founder has the time to run the filtering, evaluate fit, and personalize each submission. For more context on how OpenVC fits into the broader set of database options, the investor database guide on this site covers it alongside other free and paid tools.
+The constraint to understand depends on the plan. On the free plan it is volume: one pitch a day. On Premium, with 300 pitches a month, volume is no longer the problem for a Seed or Series A campaign targeting 50 or more relevant funds. The founder's time is: running the filtering, evaluating fit, and personalizing each pitch. That is the work a managed service such as Rupert does for you. For more context on how OpenVC fits into the broader set of database options, the investor database guide on this site covers it alongside other free and paid tools.
 
 ## What Experienced Founders Actually Look For
 
@@ -167,7 +167,7 @@ If the problem is data access — if the investor list is thin and the founder h
 
 If the problem is execution time — if the founder is running the company and fundraising is competing with every other priority — adding another subscription to log into is not the answer. The gap is not data; it is someone who will research the right investors, write emails that get read, and follow up consistently without the founder having to manage the process day to day.
 
-Rupert's three published case studies each represent a closed round: a $2M Seed for a first-time healthcare founder (US and Canada, 50+ investors targeted, 3 months end to end); a $100M Series B for a US pet-care company and a $10M Series A for a US sustainable-finance company, among three anonymized raises each closed in full on the case studies page. In each case, outreach went from the founder's own inbox, nothing was sent without the founder's approval, and every investor relationship stayed with the founder. Rupert has also run outreach for founders in the UK, Germany, Spain, Portugal, and Poland — founders who wanted more access to US investors, and whose raises found relevant funds on both sides of the Atlantic.
+Rupert's [published case studies](/case-studies/) include these closed rounds: a $2M Seed for a first-time healthcare founder (US and Canada, 50+ investors targeted, 3 months end to end); a $100M Series B for a US FinTech company and a $10M Series A for a US sustainable-finance company. In each case, outreach went from the founder's own inbox, nothing was sent without the founder's approval, and every investor relationship stayed with the founder. Rupert has also run outreach for founders in the UK, Germany, Spain, Portugal, and Poland — founders who wanted more access to US investors, and whose raises found relevant funds on both sides of the Atlantic.
 
 Rupert can also check and enrich a founder's existing investor list against its database — useful for a founder who already has a partial list from prior research and wants to validate fit and fill the gaps before outreach begins.
 
@@ -192,6 +192,6 @@ Founders who let AI write their core pitches are getting tossed, and investors i
 
 - Investor databases (OpenVC, Crunchbase, Harmonic, Affinity, PitchBook) give founders data to act on themselves; a managed outreach service like Rupert removes the execution burden — the right choice depends on whether your bottleneck is data access or time.
 - Access to thousands of investor profiles is not an outreach strategy: someone still needs to evaluate matches, develop the narrative, write each message, manage replies, and follow up consistently.
-- OpenVC is the strongest free starting point for early-stage discovery; its investors have opted in to cold inbound, and Premium ($99/month or $299/year) raises daily outreach to five submissions.
+- OpenVC is the strongest free starting point for early-stage discovery; its investors have opted in to cold inbound, and Premium ($99/month or $299/year) raises outreach from one pitch a day to 300 a month.
 - Investor inboxes are saturated with AI-generated outreach in 2026 — targeted, personally written messages stand out more clearly now than at any point in recent memory.
 - Experienced founders choosing a platform should weigh fit precision, signal quality (is the investor actively deploying now), and the true time cost of operating the tool themselves alongside running the company.

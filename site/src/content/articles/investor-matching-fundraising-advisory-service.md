@@ -4,7 +4,7 @@ h1: How to Choose an Investor Matching or Advisory Service
 description: "Compare investor matching and fundraising advisory services by type, who does the work, fees, and success fee—so founders can choose the right fit."
 slug: investor-matching-fundraising-advisory-service
 date: "2026-12-03"
-updatedDate: "2026-12-03"
+updatedDate: "2026-12-21"
 author: dori-fussmann
 category: capital raising services
 pillarKeyword: capital raising services
@@ -108,13 +108,13 @@ Three services that founders raising Pre-Seed through Series A rounds commonly e
 
 **OpenVC** is a self-serve investor database and platform. OpenVC is a free investor database that lists VC funds, business angels, family offices, and accelerators, along with each one's thesis, check size, and preferred contact method.
 
-Premium costs $99 per month or $299 per year, according to the pricing page checked in September 2026. The founder does all research, targeting, writing, and follow-up. OpenVC is an opt-in directory with a deck-submission gateway: the founder's deck goes into a screening queue, and OpenVC forwards it rather than sending from the founder's own inbox. There is no success fee. The founder retains full control of the process, but the entire execution burden sits with them. The table below summarizes the three services on the dimensions that matter most when choosing:
+Premium costs $99 per month or $299 per year and Ultra $299 per month or $899 per year, according to the pricing page checked in December 2026. The founder does all research, targeting, writing, and follow-up. Depending on the investor, the founder submits a deck through OpenVC, which an AI filter screens first, emails from their own account, or fills in the investor's form. There is no success fee. The founder retains full control of the process, but the entire execution burden sits with them. The table below summarizes the three services on the dimensions that matter most when choosing:
 
 | Service | Type | Who does the work | Published fees | Success fee |
 |---|---|---|---|---|
 | **Rupert** | Managed outreach | Service team researches and writes; founder approves | Setup fee + flat monthly fee (quoted after consultation) | None |
 | **Waveup** | Advisory and consulting | Firm builds materials and advises; founder executes outreach | Projects from $6,000; monthly plans $5,000–$10,000/month | None on advisory work (confirm directly for any engagement) |
-| **OpenVC** | Self-serve database | Founder does everything | Free core plan; Premium $99/month or $299/year | None |
+| **OpenVC** | Self-serve database | Founder does everything | Free core plan; Premium $99/month or $299/year; Ultra $299/month or $899/year | None |
 
 ## How Rupert's Model Works
 
@@ -124,7 +124,7 @@ The [fee is fixed](/fixed-fee-fundraising-advisory/): a setup fee followed by a 
 
 What this means in practice is that the founder approves every message before it goes out and owns every investor relationship from the first email onward. The firm sits behind the founder, not between the founder and the investor. That structure is deliberate: investors are funding the founder and the company, not the outreach firm, and the relationship has to reflect that from the start.
 
-Three case studies are published at heyrupert.com, each a round closed in full: a $2M Seed round for a first-time healthcare founder covering the US and Canada, with more than 50 investors targeted and a three-month timeline from start to close; a $100M Series B for a US pet-care company with about 25 investors targeted over three months; and a $10M Series A for a US sustainable-finance company that required two months of reorganization before the raise, with four months end to end. Clients are anonymous at their request.
+The case studies published at heyrupert.com include three rounds closed in full: a $2M Seed round for a first-time healthcare founder covering the US and Canada, with more than 50 investors targeted and a three-month timeline from start to close; a $100M Series B for a US FinTech company with about 25 investors targeted over three months; and a $10M Series A for a US sustainable-finance company that required two months of reorganization before the raise, with four months end to end. Clients are anonymous at their request.
 
 ## Managed Service or Self-Serve Database: How to Choose
 
