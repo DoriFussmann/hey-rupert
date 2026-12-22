@@ -4,7 +4,7 @@ h1: How to Choose an Investor Matching or Advisory Service
 description: "Compare investor matching and fundraising advisory services by type, who does the work, fees, and success fee—so founders can choose the right fit."
 slug: investor-matching-fundraising-advisory-service
 date: "2026-12-03"
-updatedDate: "2026-12-21"
+updatedDate: 2026-12-22
 author: dori-fussmann
 category: capital raising services
 pillarKeyword: capital raising services
@@ -115,6 +115,8 @@ Premium costs $99 per month or $299 per year and Ultra $299 per month or $899 pe
 | **Rupert** | Managed outreach | Service team researches and writes; founder approves | Setup fee + flat monthly fee (quoted after consultation) | None |
 | **Waveup** | Advisory and consulting | Firm builds materials and advises; founder executes outreach | Projects from $6,000; monthly plans $5,000–$10,000/month | None on advisory work (confirm directly for any engagement) |
 | **OpenVC** | Self-serve database | Founder does everything | Free core plan; Premium $99/month or $299/year; Ultra $299/month or $899/year | None |
+
+**Capital Corridor** is a fixed-fee fundraising advisory firm operating across the US, UK, Canada, and Australia, according to its about page. Its team includes Vansh Modi (Founder) and James DeCrescenzo (Partner and Consultant). According to its pricing page, fees start from $4,500 for pre-seed preparation and from $7,500 plus $2,500 per month during the raise for a full seed raise. Its site lists fourteen named deliverables that founders retain after the engagement.
 
 ## How Rupert's Model Works
 
