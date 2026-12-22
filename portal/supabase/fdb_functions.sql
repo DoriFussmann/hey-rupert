@@ -878,6 +878,14 @@ begin
             'financing_type', 'invests_in_funds', 'sectors_from_deals', 'verticals_from_deals') loop
         val := public.fdb_val('fdb_firms', 'firm_id', s.target_key, col);
         cur := public.fdb_val('fdb_firms', 'firm_id', survivor, col);
+        -- Mandate, its strength and its sectors are one unit: the survivor takes the other
+        -- row's strength and sectors only with its mandate, never beside a mandate of its own.
+        if col in ('mandate_strength', 'mandate_sectors')
+          and coalesce(public.fdb_val('fdb_firms', 'firm_id', survivor, 'mandate'), '') <> ''
+          and public.fdb_val('fdb_firms', 'firm_id', survivor, 'mandate')
+            is distinct from public.fdb_val('fdb_firms', 'firm_id', s.target_key, 'mandate') then
+          continue;
+        end if;
         if val is not null and val <> '' and (cur is null or cur = '') then
           perform public.fdb_set_value('fdb_firms', 'firm_id', survivor, col, val, p_version, p_batch, 'merge fill', p_by);
           filled := filled + 1;
@@ -1672,7 +1680,8 @@ create or replace function public.fdb_firms_with_mandate(p_mandates text[]) retu
   where coalesce(f.mandate, '') <> ''
     and coalesce(f.status_note, '') not like 'Merged into %'
     and coalesce(f.activity_status, '') <> 'inactive'
-    and exists (select 1 from unnest(string_to_array(f.mandate, ';')) m where btrim(m) = any (p_mandates))
+    and exists (select 1 from unnest(string_to_array(f.mandate, ';')) m
+      where lower(btrim(m)) in (select lower(btrim(w)) from unnest(p_mandates) w))
 $$;
 
 -- Rounds of the given companies, or of the rounds the given firms were in, each with every investor.

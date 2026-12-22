@@ -256,3 +256,9 @@ test("mandate: a stored config from before Mandate Match still builds", () => {
   const r = build({ ...mandateInput(["Women Founders"]), config: older as unknown as typeof SCORING });
   assert.ok(r.list.some((x) => x.firmId === "WOMEN"));
 });
+
+test("mandate: met but limited to another sector is not flagged as a mismatch", () => {
+  const limited: [string, Fund][] = [["FOL", fund("FOL", { mandates: ["Women Founders"], mandateStrength: "Exclusive", mandateSectors: ["Healthcare"] })]];
+  const fol = build(mandateInput(["Women Founders"], limited)).list.find((x) => x.firmId === "FOL")!;
+  assert.equal(fol.mandateMismatch, false);
+});

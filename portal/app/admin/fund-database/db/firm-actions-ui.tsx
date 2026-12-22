@@ -7,13 +7,14 @@ import { buttonClass, inputClass, primaryClass } from "@/app/admin/fund-database
 import { FIRM_EDITABLE } from "@/lib/fdb/flows";
 import { MANDATE_LABELS } from "@/lib/fdb/mandates";
 
+import { columnName } from "@/lib/fdb/tabs";
+
 /** What the three Mandate Match fields take (lib/fdb/mandates.ts). */
 const MANDATE_HINTS: Record<string, string> = {
   Mandate: `One or more of, separated by "; ": ${MANDATE_LABELS.join("; ")}`,
   "Mandate Strength": "Exclusive (invests only in them) or Priority.",
   "Mandate Sectors": "Only when the fund says it backs them in certain sectors. Empty = any industry.",
 };
-import { columnName } from "@/lib/fdb/tabs";
 
 type Outcomes = Parameters<typeof Outcome>[0]["result"];
 

@@ -140,7 +140,8 @@ export function toFund(row: BulkFirm): Fund {
       emailCheck: c.emailCheck,
     })),
     // Mandate Match: only values of the list count; anything else is ignored (unknown).
-    mandates: readMandates(f.mandate).labels,
+    // A firm that is inactive or merged away has no mandate to match (fdb_firms_with_mandate leaves it out too).
+    mandates: /^inactive$/i.test((f.activity_status ?? "").trim()) || /^Merged into /.test(f.status_note ?? "") ? [] : readMandates(f.mandate).labels,
     mandateStrength: readStrength(f.mandate_strength),
     mandateSectors: splitList(f.mandate_sectors),
   };

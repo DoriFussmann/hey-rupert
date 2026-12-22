@@ -58,7 +58,7 @@ export function ProfileForm({
   const [marketPick, setMarketPick] = useState("");
   const a = useRun();
   const set = <K extends keyof RunProfile>(k: K, v: RunProfile[K]) => setP((x) => ({ ...x, [k]: v }));
-  const save = (confirm: boolean) => a.run(() => saveProfileAction(runId, JSON.stringify(p), confirm));
+  const save = (confirm: boolean) => a.run(() => saveProfileAction(runId, JSON.stringify({ ...p, mandates: p.mandates ?? [] }), confirm));
   const text = (k: "description" | "niche" | "buyer" | "businessModel" | "technology" | "foundersBackground", label: string, rows = 1) => (
     <label className="block">
       <span className={lab}>{label}</span>

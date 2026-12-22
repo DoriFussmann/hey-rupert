@@ -556,7 +556,8 @@ export function build(input: BuildInput): BuildResult {
   const flagMismatch = (x: Candidate) => {
     const f = funds.get(x.firmId);
     if (!client.mandates || !f || x.mandateMismatch || f.mandateStrength !== "Exclusive" || !(f.mandates ?? []).length) return;
-    if (x.ways.some((w) => w.how === "mandate")) return;
+    // Met, but limited to sectors the client is not in: not a mismatch of founders.
+    if (x.ways.some((w) => w.how === "mandate") || mandateMatch(f.mandates ?? [], client.mandates).length) return;
     x.mandateMismatch = true;
     x.reasons.push(`Check: invests only in ${(f.mandates ?? []).join(", ")}`);
   };
