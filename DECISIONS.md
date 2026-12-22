@@ -666,3 +666,9 @@ The entry above was a misread. CEO: remove the filter; "action is the proof". A 
 - **Decided (CEO, same day):** add the onboarding question, with the reason given first and an example or two of dedicated funds.
 - **Decided (Claude):** the topic is optional and can't be made required; suggestions are keyword matches on the founder's own sentence, shown but not pre-ticked (a wrong tick on identity is worse than one more click).
 - **Open for the CEO:** the paid AI check of the rest of the database.
+
+## 2026-12-22 — Matching Only clients (#400)
+- **Decided (CEO):** a client kind that only uploads files and runs matching, for prospects and partners; it replaces the Test pilot checkbox in Add Client; no email needed (the Test Pilot placeholder login); the match can be shared with the partner through a portal login.
+- **Decided (Claude):** the flag sits on top of `is_test_pilot` + `emails_paused`, so every existing exclusion applies. The partner login is the existing view-only viewer login, not the placeholder. Never linked to a prospect, and a typed email goes to notes (a link or a client email would mark the prospect converted). Build Profile does not reuse the Test Pilot intake prompt (it invents details); it uses the Match Profile prompt with "only what the files and website say". For these clients the Final Roster is the match: no campaign plan, and nothing the partner sees depends on sending capacity. Archiving ends partner access.
+- **Rejected:** changing the placeholder login's email to the partner's (touches the signer login); publishing the capacity-capped plan as "matched" (380 of 500 roster funds would read as not matched); keeping both checkboxes.
+

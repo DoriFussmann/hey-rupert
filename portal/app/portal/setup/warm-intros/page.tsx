@@ -5,8 +5,10 @@ import { isServiceRoleConfigured } from "@/lib/env";
 import { loadKnownFunds, loadWarmIntroBlurb } from "@/lib/outreach/campaign-server";
 import { getPortalSetup } from "@/lib/portal-setup";
 import { createServiceClient } from "@/lib/supabase/admin";
+import { redirectMatchOnly } from "@/lib/match-only-portal";
 
 export default async function WarmIntrosPage() {
+  await redirectMatchOnly();
   const { client, viewAs } = await getPortalSetup();
   const supabase = client?.id && isServiceRoleConfigured() ? createServiceClient() : null;
   const [known, blurb] = supabase

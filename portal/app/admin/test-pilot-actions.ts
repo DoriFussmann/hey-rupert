@@ -204,6 +204,10 @@ async function runSteps(clientId: string, mode: "one" | "all"): Promise<TestRunR
     for (let count = 0; count < MAX_STEPS; count += 1) {
       const loaded = await loadTestClient(supabase, clientId);
       if (!loaded.ok) return { ok: false, error: loaded.error, done };
+      // Nothing is ever signed, paid or written for a Matching Only company.
+      if (loaded.client.is_match_only === true) {
+        return { ok: false, error: "A Matching Only client has no client steps to complete.", done };
+      }
       const step = await nextStep(supabase, loaded.client);
 
       if (step.kind === "error") return { ok: false, error: step.error, done };
@@ -312,7 +316,7 @@ export async function registerTestDeck(
   return result;
 }
 
-/** Deletes a test pilot client with its login, data and files. */
+/** Deletes a test pilot (or Matching Only) client with its login, data and files. */
 export async function deleteTestClient(
   clientId: string,
 ): Promise<{ ok: true } | { ok: false; error: string }> {

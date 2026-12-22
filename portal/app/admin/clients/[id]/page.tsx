@@ -26,6 +26,7 @@ import { ClientFlow, type FlowStepView } from "@/app/admin/clients/[id]/client-f
 import { ModalButton } from "@/components/flow/modal-button";
 import { flowButton } from "@/components/flow/flow-layout";
 import { FLOW_STEPS, daysSince, defaultFlowStep, flowHint, flowState, panelsOf, type FlowStepId } from "@/lib/client-flow";
+import { MatchOnlyClient } from "@/app/admin/clients/[id]/match-only/match-only-client";
 import { MaterialsPanel } from "@/app/admin/clients/[id]/setup/materials-panel";
 import { setupPanels, type WorkPanel } from "@/app/admin/clients/[id]/setup/setup-workspace";
 import { BriefPanel } from "@/app/admin/clients/[id]/framing/brief-panel";
@@ -142,6 +143,8 @@ export default async function ClientDetailPage({
   if (!client) {
     notFound();
   }
+  // A Matching Only company has none of the steps below: files, profile, matching.
+  if (client.is_match_only) return <MatchOnlyClient client={client} />;
   const clientRead = Date.now() - started;
 
   const setupSource = {

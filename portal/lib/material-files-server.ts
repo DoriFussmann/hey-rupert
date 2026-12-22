@@ -1,11 +1,11 @@
 import "server-only";
 import type { createServiceClient } from "@/lib/supabase/admin";
 import type { ClaudeContentBlock } from "@/lib/anthropic";
-import { OFFICE_TEXT_EXTENSIONS, extractOfficeText } from "@/lib/office-text";
+import { IMAGE_TYPES, fileKind, fileSkipReason } from "@/lib/material-readability";
+import { extractOfficeText } from "@/lib/office-text";
 import {
   MATERIALS_BUCKET,
   fileExtension,
-  formatBytes,
   type MaterialFile,
 } from "@/lib/setup";
 
@@ -14,23 +14,6 @@ import {
 // shared in the chat), the materials analysis and the test pilot.
 
 type ServiceClient = ReturnType<typeof createServiceClient>;
-
-const PDF_IMAGE_BUDGET_BYTES = 20 * 1024 * 1024;
-const IMAGE_MAX_BYTES = 5 * 1024 * 1024;
-const IMAGE_TYPES: Record<string, string> = {
-  png: "image/png",
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-  gif: "image/gif",
-  webp: "image/webp",
-};
-const PLAIN_TEXT = new Set(["txt", "md", "csv"]);
-const ASK_FOR_PDF: Record<string, string> = {
-  key: "Keynote can't be read. Ask the client for a PDF export.",
-  ppt: "Old PowerPoint format can't be read. Ask the client for a PDF.",
-  doc: "Old Word format can't be read. Ask the client for a PDF or .docx.",
-  xls: "Old Excel format can't be read. Ask the client for .xlsx or CSV.",
-};
 
 export type PreparedFiles = {
   blocks: ClaudeContentBlock[];
@@ -46,30 +29,15 @@ export async function prepareFiles(
   let binaryBytes = 0;
 
   for (const file of files) {
-    const extension = fileExtension(file.name);
-    if (ASK_FOR_PDF[extension]) {
-      prepared.skipped.push(`${file.name}: ${ASK_FOR_PDF[extension]}`);
+    const reason = fileSkipReason(file, binaryBytes);
+    if (reason) {
+      prepared.skipped.push(reason);
       continue;
     }
+    const extension = fileExtension(file.name);
     const isPdf = extension === "pdf";
     const imageType = IMAGE_TYPES[extension];
-    const isOffice = (OFFICE_TEXT_EXTENSIONS as readonly string[]).includes(extension);
-    if (!isPdf && !imageType && !isOffice && !PLAIN_TEXT.has(extension)) {
-      prepared.skipped.push(`${file.name}: this file type can't be read.`);
-      continue;
-    }
-    if (imageType && file.size > IMAGE_MAX_BYTES) {
-      prepared.skipped.push(
-        `${file.name}: images over ${formatBytes(IMAGE_MAX_BYTES)} can't be read.`,
-      );
-      continue;
-    }
-    if ((isPdf || imageType) && binaryBytes + file.size > PDF_IMAGE_BUDGET_BYTES) {
-      prepared.skipped.push(
-        `${file.name}: skipped to stay within the ${formatBytes(PDF_IMAGE_BUDGET_BYTES)} the AI can read in one go.`,
-      );
-      continue;
-    }
+    const isOffice = fileKind(file.name) === "office";
 
     const { data, error } = await supabase.storage.from(MATERIALS_BUCKET).download(file.path);
     if (error || !data) {

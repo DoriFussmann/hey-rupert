@@ -194,11 +194,14 @@ export function ProfileWorkspace({
   initialState,
   taxonomy,
   canBuildFromIntake,
+  matchOnly = false,
 }: {
   clientId: string;
   initialState: MatchProfileState | null;
   taxonomy: Taxonomy;
   canBuildFromIntake: boolean;
+  /** A Matching Only company: the profile comes from its files and website, and only matching reads it. */
+  matchOnly?: boolean;
 }) {
   const router = useRouter();
   const [state, setState] = useState(initialState);
@@ -261,10 +264,12 @@ export function ProfileWorkspace({
           </span>
           <p className="mt-xs text-body-sm text-muted">
             {state?.builtAt
-              ? `Built from the intake ${formatDateAtTime(state.builtAt)}${
+              ? `Built from the ${matchOnly ? "files and website" : "intake"} ${formatDateAtTime(state.builtAt)}${
                   state.editedAt ? `, edited ${formatDateAtTime(state.editedAt)}` : ""
                 }.`
-              : "Built from the intake, editable here. Matching, the analysis and the narrative read it."}
+              : matchOnly
+                ? "Built from the files and website on the client page, editable here. Matching reads it."
+                : "Built from the intake, editable here. Matching, the analysis and the narrative read it."}
           </p>
         </div>
         <div className="flex flex-wrap gap-sm">

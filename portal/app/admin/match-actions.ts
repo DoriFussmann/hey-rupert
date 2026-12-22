@@ -35,6 +35,7 @@ import { clientFacingList, visibleFundCount } from "@/lib/match/client-list-dedu
 import { withVerificationSnapshot, type PeopleStates } from "@/lib/match/list-snapshot";
 import { fourTierPushList } from "@/lib/match/tiers/server";
 import { loadPlanForRun, plannedIds } from "@/lib/match/capacity/server";
+import { MATCH_ONLY_OLD_PUSH } from "@/lib/match-only";
 import { carryDuplicateFlags, listedContacts } from "@/lib/match/outreach-dedupe";
 import { runSiteBatch } from "@/lib/match/sites-server";
 import { IMPORT_MAX_BYTES, type ContactImportView } from "@/lib/match/contact-import";
@@ -544,6 +545,10 @@ export async function pushRunToClient(
   if (!/^[0-9a-f-]{36}$/i.test(id) || !/^[0-9a-f-]{36}$/i.test(String(clientId ?? ""))) {
     return { ok: false, error: "Unknown run." };
   }
+  // Every column: is_match_only may not be in the database yet.
+  const { data: target, error: targetError } = await access.supabase.from("clients").select("*").eq("id", clientId).maybeSingle();
+  if (targetError) return { ok: false, error: targetError.message };
+  if (target?.is_match_only === true) return { ok: false, error: MATCH_ONLY_OLD_PUSH };
   const plan = await loadPlanForRun(access.supabase, clientId, id);
   if (!plan.ok) return plan;
   if (!plan.value) return { ok: false, error: "Confirm a campaign plan for this run on the Plan tab, then push." };

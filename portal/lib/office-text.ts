@@ -145,7 +145,7 @@ function xlsxText(buffer: Buffer) {
     .join("\n\n");
 }
 
-export const OFFICE_TEXT_EXTENSIONS = ["docx", "pptx", "xlsx"] as const;
+export { OFFICE_TEXT_EXTENSIONS } from "@/lib/material-readability";
 
 /** Extracted text, trimmed to a safe length. Throws on unreadable files. */
 export function extractOfficeText(buffer: Buffer, extension: string) {

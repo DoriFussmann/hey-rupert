@@ -13,6 +13,7 @@ import {
 } from "@/app/admin/clients/[id]/match/ui";
 import { Select } from "@/components/select";
 import { formatDateAtTime } from "@/lib/format";
+import { filesWording } from "@/lib/match-only";
 import {
   READINESS_LABEL,
   SEVERITY_LABEL,
@@ -85,8 +86,8 @@ function useRun() {
   return { pending, error, run };
 }
 
-function Evidence({ items }: { items: { quote: string; verified: boolean }[] }) {
-  if (items.length === 0) return <p className="text-body-sm text-muted">No founder quote.</p>;
+function Evidence({ items, matchOnly }: { items: { quote: string; verified: boolean }[]; matchOnly?: boolean }) {
+  if (items.length === 0) return <p className="text-body-sm text-muted">{matchOnly ? "From the files and website." : "No founder quote."}</p>;
   return (
     <ul className="space-y-xs text-body-sm">
       {items.map((item) => (
@@ -106,6 +107,7 @@ function ClassCard({
   clientId,
   path,
   note,
+  matchOnly,
 }: {
   title: string;
   item: Classification;
@@ -113,6 +115,7 @@ function ClassCard({
   note?: string;
   clientId: string;
   path: string;
+  matchOnly?: boolean;
 }) {
   const { pending, error, run } = useRun();
   return (
@@ -126,18 +129,20 @@ function ClassCard({
           </p>
           <div className="mt-xs flex flex-wrap gap-xs">
             <Chip>{SOURCE_LABEL[item.source]}</Chip>
-            <Chip tone={item.status === "needs_confirmation" ? "text-warning" : "text-success"}>{STATUS_LABEL[item.status]}</Chip>
+            <Chip tone={item.status === "needs_confirmation" ? "text-warning" : "text-success"}>
+              {matchOnly && item.status === "confirmed_founder" ? "Confirmed" : STATUS_LABEL[item.status]}
+            </Chip>
             {item.confidence ? <Chip tone="text-muted">Confidence: {item.confidence}</Chip> : null}
           </div>
         </div>
         {item.status !== "confirmed_founder" ? (
           <button type="button" className={smallButton} disabled={pending} onClick={() => run(() => confirmClassification(clientId, path))}>
-            Confirmed with Founder
+            {matchOnly ? "Confirm" : "Confirmed with Founder"}
           </button>
         ) : null}
       </div>
       <div className="mt-sm space-y-xs">
-        <Evidence items={item.evidence} />
+        <Evidence items={item.evidence} matchOnly={matchOnly && item.source === "ai"} />
         {item.rationale ? (
           <p className="text-body-sm text-secondary">
             <span className="text-muted">Why: </span>
@@ -146,7 +151,7 @@ function ClassCard({
         ) : null}
         <p className="text-label text-muted">
           {item.decidedBy ? `Decided by ${item.decidedBy}. ` : ""}
-          {item.confirmedBy ? `Confirmed with the founder by ${item.confirmedBy}${item.confirmedAt ? `, ${formatDateAtTime(item.confirmedAt)}` : ""}.` : ""}
+          {item.confirmedBy ? `${matchOnly ? "Confirmed" : "Confirmed with the founder"} by ${item.confirmedBy}${item.confirmedAt ? `, ${formatDateAtTime(item.confirmedAt)}` : ""}.` : ""}
         </p>
       </div>
       {error ? (
@@ -290,6 +295,7 @@ export function ClassificationPanel({
   outOfSync,
   unusable,
   choices,
+  matchOnly = false,
 }: {
   clientId: string;
   profile: CompanyProfile;
@@ -300,7 +306,15 @@ export function ClassificationPanel({
   outOfSync: boolean;
   unusable: string[];
   choices: SectorChoice[];
+  /** A Matching Only company: read from its files and website, confirmed by Rupert. Wording only. */
+  matchOnly?: boolean;
 }) {
+  const versionLabel = (source: VersionSource) =>
+    matchOnly && source === "intake_ai"
+      ? "Built from the files and website"
+      : matchOnly && source === "admin_confirm"
+        ? "Confirmed"
+        : VERSION_SOURCE_LABEL[source];
   const [editing, setEditing] = useState(false);
   const sorted = [...issues].sort(
     (a, b) => ["blocking", "limited", "info"].indexOf(a.severity) - ["blocking", "limited", "info"].indexOf(b.severity),
@@ -315,13 +329,14 @@ export function ClassificationPanel({
             Classification
           </h2>
           <p className="mt-xs max-w-prose text-body-sm text-muted">
-            The company in investor-taxonomy categories, with the founder&apos;s own words behind each one. Matching still runs on
-            the profile fields below; readiness here is shown only and does not change today&apos;s matching.
+            The company in investor-taxonomy categories, {matchOnly ? "read from its files and website" : "with the founder's own words behind each one"}. Matching still runs on the profile fields below; readiness here is shown only and does not change today&apos;s matching.
           </p>
           <p className="mt-xs text-body-sm text-secondary">
             {version
-              ? `Version ${version.version} · ${VERSION_SOURCE_LABEL[version.source]}${version.createdBy ? ` by ${version.createdBy}` : ""} · ${formatDateAtTime(version.createdAt)}`
-              : "Legacy profile: built before evidence was recorded. Rebuild from the intake to collect it."}
+              ? `Version ${version.version} · ${versionLabel(version.source)}${version.createdBy ? ` by ${version.createdBy}` : ""} · ${formatDateAtTime(version.createdAt)}`
+              : matchOnly
+                ? "No version saved yet. Build the profile again on the client page to save one."
+                : "Legacy profile: built before evidence was recorded. Rebuild from the intake to collect it."}
           </p>
           {outOfSync ? (
             <p className="mt-xs text-body-sm text-warning">
@@ -338,7 +353,7 @@ export function ClassificationPanel({
         <ul className="space-y-xs border-b border-border px-lg py-md text-body-sm">
           {sorted.map((issue, i) => (
             <li key={`${issue.field}-${i}`} className={SEVERITY_TONE[issue.severity]}>
-              <span className="font-medium">{SEVERITY_LABEL[issue.severity]}</span> · {issue.field}: {issue.message}
+              <span className="font-medium">{SEVERITY_LABEL[issue.severity]}</span> · {issue.field}: {matchOnly ? filesWording(issue.message) : issue.message}
             </li>
           ))}
         </ul>
@@ -375,6 +390,7 @@ export function ClassificationPanel({
         <div className="grid gap-sm md:grid-cols-3">
           {profile.sectors.map((sector, i) => (
             <ClassCard
+              matchOnly={matchOnly}
               key={`${sector.nodeId}-${sector.status}-${sector.source}`}
               title={sector.role === "primary" ? "Primary Sub-Sector" : `Secondary sub-sector ${profile.sectors.slice(0, i).filter((s) => s.role !== "primary").length + 1}`}
               note={sector.role === "primary" ? choices.find((c) => c.id === sector.nodeId)?.sector : undefined}
@@ -390,12 +406,12 @@ export function ClassificationPanel({
 
         <h3 className="pt-sm text-body text-heading">Stage and Headquarters</h3>
         <div className="grid gap-sm md:grid-cols-3">
-          {profile.stage ? <ClassCard key={`stage-${profile.stage.status}`} title="Stage" item={profile.stage} clientId={clientId} path="stage" /> : null}
+          {profile.stage ? <ClassCard matchOnly={matchOnly} key={`stage-${profile.stage.status}`} title="Stage" item={profile.stage} clientId={clientId} path="stage" /> : null}
           {profile.hq.country ? (
-            <ClassCard key={`country-${profile.hq.country.status}`} title="HQ Country" item={profile.hq.country} clientId={clientId} path="hq_country" />
+            <ClassCard matchOnly={matchOnly} key={`country-${profile.hq.country.status}`} title="HQ Country" item={profile.hq.country} clientId={clientId} path="hq_country" />
           ) : null}
           {profile.hq.state ? (
-            <ClassCard key={`state-${profile.hq.state.status}`} title="HQ State" item={profile.hq.state} clientId={clientId} path="hq_state" />
+            <ClassCard matchOnly={matchOnly} key={`state-${profile.hq.state.status}`} title="HQ State" item={profile.hq.state} clientId={clientId} path="hq_state" />
           ) : null}
         </div>
         <p className="text-body-sm text-secondary">
@@ -412,7 +428,7 @@ export function ClassificationPanel({
           <ul className="mt-sm space-y-xs text-body-sm text-secondary">
             {versions.map((v) => (
               <li key={v.version}>
-                <span className="text-heading">v{v.version}</span> · {VERSION_SOURCE_LABEL[v.source]} · {READINESS_LABEL[v.readiness]}
+                <span className="text-heading">v{v.version}</span> · {versionLabel(v.source)} · {READINESS_LABEL[v.readiness]}
                 {v.createdBy ? ` · ${v.createdBy}` : ""} · {formatDateAtTime(v.createdAt)}
                 {v.note ? <span className="text-muted"> · {v.note}</span> : null}
               </li>

@@ -7,6 +7,8 @@ import {
   setupUrl,
 } from "@/lib/password-setup";
 import { createServiceClient } from "@/lib/supabase/admin";
+import { findAuthUserByEmail } from "@/lib/auth-users";
+import { isOrphanViewer } from "@/lib/viewer-logins";
 
 // Viewers: view-only logins on one client's portal, added by Rupert when a
 // client asks for someone else to have access. A viewer has their own auth
@@ -135,7 +137,8 @@ export async function issueViewerSetupLink(
  * Creates a view-only login on this client's portal, with a set-password
  * link. No password is set and no email goes out here. An email that already
  * has a login (a client, an admin or another viewer) is refused: one login
- * can't be both. Anything created is removed again when a later step fails.
+ * can't be both. The exception is a viewer login left with no company: it is
+ * given this one. Anything created is removed again when a later step fails.
  */
 export async function createViewerLogin(
   supabase: ServiceClient,
@@ -151,16 +154,29 @@ export async function createViewerLogin(
     email_confirm: true,
     app_metadata: { role: "viewer" },
   });
-  if (createError || !created.user) {
+  let viewerId = created?.user?.id ?? "";
+  let reused = false;
+  if (createError || !viewerId) {
     const message = createError?.message ?? "Unable to create the viewer's login.";
-    return {
-      ok: false,
-      error: /already (been )?registered|already exists/i.test(message)
-        ? "This email already has a Rupert login (a client, an admin or another viewer), so it can't be added as a viewer."
-        : message,
-    };
+    if (!/already (been )?registered|already exists/i.test(message)) return { ok: false, error: message };
+    const existing = await findAuthUserByEmail(supabase, person.email);
+    if (existing.error) return { ok: false, error: existing.error };
+    const orphan = existing.user ? await isOrphanViewer(supabase, existing.user.id) : { ok: true as const, orphan: false };
+    if (!orphan.ok) return orphan;
+    if (!existing.user || !orphan.orphan) {
+      return {
+        ok: false,
+        error: "This email already has a Rupert login (a client, an admin or another viewer), so it can't be added as a viewer.",
+      };
+    }
+    viewerId = existing.user.id;
+    reused = true;
   }
-  const viewerId = created.user.id;
+  // A login that was there before stays; only what was added here goes.
+  const undo = async () => {
+    if (reused) await supabase.from(TABLE).delete().eq("id", viewerId).eq("client_id", clientId);
+    else await supabase.auth.admin.deleteUser(viewerId);
+  };
 
   const { error: insertError } = await supabase.from(TABLE).insert({
     id: viewerId,
@@ -170,13 +186,13 @@ export async function createViewerLogin(
     email: person.email,
   });
   if (insertError) {
-    await supabase.auth.admin.deleteUser(viewerId);
+    await undo();
     return { ok: false, error: describeViewerError(insertError) };
   }
 
   const issued = await issueViewerSetupLink(supabase, viewerId);
   if (!issued.ok) {
-    await supabase.auth.admin.deleteUser(viewerId);
+    await undo();
     return issued;
   }
   return { ok: true, viewerId, url: issued.url, expiresAt: issued.expiresAt };

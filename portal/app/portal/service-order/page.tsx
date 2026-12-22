@@ -4,8 +4,10 @@ import { BackLink } from "@/components/back-link";
 import { ServiceOrderPanel } from "@/app/portal/service-order/service-order-panel";
 import { getActiveServiceOrder, getPortalShell } from "@/lib/data";
 import { isSupabaseConfigured } from "@/lib/env";
+import { redirectMatchOnly } from "@/lib/match-only-portal";
 
 export default async function ServiceOrderPage() {
+  await redirectMatchOnly();
   const { client, viewAs } = await getPortalShell();
 
   if (isSupabaseConfigured() && client && !client.sow_confirmed_at) {

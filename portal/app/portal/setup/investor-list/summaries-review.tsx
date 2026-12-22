@@ -34,6 +34,7 @@ export function SummariesReview({
   adminNote,
   questions = [],
   readOnly = false,
+  matchOnly = false,
   heading = "h1",
 }: {
   summaries: InvestorSummaries;
@@ -49,6 +50,8 @@ export function SummariesReview({
   questions?: SetupQuestion[];
   /** Rupert previewing: nothing can be sent. */
   readOnly?: boolean;
+  /** A Matching Only company: its portal has no Book a Call. */
+  matchOnly?: boolean;
   heading?: "h1" | "p";
 }) {
   const router = useRouter();
@@ -132,9 +135,11 @@ export function SummariesReview({
         {deck ? <DealsDeckButton deck={deck} company={company} /> : null}
       </div>
 
-      <p className="mt-lg text-body-sm text-secondary">
-        Want to go through it together? Use <span className="text-heading">Book a call</span> in the left panel to pick a time with {adminName}.
-      </p>
+      {matchOnly ? null : (
+        <p className="mt-lg text-body-sm text-secondary">
+          Want to go through it together? Use <span className="text-heading">Book a call</span> in the left panel to pick a time with {adminName}.
+        </p>
+      )}
 
       {open ? (
         <section aria-label="Your response" className="mt-md rounded-card border border-border bg-surface px-md py-md">

@@ -5,15 +5,17 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { ProgressBar } from "@/components/progress-bar";
 import { StagePill } from "@/components/stage-pill";
+import { ClientBadge } from "@/app/admin/client-badge";
 import { NudgeButton } from "@/app/admin/clients/[id]/nudge-button";
 import { nextActionText, nextTurn, overallProgress } from "@/lib/progress";
 import type { Client } from "@/lib/types";
+import { contactName } from "@/lib/match-only";
 import { isKickoffReady } from "@/lib/service-order";
 
 function clientName(client: Client) {
-  return (
-    [client.first_name, client.last_name].filter(Boolean).join(" ") ||
-    client.founder_name
+  return contactName(
+    client,
+    [client.first_name, client.last_name].filter(Boolean).join(" ") || client.founder_name,
   );
 }
 
@@ -41,7 +43,7 @@ function matches(client: Client, needle: string) {
  * Clients in groups: Active (Service Order signed and Setup Fee paid) and
  * Archived, folded away at the bottom. Those not signed or paid yet are in the
  * Pipeline above (`inPipeline`); any left over (a test pilot) are listed as
- * Not Signed Yet.
+ * Not Signed Yet. Matching Only clients have a group of their own.
  */
 export function ClientTable({ clients, nudgeable = [], inPipeline = [] }: { clients: Client[]; nudgeable?: string[]; inPipeline?: string[] }) {
   const [query, setQuery] = useState("");
@@ -51,11 +53,12 @@ export function ClientTable({ clients, nudgeable = [], inPipeline = [] }: { clie
     const shown = clients.filter((client) => matches(client, needle));
     return {
       active: shown.filter(
-        (client) => !client.archived_at && isKickoffReady(client),
+        (client) => !client.archived_at && !client.is_match_only && isKickoffReady(client),
       ),
       prospects: shown.filter(
-        (client) => !client.archived_at && !isKickoffReady(client) && !inPipeline.includes(client.id),
+        (client) => !client.archived_at && !client.is_match_only && !isKickoffReady(client) && !inPipeline.includes(client.id),
       ),
+      matchOnly: shown.filter((client) => !client.archived_at && client.is_match_only),
       archived: shown.filter((client) => Boolean(client.archived_at)),
     };
   }, [clients, needle, inPipeline]);
@@ -88,6 +91,17 @@ export function ClientTable({ clients, nudgeable = [], inPipeline = [] }: { clie
           empty="No one here."
           nudgeable={nudgeable}
         />
+      ) : null}
+      {groups.matchOnly.length > 0 ? (
+        <section className="rounded-card border border-border bg-surface">
+          <div className="flex flex-wrap items-baseline justify-between gap-sm border-b border-border px-lg py-md">
+            <h2 className="text-h4">
+              Matching Only <span className="text-muted">({groups.matchOnly.length})</span>
+            </h2>
+            <p className="text-body-sm text-muted">Prospects and partners you only match. No client steps, no emails.</p>
+          </div>
+          <ClientRows clients={groups.matchOnly} empty="No one here." />
+        </section>
       ) : null}
       {groups.archived.length > 0 || !needle ? (
         <details
@@ -224,21 +238,23 @@ function ClientRows({
                   >
                     {heading}
                   </Link>
-                  {client.is_test_pilot ? (
-                    <span className="ml-sm inline-flex rounded-full border border-warning/40 px-sm py-px align-middle text-label uppercase tracking-label text-warning">
-                      Test
-                    </span>
-                  ) : null}
+                  <ClientBadge client={client} />
                 </td>
                 <td className="px-lg py-md text-body">{person || <span className="text-muted">–</span>}</td>
                 <td className="px-lg py-md">
                   <StagePill stage={client.stage} />
                 </td>
                 <td className="px-lg py-md">
-                  <ProgressBar value={progress.complete} max={progress.total} />
-                  <p className="mt-xs text-body-sm text-muted">
-                    {progress.complete} of {progress.total} complete
-                  </p>
+                  {client.is_match_only ? (
+                    <span className="text-muted">–</span>
+                  ) : (
+                    <>
+                      <ProgressBar value={progress.complete} max={progress.total} />
+                      <p className="mt-xs text-body-sm text-muted">
+                        {progress.complete} of {progress.total} complete
+                      </p>
+                    </>
+                  )}
                 </td>
                 <td className="px-lg py-md text-muted">
                   {nextActionText(client)}

@@ -25,6 +25,7 @@ import { InboxView } from "@/app/portal/(live)/inbox/inbox-view";
 import { clientRepliesFor } from "@/lib/outreach/replies-server";
 import { isLiveUnlocked } from "@/lib/checklists";
 import { softLaunchReleased } from "@/lib/outreach/soft-launch-story-server";
+import { redirectMatchOnly } from "@/lib/match-only-portal";
 
 export const dynamic = "force-dynamic";
 
@@ -52,6 +53,7 @@ export default async function LiveCampaignPage({
 }: {
   searchParams?: { view?: string; range?: string; tier?: string };
 }) {
+  await redirectMatchOnly();
   const client = await getPortalClient();
   const unlocked = isLiveUnlocked(client?.stage);
   const live = client?.stage === "live" && isSupabaseConfigured();

@@ -23,7 +23,10 @@ export const TRACKED_TOTAL = ONBOARDING_TOTAL + SETUP_TOTAL + LIVE_ITEMS.length;
 
 export type ProgressSource = OnboardingTimestamps &
   ChecklistStatuses &
-  SetupSource;
+  SetupSource & {
+    /** A Matching Only client has no steps, so it is never anyone's turn. */
+    is_match_only?: boolean | null;
+  };
 
 export function overallProgress(source: ProgressSource | null | undefined) {
   const onboarding = onboardingProgress(source);
@@ -48,6 +51,7 @@ export const FIRST_INVOICE_ACTION = "Go Live: the client approved the launch";
 
 /** Whose turn it is next, and what the step is. */
 export function nextTurn(source: ProgressSource | null | undefined): NextTurn {
+  if (source?.is_match_only) return { owner: "none" };
   const onboardingNext = getOnboardingItems(source).find(
     (item) => item.status !== "done",
   );
@@ -80,6 +84,7 @@ export function nextTurn(source: ProgressSource | null | undefined): NextTurn {
 }
 
 export function nextActionText(source: ProgressSource | null | undefined) {
+  if (source?.is_match_only) return "Matching only";
   const turn = nextTurn(source);
   if (turn.owner === "admin") return `Your action: ${turn.action}`;
   if (turn.owner === "client") return `Waiting on client: ${turn.step}`;

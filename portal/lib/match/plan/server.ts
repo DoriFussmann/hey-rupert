@@ -250,6 +250,17 @@ function changes(saved: SavedPlan, now: PlanFund[]): string[] {
   return out;
 }
 
+/**
+ * Every investor on the confirmed Final Roster with its tier and why it fits,
+ * with no plan needed: nothing here depends on the campaign's inputs.
+ */
+export async function rosterFunds(supabase: ServiceClient, clientId: string): Promise<Result<PlanFund[]>> {
+  const built = await draft(supabase, clientId);
+  if (!built.ok) return built;
+  if ("blocked" in built) return { ok: false, error: "Confirm Step 4 first." };
+  return { ok: true, value: built.funds };
+}
+
 export async function loadPlan(supabase: ServiceClient, clientId: string): Promise<Result<PlanState>> {
   const built = await draft(supabase, clientId);
   if (!built.ok) return built;

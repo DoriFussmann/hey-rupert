@@ -16,6 +16,7 @@ import { createServiceClient } from "@/lib/supabase/admin";
 import { loadClientFeedback } from "@/lib/client-feedback-server";
 import { feedbackMeta } from "@/lib/client-feedback";
 import { AddFiles } from "./add-files";
+import { redirectMatchOnly } from "@/lib/match-only-portal";
 
 const label = "text-label uppercase tracking-label text-muted";
 const link = "text-body-sm text-primary no-underline hover:text-primary-hover";
@@ -34,6 +35,7 @@ export default async function WhatRupertKnowsPage({
 }: {
   searchParams?: { open?: string };
 }) {
+  await redirectMatchOnly();
   const { client, viewAs } = await getPortalView();
   const filesOpen = searchParams?.open === "files";
 

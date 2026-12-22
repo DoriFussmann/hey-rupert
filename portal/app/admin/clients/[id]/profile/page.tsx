@@ -90,7 +90,7 @@ export default async function CompanyProfilePage({ params }: { params: { id: str
       <BackLink href={`/admin/clients/${client.id}`} label={client.company_name} />
       <PageHeader
         title="Company Profile"
-        description={`Everything Rupert knows about ${client.company_name}, by topic. Matching, the materials analysis and the outreach narrative all read from here.`}
+        description={`Everything Rupert knows about ${client.company_name}, by topic. ${client.is_match_only ? "Matching reads from here." : "Matching, the materials analysis and the outreach narrative all read from here."}`}
         actions={
           <div className="flex flex-wrap items-end gap-sm">
             <a
@@ -99,13 +99,15 @@ export default async function CompanyProfilePage({ params }: { params: { id: str
             >
               Download as Markdown
             </a>
-            <a
-              href={`/admin/clients/${client.id}/profile/framing-pack`}
-              title="The profile, the full intake transcript, the materials, and the analysis and narrative, in one file."
-              className="rounded-md border border-border bg-surface px-md py-sm text-body-sm text-secondary no-underline transition-colors duration-hover hover:text-heading"
-            >
-              Download Everything (Framing Pack)
-            </a>
+            {client.is_match_only ? null : (
+              <a
+                href={`/admin/clients/${client.id}/profile/framing-pack`}
+                title="The profile, the full intake transcript, the materials, and the analysis and narrative, in one file."
+                className="rounded-md border border-border bg-surface px-md py-sm text-body-sm text-secondary no-underline transition-colors duration-hover hover:text-heading"
+              >
+                Download Everything (Framing Pack)
+              </a>
+            )}
             <Link prefetch={false}
               href={`/admin/clients/${client.id}`}
               className="rounded-md bg-primary px-md py-sm text-body-sm text-white no-underline transition-colors duration-hover hover:bg-primary-hover"
@@ -130,7 +132,7 @@ export default async function CompanyProfilePage({ params }: { params: { id: str
           completedAt={client.intake_completed_at ?? null}
         />
       ) : null}
-      {classification?.data ? <ClassificationPanel clientId={client.id} {...classification.data} /> : null}
+      {classification?.data ? <ClassificationPanel clientId={client.id} matchOnly={client.is_match_only === true} {...classification.data} /> : null}
       {classification?.error ? (
         <p role="alert" className="mb-lg rounded-card border border-warning/40 bg-surface px-lg py-md text-body-sm text-warning">
           Classification: {classification.error}
@@ -139,6 +141,7 @@ export default async function CompanyProfilePage({ params }: { params: { id: str
       <ProfileWorkspace
         clientId={client.id}
         initialState={state}
+        matchOnly={client.is_match_only === true}
         canBuildFromIntake={hasInterview && claudeReady && Boolean(client.intake_completed_at)}
         taxonomy={{
           stages: [...RME.VC_LADDER, ...RME.PE_STAGES],

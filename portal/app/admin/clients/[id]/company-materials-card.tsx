@@ -35,9 +35,28 @@ export function CompanyMaterialsCard({
           <AdminMaterialUpload clientId={clientId} />
         </div>
       </div>
+      <MaterialFileList clientId={clientId} files={files} links={links} empty={noDeck ? `No deck yet: "${noDeck}"` : "Nothing shared yet."} />
+    </section>
+  );
+}
+
+/** One line per file: download, replace, remove. */
+export function MaterialFileList({
+  clientId,
+  files,
+  links,
+  empty,
+}: {
+  clientId: string;
+  files: MaterialFile[];
+  links: Record<string, string>;
+  empty: string;
+}) {
+  return (
+    <>
       {files.length === 0 ? (
         <p className="px-lg py-md text-body-sm text-muted">
-          {noDeck ? `No deck yet: "${noDeck}"` : "Nothing shared yet."}
+          {empty}
         </p>
       ) : (
         <ul className="divide-y divide-border">
@@ -72,6 +91,6 @@ export function CompanyMaterialsCard({
           ))}
         </ul>
       )}
-    </section>
+    </>
   );
 }

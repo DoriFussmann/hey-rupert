@@ -6,8 +6,9 @@ import type { CheckRow } from "@/lib/match/landscape/check";
 import type { Competitor } from "@/lib/match/landscape/core";
 import type { Investor } from "@/lib/match/landscape/investors";
 import { confirmedRoster } from "@/lib/match/roster/server";
-import { savedPlan } from "@/lib/match/plan/server";
+import { rosterFunds, savedPlan } from "@/lib/match/plan/server";
 import { landscapeSummary, matchingSummary, peersSummary, type Summary } from "./core.ts";
+import { partnerSummaries } from "./partner.ts";
 
 type ServiceClient = ReturnType<typeof createServiceClient>;
 type Result<T> = { ok: true; value: T } | { ok: false; error: string };
@@ -73,12 +74,21 @@ export async function lockedError(supabase: ServiceClient, clientId: string): Pr
 }
 
 /** Builds both summaries from what each step confirmed. */
-async function build(supabase: ServiceClient, clientId: string): Promise<Result<{ matching: Summary; landscape: Summary | null; peers: Summary | null; planId: string }>> {
-  const { data: client } = await supabase.from("clients").select("company_name").eq("id", clientId).maybeSingle<{ company_name: string | null }>();
+async function build(supabase: ServiceClient, clientId: string): Promise<Result<{ matching: Summary; landscape: Summary | null; peers: Summary | null; planId: string | null }>> {
+  // Every column: is_match_only may not be in the database yet.
+  const { data: client, error: clientError } = await supabase
+    .from("clients")
+    .select("*")
+    .eq("id", clientId)
+    .maybeSingle<{ company_name: string | null; is_match_only?: boolean | null }>();
+  // Unread, a Matching Only company would be taken for a real client.
+  if (clientError) return { ok: false, error: clientError.message };
+  // A Matching Only company has no campaign: its match is the roster, and no plan is asked for or read.
+  const matchOnly = client?.is_match_only === true;
   const clientName = client?.company_name ?? "";
-  const plan = await savedPlan(supabase, clientId);
-  if (!plan.ok) return plan;
-  if (!plan.value) return { ok: false, error: "Confirm Step 5 first." };
+  const plan = matchOnly ? null : await savedPlan(supabase, clientId);
+  if (plan && !plan.ok) return plan;
+  if (plan && !plan.value) return { ok: false, error: "Confirm Step 5 first." };
   const roster = await confirmedRoster(supabase, clientId);
   if (!roster.ok) return roster;
   if (!roster.value) return { ok: false, error: "Confirm Step 4 first." };
@@ -114,6 +124,20 @@ async function build(supabase: ServiceClient, clientId: string): Promise<Result<
       if (!check.ok) return check;
       rows = check.value.rows;
     }
+  }
+  if (!plan?.value) {
+    const funds = await rosterFunds(supabase, clientId);
+    if (!funds.ok) return funds;
+    const summaries = partnerSummaries({
+      clientName,
+      dry: { totalFunds: dry.total_funds, steps: dry.steps, fundCount: dry.fund_count },
+      landscape,
+      rows,
+      like,
+      roster: roster.value.counts,
+      funds: funds.value,
+    });
+    return { ok: true, value: { ...summaries, planId: null } };
   }
   const p = plan.value;
   const matching = matchingSummary({

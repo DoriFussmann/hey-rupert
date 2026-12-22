@@ -8,11 +8,13 @@ import { DEFAULT_INTAKE_TOPICS } from "@/lib/intake";
 import { loadIntakeSettings } from "@/lib/intake-server";
 import { materialsView } from "@/lib/materials-server";
 import { createServiceClient } from "@/lib/supabase/admin";
+import { redirectMatchOnly } from "@/lib/match-only-portal";
 
 // Each message waits on Claude, and reading shared files takes longer.
 export const maxDuration = 120;
 
 export default async function IntakePage() {
+  await redirectMatchOnly();
   const { client, viewAs } = await getPortalView();
 
   const open = Boolean(client?.nda_signed_at);

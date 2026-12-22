@@ -12,12 +12,14 @@ import {
 } from "@/lib/setup";
 import { signFileLinks } from "@/lib/setup-server";
 import { createServiceClient } from "@/lib/supabase/admin";
+import { redirectMatchOnly } from "@/lib/match-only-portal";
 
 /**
  * Feedback sent as its own step, before it moved into the Outreach
  * Narrative. Read only: kept for the clients who received it.
  */
 export default async function DeckReviewPage() {
+  await redirectMatchOnly();
   const { row, viewAs } = await getPortalSetup("deck_review");
   const shared = isSharedWithClient(row);
   const feedback = asFeedbackPublished(row?.published);

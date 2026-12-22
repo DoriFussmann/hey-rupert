@@ -11,6 +11,7 @@ import {
   placeholderReplies,
   placeholderScopeOfWork,
 } from "@/lib/placeholders";
+import { viewerHasAccess } from "@/lib/match-only";
 import { DEFAULT_SERVICE_ORDER } from "@/lib/service-order";
 import type { IntakeInterview } from "@/lib/intake";
 import { asIntakeInterview } from "@/lib/intake-server";
@@ -167,6 +168,7 @@ function asClient(row: Record<string, unknown>): Client {
       row.archived_at != null ? String(row.archived_at) : null,
     emails_paused: row.emails_paused === true,
     is_test_pilot: row.is_test_pilot === true,
+    is_match_only: row.is_match_only === true,
     is_match_sandbox: row.is_match_sandbox === true,
     live_at: row.live_at != null ? String(row.live_at) : null,
     last_activity_at: String(row.last_activity_at ?? createdAt),
@@ -513,7 +515,9 @@ async function loadPortalView(content: boolean): Promise<PortalView> {
   if (role === "viewer") {
     // Always read-only, even when the client can't be loaded.
     const viewer = await findViewerById(user.id);
-    const client = viewer ? await loadClientById(viewer.clientId, content) : null;
+    const found = viewer ? await loadClientById(viewer.clientId, content) : null;
+    // An archived Matching Only company is closed to its partners.
+    const client = viewerHasAccess(found) ? found : null;
     return {
       client,
       viewAs: true,

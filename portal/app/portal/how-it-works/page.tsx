@@ -25,6 +25,7 @@ import { clientAnalytics } from "@/lib/outreach/analytics-server";
 import { daySummary, rangeFrom } from "@/lib/outreach/day-summary";
 import { SAMPLE_COMPANY, buildSample, sampleSetup, type Sample } from "@/lib/how-it-works/sample";
 import { TOUR_PAGES, showHowItWorks, tourHref, tourNeighbours, tourPageFrom, type TourPage } from "@/lib/how-it-works/tour";
+import { redirectMatchOnly } from "@/lib/match-only-portal";
 
 // See How It Works: the real portal pages with a fictional company (lib/how-it-works/sample.ts).
 // Only the shell is read (who is signed in, and whether the Statement of Work is confirmed).
@@ -266,6 +267,7 @@ export default async function HowItWorksPage({
 }: {
   searchParams?: { page?: string; view?: string; range?: string; tier?: string };
 }) {
+  await redirectMatchOnly();
   const { client } = await getPortalShell();
   // Gone once the Statement of Work is confirmed (and for an admin not viewing as a client).
   if (!showHowItWorks(client)) redirect("/portal");

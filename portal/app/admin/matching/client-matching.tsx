@@ -16,6 +16,7 @@ import {
 import { n } from "@/app/admin/clients/[id]/match/ui";
 import { READINESS_LABEL } from "@/lib/company-profile/core";
 import { isServiceRoleConfigured } from "@/lib/env";
+import { filesWording } from "@/lib/match-only";
 import { isClaudeConfigured } from "@/lib/anthropic";
 import { loadThinThresholds } from "@/lib/match/thin-match-server";
 import { runLimits, tallyRows } from "@/lib/match/tiers/thin";
@@ -45,7 +46,7 @@ const BORDER = { ready: "border-success/40", limited: "border-warning/40", block
 const TEXT = { ready: "text-success", limited: "text-warning", blocked: "text-error" } as const;
 
 /** Whether the profile can be matched, and what to fix. */
-function ReadinessCard({ clientId, readiness }: { clientId: string; readiness: ProfileReadiness }) {
+function ReadinessCard({ clientId, readiness, matchOnly }: { clientId: string; readiness: ProfileReadiness; matchOnly: boolean }) {
   const { readiness: level, missing, issues } = readiness;
   return (
     <section className={`mb-lg rounded-card border bg-surface px-lg py-md text-body-sm text-secondary ${BORDER[level]}`} aria-label="Profile readiness">
@@ -62,7 +63,7 @@ function ReadinessCard({ clientId, readiness }: { clientId: string; readiness: P
         <ul className="mt-xs list-disc pl-lg">
           {issues.map((issue) => (
             <li key={`${issue.field}-${issue.message}`}>
-              {issue.field}: {issue.message}
+              {issue.field}: {matchOnly ? filesWording(issue.message) : issue.message}
             </li>
           ))}
         </ul>
@@ -206,7 +207,7 @@ export async function ClientMatching({
 
   return (
     <>
-      {readiness.ok ? <ReadinessCard clientId={client.id} readiness={readiness.value} /> : <Alert tone="error">{readiness.error}</Alert>}
+      {readiness.ok ? <ReadinessCard clientId={client.id} readiness={readiness.value} matchOnly={client.is_match_only === true} /> : <Alert tone="error">{readiness.error}</Alert>}
       <MatchControls
         clientId={client.id}
         runId={run?.header.id ?? null}
@@ -214,6 +215,7 @@ export async function ClientMatching({
         pushBlocked={pushBlocked}
         planFunds={planned ? planned.size : null}
         sandbox={sandbox}
+        matchOnly={client.is_match_only === true}
         settings={state.value?.settings ?? null}
         hidden={hiddenList}
       />

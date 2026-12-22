@@ -17,6 +17,7 @@ import { listDeskItems, listDeskMessages, signDeskFiles } from "@/lib/desk-serve
 import { isServiceRoleConfigured } from "@/lib/env";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { AskRupert } from "./ask-rupert";
+import { redirectMatchOnly } from "@/lib/match-only-portal";
 
 export const metadata = { title: "The Desk" };
 
@@ -33,6 +34,7 @@ export default async function DeskPage({
 }: {
   searchParams?: { step?: string; type?: string; status?: string };
 }) {
+  await redirectMatchOnly();
   const { client, viewAs } = await getPortalShell();
 
   if (!client || !isServiceRoleConfigured()) {

@@ -77,6 +77,14 @@ import {
   isTestPilotColumnError,
   testPilotEmail,
 } from "@/lib/test-pilot";
+import { findAuthUserByEmail } from "@/lib/auth-users";
+import { deletableViewerLogins, dropViewerRows, withUndoProblems } from "@/lib/viewer-logins";
+import {
+  MATCH_ONLY_MIGRATION_MISSING,
+  isMatchOnlyColumnError,
+  matchOnlyNames,
+  matchOnlyNotes,
+} from "@/lib/match-only";
 
 const RAISE_STAGES = new Set<string>(["Pre-seed", "Seed", "Series A"]);
 
@@ -88,6 +96,12 @@ export type CreateClientInput = {
   company_website: string;
   /** Internal test client: no setup link, client emails and reminders off. */
   is_test_pilot: boolean;
+  /**
+   * A prospect or partner Rupert only matches (lib/match-only.ts): only the
+   * company name is needed. Counts as a test pilot everywhere, gets no Statement
+   * of Work, no link and no email, and is never linked to its prospect.
+   */
+  is_match_only?: boolean;
   /** Push the Forms SoW template into the portal right after the client is created. */
   push_statement_of_work?: boolean;
   raise_amount: string;
@@ -135,6 +149,7 @@ export type CreateClientResult =
       ok: true;
       clientId: string;
       testPilot: boolean;
+      matchOnly: boolean;
       linked: boolean;
       email: string;
       setupUrl: string | null;
@@ -190,43 +205,6 @@ async function findClientIdByEmail(supabase: ServiceClient, email: string) {
   return { id: data?.id != null ? String(data.id) : null, error: null };
 }
 
-function userHasEmail(user: User, email: string) {
-  if (user.email?.trim().toLowerCase() === email) return true;
-
-  return (user.identities ?? []).some((identity) => {
-    const identityEmail = identity.identity_data?.email;
-    return (
-      typeof identityEmail === "string" &&
-      identityEmail.trim().toLowerCase() === email
-    );
-  });
-}
-
-async function findAuthUserByEmail(supabase: ServiceClient, email: string) {
-  const perPage = 1000;
-  const maxPages = 10;
-
-  for (let page = 1; page <= maxPages; page += 1) {
-    const { data, error } = await supabase.auth.admin.listUsers({
-      page,
-      perPage,
-    });
-
-    if (error) {
-      return { user: null as User | null, error: error.message };
-    }
-
-    const match = data.users.find((user) => userHasEmail(user, email));
-    if (match) return { user: match, error: null };
-    if (data.users.length < perPage) return { user: null, error: null };
-  }
-
-  return {
-    user: null as User | null,
-    error: "Unable to look up the existing user by email.",
-  };
-}
-
 async function ensureClientRole(
   supabase: ServiceClient,
   user: User,
@@ -260,17 +238,24 @@ export async function createClientRecord(
   const access = await requireAdminService();
   if (!access.ok) return access;
 
-  const testPilot = input.is_test_pilot === true;
+  const matchOnly = input.is_match_only === true;
+  const testPilot = matchOnly || input.is_test_pilot === true;
   // A test pilot only needs a company name; the rest gets placeholders.
-  const firstName = input.first_name.trim() || (testPilot ? "Test" : "");
-  const lastName = input.last_name.trim() || (testPilot ? "Pilot" : "");
+  const names = matchOnly ? matchOnlyNames(input.first_name, input.last_name) : null;
+  const firstName = names?.firstName ?? (input.first_name.trim() || (testPilot ? "Test" : ""));
+  const lastName = names?.lastName ?? (input.last_name.trim() || (testPilot ? "Pilot" : ""));
+  const typedEmail = input.email.trim().toLowerCase();
+  // Matching Only always gets the placeholder login; a typed email is kept in the notes (matchOnlyNotes says why).
   const email =
-    input.email.trim().toLowerCase() ||
+    (matchOnly ? "" : typedEmail) ||
     (testPilot ? testPilotEmail(randomUUID().slice(0, 8)) : "");
   const companyName = input.company_name.trim();
   const website = input.company_website.trim();
 
-  if (!firstName || !lastName || !email || !companyName) {
+  if (matchOnly && !companyName) {
+    return { ok: false, error: "The company name is required." };
+  }
+  if (!matchOnly && (!firstName || !lastName || !email || !companyName)) {
     return {
       ok: false,
       error: "First name, last name, email, and company name are required.",
@@ -363,11 +348,24 @@ export async function createClientRecord(
 
   // Undo everything this request created. An existing login keeps its
   // password; only a role it was given here may remain.
-  async function rollback() {
-    await supabase.from("clients").delete().eq("id", userId);
-    if (!existingUser) {
-      await supabase.auth.admin.deleteUser(userId);
+  // A viewer goes back to being one: their view of the other company is still there.
+  const wasViewer = existingUser !== null && roleFromUser(existingUser) === "viewer";
+  // Returns `error` with anything that could not be undone.
+  async function rollback(error: string) {
+    const problems: string[] = [];
+    const { error: rowError } = await supabase.from("clients").delete().eq("id", userId);
+    if (rowError) problems.push(`the client record is still there (${rowError.message}).`);
+    if (wasViewer) {
+      const { error: roleError } = await supabase.auth.admin.updateUserById(userId, {
+        app_metadata: { ...existingUser!.app_metadata, role: "viewer" },
+      });
+      if (roleError) problems.push(`${email} could not be made a viewer again and has lost that access (${roleError.message}).`);
     }
+    if (!existingUser) {
+      const { error: loginError } = await supabase.auth.admin.deleteUser(userId);
+      if (loginError) problems.push(`the new login for ${email} is still there (${loginError.message}).`);
+    }
+    return { ok: false as const, error: withUndoProblems(error, problems) };
   }
 
   const { error: insertError } = await supabase.from("clients").insert({
@@ -380,10 +378,12 @@ export async function createClientRecord(
     raise_stage: raiseStage,
     vertical: blankToNull(input.vertical),
     geography: blankToNull(input.geography),
-    admin_notes: blankToNull(input.admin_notes),
+    admin_notes: blankToNull(matchOnly ? matchOnlyNotes(input.admin_notes, typedEmail) : input.admin_notes),
     ...(website ? { company_website: website } : {}),
-    stage: "sow",
+    // Matching and the portal's Investor Matching page need Setup open.
+    stage: matchOnly ? "setup" : "sow",
     ...(testPilot ? { is_test_pilot: true, emails_paused: true } : {}),
+    ...(matchOnly ? { is_match_only: true } : {}),
   });
 
   if (insertError) {
@@ -392,17 +392,18 @@ export async function createClientRecord(
     }
     return {
       ok: false,
-      error: isTestPilotColumnError(insertError.message)
-        ? TEST_PILOT_MIGRATION_MISSING
-        : insertError.message,
+      error: isMatchOnlyColumnError(insertError.message)
+        ? MATCH_ONLY_MIGRATION_MISSING
+        : isTestPilotColumnError(insertError.message)
+          ? TEST_PILOT_MIGRATION_MISSING
+          : insertError.message,
     };
   }
 
   if (existingUser) {
     const roleResult = await ensureClientRole(supabase, existingUser);
     if (!roleResult.ok) {
-      await rollback();
-      return roleResult;
+      return rollback(roleResult.error);
     }
   }
 
@@ -413,11 +414,21 @@ export async function createClientRecord(
   if (!testPilot) {
     const issued = await issueSetupLink(supabase, userId);
     if (!issued.ok) {
-      await rollback();
-      return issued;
+      return rollback(issued.error);
     }
     setupUrl = issued.link.url;
     expiresAt = issued.link.expiresAt;
+  }
+
+  // The login is this client's own now: it must not stay a viewer of another
+  // company, whose deletion would take it along. Last of the steps that undo.
+  if (wasViewer) {
+    const dropped = await dropViewerRows(supabase, userId);
+    if (!dropped.ok) {
+      return rollback(
+        `This email has view-only access to another company, and that access could not be removed, so the client was not added: ${dropped.error}`,
+      );
+    }
   }
 
   // Colleagues get view-only logins. One that can't be created (the email
@@ -443,12 +454,13 @@ export async function createClientRecord(
   }
 
   let sow: { ok: true } | { ok: false; error: string } | undefined;
-  if (input.push_statement_of_work) {
+  if (input.push_statement_of_work && !matchOnly) {
     const pushed = await sendDefaultStatementOfWork(userId);
     sow = pushed.ok ? { ok: true } : { ok: false, error: pushed.error };
   }
 
-  // A prospect who booked a call with this email is now this client.
+  // A prospect who booked a call with this email is now this client. Not a Matching
+  // Only one: its prospect stays in the pipeline, not converted.
   if (!testPilot) {
     await linkProspectToClient(supabase, email, userId);
     // Their notes move to the client, and the standard nudge is set for a week out.
@@ -460,6 +472,7 @@ export async function createClientRecord(
     ok: true,
     clientId: userId,
     testPilot,
+    matchOnly,
     linked: Boolean(existingUser),
     email,
     setupUrl,
@@ -775,6 +788,9 @@ export async function deleteClient(
     .select("id")
     .eq("client_id", clientId);
 
+  // Never someone who has become a client since: that login is their own portal.
+  const viewerLogins = await deletableViewerLogins(supabase, (viewerRows ?? []).map((row) => String(row.id)));
+
   const { error } = await supabase.from("clients").delete().eq("id", clientId);
 
   if (error) {
@@ -782,8 +798,8 @@ export async function deleteClient(
   }
 
   await supabase.auth.admin.deleteUser(clientId);
-  for (const row of viewerRows ?? []) {
-    await supabase.auth.admin.deleteUser(String(row.id));
+  for (const id of viewerLogins) {
+    await supabase.auth.admin.deleteUser(id);
   }
 
   revalidatePath("/admin");

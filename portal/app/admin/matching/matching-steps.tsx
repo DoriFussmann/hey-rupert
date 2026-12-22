@@ -2,6 +2,7 @@
 import { loadPart } from "@/app/admin/matching/load-part";
 import { askConfirm } from "@/components/confirm-dialog";
 
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { DryMatch } from "@/app/admin/matching/dry-match";
 import { CompetitiveLandscape } from "@/app/admin/matching/landscape";
@@ -35,10 +36,14 @@ function Steps({
   clientId,
   clientName,
   onPlanConfirmed,
+  matchOnly = false,
 }: {
   clientId: string;
   clientName: string;
+  /** The last step is confirmed: the Plan, or the Final Roster for a Matching Only company. */
   onPlanConfirmed?: (confirmed: boolean) => void;
+  /** No campaign, so no Step 5: the Final Roster is the match. */
+  matchOnly?: boolean;
 }) {
   const [stepOne, setStepOne] = useState(false);
   const [stepTwoSignal, setStepTwoSignal] = useState(0);
@@ -124,10 +129,12 @@ function Steps({
               clientName={clientName}
               refreshKey={stepTwoSignal + likeSignal + addedSignal}
               onChanged={bumpThree}
+              onConfirmedChange={matchOnly ? onPlanConfirmed : undefined}
             />
           </StepReady.Provider>
           <AddFund />
         </section>
+        {matchOnly ? null : (
         <section aria-label="Step 5: The Plan" className={shown(4)}>
           <h2 className="mb-md text-h3 text-heading">Step 5: The Plan</h2>
           <StepReady.Provider value={reporters[4]}>
@@ -142,6 +149,7 @@ function Steps({
           </StepReady.Provider>
           <AddFund />
         </section>
+        )}
       </div>
     </AddFundProvider>
   );
@@ -156,9 +164,12 @@ function Steps({
 export function MatchingSteps({
   clientId,
   clientName,
+  matchOnly = false,
 }: {
   clientId: string;
   clientName: string;
+  /** A Matching Only company: the profile is built on its page, and Push goes straight to its portal. */
+  matchOnly?: boolean;
 }) {
   const [fin, setFin] = useState<Finalization | null | undefined>(undefined);
   const [planConfirmed, setPlanConfirmed] = useState(false);
@@ -240,6 +251,14 @@ export function MatchingSteps({
             <p className="text-heading">Building the company profile from the confirmed intake and the Company Brief…</p>
             <p className="mt-xs text-muted">The first time only. It takes about a minute; then Step 1 opens.</p>
           </>
+        ) : profile === "no_intake" && matchOnly ? (
+          <p className="text-muted">
+            Matching opens once the company profile is built.{" "}
+            <Link prefetch={false} href={`/admin/clients/${clientId}`} className="text-primary underline hover:text-primary-hover">
+              Upload the files and build it
+            </Link>
+            .
+          </p>
         ) : profile === "no_intake" ? (
           <p className="text-muted">Matching opens once the client confirms the intake: the company profile is built from it.</p>
         ) : (
@@ -263,12 +282,13 @@ export function MatchingSteps({
           clientId={clientId}
           clientName={clientName}
           onPlanConfirmed={setPlanConfirmed}
+          matchOnly={matchOnly}
         />
         {planConfirmed ? (
           <div className="flex flex-wrap items-center justify-end gap-md rounded-card border border-primary bg-primary-tint/40 px-lg py-md">
             <p className="mr-auto max-w-prose text-body-sm text-secondary">
               Finalize closes the matching: the steps lock and fold away, and
-              the summaries open, ready to push to the client page.
+              the summaries open, ready to push to {matchOnly ? "this company's portal" : "the client page"}.
             </p>
             <button
               type="button"
@@ -305,7 +325,11 @@ export function MatchingSteps({
       {fin.peers ? <SummaryView summary={fin.peers} /> : null}
       <div className="flex flex-wrap items-center justify-end gap-md">
         <p className="mr-auto text-body-sm text-secondary">
-          {pushed
+          {matchOnly
+            ? pushed
+              ? "✓ The matching is on this company's portal. Pushing again replaces it."
+              : "Push to Client puts the matching on this company's portal. No email is sent."
+            : pushed
             ? "✓ Both summaries are on the client page. Pushing again replaces them."
             : `Push to Client sends ${fin.landscape || fin.peers ? "the summaries" : "the summary"} to the client page (not the client's portal yet).`}
         </p>
@@ -343,7 +367,7 @@ export function MatchingSteps({
             </span>
             <span className="ml-sm text-body-sm text-muted">
               Finalized {when(fin.finalizedAt)}
-              {fin.finalizedBy ? ` by ${fin.finalizedBy}` : ""}. Steps 1 to 5
+              {fin.finalizedBy ? ` by ${fin.finalizedBy}` : ""}. Steps 1 to {matchOnly ? 4 : 5}
               with every detail; locked.
             </span>
           </span>
@@ -356,7 +380,9 @@ export function MatchingSteps({
                 e.preventDefault();
                 if (
                   !(await askConfirm(
-                    "Reopen the matching? The steps unlock; what was pushed to the client page stays until you push again.",
+                    matchOnly
+                      ? "Reopen the matching? The steps unlock; what is on this company's portal stays until you push again."
+                      : "Reopen the matching? The steps unlock; what was pushed to the client page stays until you push again.",
                   ))
                 )
                   return;
@@ -372,7 +398,7 @@ export function MatchingSteps({
         </summary>
         {panelOpen ? (
           <div className="border-t border-border px-lg py-md">
-            <Steps clientId={clientId} clientName={clientName} />
+            <Steps clientId={clientId} clientName={clientName} matchOnly={matchOnly} />
           </div>
         ) : null}
       </details>
