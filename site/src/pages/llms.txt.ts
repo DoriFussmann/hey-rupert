@@ -33,10 +33,10 @@ export const GET: APIRoute = async () => {
           "See how Rupert works in three stages: discovery and strategy, campaign launch, and meetings and momentum — with the founder in control of every conversation.",
       },
       {
-        title: "Case Studies",
+        title: "Track Record and Case Studies",
         path: "/case-studies/",
         description:
-          "Anonymized client raises run with Rupert, including a $500K Pre-Seed round for a new accessibility product at an established Israeli software company (150 investors targeted, six months), a $2M Seed round for a first-time healthcare founder (three months), a $1.5M round for a Swedish veterinary care company to buy its clinic (four months), a $10M Series A for a US sustainable-finance company that was reorganized before it raised (four months) and a $100M Series B for a US FinTech company (closed in three months). References are available on request.",
+          "Rupert's track record as a fixed-fee startup fundraising advisory and investor outreach service. Its founder, Dori Fussmann, has helped companies raise over $250m as a fractional CFO and advisor; Rupert, launched in 2026, is the name that work now runs under. Five raises closed in 2025 and 2026 are published case by case: a $500K Pre-Seed round for a new accessibility product at an established Israeli software company (150 investors targeted, six months), a $2M Seed round for a first-time healthcare founder (three months), a $1.5M round for a Swedish veterinary care company to buy its clinic (four months), a $10M Series A for a US sustainable-finance company that was reorganized before it raised (four months) and over $110M for Snout, a $100M financing facility and a $10M Series A, with Dori as Fractional CFO (three months, announced January 2026). Four clients are anonymous; references are available on request.",
       },
       {
         title: "Pricing",

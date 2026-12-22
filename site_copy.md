@@ -56,7 +56,7 @@ Used on Home and About. Roles expand individually, or all at once.
 - Roles:
   - The Vets — Founder & CEO — Founded and led The Vets, a tech-enabled pet healthcare company that later merged with BetterVet.
   - Natrion — Fractional CFO — Served as Fractional CFO during Natrion's latest fundraise, working across financial planning, investor materials, and close.
-  - Snout — Fractional CFO — Served as Fractional CFO on Snout's $100M financing round. _($100M financing round is a link)_
+  - Snout — Fractional CFO — Fractional CFO on Snout's financing of over $110M: a $100M facility and a $10M Series A. _(financing of over $110M is a link)_
   - BlueMark — Fractional CFO — Serves as Fractional CFO of BlueMark, an impact-investment intelligence platform.
   - Morgan Stanley — Investment Banking Professional — Advised technology and consumer companies on M&A, IPOs, and strategic financing — sitting in the rooms where a raise is judged on thesis fit, timing, and whether the story holds.
   - Cornell Tech — Mentor — Mentors early-stage founders through Cornell Tech's Runway Startups Program.
