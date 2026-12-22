@@ -16,6 +16,7 @@ import { ImportBox } from "@/app/admin/fund-database/db/import-box";
 import { Field, FirmPicker, Outcome, type PickedFirm } from "@/app/admin/fund-database/db/pickers";
 import { buttonClass, card, inputClass, primaryClass } from "@/app/admin/fund-database/db/ui";
 import type { FormLists } from "@/lib/fdb/read-server";
+import { MANDATE_LABELS, MANDATE_STRENGTHS } from "@/lib/fdb/mandates";
 
 // Add a firm, a contact or a deal (Guide section 8). Each is found before it
 // is created and goes to staging; Publish writes it. Each form can be filled
@@ -308,6 +309,11 @@ function AddFirm({ lists }: { lists: FormLists }) {
         <div className="md:col-span-2">
           <TextField label="Fund Description" value={get("Fund Description")} onChange={set("Fund Description")} area ai={ai("Fund Description")} />
         </div>
+        <div className="md:col-span-2">
+          <CheckGroup label="Mandate (founders or businesses it backs whatever the industry; leave empty if unknown)" options={[...MANDATE_LABELS]} value={get("Mandate")} onChange={set("Mandate")} ai={ai("Mandate")} />
+        </div>
+        <SelectField label="Mandate Strength" options={[...MANDATE_STRENGTHS]} value={get("Mandate Strength")} onChange={set("Mandate Strength")} ai={ai("Mandate Strength")} />
+        <TextField label="Mandate Sectors" value={get("Mandate Sectors")} onChange={set("Mandate Sectors")} ai={ai("Mandate Sectors")} hint="Only when the fund says it backs them in certain sectors. Empty = any industry." />
         <TextField label="Source" value={source} onChange={setSource} required hint="Where the firm came from, e.g. “TechCrunch, Maple seed (24 Nov 2026)”" />
       </div>
       <h3 className="mb-xs mt-lg text-body-sm font-medium text-heading">Contacts</h3>

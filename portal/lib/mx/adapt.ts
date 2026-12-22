@@ -9,6 +9,7 @@
 import { containers, acceptedStages } from "../match/tiers/core.ts";
 import { findAlias, type FieldKey, type TaxIndex } from "../taxonomy/core.ts";
 import type { BulkFirm, BulkRound } from "../fdb/matching.ts";
+import { readMandates, readStrength } from "../fdb/mandates.ts";
 import type { Check, DealRound, Fund, Resolvers } from "./core.ts";
 
 const GLOBAL = /^(global|worldwide|international|any|all)$/i;
@@ -138,6 +139,11 @@ export function toFund(row: BulkFirm): Fund {
       partner: /^y(es)?$/i.test((c.isPartner ?? "").trim()),
       emailCheck: c.emailCheck,
     })),
+    // Mandate Match: only values of the list count; anything else is ignored (unknown).
+    // A firm that is inactive or merged away has no mandate to match (fdb_firms_with_mandate leaves it out too).
+    mandates: /^inactive$/i.test((f.activity_status ?? "").trim()) || /^Merged into /.test(f.status_note ?? "") ? [] : readMandates(f.mandate).labels,
+    mandateStrength: readStrength(f.mandate_strength),
+    mandateSectors: splitList(f.mandate_sectors),
   };
 }
 

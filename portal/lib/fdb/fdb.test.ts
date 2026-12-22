@@ -246,7 +246,7 @@ test("columns added after v13 export after the workbook's own and before the tra
   const firms = TABS.find((tab) => tab.name === "Firms")!;
   const headers = exportHeaders(firms);
   assert.equal(firms.headers.length, 45, "v13's 45 firm columns unchanged");
-  assert.deepEqual(headers.slice(45), ["Financing Type", "Invests in Funds", "Sectors From Deals", "Verticals From Deals", "Added In", "First Added", "Last Updated"]);
+  assert.deepEqual(headers.slice(45), ["Financing Type", "Invests in Funds", "Sectors From Deals", "Verticals From Deals", "Mandate", "Mandate Strength", "Mandate Sectors", "Added In", "First Added", "Last Updated"]);
   const investors = TABS.find((tab) => tab.name === "Round Investors")!;
   assert.deepEqual(exportHeaders(investors).slice(-4), ["Board Seat", "Added In", "First Added", "Last Updated"]);
   assert.ok(exportHeaders(TABS.find((tab) => tab.name === "Companies")!).includes("AI Filled"));

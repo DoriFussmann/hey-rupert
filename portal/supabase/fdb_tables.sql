@@ -72,6 +72,9 @@ create table if not exists public.fdb_firms (
   invests_in_funds text,
   sectors_from_deals text,
   verticals_from_deals text,
+  mandate text,
+  mandate_strength text,
+  mandate_sectors text,
   -- The version in which the row entered the tables.
   added_in text not null,
   first_added timestamptz not null default now(),
@@ -82,6 +85,9 @@ alter table public.fdb_firms add column if not exists financing_type text;
 alter table public.fdb_firms add column if not exists invests_in_funds text;
 alter table public.fdb_firms add column if not exists sectors_from_deals text;
 alter table public.fdb_firms add column if not exists verticals_from_deals text;
+alter table public.fdb_firms add column if not exists mandate text;
+alter table public.fdb_firms add column if not exists mandate_strength text;
+alter table public.fdb_firms add column if not exists mandate_sectors text;
 alter table public.fdb_firms enable row level security;
 
 -- Tab "Contacts".

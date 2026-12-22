@@ -86,3 +86,11 @@ test("an approved 'ignored' value carries no meaning: it neither passes nor make
   });
   assert.equal(taxonomyResolvers(idx).geographyCovers(["Opportunistic", "United Kingdom"], "geo.us"), "fail");
 });
+
+test("toFund: mandate values from the list only; none for an inactive or merged-away firm", () => {
+  const row = (firm: Record<string, string | null>) => ({ firm: { firm_id: "F1", firm_name: "One", ...firm }, contacts: [], siblings: [] });
+  const f = toFund(row({ mandate: "women founders; Space", mandate_strength: "exclusive", mandate_sectors: "Health; Climate" }));
+  assert.deepEqual([f.mandates, f.mandateStrength, f.mandateSectors], [["Women Founders"], "Exclusive", ["Health", "Climate"]]);
+  assert.deepEqual(toFund(row({ mandate: "Women Founders", activity_status: "inactive" })).mandates, []);
+  assert.deepEqual(toFund(row({ mandate: "Women Founders", status_note: "Merged into F2" })).mandates, []);
+});

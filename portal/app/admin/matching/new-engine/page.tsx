@@ -193,7 +193,7 @@ export default async function NewEnginePage({ searchParams }: { searchParams: Pa
             {onList.length > 0 && (
               <>
                 <p className="mt-md text-body-sm text-secondary">
-                  {onList.length} on the list · {removed.length} removed for conflicts · {filtered.length} filtered out · {byClient.length} removed by the client · {onList.filter((c) => c.contact_status === "no_contact").length} with no contact
+                  {onList.length} on the list · {onList.filter((c) => c.reasons.some((r) => r.startsWith("Mandate Match"))).length} by Mandate Match · {removed.length} removed for conflicts · {filtered.length} filtered out · {byClient.length} removed by the client · {onList.filter((c) => c.contact_status === "no_contact").length} with no contact
                 </p>
                 <h3 className="mt-lg text-body font-semibold text-heading">The Plan, by Month</h3>
                 <table className="mt-sm w-full">
@@ -218,7 +218,7 @@ export default async function NewEnginePage({ searchParams }: { searchParams: Pa
                         <td className={td}>{c.shown_score}</td>
                         <td className={td}>{c.wave === 1 ? "1" : c.wave === 2 ? "Second" : "Third"}</td>
                         <td className={td}>{c.reasons.join(" · ")}</td>
-                        <td className={td}>{[c.conflict?.kind === "follower" ? "follower" : c.conflict?.kind === "removed" ? "led / board at a competitor" : null, ...c.flags.map((f) => f.replace("unknown_", "? "))].filter(Boolean).join(", ")}</td>
+                        <td className={td}>{[c.conflict?.kind === "follower" ? "follower" : c.conflict?.kind === "removed" ? "led / board at a competitor" : null, ...c.flags.map((f) => (f === "mandate_mismatch" ? "mandate: check" : f.replace("unknown_", "? ")))].filter(Boolean).join(", ")}</td>
                         <td className={td}>{c.contact_status === "no_contact" ? "no contact" : c.contact_id}</td>
                         <td className={td}>
                           {c.brought_back ? <ChoiceButton runId={run!.id} firmId={c.firm_id} choice="undo_bring_back" label="undo bring back" /> : <ChoiceButton runId={run!.id} firmId={c.firm_id} choice="remove" label="remove" />}
