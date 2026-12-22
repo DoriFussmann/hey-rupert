@@ -5,15 +5,19 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { UMBRELLA, type MandateStrength } from "./fdb/mandates.ts";
 import {
+  DEDICATED_PARTNER_LINE,
   PUSHED_BOXES_KEY,
+  PUSHED_ROSTER_KEY,
   asPartnerDedicated,
   boxSuggestions,
-  boxesOutdated,
   dedicatedFunds,
+  dedicatedOutdated,
   isBoxesColumnError,
   onlyForOthers,
   partnerDedicated,
+  pushedRoster,
   readBoxes,
+  withDedicated,
   type MandateFirm,
 } from "./match/dedicated.ts";
 import { asInvestorList, investorListForClient } from "./setup.ts";
@@ -54,15 +58,26 @@ test("no box ticked: no funds, no flags, and nothing for the partner", () => {
   assert.equal(partnerDedicated(dedicatedFunds(FIRMS, ["Student Founders"], [])), null);
 });
 
-test("on the roster: the same FirmID with the same name, or the same website; never an ID alone or a shared site", () => {
-  const on = (roster: { firmId: string; name: string; website: string }[], extra: MandateFirm[] = FIRMS) =>
-    names(dedicatedFunds(extra, ["Women Founders"], roster).filter((item) => item.onRoster));
-  assert.deepEqual(on([{ firmId: "F1", name: "Beta Women", website: "" }]), ["Beta Women"]);
-  assert.deepEqual(on([{ firmId: "RUP-1", name: "Beta W.", website: "http://betawomen.vc/about" }]), ["Beta Women"]);
-  assert.deepEqual(on([{ firmId: "F1", name: "Someone Else", website: "https://else.com" }]), []);
-  const shared = [firm("F9", "Lin Fund", ["Women Founders"], null, { website: "https://linkedin.com/company/lin" })];
-  assert.deepEqual(on([{ firmId: "F8", name: "Other", website: "https://www.linkedin.com/company/other" }], shared), []);
-  assert.deepEqual(on([{ firmId: "F8", name: "No Site", website: "" }], [firm("F9", "Bare", ["Women Founders"], null, { website: "" })]), []);
+test("on the roster: the same name, or the same website with related names; never an ID, a site or a shared page alone", () => {
+  const fund = (name: string, website: string, firmId = "F1") => firm(firmId, name, ["Women Founders"], null, { website });
+  const on = (roster: { firmId?: string; name: string; website: string }, item: MandateFirm) =>
+    dedicatedFunds([item], ["Women Founders"], [{ firmId: "X", ...roster }])[0].onRoster;
+  assert.ok(on({ firmId: "F1", name: "Beta Women", website: "https://old.com" }, fund("Beta Women", "https://new.com")));
+  assert.ok(on({ name: "Beta Women", website: "" }, fund("Beta women", "betawomen.vc")));
+  assert.ok(!on({ name: "Beta Women", website: "https://other.com" }, fund("Beta Women", "https://betawomen.vc")));
+  assert.ok(!on({ firmId: "F1", name: "Someone Else", website: "https://else.com" }, fund("Beta Women", "betawomen.vc")));
+  // The same website: one name holds the other, or both start with the same distinctive word.
+  assert.ok(on({ name: "Backstage", website: "http://backstage.vc/about" }, fund("Backstage Capital", "https://www.backstage.vc")));
+  assert.ok(on({ name: "Halogen Partners", website: "halogen.vc" }, fund("Halogen Ventures", "halogen.vc")));
+  // A program on its parent's site is not the parent, and a common word ties nothing.
+  assert.ok(!on({ name: "Parent Capital", website: "https://parent.com" }, fund("Rising Founders Program", "https://parent.com/program")));
+  assert.ok(!on({ name: "Women Forward", website: "parent.com" }, fund("Women Rising", "parent.com/program")));
+  assert.ok(!on({ name: "The Fund", website: "parent.com" }, fund("Rising Fund", "parent.com/program")));
+  assert.ok(!on({ name: "Lin Capital", website: "https://linkedin.com/company/x" }, fund("Lin Fund", "https://www.linkedin.com/company/y")));
+  assert.ok(!on({ name: "No Site", website: "" }, fund("Bare", "")));
+  // Two firms on one site: the related one is found whichever comes first.
+  const two = [{ firmId: "A", name: "Parent Capital", website: "parent.com" }, { firmId: "B", name: "Rising", website: "parent.com" }];
+  assert.ok(dedicatedFunds([fund("Rising Program", "parent.com/program")], ["Women Founders"], two)[0].onRoster);
 });
 
 test("a roster fund that invests only in others is flagged for the admin and never reaches the partner's group", () => {
@@ -91,15 +106,71 @@ test("a real client's list never carries the group", () => {
   assert.match(push, /const boxes = matchOnly \? readBoxes\(client\) : \[\];/);
 });
 
-test("the published match is older than the boxes once they change", () => {
-  const draft = { [PUSHED_BOXES_KEY]: ["Women Founders"] };
-  assert.equal(boxesOutdated(["Women Founders"], draft, true), false);
-  assert.equal(boxesOutdated([], draft, true), true);
-  assert.equal(boxesOutdated(["Women Founders", "Student Founders"], draft, true), true);
-  assert.equal(boxesOutdated(["Women Founders"], draft, false), false);
+const group = (boxes: string[], firms = FIRMS, roster: { firmId: string; name: string; website: string }[] = []) => partnerDedicated(dedicatedFunds(firms, boxes, roster));
+const women = ["Women Founders"];
+
+test("out of date: other boxes, or other funds behind the same boxes", () => {
+  const draft = { [PUSHED_BOXES_KEY]: women };
+  const base = { published: true, boxes: women, draft, shown: group(women)!, current: { group: group(women) } };
+  assert.equal(dedicatedOutdated(base), false);
+  assert.equal(dedicatedOutdated({ ...base, published: false, boxes: [] }), false);
+  assert.equal(dedicatedOutdated({ ...base, boxes: [], current: { group: null } }), true);
+  assert.equal(dedicatedOutdated({ ...base, boxes: [...women, "Student Founders"] }), true);
+  // A mandate published since, a fund gone, its strength, its focus, its roster mark.
+  const changed = (firms: MandateFirm[], roster: { firmId: string; name: string; website: string }[] = []) =>
+    dedicatedOutdated({ ...base, current: { group: group(women, firms, roster) } });
+  assert.equal(changed([...FIRMS, firm("F9", "New Women", women)]), true);
+  assert.equal(changed(FIRMS.filter((item) => item.firmId !== "F1")), true);
+  assert.equal(changed(FIRMS.map((item) => (item.firmId === "F1" ? { ...item, strength: "Exclusive" as const } : item))), true);
+  assert.equal(changed(FIRMS.map((item) => (item.firmId === "F1" ? { ...item, mandates: [...item.mandates, "Student Founders"] } : item))), true);
+  assert.equal(changed(FIRMS, [{ firmId: "F1", name: "Beta Women", website: "" }]), true);
+  // A fund the boxes don't touch changes nothing; an unreadable database says nothing.
+  assert.equal(changed([...FIRMS, firm("F9", "More Veterans", ["Veteran Founders"])]), false);
+  assert.equal(dedicatedOutdated({ ...base, current: null }), false);
   // Published before the boxes existed.
-  assert.equal(boxesOutdated([], {}, true), false);
-  assert.equal(boxesOutdated(["Women Founders"], {}, true), true);
+  const before = { ...base, draft: {}, shown: undefined };
+  assert.equal(dedicatedOutdated({ ...before, boxes: [], current: { group: null } }), false);
+  assert.equal(dedicatedOutdated(before), true);
+});
+
+test("updating the portal replaces only the group, and takes it out when nothing matches", () => {
+  const published = { rows: [], source_file: "", summaries: { matching: { title: "M", steps: [] } }, questions: [{ id: "q" }], dedicated: group(women) };
+  const { dedicated: _, ...rest } = published;
+  void _;
+  const next = group(["Outside Major Hubs"]);
+  assert.deepEqual(withDedicated(published, next), { ...rest, dedicated: next });
+  assert.deepEqual(withDedicated(published, null), rest);
+  assert.deepEqual(withDedicated(rest, null), rest);
+  // Only onto the row that was read, from the saved boxes, without the matching's own state.
+  const server = read("lib/match/portal-list-server.ts");
+  const update = server.slice(server.indexOf("export async function updatePublishedDedicated"));
+  assert.match(update, /\.eq\("version", row\.version\)\s*\.eq\("updated_at", row\.updated_at\)/);
+  assert.doesNotMatch(update, /finaliz|published_at|version:/i);
+});
+
+test("the marks follow the matched list the partner sees, not today's roster", () => {
+  const kept = [{ firmId: "F1", name: "Beta Women", website: "" }];
+  assert.deepEqual(pushedRoster({ [PUSHED_ROSTER_KEY]: kept }, undefined), kept);
+  // Published before it was kept: read from the list itself.
+  const matching = {
+    kind: "matching" as const, title: "M", clientName: "A",
+    steps: [{
+      key: "step4", button: "Step 4", title: "Matched Investors", headline: null,
+      tables: [
+        { columns: [], rows: [{ source: "Dry Match" }] },
+        { search: true, columns: [], rows: [{ name: "Acme" }, { name: "Bolt" }], details: [[{ label: "Website", value: { text: "acme.vc", href: "https://acme.vc" } }], [{ label: "Website", value: "" }]] },
+      ],
+    }],
+  };
+  assert.deepEqual(pushedRoster({}, { matching, landscape: null }), [
+    { firmId: "", name: "Acme", website: "https://acme.vc" },
+    { firmId: "", name: "Bolt", website: "" },
+  ]);
+  assert.deepEqual(pushedRoster(null, undefined), []);
+});
+
+test("the partner's line says what the funds are, nothing about the company", () => {
+  assert.doesNotMatch(DEDICATED_PARTNER_LINE, /like this|this one|your/i);
 });
 
 test("the boxes hold values of the list only, and a missing column reads as none", () => {

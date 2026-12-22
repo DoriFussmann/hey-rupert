@@ -10,7 +10,8 @@ import { loadEmailSettings } from "@/lib/email-settings";
 import { VIEWER_WELCOME_KEY } from "@/lib/email-templates";
 import { isServiceRoleConfigured } from "@/lib/env";
 import { readMandates } from "@/lib/fdb/mandates";
-import { DEDICATED_MIGRATION_MISSING, isBoxesColumnError } from "@/lib/match/dedicated";
+import { DEDICATED_MIGRATION_MISSING, isBoxesColumnError, readBoxes } from "@/lib/match/dedicated";
+import { updatePublishedDedicated } from "@/lib/match/portal-list-server";
 import { formatDate } from "@/lib/format";
 import { shareEmail, shareEmailProblem } from "@/lib/match-only";
 import { buildProfileFromFiles, loadMatchOnlyClient, type BuiltFrom } from "@/lib/match-only-server";
@@ -59,7 +60,8 @@ export async function buildMatchOnlyProfile(
 
 /**
  * Saves the Mandate Match boxes, as the admin ticked them. Only the app's own
- * list is accepted. What is published doesn't change until the next push.
+ * list is accepted. What is published doesn't change until
+ * the next push, or Update Dedicated Funds on the Portal.
  */
 export async function saveMandateBoxes(clientId: string, boxes: string[]): Promise<{ ok: true } | { ok: false; error: string }> {
   const access = await openClient(clientId);
@@ -70,6 +72,21 @@ export async function saveMandateBoxes(clientId: string, boxes: string[]): Promi
   if (error) return { ok: false, error: isBoxesColumnError(error.message) ? DEDICATED_MIGRATION_MISSING : error.message };
   revalidatePath(`/admin/clients/${clientId}`);
   return { ok: true };
+}
+
+/** Replaces the Dedicated Funds the partner sees, and nothing else of the published match. */
+export async function updateDedicatedOnPortal(clientId: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const access = await openClient(clientId);
+  if (!access.ok) return access;
+  try {
+    const updated = await updatePublishedDedicated(access.supabase, clientId, readBoxes(access.client));
+    if (!updated.ok) return updated;
+    revalidatePath(`/admin/clients/${clientId}`);
+    revalidatePath("/portal", "layout");
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "The Dedicated Funds could not be updated." };
+  }
 }
 
 /** Saves the company name and the admin notes. */

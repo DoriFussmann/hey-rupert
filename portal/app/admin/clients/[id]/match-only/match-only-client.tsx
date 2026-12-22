@@ -17,13 +17,22 @@ import { isClaudeConfigured } from "@/lib/anthropic";
 import { isServiceRoleConfigured } from "@/lib/env";
 import { formatDate, formatDateAtTime } from "@/lib/format";
 import RME from "@/lib/match/engine/index.mjs";
-import { DEDICATED_MIGRATION_MISSING, boxesOutdated, readBoxes } from "@/lib/match/dedicated";
+import {
+  DEDICATED_MIGRATION_MISSING,
+  DEDICATED_SHARE_WARNING,
+  dedicatedFunds,
+  dedicatedOutdated,
+  partnerDedicated,
+  pushedRoster,
+  readBoxes,
+} from "@/lib/match/dedicated";
 import { loadDedicated } from "@/lib/match/dedicated-server";
 import { loadProfileState } from "@/lib/match/profile-server";
 import { matchPath, type MatchAnswers } from "@/lib/match/shared";
 import { filesSinceBuild, ownSkipText } from "@/lib/match-only";
 import { unreadableFiles } from "@/lib/material-readability";
 import { materialsView } from "@/lib/materials-server";
+import { asInvestorList } from "@/lib/setup";
 import { adminFileLinks } from "@/lib/setup-server";
 import { createServiceClient } from "@/lib/supabase/admin";
 import type { Client } from "@/lib/types";
@@ -108,6 +117,17 @@ export async function MatchOnlyClient({ client }: { client: Client }) {
         { label: "Country", value: answer(profile.answers, "hq_country") },
       ]
     : [];
+  const shown = asInvestorList(list?.published);
+  const groupPublished = onPortal && Boolean(shown.dedicated);
+  const boxes = mandates?.boxes ?? [];
+  const mandateFirms = mandates?.result.ok ? mandates.result.value.firms : null;
+  const dedicatedStale = dedicatedOutdated({
+    published: onPortal && Boolean(shown.summaries),
+    boxes,
+    draft: list?.draft,
+    shown: shown.dedicated,
+    current: mandateFirms ? { group: partnerDedicated(dedicatedFunds(mandateFirms, boxes, pushedRoster(list?.draft, shown.summaries))) } : null,
+  });
   const unreadable = unreadableFiles(files).map(ownSkipText);
 
   return (
@@ -203,8 +223,8 @@ export async function MatchOnlyClient({ client }: { client: Client }) {
               <p role="alert" className="text-body-sm text-warning">{DEDICATED_MIGRATION_MISSING}</p>
             ) : (
               <>
-                <MandateBoxes key={mandates.boxes.join("|")} clientId={client.id} saved={mandates.boxes} />
-                <DedicatedPreview boxes={mandates.boxes} result={mandates.result} outdated={boxesOutdated(mandates.boxes, list?.draft, onPortal)} />
+                <MandateBoxes key={mandates.boxes.join("|")} clientId={client.id} saved={mandates.boxes} groupPublished={groupPublished} />
+                <DedicatedPreview clientId={client.id} boxes={mandates.boxes} result={mandates.result} outdated={dedicatedStale} groupPublished={groupPublished} />
               </>
             )}
           </div>
@@ -244,6 +264,7 @@ export async function MatchOnlyClient({ client }: { client: Client }) {
             clientId={client.id}
             company={client.company_name}
             onPortal={onPortal}
+            warning={boxes.length > 0 || groupPublished ? DEDICATED_SHARE_WARNING : null}
             people={viewers.ok ? viewers.viewers.map(sharedPerson) : []}
             loadError={viewers.ok ? null : viewers.error}
           />

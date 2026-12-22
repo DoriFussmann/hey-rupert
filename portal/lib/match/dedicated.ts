@@ -6,12 +6,16 @@
 // stage, geography, cheque or financing. Pure module.
 
 import { MANDATE_LABELS, mandateMatch, readMandates, readStrength, type MandateStrength } from "../fdb/mandates.ts";
+import type { InvestorSummaries } from "../setup.ts";
 
 export const DEDICATED_MIGRATION_MISSING =
   "The Dedicated Funds column is missing. Run portal/supabase/match_only_mandates.sql in the Supabase SQL editor, then try again.";
 
 export const DEDICATED_PARTNER_LINE =
-  "Funds set up to back founders or companies like this one, whatever the industry. Not filtered by stage or geography.";
+  "Funds with a stated focus on particular founders or businesses, whatever the industry. Not filtered by stage or geography.";
+
+/** For the admin, wherever a tick or a share is about to reach someone. */
+export const DEDICATED_SHARE_WARNING = "Anyone you share this match with can work out what you ticked from the funds listed.";
 
 export const isBoxesColumnError = (message: string) => /mandate_boxes/.test(message);
 
@@ -52,23 +56,50 @@ const nameKey = (name: string) => name.toLowerCase().replace(/[^a-z0-9\u00c0-\uf
 /** Sites many funds share: the same one says nothing. */
 const SHARED_SITES = /(^|\.)(linkedin\.com|facebook\.com|instagram\.com|x\.com|twitter\.com|crunchbase\.com|angel\.co|wellfound\.com|medium\.com|substack\.com|notion\.site|google\.com|linktr\.ee)$/;
 
+/** First words too common to tie two names together. */
+const COMMON_WORDS = new Set([
+  "the", "a", "an", "new", "first", "one", "open", "global", "international", "american", "national", "united", "venture", "ventures", "capital",
+  "fund", "funds", "partners", "invest", "investment", "investments", "investors", "angel", "angels", "seed", "growth", "impact", "women", "womens",
+  "female", "black", "latino", "latina", "latinx", "asian", "indigenous", "immigrant", "veteran", "veterans", "student", "students", "founder", "founders",
+]);
+
+/** Two names of one house: one holds the other, or both start with the same distinctive word. */
+function relatedNames(a: string, b: string) {
+  const [x, y] = [nameKey(a), nameKey(b)];
+  if (!x || !y) return false;
+  const [short, long] = x.length <= y.length ? [x, y] : [y, x];
+  if (short.length >= 3 && !COMMON_WORDS.has(short) && long.includes(short)) return true;
+  const first = (name: string) => nameKey(name.trim().split(/[\s\-–—,.:/&]+/).find((word) => word.toLowerCase() !== "the") ?? "");
+  return first(a).length >= 3 && first(a) === first(b) && !COMMON_WORDS.has(first(a));
+}
+
 /**
  * Whether a fund of the Funds Database is on the roster, which is built from
- * the live Fund Database. Both carry FirmIDs of one lineage, but they are
- * edited apart, so the same FirmID counts only when the website or the name
- * agrees too. Otherwise the same website domain (never a shared site) does.
+ * the live Fund Database. Both carry FirmIDs of one lineage but are edited
+ * apart, so nothing counts on its own:
+ * - the same FirmID with the same name;
+ * - the same name, unless their websites differ;
+ * - the same website (never one many funds share) with related names: a
+ *   program on its parent's site is not the parent.
  */
 export function rosterLookup(roster: RosterFirm[]) {
-  const byId = new Map(roster.map((firm) => [firm.firmId, firm]));
-  const byDomain = new Map<string, RosterFirm>();
+  const byName = new Map<string, RosterFirm[]>();
+  const byDomain = new Map<string, RosterFirm[]>();
+  const add = (map: Map<string, RosterFirm[]>, key: string, firm: RosterFirm) => {
+    if (key) map.set(key, [...(map.get(key) ?? []), firm]);
+  };
   for (const firm of roster) {
-    const key = domain(firm.website);
-    if (key && !SHARED_SITES.test(key) && !byDomain.has(key)) byDomain.set(key, firm);
+    add(byName, nameKey(firm.name), firm);
+    const site = domain(firm.website);
+    if (!SHARED_SITES.test(site)) add(byDomain, site, firm);
   }
   return (fund: RosterFirm): RosterFirm | null => {
-    const same = byId.get(fund.firmId);
-    if (same && nameKey(same.name) !== "" && nameKey(same.name) === nameKey(fund.name)) return same;
-    return byDomain.get(domain(fund.website)) ?? null;
+    const site = domain(fund.website);
+    const named = (byName.get(nameKey(fund.name)) ?? []).find((firm) => {
+      const other = domain(firm.website);
+      return (firm.firmId !== "" && firm.firmId === fund.firmId) || !site || !other || site === other;
+    });
+    return named ?? (byDomain.get(site) ?? []).find((firm) => relatedNames(firm.name, fund.name)) ?? null;
   };
 }
 
@@ -135,15 +166,54 @@ export function asPartnerDedicated(value: unknown): PartnerDedicatedFund[] | und
   return funds.length > 0 ? funds : undefined;
 }
 
-/** Where the boxes of the last push are kept: on the admin's draft, never on what the partner is sent. */
+/** What the last push was made with. Kept on the admin's draft, never on what the partner is sent. */
 export const PUSHED_BOXES_KEY = "mandates_at_push";
+export const PUSHED_ROSTER_KEY = "roster_at_push";
 
-/** The boxes changed since the match was published. A match published before the boxes existed had none. */
-export function boxesOutdated(boxes: string[], draft: unknown, published: boolean): boolean {
-  if (!published) return false;
-  const raw = draft && typeof draft === "object" ? (draft as Record<string, unknown>)[PUSHED_BOXES_KEY] : null;
-  const pushed = readBoxes({ mandate_boxes: raw });
-  return MANDATE_LABELS.some((label) => boxes.includes(label) !== pushed.includes(label));
+const record = (value: unknown) => (value && typeof value === "object" ? (value as Record<string, unknown>) : {});
+
+/**
+ * The matched list the partner is looking at, for the "Also on the matched
+ * list" marks: kept at push, or read from the published list itself for a
+ * match published before that. The roster of today may have moved on.
+ */
+export function pushedRoster(draft: unknown, summaries: InvestorSummaries | undefined): RosterFirm[] {
+  const kept = record(draft)[PUSHED_ROSTER_KEY];
+  if (Array.isArray(kept)) {
+    return kept.map(record).map((item) => ({ firmId: String(item.firmId ?? ""), name: String(item.name ?? ""), website: String(item.website ?? "") }));
+  }
+  const list = summaries?.matching.steps.find((step) => step.key === "step4")?.tables.find((table) => table.search);
+  return (list?.rows ?? []).map((row, index) => {
+    const site = list?.details?.[index]?.find((item) => item.label === "Website")?.value;
+    return { firmId: "", name: String(row.name ?? ""), website: site && typeof site === "object" && !Array.isArray(site) ? site.href : "" };
+  });
+}
+
+/**
+ * Whether the partner sees something other than what a push would publish now:
+ * other boxes were ticked, or the funds behind the same boxes changed (new
+ * mandates published, a fund gone inactive). `current` null: it couldn't be read.
+ */
+export function dedicatedOutdated(input: {
+  published: boolean;
+  boxes: string[];
+  draft: unknown;
+  shown: PartnerDedicatedFund[] | undefined;
+  current: { group: PartnerDedicatedFund[] | null } | null;
+}): boolean {
+  if (!input.published) return false;
+  const pushed = readBoxes({ mandate_boxes: record(input.draft)[PUSHED_BOXES_KEY] });
+  if (MANDATE_LABELS.some((label) => input.boxes.includes(label) !== pushed.includes(label))) return true;
+  if (!input.current) return false;
+  // Both through the reader, so the same fields are compared in the same order.
+  return JSON.stringify(asPartnerDedicated(input.shown) ?? []) !== JSON.stringify(asPartnerDedicated(input.current.group) ?? []);
+}
+
+/** The published list with only its Dedicated Funds replaced, or taken out when there are none. */
+export function withDedicated(published: unknown, group: PartnerDedicatedFund[] | null): Record<string, unknown> {
+  const { dedicated: _old, ...rest } = record(published);
+  void _old;
+  return group ? { ...rest, dedicated: group } : rest;
 }
 
 /** A new-engine run of a Matching Only client: the boxes as suggestions, beside any the app had. Never ticked. */

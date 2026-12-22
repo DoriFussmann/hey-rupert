@@ -40,7 +40,7 @@ export function DedicatedFunds({ funds }: { funds: PartnerDedicatedFund[] }) {
                     {fund.sectors.length > 0 ? <span className="block text-muted">Sectors it states: {fund.sectors.join(", ")}</span> : null}
                   </td>
                   <td className="py-xs text-secondary">
-                    {fund.strength === "Exclusive" ? "Only in this focus" : fund.strength === "Priority" ? "This focus is a priority" : "–"}
+                    {fund.strength === "Exclusive" ? "Only in this focus" : fund.strength === "Priority" ? "This focus is a priority" : "Not stated"}
                   </td>
                 </tr>
               );

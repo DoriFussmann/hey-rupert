@@ -5,6 +5,7 @@ import {
   onlyForOthers,
   type DedicatedFund,
   type MandateFirm,
+  type RosterFirm,
 } from "@/lib/match/dedicated";
 import { confirmedRoster } from "@/lib/match/roster/server";
 import type { createServiceClient } from "@/lib/supabase/admin";
@@ -51,21 +52,28 @@ export type Dedicated = {
   others: MandateFirm[];
   /** Step 4 is confirmed, so the roster marks mean something. */
   rosterConfirmed: boolean;
+  /** The confirmed roster, and every fund with a mandate (none when no box is ticked). */
+  roster: RosterFirm[];
+  firms: MandateFirm[];
 };
 
-/** The dedicated funds for the ticked boxes, against the confirmed roster. Reads nothing when no box is ticked. */
+/** The dedicated funds for the ticked boxes, against the confirmed roster. Mandates are not read when no box is ticked. */
 export async function loadDedicated(supabase: ServiceClient, clientId: string, boxes: string[]): Promise<Result<Dedicated>> {
-  if (boxes.length === 0) return { ok: true, value: { funds: [], others: [], rosterConfirmed: false } };
-  const [firms, saved] = await Promise.all([mandateFirms(supabase), confirmedRoster(supabase, clientId)]);
+  const [firms, saved] = await Promise.all([
+    boxes.length > 0 ? mandateFirms(supabase) : { ok: true as const, value: [] },
+    confirmedRoster(supabase, clientId),
+  ]);
   if (!firms.ok) return firms;
   if (!saved.ok) return saved;
-  const roster = saved.value?.entries ?? [];
+  const roster = (saved.value?.entries ?? []).map(({ firmId, name, website }) => ({ firmId, name, website }));
   return {
     ok: true,
     value: {
       funds: dedicatedFunds(firms.value, boxes, roster),
       others: onlyForOthers(firms.value, boxes, roster),
       rosterConfirmed: saved.value !== null,
+      roster,
+      firms: firms.value,
     },
   };
 }

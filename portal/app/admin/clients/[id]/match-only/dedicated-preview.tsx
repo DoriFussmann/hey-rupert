@@ -1,21 +1,27 @@
+import { UpdateDedicated } from "@/app/admin/clients/[id]/match-only/update-dedicated";
 import type { Dedicated } from "@/lib/match/dedicated-server";
 import { websiteHref } from "@/lib/setup";
 
 /** The dedicated funds for the saved boxes, as the next push would publish them. */
 export function DedicatedPreview({
+  clientId,
   boxes,
   result,
   outdated,
+  groupPublished,
 }: {
+  clientId: string;
   boxes: string[];
   result: { ok: true; value: Dedicated } | { ok: false; error: string };
-  /** The published match was made with other boxes. */
+  /** The partner sees something else than these funds. */
   outdated: boolean;
+  groupPublished: boolean;
 }) {
   const note = outdated ? (
-    <p role="status" className="mt-md text-body-sm text-warning">
-      The published match is older than the boxes. Open Matching and Push to Client again to update it.
-    </p>
+    <UpdateDedicated
+      clientId={clientId}
+      note={groupPublished ? "The partner still sees the old Dedicated Funds." : "The published match is older than these Dedicated Funds: the partner doesn't see them yet."}
+    />
   ) : null;
   if (!result.ok) {
     return (

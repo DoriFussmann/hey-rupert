@@ -5,13 +5,23 @@ import { useRouter } from "next/navigation";
 import { saveMandateBoxes } from "@/app/admin/match-only-actions";
 import { flowButton } from "@/components/flow/flow-layout";
 import { MANDATES, MANDATE_LABELS } from "@/lib/fdb/mandates";
+import { DEDICATED_SHARE_WARNING } from "@/lib/match/dedicated";
 
 /**
  * The Mandate Match boxes of a Matching Only company, as in the new engine's
  * Step 1. Ticked by the admin only, from what the company told us: nothing in
  * the app fills or suggests them here.
  */
-export function MandateBoxes({ clientId, saved }: { clientId: string; saved: string[] }) {
+export function MandateBoxes({
+  clientId,
+  saved,
+  groupPublished,
+}: {
+  clientId: string;
+  saved: string[];
+  /** The partner sees a Dedicated Funds group now. */
+  groupPublished: boolean;
+}) {
   const router = useRouter();
   const [ticked, setTicked] = useState(saved);
   const [pending, setPending] = useState(false);
@@ -62,6 +72,7 @@ export function MandateBoxes({ clientId, saved }: { clientId: string; saved: str
       <p className="text-body-sm text-secondary">
         Tick only what the company has told us; never guess from a name or a photo. Nothing ticked adds no funds.
       </p>
+      {ticked.length > 0 || groupPublished ? <p className="mt-xs text-body-sm text-warning">{DEDICATED_SHARE_WARNING}</p> : null}
       <div className="mt-sm space-y-sm">
         {group("founder", "Founders")}
         {group("business", "Business")}
