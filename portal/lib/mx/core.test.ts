@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { assignContacts, build, conflictsOf, filterFund, megaList, type BuildInput, type Comparable, type DealRound, type Fund, type Resolvers } from "./core.ts";
 import { buildPlan, softLaunchOrder, weekdays } from "./plan.ts";
+import { SCORING } from "./scoring.ts";
 
 const client = { sector: "Fintech", vertical: "Payments", stage: "Seed", markets: ["United States"], financing: "equity" as const, roundSizeGbp: null, needsLead: null, startup: true };
 
@@ -173,4 +174,85 @@ test("a board seat from a filing removes the fund, even when its rounds show no 
   const fol = r.removedConflicts.find((x) => x.firmId === "FOL");
   assert.ok(fol);
   assert.equal(fol!.reasons[0], "Board seat at DirectCo (Jo Partner), filing of Feb 2026");
+});
+
+// ---------------------------------------------------------------------------
+// Mandate Match (CEO, 22 Dec 2026)
+
+function mandateInput(clientMandates: string[] | undefined, more: [string, Fund][] = []) {
+  const base = input();
+  const funds = new Map(base.funds);
+  // A women-only fund in another industry; a priority fund; one whose mandate is limited to a sector the client is not in.
+  funds.set("WOMEN", fund("WOMEN", { sectors: ["Healthcare"], verticals: [], mandates: ["Women Founders"], mandateStrength: "Exclusive" }));
+  funds.set("PRIO", fund("PRIO", { sectors: ["Healthcare"], verticals: [], mandates: ["Women Founders", "Black Founders"], mandateStrength: "Priority" }));
+  funds.set("LIMITED", fund("LIMITED", { sectors: ["Healthcare"], verticals: [], mandates: ["Women Founders"], mandateStrength: "Exclusive", mandateSectors: ["Healthcare"] }));
+  funds.set("UMB", fund("UMB", { sectors: [], verticals: [], mandates: ["Underrepresented Founders"], mandateStrength: "Priority" }));
+  funds.set("LATE", fund("LATE", { stages: ["Series B"], mandates: ["Women Founders"], mandateStrength: "Exclusive" }));
+  for (const [id, f] of more) funds.set(id, f);
+  return { ...base, funds, client: { ...client, mandates: clientMandates } };
+}
+
+test("mandate: nothing ticked adds no fund and changes no score", () => {
+  const plain = build(input());
+  const none = build(mandateInput([]));
+  assert.deepEqual(none.list.map((x) => [x.firmId, x.score]), plain.list.map((x) => [x.firmId, x.score]));
+  assert.equal(none.counts.mandate, 0);
+});
+
+test("mandate: a ticked box brings in its funds whatever their industry; the other filters still apply", () => {
+  const r = build(mandateInput(["Women Founders"]));
+  const ids = r.list.map((x) => x.firmId);
+  assert.ok(ids.includes("WOMEN") && ids.includes("PRIO"), "industry-agnostic: Healthcare funds on a Fintech client's list");
+  assert.ok(ids.includes("UMB"), "the umbrella matches any identity box");
+  const women = r.list.find((x) => x.firmId === "WOMEN")!;
+  assert.deepEqual(women.ways.map((w) => w.how), ["mandate"]);
+  assert.equal(women.filter!.checks.sector, "pass");
+  assert.ok(women.reasons.includes("Mandate Match: Women Founders (invests only in them)"));
+  assert.ok(women.score > r.list.find((x) => x.firmId === "PRIO")!.score, "Exclusive ranks above Priority");
+  // A stated sector limit is checked; stage is checked like any fund's.
+  assert.equal(r.filteredOut.find((x) => x.firmId === "LIMITED")?.filter?.failedBy, "sector");
+  assert.equal(r.filteredOut.find((x) => x.firmId === "LATE")?.filter?.failedBy, "stage");
+  assert.equal(r.counts.mandate, 3);
+  assert.equal(r.counts.mandateOnly, 3);
+});
+
+test("mandate: a box the fund does not hold is no match; business boxes do not trigger the umbrella", () => {
+  const r = build(mandateInput(["Veteran Founders", "Outside Major Hubs"]));
+  const ids = r.list.map((x) => x.firmId);
+  assert.ok(!ids.includes("WOMEN") && !ids.includes("PRIO"));
+  assert.ok(ids.includes("UMB"), "Veteran is an identity box");
+  const business = build(mandateInput(["Outside Major Hubs"]));
+  assert.ok(!business.list.some((x) => x.firmId === "UMB"));
+});
+
+test("mandate: a fund found by a deal too is boosted, and is not a source for siblings", () => {
+  const withMandate: [string, Fund][] = [["FOL", fund("FOL", { mandates: ["Women Founders"], mandateStrength: "Priority", siblings: [{ firmId: "WOMEN", score: 0.9 }] })]];
+  const before = build(input()).list.find((x) => x.firmId === "FOL")!;
+  const after = build(mandateInput(["Women Founders"], withMandate)).list.find((x) => x.firmId === "FOL")!;
+  assert.deepEqual(after.ways.map((w) => w.how).sort(), ["deal", "mandate"]);
+  assert.equal(after.adjustments.mandate, 1.2);
+  assert.ok(after.score > before.score);
+  // No mandate way when the mandate's sector limit leaves the client out: the fund stands on its deal alone.
+  const limited: [string, Fund][] = [["FOL", fund("FOL", { mandates: ["Women Founders"], mandateStrength: "Exclusive", mandateSectors: ["Healthcare"] })]];
+  const kept = build(mandateInput(["Women Founders"], limited)).list.find((x) => x.firmId === "FOL")!;
+  assert.deepEqual(kept.ways.map((w) => w.how), ["deal"]);
+  assert.equal(kept.score, before.score);
+});
+
+test("mandate: a fund that invests only in founders the client did not tick is kept and flagged", () => {
+  const exclusive: [string, Fund][] = [["FOL", fund("FOL", { mandates: ["Veteran Founders"], mandateStrength: "Exclusive" })]];
+  const r = build(mandateInput(["Women Founders"], exclusive));
+  const fol = r.list.find((x) => x.firmId === "FOL")!;
+  assert.equal(fol.mandateMismatch, true);
+  assert.ok(fol.reasons.includes("Check: invests only in Veteran Founders"));
+  // A run from before the boxes concludes nothing.
+  const old = build(mandateInput(undefined, exclusive)).list.find((x) => x.firmId === "FOL")!;
+  assert.equal(old.mandateMismatch, false);
+});
+
+test("mandate: a stored config from before Mandate Match still builds", () => {
+  const { mandate: _dropped, ...older } = SCORING;
+  void _dropped;
+  const r = build({ ...mandateInput(["Women Founders"]), config: older as unknown as typeof SCORING });
+  assert.ok(r.list.some((x) => x.firmId === "WOMEN"));
 });

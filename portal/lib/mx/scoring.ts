@@ -6,7 +6,7 @@
 // Rules fixed by the brief: weight only ranks, it never removes a fund; a
 // fund's evidence is the sum over its distinct rounds; adjustments multiply.
 
-export const CONFIG_VERSION = "mx-1";
+export const CONFIG_VERSION = "mx-2";
 
 export const SCORING = {
   /** Comparable tier → weight (1 direct, 2 adjacent, 3 analog, 4 up/downstream). */
@@ -29,6 +29,13 @@ export const SCORING = {
   perSource: 5,
   /** Wave cuts as shares of the ranked list (after the client-named section). */
   waves: { first: 0.2, second: 0.3 },
+  /**
+   * Mandate Match (CEO, 22 Dec 2026): a fund whose mandate the client meets.
+   * Its own way onto the list, scored by how firm the mandate is; `also`
+   * multiplies the score of a fund found another way too. First values, to be
+   * tuned by the backtest.
+   */
+  mandate: { exclusive: 0.8, priority: 0.5, also: 1.2 },
 } as const;
 
 export type ScoringConfig = typeof SCORING;
@@ -161,12 +168,24 @@ export function combineWays(scores: number[], c: ScoringConfig = SCORING) {
 
 export function adjust(
   score: number,
-  input: { clientNeedsLead: boolean | null; fundLeads: boolean; unknownFilters: number },
+  input: { clientNeedsLead: boolean | null; fundLeads: boolean; unknownFilters: number; mandateAlso?: boolean },
   c: ScoringConfig = SCORING,
 ) {
   const lead = input.clientNeedsLead === true && input.fundLeads ? c.leadBoost : 1;
   const unknown = Math.pow(c.unknownPenalty, Math.max(0, input.unknownFilters));
-  return { value: score * lead * unknown, lead, unknown };
+  const mandate = input.mandateAlso ? mandateConfig(c).also : 1;
+  return { value: score * lead * unknown * mandate, lead, unknown, mandate };
+}
+
+/** A run stores the config it used; one stored before Mandate Match has no mandate values. */
+export function mandateConfig(c: ScoringConfig = SCORING): ScoringConfig["mandate"] {
+  return (c as Partial<ScoringConfig>).mandate ?? SCORING.mandate;
+}
+
+/** The score of the mandate way: Exclusive above Priority; a mandate with no strength recorded counts as Priority. */
+export function mandateScore(strength: "Exclusive" | "Priority" | null, c: ScoringConfig = SCORING) {
+  const m = mandateConfig(c);
+  return strength === "Exclusive" ? m.exclusive : m.priority;
 }
 
 /** Does the fund lead? Leads in DB > 0, or Leads Rounds = Yes. */

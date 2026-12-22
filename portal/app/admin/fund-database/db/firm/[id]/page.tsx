@@ -44,6 +44,7 @@ export default async function FirmPage({ params }: { params: { id: string } }) {
   const groups: [string, string[]][] = [
     ["Profile", ["Firm Name", "Website", "Website Domain", "Type of Firm", "Region", "Year Founded", "HQ City", "HQ Country", "LinkedIn", "X / Twitter", "Headcount", "Business Model"]],
     ["Investing", ["Stage", "Financing", "Industry (self-declared)", "Vertical (self-declared)", "Geography", "Cheque Min (GBP)", "Cheque Max (GBP)", "Leads Rounds", "Avg Deals per Year", "Last Fund Size", "Last Fund Announced", "Portfolio Sectors", "Notable Co-investors", "Similar Firms", "Fund Description"]],
+    ["Mandate Match (founders or businesses it backs whatever the industry)", ["Mandate", "Mandate Strength", "Mandate Sectors"]],
     ["Derived From Deals and Contacts (recomputed at publish)", FIRM_DEF.derived as string[]],
     ["Checks and Status", ["Activity Status", "Website Check", "Website Checked On", "Status Note", "Notes", "FundFinder Profile", "FundFinder Validated"]],
     ["Lineage", ["FirmID", "Source", "Changed In", "Firm Match", "Deals (v11.1 text)"]],

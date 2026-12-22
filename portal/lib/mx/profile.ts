@@ -14,6 +14,7 @@
 import type { CompanyProfile } from "../company-profile/core.ts";
 import { containers } from "../match/tiers/core.ts";
 import type { TaxIndex } from "../taxonomy/core.ts";
+import { readMandates } from "../fdb/mandates.ts";
 import type { ClientProfile } from "./core.ts";
 
 export type RunProfile = {
@@ -41,6 +42,16 @@ export type RunProfile = {
   namedFunds: string[];
   /** The client's direct competitors as they see them: a starting list for step 2, never a tier. */
   competitors: string[];
+  /**
+   * Mandate Match: the boxes ticked at Step 1 (lib/fdb/mandates.ts), confirmed
+   * by the admin with the step. Absent on runs started before the boxes existed.
+   */
+  mandates?: string[];
+  /**
+   * Boxes the app suggests from what the client told us, each with where it
+   * came from. Shown beside the boxes; never used by the engine until ticked.
+   */
+  mandateSuggestions?: { label: string; why: string }[];
 };
 
 export const REQUIRED: (keyof RunProfile)[] = ["sector", "vertical", "description", "stage", "markets"];
@@ -119,6 +130,8 @@ export function snapshotFromCompanyProfile(profile: CompanyProfile, index: TaxIn
     foundersBackground: "",
     namedFunds: [],
     competitors: profile.exclusions.competitors,
+    mandates: [],
+    mandateSuggestions: [],
     ...extra,
   };
 }
@@ -139,6 +152,8 @@ export function engineProfile(p: RunProfile): { ok: true; value: ClientProfile }
       financing: p.financing,
       roundSizeGbp: p.roundSize.gbp,
       needsLead: p.needsLead,
+      // Only values of the list reach the engine. No field at all = a run from before the boxes.
+      mandates: p.mandates === undefined ? undefined : readMandates(p.mandates).labels,
       startup: true,
     },
   };

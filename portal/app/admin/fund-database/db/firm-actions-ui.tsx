@@ -5,6 +5,14 @@ import { searchNameOnly, stageLink, stageMerge, stageUpdateFirm } from "@/app/ad
 import { Field, FirmPicker, Outcome, type PickedFirm } from "@/app/admin/fund-database/db/pickers";
 import { buttonClass, inputClass, primaryClass } from "@/app/admin/fund-database/db/ui";
 import { FIRM_EDITABLE } from "@/lib/fdb/flows";
+import { MANDATE_LABELS } from "@/lib/fdb/mandates";
+
+/** What the three Mandate Match fields take (lib/fdb/mandates.ts). */
+const MANDATE_HINTS: Record<string, string> = {
+  Mandate: `One or more of, separated by "; ": ${MANDATE_LABELS.join("; ")}`,
+  "Mandate Strength": "Exclusive (invests only in them) or Priority.",
+  "Mandate Sectors": "Only when the fund says it backs them in certain sectors. Empty = any industry.",
+};
 import { columnName } from "@/lib/fdb/tabs";
 
 type Outcomes = Parameters<typeof Outcome>[0]["result"];
@@ -49,6 +57,7 @@ export function EditFirmFields({ firmId, firm }: { firmId: string; firm: Record<
       </Field>
       {field ? (
         <>
+          {MANDATE_HINTS[field] ? <p className="text-label text-muted">{MANDATE_HINTS[field]}</p> : null}
           <Field label="New value" hint={current ? `Now: ${current.length > 120 ? `${current.slice(0, 120)}…` : current}` : "Now empty"}>
             <textarea className={`${inputClass} min-h-[3rem]`} value={value} onChange={(event) => setValue(event.target.value)} />
           </Field>
