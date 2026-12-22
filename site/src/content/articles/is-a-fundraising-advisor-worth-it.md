@@ -123,7 +123,7 @@ The service Rupert offers runs in two phases. Setup takes two to four weeks and 
 
 From go-live, every critical email is written for the specific investor, sent from the founder's own inbox, and followed up on a schedule. The founder reviews replies in a portal and receives meeting prep before each call. Nothing is sent without the founder's approval. The result is that the founder is present at every conversation that matters—the one with the investor—while the considerable operational work of running a disciplined process over several months happens without consuming their operating capacity.
 
-Three published case studies show what this looks like in practice: a $2M Seed in healthcare (US and Canada, over 50 investors targeted, three months end to end), a $100M Series B in pet care (about 25 investors targeted, three months), and a $10M Series A in sustainable finance (four months end to end, including two months of reorganization before the raise). Each round closed in full. Clients are anonymous at their request.
+Three of Rupert's published case studies show what this looks like in practice: a $2M Seed in healthcare (US and Canada, over 50 investors targeted, three months end to end), a $100M Series B in FinTech (about 25 investors targeted, three months), and a $10M Series A in sustainable finance (four months end to end, including two months of reorganization before the raise). Each round closed in full. Clients are anonymous at their request.
 
 ## The Honest Limits of What an Advisor Can Do
 

@@ -4,7 +4,7 @@ h1: "Which Investor Matching Platform Fits Your Raise?"
 description: "OpenVC, NFX Signal, VCWiz, Foundersuite, and Rupert each work differently. Here is what each one actually does and what the founder still has to do."
 slug: investor-matching-platforms-founders
 date: "2026-12-19"
-updatedDate: "2026-12-19"
+updatedDate: "2026-12-21"
 author: dori-fussmann
 category: capital raising services
 pillarKeyword: capital raising services
@@ -102,7 +102,7 @@ Managed investor outreach occupies a distinct position between self-service soft
 
 | Service | Category | Who does the work | What the founder still does | Pricing model |
 |---|---|---|---|---|
-| **OpenVC** | Investor directory + light CRM | Founder searches, selects, writes, sends | Everything after filtering: research, writing, outreach | Free core; Premium $99/month or $299/year (verify at openvc.app) |
+| **OpenVC** | Investor directory + light CRM | Founder searches, selects, writes, sends | Everything after filtering: research, writing, outreach | Free core; Premium $99/month or $299/year; Ultra $299/month or $899/year (verify at openvc.app) |
 | **NFX Signal** | Investor directory + network mapping | Founder filters and identifies warm paths | Research, writing, sending all outreach | 100% free, no paid tier (verify at signal.nfx.com) |
 | **VCWiz** | Investor database + CRM | N/A — permanently closed | N/A | N/A — discontinued |
 | **Foundersuite** | CRM + investor database | Founder manages pipeline, writes and sends | Writing, sending, all outreach decisions | Free Basic; paid plans from $69/month or $745/year (verify at foundersuite.com) |
@@ -112,9 +112,9 @@ Managed investor outreach occupies a distinct position between self-service soft
 
 ### OpenVC
 
-OpenVC is a free investor database that lists VC funds, business angels, family offices, and accelerators, along with each one's thesis, check size, and preferred contact method. As of late 2026, the platform lists more than 16,000 investor profiles across VC firms, angel networks, and family offices. Each profile shows a check size range, target stages, the investor's own thesis, and the open rate on decks received.
+OpenVC is a free investor database that lists VC funds, business angels, family offices, and accelerators, along with each one's thesis, check size, and preferred contact method. As of late 2026, the platform lists more than 20,000 investor profiles (company-reported) across VC firms, angel networks, and family offices. Each profile shows a check size range, target stages, the investor's own thesis, and the open rate on decks received.
 
-The platform includes a light CRM. Premium is priced at $99 a month or $299 a year and raises daily outreach limits. The free core plan covers investor search, deck sharing with analytics, and a CRM. What OpenVC does not do is decide which investors are worth contacting, explain why a particular fund would invest in this company, or write a single word of outreach. After filtering, the founder researches each name and personalizes messages themselves. **Best for:** founders who have time to build and work their own list, want zero or low cost, and are comfortable writing their own investor emails.
+The platform includes a light CRM. Premium, at $99 a month or $299 a year, includes 300 pitches a month; Ultra, at $299 a month or $899 a year, includes 1,000. The free plan includes one a day. The free core plan covers investor search, deck sharing with analytics, and a CRM. What OpenVC does not do is decide which investors are worth contacting or explain why a particular fund would invest in this company. Its AI email writer can draft a message, but the founder still researches each name and makes the message specific. **Best for:** founders who have time to build and work their own list, want zero or low cost, and are comfortable writing their own investor emails.
 
 ### NFX Signal
 
@@ -144,7 +144,7 @@ The service runs in two phases. Setup (two to four weeks) covers intake on the c
 
 The person behind the service is Dori Fussmann: a former investment banker at Citi, Morgan Stanley, and Ion Pacific; founder and CEO of The Vets; Fractional CFO at several companies; and a mentor at Cornell Tech's Runway Startups Program and Yale's Tsai CITY. The process now branded as Rupert is the same one Dori has used across more than 50 companies, with over $250m raised.
 
-Three case studies are published at heyrupert.com, each a round closed in full: a $2M Seed for a first-time healthcare founder covering the US and Canada (50+ investors targeted, three months end to end); a $100M Series B for a US pet-care company (about 25 investors targeted, three months end to end); and a $10M Series A for a US sustainable-finance company (four months end to end, including two months of reorganization before outreach began). Clients are anonymous at their request.
+The case studies published at heyrupert.com include three rounds closed in full: a $2M Seed for a first-time healthcare founder covering the US and Canada (50+ investors targeted, three months end to end); a $100M Series B for a US FinTech company (about 25 investors targeted, three months end to end); and a $10M Series A for a US sustainable-finance company (four months end to end, including two months of reorganization before outreach began). Clients are anonymous at their request.
 
 **Who does the work:** Rupert researches the investor list, writes tailored messages, and runs follow-up. The founder approves outreach and takes meetings. Every investor relationship stays the founder's. **Best for:** founders who need to compress the full research-to-meeting timeline, first-time founders without an existing investor network, and founders who want expert execution without giving up control of relationships or a cut of the round.
 

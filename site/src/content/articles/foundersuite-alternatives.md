@@ -4,6 +4,7 @@ h1: "Foundersuite Alternatives for Founders Who Want Outreach Done"
 description: "Foundersuite alternatives compared for founders who want investor outreach done for them: managed services and software, fee models, success fees and who sends."
 slug: foundersuite-alternatives
 date: 2026-11-02
+updatedDate: "2026-12-21"
 author: dori-fussmann
 category: capital raising services
 tags:
@@ -35,7 +36,7 @@ faqs:
   - question: "How much does Foundersuite cost?"
     answer: "Foundersuite has a free Basic plan and paid plans at about $69, $99 and $149 a month, with roughly 10% off for annual billing, according to recent independent reviews. Paid tiers mainly differ in how many investors you can track per pipeline. It does not charge a success fee."
   - question: "Is there a free alternative to Foundersuite?"
-    answer: "OpenVC has a free plan with an investor database and deck submission, and a Premium plan at $99 a month or $299 a year. Founders send each submission themselves through the platform, which limits free users to one outreach a day and Premium users to five."
+    answer: "OpenVC has a free plan with an investor database and deck submission, a Premium plan at $99 a month or $299 a year, and an Ultra plan at $299 a month or $899 a year. Founders send each pitch themselves: one a day on the free plan, 300 a month on Premium and 1,000 on Ultra."
   - question: "What should I ask a managed outreach service before signing?"
     answer: "Ask who writes and sends the emails, and from whose inbox; whether you approve the messaging before anything goes out; how fees work, including any success fee or tail period; whether you can cancel month to month; and who owns the investor relationships and contact history when the engagement ends."
 internalLinks:
@@ -58,7 +59,7 @@ externalLinks:
     url: "https://waveup.com/investor-targeting-and-outreach/"
     addedAt: 2026-11-02
   - label: "OpenVC help center"
-    url: "https://openvc.app/help"
+    url: "https://docs.openvc.app/en"
     addedAt: 2026-11-02
   - label: "Fundex pricing"
     url: "https://www.usefundex.com/pricing"
@@ -106,7 +107,7 @@ It's a good tool for founders who want to run their own raise in an organized wa
 </thead>
 <tbody>
 <tr><td><strong>Foundersuite</strong></td><td>Software: CRM and investor database</td><td>You</td><td>Free; paid plans about $69–$149/month</td><td>No</td></tr>
-<tr><td><strong>OpenVC</strong></td><td>Software: investor database and deck submission</td><td>You, through OpenVC's sending address</td><td>Free; Premium $99/month or $299/year</td><td>No</td></tr>
+<tr><td><strong>OpenVC</strong></td><td>Software: investor database and deck submission</td><td>You, through OpenVC or your own email</td><td>Free; Premium $99/month or $299/year; Ultra $299/month or $899/year</td><td>No</td></tr>
 <tr><td><strong>Metal</strong></td><td>Software, with a done-for-you Autopilot tier</td><td>You, with AI-drafted intros</td><td>Custom, not published</td><td>No, per Metal</td></tr>
 <tr><td><strong>Rupert</strong></td><td>Managed outreach</td><td>Rupert, from your own inbox</td><td>Setup fee, then flat monthly fee; not published</td><td>No</td></tr>
 <tr><td><strong>Waveup</strong></td><td>Managed outreach and fundraising advisory</td><td>You (Foundations) or Waveup (Managed)</td><td>About $5,000–$10,000/month; Full-Stack scoped</td><td>Only on a few engagements, stated upfront</td></tr>
@@ -176,7 +177,7 @@ If you're happy running outreach yourself, these tools compete with Foundersuite
 
 **Type:** Free investor database and deck submission · **Fees:** free; Premium $99/month or $299/year · **Success fee:** none
 
-OpenVC lists more than 16,000 investors (company-reported) and lets founders submit their deck to investors through the platform. According to its [help center](https://openvc.app/help), submissions go out from OpenVC's own address with replies going to the founder; free users can send one outreach a day and Premium users five, and Premium adds warm-intro finding.
+OpenVC lists more than 20,000 investors (company-reported). Depending on the investor, founders [submit a deck through OpenVC, email from their own account or fill in a form](https://docs.openvc.app/en/articles/13228251-reaching-out-to-investors). Free users get one pitch a day, Premium users 300 a month and Ultra users 1,000, and Premium adds warm-intro finding.
 
 **Best fit:** founders on a tight budget who want a free starting point.
 

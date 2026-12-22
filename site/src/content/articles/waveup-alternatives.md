@@ -4,7 +4,7 @@ h1: "Waveup Alternatives for Founders Who Want Outreach Done"
 description: "Waveup alternatives compared: managed outreach services and software, who sends the emails, published fees and success fees, and which fits your raise."
 slug: waveup-alternatives
 date: "2026-11-19"
-updatedDate: "2026-11-19"
+updatedDate: "2026-12-21"
 author: dori-fussmann
 category: capital raising services
 tags:
@@ -36,7 +36,7 @@ faqs:
   - question: "How much does Waveup cost?"
     answer: "Waveup's outreach page places its Foundations tier in a $5,000 monthly retainer and its Managed tier in a $10,000 monthly retainer, with Full-Stack scoped on a call. Its pricing page lists subscriptions at $7,500 and $12,500 a month and single projects from $3,000. The two pages don't line up exactly, so confirm the current price with Waveup."
   - question: "Is there a cheaper alternative to Waveup?"
-    answer: "Software is the cheapest route: OpenVC is free, with Premium at $99 a month or $299 a year, and Foundersuite has a free plan and paid plans from about $69 a month. You then do the research, writing and sending yourself. Among managed services, Rupert charges a setup fee and a flat monthly fee with no success fee; it sets the fee after a free consultation."
+    answer: "Software is the cheapest route: OpenVC is free, with Premium at $99 a month or $299 a year and Ultra at $299 a month or $899 a year, and Foundersuite has a free plan and paid plans from about $69 a month. You then do the research, writing and sending yourself. Among managed services, Rupert charges a setup fee and a flat monthly fee with no success fee; it sets the fee after a free consultation."
 internalLinks:
   - slug: best-investor-outreach-services
     anchor: The best investor outreach services and tools
@@ -108,7 +108,7 @@ That breadth is the reason to choose Waveup, and also the most common reason fou
 <tr><td><strong>Qubit Capital</strong></td><td>Managed fundraising with AI matching</td><td>Qubit's team</td><td>Not published; onboarding fee</td><td>"Hybrid" model, terms not published</td></tr>
 <tr><td><strong>Fundex</strong></td><td>Software plus a managed service (Fidelman &amp; Co)</td><td>You (platform) or Fidelman &amp; Co (FaaS)</td><td>Platform $100–$500/month; FaaS from $6,000/month</td><td>3% on FaaS</td></tr>
 <tr><td><strong>Funden</strong></td><td>Assisted fundraising with a VC network</td><td>Funden, through double opt-in introductions</td><td>Unclear; sources conflict</td><td>None mentioned</td></tr>
-<tr><td><strong>OpenVC</strong></td><td>Software: investor database and deck submission</td><td>You, through OpenVC</td><td>Free; Premium $99/month or $299/year</td><td>No</td></tr>
+<tr><td><strong>OpenVC</strong></td><td>Software: investor database and deck submission</td><td>You, through OpenVC</td><td>Free; Premium $99/month or $299/year; Ultra $299/month or $899/year</td><td>No</td></tr>
 <tr><td><strong>Foundersuite</strong></td><td>Software: CRM and investor database</td><td>You</td><td>Free; paid plans about $69–$149/month</td><td>No</td></tr>
 <tr><td><strong>Metal</strong></td><td>Software, with a done-for-you Autopilot tier</td><td>You, with AI-drafted intros</td><td>Custom, not published</td><td>No, per Metal</td></tr>
 </tbody>
@@ -169,7 +169,7 @@ If you'd rather run outreach yourself, these cost a fraction of an advisory reta
 
 **Type:** Free investor database and deck submission · **Fees:** free; Premium $99/month or $299/year · **Success fee:** none
 
-OpenVC lists more than 16,000 early-stage investors (company-reported). Founders submit their deck to investors through the platform: one a day on the free plan, five a day on Premium, which also adds extra filters and an intro finder that scans Gmail and LinkedIn for warm paths. See our guide to [OpenVC alternatives](/articles/openvc-alternatives/) if you outgrow it.
+OpenVC lists more than 20,000 investors (company-reported). Founders pitch them one at a time: one a day on the free plan, 300 a month on Premium and 1,000 on Ultra. Premium also adds more filters and an intro finder that scans Gmail and LinkedIn for warm paths. See our guide to [OpenVC alternatives](/articles/openvc-alternatives/) if you outgrow it.
 
 **Best fit:** founders on a tight budget who want a free starting point.
 
