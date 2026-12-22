@@ -77,7 +77,8 @@ import {
   isTestPilotColumnError,
   testPilotEmail,
 } from "@/lib/test-pilot";
-import { deleteViewerLogins, dropViewerRows } from "@/lib/viewer-logins";
+import { findAuthUserByEmail } from "@/lib/auth-users";
+import { deletableViewerLogins, dropViewerRows, withUndoProblems } from "@/lib/viewer-logins";
 import {
   MATCH_ONLY_MIGRATION_MISSING,
   isMatchOnlyColumnError,
@@ -202,43 +203,6 @@ async function findClientIdByEmail(supabase: ServiceClient, email: string) {
 
   if (error) return { id: null as string | null, error: error.message };
   return { id: data?.id != null ? String(data.id) : null, error: null };
-}
-
-function userHasEmail(user: User, email: string) {
-  if (user.email?.trim().toLowerCase() === email) return true;
-
-  return (user.identities ?? []).some((identity) => {
-    const identityEmail = identity.identity_data?.email;
-    return (
-      typeof identityEmail === "string" &&
-      identityEmail.trim().toLowerCase() === email
-    );
-  });
-}
-
-async function findAuthUserByEmail(supabase: ServiceClient, email: string) {
-  const perPage = 1000;
-  const maxPages = 10;
-
-  for (let page = 1; page <= maxPages; page += 1) {
-    const { data, error } = await supabase.auth.admin.listUsers({
-      page,
-      perPage,
-    });
-
-    if (error) {
-      return { user: null as User | null, error: error.message };
-    }
-
-    const match = data.users.find((user) => userHasEmail(user, email));
-    if (match) return { user: match, error: null };
-    if (data.users.length < perPage) return { user: null, error: null };
-  }
-
-  return {
-    user: null as User | null,
-    error: "Unable to look up the existing user by email.",
-  };
 }
 
 async function ensureClientRole(
@@ -386,17 +350,22 @@ export async function createClientRecord(
   // password; only a role it was given here may remain.
   // A viewer goes back to being one: their view of the other company is still there.
   const wasViewer = existingUser !== null && roleFromUser(existingUser) === "viewer";
-  async function rollback() {
-    await supabase.from("clients").delete().eq("id", userId);
+  // Returns `error` with anything that could not be undone.
+  async function rollback(error: string) {
+    const problems: string[] = [];
+    const { error: rowError } = await supabase.from("clients").delete().eq("id", userId);
+    if (rowError) problems.push(`the client record is still there (${rowError.message}).`);
     if (wasViewer) {
-      const { error } = await supabase.auth.admin.updateUserById(userId, {
+      const { error: roleError } = await supabase.auth.admin.updateUserById(userId, {
         app_metadata: { ...existingUser!.app_metadata, role: "viewer" },
       });
-      if (error) console.error(`Viewer role not restored: ${error.message}`);
+      if (roleError) problems.push(`${email} could not be made a viewer again and has lost that access (${roleError.message}).`);
     }
     if (!existingUser) {
-      await supabase.auth.admin.deleteUser(userId);
+      const { error: loginError } = await supabase.auth.admin.deleteUser(userId);
+      if (loginError) problems.push(`the new login for ${email} is still there (${loginError.message}).`);
     }
+    return { ok: false as const, error: withUndoProblems(error, problems) };
   }
 
   const { error: insertError } = await supabase.from("clients").insert({
@@ -434,8 +403,7 @@ export async function createClientRecord(
   if (existingUser) {
     const roleResult = await ensureClientRole(supabase, existingUser);
     if (!roleResult.ok) {
-      await rollback();
-      return roleResult;
+      return rollback(roleResult.error);
     }
   }
 
@@ -446,8 +414,7 @@ export async function createClientRecord(
   if (!testPilot) {
     const issued = await issueSetupLink(supabase, userId);
     if (!issued.ok) {
-      await rollback();
-      return issued;
+      return rollback(issued.error);
     }
     setupUrl = issued.link.url;
     expiresAt = issued.link.expiresAt;
@@ -458,11 +425,9 @@ export async function createClientRecord(
   if (wasViewer) {
     const dropped = await dropViewerRows(supabase, userId);
     if (!dropped.ok) {
-      await rollback();
-      return {
-        ok: false,
-        error: `This email has view-only access to another company, and that access could not be removed, so the client was not added: ${dropped.error}`,
-      };
+      return rollback(
+        `This email has view-only access to another company, and that access could not be removed, so the client was not added: ${dropped.error}`,
+      );
     }
   }
 
@@ -823,6 +788,9 @@ export async function deleteClient(
     .select("id")
     .eq("client_id", clientId);
 
+  // Never someone who has become a client since: that login is their own portal.
+  const viewerLogins = await deletableViewerLogins(supabase, (viewerRows ?? []).map((row) => String(row.id)));
+
   const { error } = await supabase.from("clients").delete().eq("id", clientId);
 
   if (error) {
@@ -830,8 +798,9 @@ export async function deleteClient(
   }
 
   await supabase.auth.admin.deleteUser(clientId);
-  // Never someone who has become a client since: that login is their own portal.
-  await deleteViewerLogins(supabase, (viewerRows ?? []).map((row) => String(row.id)));
+  for (const id of viewerLogins) {
+    await supabase.auth.admin.deleteUser(id);
+  }
 
   revalidatePath("/admin");
   return { ok: true };

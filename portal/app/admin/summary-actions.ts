@@ -5,6 +5,7 @@ import { getAuthContext } from "@/lib/auth";
 import { isServiceRoleConfigured } from "@/lib/env";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { publishPushedSummaries } from "@/lib/match/portal-list-server";
+import { FINALIZED_WITH_PLAN, hasPlanStep } from "@/lib/match/summary/partner";
 import { SUMMARY_MIGRATION, currentFinalization, finalizeMatching, pushAllToClient, reopenMatching, type Finalization } from "@/lib/match/summary/server";
 
 type Result<T> = ({ ok: true } & T) | { ok: false; error: string };
@@ -70,11 +71,18 @@ export async function pushSummariesToClient(clientId: string): Promise<Result<{ 
   const a = await access(clientId);
   if (!a.ok) return a;
   try {
-    const done = await pushAllToClient(a.supabase, a.clientId, a.email);
-    if (!done.ok) return done;
     const { data: client, error } = await a.supabase.from("clients").select("*").eq("id", a.clientId).maybeSingle();
     if (error) return { ok: false, error: error.message };
-    if (client?.is_match_only === true) {
+    const matchOnly = client?.is_match_only === true;
+    if (matchOnly) {
+      // Refused before anything is marked as pushed.
+      const fin = await currentFinalization(a.supabase, a.clientId);
+      if (!fin.ok) return fin;
+      if (fin.value && hasPlanStep(fin.value.matching)) return { ok: false, error: FINALIZED_WITH_PLAN };
+    }
+    const done = await pushAllToClient(a.supabase, a.clientId, a.email);
+    if (!done.ok) return done;
+    if (matchOnly) {
       const published = await publishPushedSummaries(a.supabase, a.clientId);
       if (!published.ok) return published;
       revalidatePath("/portal", "layout");

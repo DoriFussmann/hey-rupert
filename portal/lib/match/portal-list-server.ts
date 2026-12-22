@@ -1,5 +1,5 @@
 import "server-only";
-import { partnerSummary } from "@/lib/match/summary/partner";
+import { FINALIZED_WITH_PLAN, hasPlanStep } from "@/lib/match/summary/partner";
 import { asInvestorListDraft, investorListForClient } from "@/lib/setup";
 import { loadSetupStep, nowIso, setupTableError } from "@/lib/setup-server";
 import type { createServiceClient } from "@/lib/supabase/admin";
@@ -9,10 +9,10 @@ type Result = { ok: true } | { ok: false; error: string };
 
 /**
  * Matching Only: the summaries Push to Client just saved as the draft go on
- * the company's portal at once, in the partner's wording, with no email. A
- * real client's wait for Push to Client Portal & Send, which needs a
+ * the company's portal at once, with no email (summary/partner.ts builds them
+ * from the roster alone). A real client's wait for Push to Client Portal & Send, which needs a
  * confirmed narrative these clients never have. "published": it is theirs to
- * read, and there is nothing to confirm. The draft keeps the full summaries.
+ * read, and there is nothing to confirm.
  */
 export async function publishPushedSummaries(supabase: ServiceClient, clientId: string): Promise<Result> {
   const loaded = await loadSetupStep(supabase, clientId, "investor_list");
@@ -22,20 +22,18 @@ export async function publishPushedSummaries(supabase: ServiceClient, clientId: 
   const summaries = draft.summaries;
   if (!row || !summaries) return { ok: false, error: "The matching was not pushed. Try again." };
 
+  // Finalized before the match was the roster alone: it holds a campaign plan.
+  if (hasPlanStep(summaries.matching)) {
+    return { ok: false, error: FINALIZED_WITH_PLAN };
+  }
+
   const at = nowIso();
   const version = row.version + 1;
   const { data, error } = await supabase
     .from("setup_steps")
     .update({
       status: "published",
-      published: investorListForClient({
-        ...draft,
-        summaries: {
-          matching: partnerSummary(summaries.matching),
-          landscape: summaries.landscape ? partnerSummary(summaries.landscape) : null,
-          peers: summaries.peers ? partnerSummary(summaries.peers) : null,
-        },
-      }),
+      published: investorListForClient(draft),
       version,
       published_at: at,
       response: null,

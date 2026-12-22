@@ -1,6 +1,7 @@
 import { AppShell } from "@/components/app-shell";
 import { BookCallLink } from "@/components/book-call-link";
 import { MatchOnlyNav } from "@/components/match-only-nav";
+import { PageHeader } from "@/components/page-header";
 import { PortalNav } from "@/components/portal-nav";
 import { ViewAsBanner, ViewerBanner } from "@/components/view-as-banner";
 import { requirePortalUser } from "@/lib/auth";
@@ -46,6 +47,17 @@ export default async function PortalLayout({
   }
 
   const { client, viewAs, viewer } = await getPortalShell();
+  // A viewer with no company to see (an archived Matching Only one, or their access just ended).
+  if (viewer && !client) {
+    return (
+      <AppShell brand={portalGreeting(null, viewer.firstName)} eyebrow="Portal" navigation={null}>
+        <PageHeader
+          title="This Portal Is Closed"
+          description="You no longer have access to it. If you think that's a mistake, contact the person who shared it with you."
+        />
+      </AppShell>
+    );
+  }
   const setupItems = getSetupItems(client);
   const matchOnly = isMatchOnly(client);
   const deskWaiting =

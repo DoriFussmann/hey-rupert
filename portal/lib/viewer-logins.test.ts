@@ -3,10 +3,10 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { deleteViewerLogins, dropViewerRows, loginKind, type LoginDb } from "./viewer-logins.ts";
+import { deletableViewerLogins, dropViewerRows, isOrphanViewer, loginKind, withUndoProblems, type LoginDb } from "./viewer-logins.ts";
 
 /** `users`: id → role. `clients`: ids with a client row. */
-function fakeDb(users: Record<string, string>, clients: string[], broken: { auth?: boolean; rows?: boolean } = {}) {
+function fakeDb(users: Record<string, string>, clients: string[], broken: { auth?: boolean; rows?: boolean } = {}, viewers: string[] = []) {
   const deleted: string[] = [];
   const dropped: string[] = [];
   const db: LoginDb = {
@@ -25,7 +25,7 @@ function fakeDb(users: Record<string, string>, clients: string[], broken: { auth
     from: (table: string) => ({
       select: () => ({
         eq: (_: string, id: string) => ({
-          maybeSingle: async () => ({ data: table === "clients" && clients.includes(id) ? { id } : null, error: null }),
+          maybeSingle: async () => ({ data: (table === "clients" ? clients : viewers).includes(id) ? { id } : null, error: null }),
         }),
       }),
       delete: () => ({
@@ -42,17 +42,18 @@ function fakeDb(users: Record<string, string>, clients: string[], broken: { auth
 
 test("deleting a company deletes its viewers' logins, never one that became a client's or an admin's", async () => {
   const { db, deleted } = fakeDb({ ana: "viewer", ben: "client", cal: "viewer", dee: "admin" }, ["ben", "cal"]);
-  await deleteViewerLogins(db, ["ana", "ben", "cal", "dee", "gone"]);
-  assert.deepEqual(deleted, ["ana"]);
+  assert.deepEqual(await deletableViewerLogins(db, ["ana", "ben", "cal", "dee", "gone"]), ["ana"]);
+  // Only an answer: the caller deletes once the company is gone.
+  assert.deepEqual(deleted, []);
 });
 
 test("a login that can't be checked is kept", async () => {
-  const { db, deleted } = fakeDb({ ana: "viewer" }, [], { auth: true });
+  const { db } = fakeDb({ ana: "viewer" }, [], { auth: true });
   const error = console.error;
   console.error = () => {};
-  await deleteViewerLogins(db, ["ana"]);
+  const deletable = await deletableViewerLogins(db, ["ana"]);
   console.error = error;
-  assert.deepEqual(deleted, []);
+  assert.deepEqual(deletable, []);
   assert.equal((await loginKind(db, "ana")).ok, false);
 });
 
@@ -73,8 +74,21 @@ test("dropping the viewer rows reports a failure", async () => {
 test("adding a viewer as a client drops their viewer rows, and undoes everything when that fails", () => {
   const text = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../app/admin/actions.ts"), "utf8");
   const create = text.slice(text.indexOf("export async function createClientRecord"), text.indexOf("export async function issueClientSetupLink"));
-  assert.match(create, /if \(wasViewer\) \{\s*const dropped = await dropViewerRows\(supabase, userId\);\s*if \(!dropped\.ok\) \{\s*await rollback\(\);\s*return \{\s*ok: false,/);
-  assert.match(create, /async function rollback\(\) \{[\s\S]*?if \(wasViewer\) \{[\s\S]*?role: "viewer"/);
+  assert.match(create, /if \(wasViewer\) \{\s*const dropped = await dropViewerRows\(supabase, userId\);\s*if \(!dropped\.ok\) \{\s*return rollback\(/);
+  assert.match(create, /async function rollback\(error: string\) \{[\s\S]*?if \(wasViewer\) \{[\s\S]*?role: "viewer"/);
   const remove = text.slice(text.indexOf("export async function deleteClient"));
-  assert.match(remove, /await deleteViewerLogins\(supabase/);
+  assert.ok(remove.indexOf("await deletableViewerLogins(supabase") > 0);
+  assert.ok(remove.indexOf("await deletableViewerLogins(supabase") < remove.indexOf('from("clients").delete()'), "checked before the company goes");
+});
+
+test("only a viewer login with no company can be given a new one", async () => {
+  const { db } = fakeDb({ ana: "viewer", bea: "viewer", ben: "client", dee: "admin" }, ["ben"], {}, ["bea"]);
+  assert.deepEqual(await isOrphanViewer(db, "ana"), { ok: true, orphan: true });
+  for (const id of ["bea", "ben", "dee", "gone"]) assert.deepEqual(await isOrphanViewer(db, id), { ok: true, orphan: false }, id);
+  assert.equal((await isOrphanViewer(fakeDb({ ana: "viewer" }, [], { auth: true }).db, "ana")).ok, false);
+});
+
+test("what could not be undone is in the error", () => {
+  assert.equal(withUndoProblems("No link.", []), "No link.");
+  assert.equal(withUndoProblems("No link.", ["the client record is still there (x)."]), "No link. Undoing it also failed: the client record is still there (x).");
 });

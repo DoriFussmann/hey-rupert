@@ -36,10 +36,14 @@ function Steps({
   clientId,
   clientName,
   onPlanConfirmed,
+  matchOnly = false,
 }: {
   clientId: string;
   clientName: string;
+  /** The last step is confirmed: the Plan, or the Final Roster for a Matching Only company. */
   onPlanConfirmed?: (confirmed: boolean) => void;
+  /** No campaign, so no Step 5: the Final Roster is the match. */
+  matchOnly?: boolean;
 }) {
   const [stepOne, setStepOne] = useState(false);
   const [stepTwoSignal, setStepTwoSignal] = useState(0);
@@ -125,10 +129,12 @@ function Steps({
               clientName={clientName}
               refreshKey={stepTwoSignal + likeSignal + addedSignal}
               onChanged={bumpThree}
+              onConfirmedChange={matchOnly ? onPlanConfirmed : undefined}
             />
           </StepReady.Provider>
           <AddFund />
         </section>
+        {matchOnly ? null : (
         <section aria-label="Step 5: The Plan" className={shown(4)}>
           <h2 className="mb-md text-h3 text-heading">Step 5: The Plan</h2>
           <StepReady.Provider value={reporters[4]}>
@@ -143,6 +149,7 @@ function Steps({
           </StepReady.Provider>
           <AddFund />
         </section>
+        )}
       </div>
     </AddFundProvider>
   );
@@ -275,12 +282,13 @@ export function MatchingSteps({
           clientId={clientId}
           clientName={clientName}
           onPlanConfirmed={setPlanConfirmed}
+          matchOnly={matchOnly}
         />
         {planConfirmed ? (
           <div className="flex flex-wrap items-center justify-end gap-md rounded-card border border-primary bg-primary-tint/40 px-lg py-md">
             <p className="mr-auto max-w-prose text-body-sm text-secondary">
               Finalize closes the matching: the steps lock and fold away, and
-              the summaries open, ready to push to the client page.
+              the summaries open, ready to push to {matchOnly ? "this company's portal" : "the client page"}.
             </p>
             <button
               type="button"
@@ -359,7 +367,7 @@ export function MatchingSteps({
             </span>
             <span className="ml-sm text-body-sm text-muted">
               Finalized {when(fin.finalizedAt)}
-              {fin.finalizedBy ? ` by ${fin.finalizedBy}` : ""}. Steps 1 to 5
+              {fin.finalizedBy ? ` by ${fin.finalizedBy}` : ""}. Steps 1 to {matchOnly ? 4 : 5}
               with every detail; locked.
             </span>
           </span>
@@ -372,7 +380,9 @@ export function MatchingSteps({
                 e.preventDefault();
                 if (
                   !(await askConfirm(
-                    "Reopen the matching? The steps unlock; what was pushed to the client page stays until you push again.",
+                    matchOnly
+                      ? "Reopen the matching? The steps unlock; what is on this company's portal stays until you push again."
+                      : "Reopen the matching? The steps unlock; what was pushed to the client page stays until you push again.",
                   ))
                 )
                   return;
@@ -388,7 +398,7 @@ export function MatchingSteps({
         </summary>
         {panelOpen ? (
           <div className="border-t border-border px-lg py-md">
-            <Steps clientId={clientId} clientName={clientName} />
+            <Steps clientId={clientId} clientName={clientName} matchOnly={matchOnly} />
           </div>
         ) : null}
       </details>
