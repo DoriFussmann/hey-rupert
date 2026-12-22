@@ -2,9 +2,8 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { getShareLink, sendShareEmail, shareMatching, type SharedLink } from "@/app/admin/match-only-actions";
+import { getShareLink, removeSharedAccess, sendShareEmail, shareMatching, type SharedLink } from "@/app/admin/match-only-actions";
 import { SetupLinkResult } from "@/app/admin/setup-link-result";
-import { removeClientViewer } from "@/app/admin/viewer-actions";
 import { askConfirm } from "@/components/confirm-dialog";
 import { flowSmallButton } from "@/components/flow/flow-layout";
 import { TEAM_MAX } from "@/lib/welcome-team";
@@ -39,18 +38,23 @@ export function ShareWithPartner({
   /** "add", or the person being worked on. */
   const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
   const [shared, setShared] = useState<SharedLink | null>(null);
   const [draft, setDraft] = useState("");
 
-  async function run(key: string, action: () => Promise<{ ok: true; shared?: SharedLink } | { ok: false; error: string }>) {
+  async function run(key: string, action: () => Promise<{ ok: true; shared?: SharedLink; note?: string } | { ok: false; error: string }>) {
     setPending(key);
     setError(null);
+    setNote(null);
     try {
       const result = await action();
       if (!result.ok) {
         setError(result.error);
+        // The person may have come off the list.
+        router.refresh();
         return false;
       }
+      setNote(result.note ?? null);
       setShared(result.shared ?? null);
       setDraft(result.shared?.body ?? "");
       router.refresh();
@@ -80,7 +84,7 @@ export function ShareWithPartner({
 
   async function onRemove(person: SharedPerson) {
     if (!(await askConfirm(`Remove ${person.name}'s access? Their login is deleted and they can no longer open this portal.`))) return;
-    await run(person.id, () => removeClientViewer(person.id));
+    await run(person.id, () => removeSharedAccess(clientId, person.id));
   }
 
   const full = people.length >= TEAM_MAX;
@@ -151,6 +155,11 @@ export function ShareWithPartner({
           </button>
         </form>
       )}
+      {note ? (
+        <p role="status" className="mt-sm text-body-sm text-secondary">
+          {note}
+        </p>
+      ) : null}
       {error ? (
         <p role="alert" className="mt-sm text-body-sm text-error">
           {error}

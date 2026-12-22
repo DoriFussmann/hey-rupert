@@ -17,6 +17,7 @@ import { loadSetupStep } from "@/lib/setup-server";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { VIEWER_COMMENT_STEP_LABEL, VIEWER_COMMENT_STEP_PATH, type ViewerCommentStep } from "@/lib/viewer-comments";
 import { listViewerComments } from "@/lib/viewer-comments-server";
+import { MATCH_ONLY_NO_EMAIL } from "@/lib/match-only";
 import { listClientViewers } from "@/lib/viewers";
 
 // Replies to feedback, the server side: saving Rupert's working replies and
@@ -38,12 +39,14 @@ function tableError(message: string, code?: string) {
 export async function loadReplyClient(supabase: Service, clientId: string) {
   const { data, error } = await supabase
     .from("clients")
-    .select("id, first_name, email")
+    // Every column: is_match_only may not be in the database yet.
+    .select("*")
     .eq("id", clientId)
     .maybeSingle();
   if (error) return { ok: false as const, error: error.message };
   if (!data) return { ok: false as const, error: "Client not found." };
   const row = data as Record<string, unknown>;
+  if (row.is_match_only === true) return { ok: false as const, error: MATCH_ONLY_NO_EMAIL };
   const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
   return {
     ok: true as const,

@@ -9,12 +9,13 @@ import { ClientBadge } from "@/app/admin/client-badge";
 import { NudgeButton } from "@/app/admin/clients/[id]/nudge-button";
 import { nextActionText, nextTurn, overallProgress } from "@/lib/progress";
 import type { Client } from "@/lib/types";
+import { contactName } from "@/lib/match-only";
 import { isKickoffReady } from "@/lib/service-order";
 
 function clientName(client: Client) {
-  return (
-    [client.first_name, client.last_name].filter(Boolean).join(" ") ||
-    client.founder_name
+  return contactName(
+    client,
+    [client.first_name, client.last_name].filter(Boolean).join(" ") || client.founder_name,
   );
 }
 

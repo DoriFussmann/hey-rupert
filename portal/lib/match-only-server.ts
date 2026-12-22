@@ -4,7 +4,7 @@ import { callClaudeAgent, webFetchTool } from "@/lib/anthropic";
 import { answersBasis } from "@/lib/company-profile/core";
 import { deriveFromAnswers, recordCurrent, saveVersion } from "@/lib/company-profile/server";
 import { buildClientContext } from "@/lib/intake-server";
-import { withoutFillerName } from "@/lib/match-only";
+import { builtFromNote, ownSkipText, websiteRead, withoutFillerName, type WebsiteRead } from "@/lib/match-only";
 import {
   PROFILE_PROPERTIES,
   cleanAnswers,
@@ -55,7 +55,7 @@ function websiteUrl(value: string) {
   return /^https?:\/\//i.test(value) ? value : `https://${value}`;
 }
 
-export type BuiltFrom = { read: string[]; skipped: string[]; website: string | null };
+export type BuiltFrom = { read: string[]; skipped: string[]; website: string | null; websiteRead: WebsiteRead | null };
 
 /**
  * Reads the company's files and website and saves the company profile the
@@ -82,8 +82,10 @@ export async function buildProfileFromFiles(
   const attached = asMaterials(step.row?.draft).files;
   if (attached.length === 0 && !website) return { ok: false, error: "Upload a file or add the website first." };
   const files = await prepareFiles(supabase, attached);
-  if (files.blocks.length === 0 && !website) {
-    return { ok: false, error: `None of the files could be read. ${files.skipped.join(" ")}` };
+  const skipped = files.skipped.map(ownSkipText);
+  const noFile = files.blocks.length === 0;
+  if (noFile && !website) {
+    return { ok: false, error: `None of the files could be read. ${skipped.join(" ")}` };
   }
 
   const result = await callClaudeAgent<Record<string, unknown>>({
@@ -102,9 +104,24 @@ export async function buildProfileFromFiles(
     ],
     tool: PROFILE_TOOL,
     serverTools: website ? [webFetchTool(3)] : [],
+    // With no readable file the website is all there is: no web access, no profile.
+    requireServerTools: noFile,
     maxTokens: 6000,
   });
-  if (!result.ok) return { ok: false, error: result.reason };
+  if (!result.ok) {
+    return {
+      ok: false,
+      error: noFile ? `There is no readable file, and the website could not be read. ${result.reason}` : result.reason,
+    };
+  }
+  const site = website ? websiteRead(result) : null;
+  if (noFile && site !== "read") {
+    return {
+      ok: false,
+      error: ["There is no readable file, and nothing usable came back from the website. The profile was not changed. Upload a file and build again.", ...skipped].join(" "),
+    };
+  }
+  const from: BuiltFrom = { read: files.read, skipped, website: website || null, websiteRead: site };
 
   const read = cleanAnswers(result.input);
   if (Object.keys(read).length === 0) {
@@ -133,8 +150,8 @@ export async function buildProfileFromFiles(
       source: "intake_ai",
       actor,
       problems: [],
-      note: `Matching Only: built from ${[...files.read, ...(website ? [website] : [])].join(", ")} with the Match profile prompt v${prompt.value.version}.`,
+      note: `Matching Only, Match Profile prompt v${prompt.value.version}: ${builtFromNote(from)}`,
     });
   }
-  return { ok: true, from: { read: files.read, skipped: files.skipped, website: website || null } };
+  return { ok: true, from };
 }

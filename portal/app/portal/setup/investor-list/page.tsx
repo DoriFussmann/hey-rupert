@@ -103,7 +103,7 @@ export default async function InvestorListPage() {
           readOnly={viewAs}
           matchOnly={matchOnly}
         />
-      ) : visible && row ? (
+      ) : visible && row && !matchOnly ? (
         <InvestorListReview
           rows={list.rows}
           summary={list.summary}
@@ -137,7 +137,7 @@ export default async function InvestorListPage() {
           </p>
         </header>
       )}
-      {visible && row && matchOnly ? <ViewerComments step="investor_list" /> : null}
+      {visible && row && matchOnly && list.summaries ? <ViewerComments step="investor_list" /> : null}
       {visible && row && !matchOnly ? (
         <>
           <FeedbackReplies step="investor_list" />

@@ -40,6 +40,9 @@ export function RecordActions({ clientId, archived }: { clientId: string; archiv
           {error}
         </p>
       ) : null}
+      <p className="text-body-sm text-muted">
+        {archived ? "Archived: partners have no access until you unarchive." : "Archiving ends partner access."}
+      </p>
       <button type="button" className={flowButton} disabled={pending !== null} onClick={() => void run("archive")}>
         {pending === "archive" ? "Saving…" : archived ? "Unarchive" : "Archive"}
       </button>

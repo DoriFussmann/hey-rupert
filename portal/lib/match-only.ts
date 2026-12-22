@@ -53,6 +53,25 @@ export function matchOnlyNotes(notes: string, email: string) {
   return [notes.trim(), address ? `Contact email: ${address}` : ""].filter(Boolean).join("\n\n");
 }
 
+/** The person's name for lists: a dash when none was typed, never the filler. */
+export function contactName(client: Flags & { first_name?: string; last_name?: string }, fallback: string) {
+  return isMatchOnly(client) && client.first_name === FILLER.first && client.last_name === FILLER.last ? "" : fallback;
+}
+
+/**
+ * Whether a signed-in viewer still gets the portal. Archiving a Matching Only
+ * company ends its partners' access; a real client's viewers keep theirs.
+ */
+export function viewerHasAccess(client: (Flags & { archived_at?: unknown }) | null | undefined) {
+  return Boolean(client) && !(isMatchOnly(client) && client?.archived_at);
+}
+
+export const MATCH_ONLY_OLD_PUSH =
+  "For a Matching Only company, push from the matching steps above (Finalize, then Push to Client). These older tools never publish to its portal.";
+
+export const MATCH_ONLY_NO_EMAIL =
+  "A Matching Only company gets no emails from here. Use Share With Partner on its page.";
+
 // ---------------------------------------------------------------------------
 // The portal
 
@@ -75,6 +94,52 @@ export function filesSinceBuild(files: { name: string; uploaded_at?: string | nu
   const built = builtAt ? Date.parse(builtAt) : NaN;
   if (Number.isNaN(built)) return [];
   return files.filter((file) => file.uploaded_at && Date.parse(file.uploaded_at) > built).map((file) => file.name);
+}
+
+/** The reason a file wasn't read, for Rupert's own upload: there is no client to ask. */
+export function ownSkipText(reason: string) {
+  return reason.replace(/Ask the client for (.+)\.$/, "Upload $1 instead.");
+}
+
+export type WebsiteRead = "read" | "not_read" | "failed";
+
+/** Whether the build really read the website, from what the AI call reports. */
+export function websiteRead(result: { serverToolsSkipped: boolean; webFetches: { ok: number; failed: number } }): WebsiteRead {
+  if (result.serverToolsSkipped) return "not_read";
+  if (result.webFetches.ok > 0) return "read";
+  return result.webFetches.failed > 0 ? "failed" : "not_read";
+}
+
+/** What to say about a website that gave nothing, or null when it was read (or none was given). */
+export function websiteNote(website: string | null, read: WebsiteRead | null) {
+  if (!website || read === "read" || read === null) return null;
+  return read === "failed"
+    ? `The website ${website} was opened, but nothing usable came back`
+    : `The website ${website} was not read`;
+}
+
+/** What a build is based on, for the version history. */
+export function builtFromNote(from: { read: string[]; skipped: string[]; website: string | null; websiteRead: WebsiteRead | null }) {
+  const sources = [...from.read, ...(from.website && from.websiteRead === "read" ? [from.website] : [])];
+  const note = websiteNote(from.website, from.websiteRead);
+  return [
+    `built from ${sources.join(", ")}.`,
+    note ? `${note}.` : "",
+    from.skipped.length > 0 ? `Not read: ${from.skipped.join(" ")}` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+/**
+ * The profile's open points in words that fit a company with no founder
+ * interview. Wording only: what is open, and how much it weighs, is unchanged.
+ */
+export function filesWording(message: string) {
+  return message
+    .replace(/needs confirmation \((nothing the founder said or shared supports it|saved before evidence was recorded)\)\.$/, "built from the files and website. Check it and confirm.")
+    .replace(/a secondary sub-sector needs its own founder evidence and justification\.$/, "built from the files and website. Check it and confirm.")
+    .replace(/^Legacy profile: no evidence was recorded\. Rebuild from the intake to collect it\.$/, "Built from the files and website, with no version saved yet.");
 }
 
 /** Why the profile can't be built, or null. */

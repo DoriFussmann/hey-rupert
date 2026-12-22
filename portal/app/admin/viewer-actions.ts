@@ -8,6 +8,7 @@ import { VIEWER_WELCOME_KEY, renderEmail } from "@/lib/email-templates";
 import { isServiceRoleConfigured } from "@/lib/env";
 import { formatDate } from "@/lib/format";
 import { SETUP_LINK_TTL_DAYS } from "@/lib/password-setup";
+import { MATCH_ONLY_NO_EMAIL } from "@/lib/match-only";
 import { PORTAL_HOST } from "@/lib/portal-url";
 import { createServiceClient } from "@/lib/supabase/admin";
 import {
@@ -83,7 +84,8 @@ async function loadViewerAndCompany(supabase: ServiceClient, viewerId: string) {
 
   const { data: client, error: clientError } = await supabase
     .from("clients")
-    .select("company_name")
+    // Every column: is_match_only may not be in the database yet.
+    .select("*")
     .eq("id", viewer.clientId)
     .maybeSingle();
   if (clientError) return { ok: false as const, error: clientError.message };
@@ -92,6 +94,7 @@ async function loadViewerAndCompany(supabase: ServiceClient, viewerId: string) {
   return {
     ok: true as const,
     viewer,
+    matchOnly: client.is_match_only === true,
     company: String(client.company_name ?? "").trim() || "Your colleague",
   };
 }
@@ -180,6 +183,9 @@ export async function sendViewerWelcomeEmail(
   const loaded = await loadViewerAndCompany(supabase, viewerId);
   if (!loaded.ok) return loaded;
   const { viewer, company } = loaded;
+
+  // Its welcome text is for real clients' colleagues.
+  if (loaded.matchOnly) return { ok: false, error: MATCH_ONLY_NO_EMAIL };
 
   let link: { url: string; expiresAt: string };
   if (viewer.access.status === "pending") {

@@ -8,6 +8,7 @@ import { pushRunToClient, restoreHiddenFund } from "@/app/admin/match-actions";
 import { runMatchForClient, saveFourTierSettings } from "@/app/admin/tiers-actions";
 import { SettingsPanel, type HiddenFund } from "@/app/admin/matching/settings-panel";
 import { errorText, n, primaryButton, secondaryButton, type Notice } from "@/app/admin/clients/[id]/match/ui";
+import { MATCH_ONLY_OLD_PUSH } from "@/lib/match-only";
 import { matchPath, type MatchSettings } from "@/lib/match/shared";
 
 type ActionResult = { ok: true } | { ok: false; error: string };
@@ -38,7 +39,7 @@ export function MatchControls({
   /** Funds in the confirmed campaign plan, or null without one. */
   planFunds: number | null;
   sandbox: boolean;
-  /** A Matching Only company: Push publishes on its portal, like the test client's. */
+  /** A Matching Only company: pushed from the matching steps above, never from here. */
   matchOnly?: boolean;
   settings: MatchSettings | null;
   hidden: HiddenFund[];
@@ -67,15 +68,13 @@ export function MatchControls({
 
   async function push() {
     if (!runId) return;
-    const question = matchOnly
-      ? "Publish the campaign plan on this company's portal? No email is sent."
-      : sandbox
+    const question = sandbox
       ? "Publish the campaign plan on the test client's own portal? No email is sent."
       : "Put the campaign plan's funds on the client's page as a draft? The client sees nothing until you send it from the client page. It replaces the draft list there.";
     if (!(await askConfirm(question))) return;
     void act("Pushing the investor list…", () => pushRunToClient(clientId, runId), (result) =>
       result.sandbox
-        ? `${n(result.funds)} funds are on ${matchOnly ? "this company's" : "the test client's"} portal.`
+        ? `${n(result.funds)} funds are on the test client's portal.`
         : `${n(result.funds)} funds are on the client's page as a draft (Investor Matching). The client sees nothing yet.`,
     );
   }
@@ -114,18 +113,20 @@ export function MatchControls({
           >
             Download match data
           </a>
-          <button type="button" className={primaryButton} disabled={!runId || Boolean(pushBlocked) || Boolean(busy)} onClick={push}>
-            Push to Client
-          </button>
+          {matchOnly ? null : (
+            <button type="button" className={primaryButton} disabled={!runId || Boolean(pushBlocked) || Boolean(busy)} onClick={push}>
+              Push to Client
+            </button>
+          )}
           <Link prefetch={false} href={`/admin/clients/${clientId}#current-step`} className={`${secondaryButton} no-underline`}>
             To Client
           </Link>
         </div>
         <p className="mt-xs text-body-sm text-muted">
-          {pushBlocked ??
-            (matchOnly
-              ? `Push to Client puts the confirmed campaign plan (${n(planFunds ?? 0)} funds) on this company's portal. No email is sent.`
-              : `Push to client puts the confirmed campaign plan (${n(planFunds ?? 0)} funds) on the client's page as a draft. Nothing outside the plan is sent.`)}
+          {matchOnly
+            ? MATCH_ONLY_OLD_PUSH
+            : pushBlocked ??
+            `Push to client puts the confirmed campaign plan (${n(planFunds ?? 0)} funds) on the client's page as a draft. Nothing outside the plan is sent.`}
         </p>
 
       </section>

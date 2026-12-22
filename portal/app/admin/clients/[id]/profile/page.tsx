@@ -132,7 +132,7 @@ export default async function CompanyProfilePage({ params }: { params: { id: str
           completedAt={client.intake_completed_at ?? null}
         />
       ) : null}
-      {classification?.data ? <ClassificationPanel clientId={client.id} {...classification.data} /> : null}
+      {classification?.data ? <ClassificationPanel clientId={client.id} matchOnly={client.is_match_only === true} {...classification.data} /> : null}
       {classification?.error ? (
         <p role="alert" className="mb-lg rounded-card border border-warning/40 bg-surface px-lg py-md text-body-sm text-warning">
           Classification: {classification.error}

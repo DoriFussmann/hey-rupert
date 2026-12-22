@@ -6,7 +6,7 @@ import { buildMatchOnlyProfile } from "@/app/admin/match-only-actions";
 import { saveTestWebsite } from "@/app/admin/test-pilot-actions";
 import { askConfirm } from "@/components/confirm-dialog";
 import { flowButton } from "@/components/flow/flow-layout";
-import { buildBlocked } from "@/lib/match-only";
+import { buildBlocked, websiteNote } from "@/lib/match-only";
 
 const primaryButton =
   "inline-flex min-h-[40px] items-center justify-center rounded-md bg-primary px-md py-sm text-body-sm text-white transition-colors duration-hover hover:bg-primary-hover disabled:opacity-40";
@@ -60,7 +60,16 @@ export function BuildProfile({
   }
 
   async function onBuild() {
-    if (edited && !(await askConfirm("Build the profile again? Your edits to it will be replaced."))) return;
+    if (
+      built &&
+      !(await askConfirm(
+        edited
+          ? "Build the profile again? It replaces this one, including your edits. The current one is kept in the version history."
+          : "Build the profile again? It replaces this one, which is kept in the version history.",
+      ))
+    ) {
+      return;
+    }
     setPending("build");
     setNotices([]);
     try {
@@ -70,10 +79,13 @@ export function BuildProfile({
         setNotices([{ kind: "error", text: result.error }]);
         return;
       }
-      const from = [...result.from.read, ...(result.from.website ? [result.from.website] : [])];
+      const { from } = result;
+      const sources = [...from.read, ...(from.website && from.websiteRead === "read" ? [from.website] : [])];
+      const site = websiteNote(from.website, from.websiteRead);
       setNotices([
-        { kind: "ok", text: `Profile built from ${from.join(", ")}. Check it before you match.` },
-        ...result.from.skipped.map((text) => ({ kind: "warning" as const, text: `Not read: ${text}` })),
+        { kind: "ok", text: `Profile built from ${sources.join(", ")}. Check it before you match.` },
+        ...(site ? [{ kind: "warning" as const, text: `${site}: the profile comes from the files only.` }] : []),
+        ...from.skipped.map((text) => ({ kind: "warning" as const, text: `Not read: ${text}` })),
       ]);
       router.refresh();
     } catch (err) {

@@ -77,6 +77,7 @@ import {
   isTestPilotColumnError,
   testPilotEmail,
 } from "@/lib/test-pilot";
+import { deleteViewerLogins, dropViewerRows } from "@/lib/viewer-logins";
 import {
   MATCH_ONLY_MIGRATION_MISSING,
   isMatchOnlyColumnError,
@@ -383,8 +384,16 @@ export async function createClientRecord(
 
   // Undo everything this request created. An existing login keeps its
   // password; only a role it was given here may remain.
+  // A viewer goes back to being one: their view of the other company is still there.
+  const wasViewer = existingUser !== null && roleFromUser(existingUser) === "viewer";
   async function rollback() {
     await supabase.from("clients").delete().eq("id", userId);
+    if (wasViewer) {
+      const { error } = await supabase.auth.admin.updateUserById(userId, {
+        app_metadata: { ...existingUser!.app_metadata, role: "viewer" },
+      });
+      if (error) console.error(`Viewer role not restored: ${error.message}`);
+    }
     if (!existingUser) {
       await supabase.auth.admin.deleteUser(userId);
     }
@@ -442,6 +451,19 @@ export async function createClientRecord(
     }
     setupUrl = issued.link.url;
     expiresAt = issued.link.expiresAt;
+  }
+
+  // The login is this client's own now: it must not stay a viewer of another
+  // company, whose deletion would take it along. Last of the steps that undo.
+  if (wasViewer) {
+    const dropped = await dropViewerRows(supabase, userId);
+    if (!dropped.ok) {
+      await rollback();
+      return {
+        ok: false,
+        error: `This email has view-only access to another company, and that access could not be removed, so the client was not added: ${dropped.error}`,
+      };
+    }
   }
 
   // Colleagues get view-only logins. One that can't be created (the email
@@ -808,9 +830,8 @@ export async function deleteClient(
   }
 
   await supabase.auth.admin.deleteUser(clientId);
-  for (const row of viewerRows ?? []) {
-    await supabase.auth.admin.deleteUser(String(row.id));
-  }
+  // Never someone who has become a client since: that login is their own portal.
+  await deleteViewerLogins(supabase, (viewerRows ?? []).map((row) => String(row.id)));
 
   revalidatePath("/admin");
   return { ok: true };

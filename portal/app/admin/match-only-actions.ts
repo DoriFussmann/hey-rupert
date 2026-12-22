@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { removeClientViewer } from "@/app/admin/viewer-actions";
 import { getAuthContext } from "@/lib/auth";
 import { isClaudeConfigured } from "@/lib/anthropic";
 import { plainEmailHtml, withoutBoxMarks } from "@/lib/email-html";
@@ -13,7 +14,8 @@ import { shareEmail, shareEmailProblem } from "@/lib/match-only";
 import { buildProfileFromFiles, loadMatchOnlyClient, type BuiltFrom } from "@/lib/match-only-server";
 import { PORTAL_HOST } from "@/lib/portal-url";
 import { createServiceClient } from "@/lib/supabase/admin";
-import { createViewerLogin, getViewer, issueViewerSetupLink, listClientViewers } from "@/lib/viewers";
+import { createViewerLogin, getViewer, issueViewerSetupLink, listClientViewers, type ClientViewer } from "@/lib/viewers";
+import { dropViewerRows, loginKind } from "@/lib/viewer-logins";
 import { TEAM_MAX, cleanTeam, type TeamPersonInput } from "@/lib/welcome-team";
 
 // The Matching Only client page (lib/match-only.ts).
@@ -51,6 +53,26 @@ export async function buildMatchOnlyProfile(
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : "The profile could not be built." };
   }
+}
+
+/** Saves the company name and the admin notes. */
+export async function saveMatchOnlyDetails(
+  clientId: string,
+  input: { company_name: string; admin_notes: string },
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const access = await openClient(clientId);
+  if (!access.ok) return access;
+  const company = String(input?.company_name ?? "").trim().slice(0, 200);
+  const notes = String(input?.admin_notes ?? "").trim().slice(0, 20000);
+  if (!company) return { ok: false, error: "The company name is required." };
+  const { error } = await access.supabase
+    .from("clients")
+    .update({ company_name: company, admin_notes: notes || null })
+    .eq("id", clientId);
+  if (error) return { ok: false, error: error.message };
+  revalidatePath("/admin", "layout");
+  revalidatePath("/portal", "layout");
+  return { ok: true };
 }
 
 // ---------------------------------------------------------------------------
@@ -95,6 +117,39 @@ async function sharedLink(
   };
 }
 
+/**
+ * A person who is no longer a viewer (they became a client with their own
+ * portal, or their login is gone): the leftover row goes, their login is not
+ * touched. Returns what to tell Rupert, or null while they are a viewer.
+ */
+async function dropStaleViewer(access: OpenClient, viewer: ClientViewer): Promise<{ ok: true; note: string | null } | { ok: false; error: string }> {
+  const checked = await loginKind(access.supabase, viewer.id);
+  if (!checked.ok) return checked;
+  if (checked.kind === "viewer") return { ok: true, note: null };
+  const dropped = await dropViewerRows(access.supabase, viewer.id);
+  if (!dropped.ok) return dropped;
+  revalidatePath(`/admin/clients/${viewer.clientId}`);
+  return {
+    ok: true,
+    note:
+      checked.kind === "gone"
+        ? `${viewer.email} no longer has a login, so they are off this list. Add them again to share the matching.`
+        : `${viewer.email} now has their own Rupert portal, so they are off this list. Their login was not changed.`,
+  };
+}
+
+/** Remove Access: the partner's login is deleted, unless it has become their own portal. */
+export async function removeSharedAccess(clientId: string, viewerId: string): Promise<{ ok: true; note?: string } | { ok: false; error: string }> {
+  const access = await openClient(clientId);
+  if (!access.ok) return access;
+  const opened = await openViewer(access, viewerId);
+  if (!opened.ok) return opened;
+  const stale = await dropStaleViewer(access, opened.viewer);
+  if (!stale.ok) return stale;
+  if (stale.note) return { ok: true, note: stale.note };
+  return removeClientViewer(viewerId);
+}
+
 /** This company's viewer: the id comes from the page, so it is checked against the client. */
 async function openViewer(access: OpenClient, viewerId: string) {
   const found = await getViewer(access.supabase, String(viewerId));
@@ -135,6 +190,9 @@ export async function getShareLink(clientId: string, viewerId: string): Promise<
   const opened = await openViewer(access, viewerId);
   if (!opened.ok) return opened;
   const { viewer } = opened;
+  const stale = await dropStaleViewer(access, viewer);
+  if (!stale.ok) return stale;
+  if (stale.note) return { ok: false, error: stale.note };
   let link: { url: string; expiresAt: string };
   if (viewer.access.status === "pending") {
     link = viewer.access;
@@ -162,6 +220,9 @@ export async function sendShareEmail(
   const opened = await openViewer(access, viewerId);
   if (!opened.ok) return opened;
   const { viewer } = opened;
+  const stale = await dropStaleViewer(access, viewer);
+  if (!stale.ok) return stale;
+  if (stale.note) return { ok: false, error: stale.note };
   const cleanSubject = String(subject ?? "").replace(/\s+/g, " ").trim().slice(0, 300);
   const text = String(body ?? "").trim().slice(0, 20000);
   const problem = shareEmailProblem(cleanSubject, text, viewer.access.status === "pending" ? viewer.access.url : null);

@@ -3,6 +3,7 @@ import { ClientBadge } from "@/app/admin/client-badge";
 import { AdminMaterialUpload } from "@/app/admin/clients/[id]/admin-material-upload";
 import { MaterialFileList } from "@/app/admin/clients/[id]/company-materials-card";
 import { BuildProfile } from "@/app/admin/clients/[id]/match-only/build-profile";
+import { DetailsForm } from "@/app/admin/clients/[id]/match-only/details-form";
 import { RecordActions } from "@/app/admin/clients/[id]/match-only/record-actions";
 import { ShareWithPartner, type SharedPerson } from "@/app/admin/clients/[id]/match-only/share-with-partner";
 import { ProfileWorkspace } from "@/app/admin/clients/[id]/profile/profile-workspace";
@@ -16,7 +17,8 @@ import { formatDate, formatDateAtTime } from "@/lib/format";
 import RME from "@/lib/match/engine/index.mjs";
 import { loadProfileState } from "@/lib/match/profile-server";
 import { matchPath, type MatchAnswers } from "@/lib/match/shared";
-import { filesSinceBuild } from "@/lib/match-only";
+import { filesSinceBuild, ownSkipText } from "@/lib/match-only";
+import { unreadableFiles } from "@/lib/material-readability";
 import { materialsView } from "@/lib/materials-server";
 import { adminFileLinks } from "@/lib/setup-server";
 import { createServiceClient } from "@/lib/supabase/admin";
@@ -93,7 +95,7 @@ export async function MatchOnlyClient({ client }: { client: Client }) {
         { label: "Country", value: answer(profile.answers, "hq_country") },
       ]
     : [];
-  const notes = client.admin_notes?.trim();
+  const unreadable = unreadableFiles(files).map(ownSkipText);
 
   return (
     <>
@@ -111,6 +113,16 @@ export async function MatchOnlyClient({ client }: { client: Client }) {
       <section aria-label="Matching Only" className="rounded-card border border-border bg-surface">
         <Part number={1} title="Files" action={<AdminMaterialUpload clientId={client.id} useThem="Build the profile to use" />}>
           <MaterialFileList clientId={client.id} files={files} links={links} empty="Upload their deck, data pack or anything else that describes the company." />
+          {unreadable.length > 0 ? (
+            <div className="border-t border-border px-lg py-sm text-body-sm text-warning">
+              <p>Build Profile can&apos;t read {unreadable.length === 1 ? "this file" : "these files"}:</p>
+              <ul className="mt-xs list-disc pl-lg">
+                {unreadable.map((reason) => (
+                  <li key={reason}>{reason}</li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
         </Part>
 
         <Part number={2} title="Company Profile">
@@ -218,12 +230,7 @@ export async function MatchOnlyClient({ client }: { client: Client }) {
         </section>
       ) : null}
 
-      {notes ? (
-        <section className="mt-lg rounded-card border border-border bg-surface px-lg py-md">
-          <h2 className="text-h4 text-heading">Admin Notes</h2>
-          <p className="mt-xs whitespace-pre-wrap text-body-sm text-body">{notes}</p>
-        </section>
-      ) : null}
+      <DetailsForm clientId={client.id} companyName={client.company_name} notes={client.admin_notes ?? ""} />
 
       <RecordActions clientId={client.id} archived={Boolean(client.archived_at)} />
     </>

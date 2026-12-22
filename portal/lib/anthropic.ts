@@ -1,4 +1,5 @@
 import "server-only";
+import { countWebFetches } from "@/lib/web-fetches";
 
 // Minimal Claude Messages API client (no SDK). Each call offers a single
 // tool and asks Claude to reply through it, so the reply comes back as
@@ -180,6 +181,8 @@ type ApiBlock = {
   name?: string;
   input?: unknown;
   text?: string;
+  /** A server tool's result (web_fetch_tool_result: the page, or an error). */
+  content?: unknown;
 };
 
 type ApiUsage = {
@@ -196,12 +199,16 @@ const AGENT_TIMEOUT_MS = 270_000;
 // Long server-tool turns come back as "pause_turn"; each one is resumed.
 const MAX_CONTINUATIONS = 4;
 
+/** What the web fetches of one agent call came back with. */
+export type WebFetches = { ok: number; failed: number };
+
 /**
  * Runs one agent task. Claude may use the server tools (e.g. web fetch) and
  * must finish by calling `tool`. When the account cannot use a server tool,
  * the call is retried once without server tools and `serverToolsSkipped` is
  * set, so the caller can say so, unless `requireServerTools` is set: then
- * the call fails instead.
+ * the call fails instead. `webFetches` counts the pages it did read and the
+ * fetches that failed or came back all but empty.
  */
 export async function callClaudeAgent<T>({
   system,
@@ -220,10 +227,11 @@ export async function callClaudeAgent<T>({
   timeoutMs?: number;
   requireServerTools?: boolean;
 }): Promise<
-  | { ok: true; input: T; serverToolsSkipped: boolean; usage: ClaudeUsage }
+  | { ok: true; input: T; serverToolsSkipped: boolean; usage: ClaudeUsage; webFetches: WebFetches }
   | { ok: false; reason: string; usage: ClaudeUsage }
 > {
   const usage: ClaudeUsage = { inputTokens: 0, outputTokens: 0, webSearches: 0 };
+  const webFetches: WebFetches = { ok: 0, failed: 0 };
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey) {
     return { ok: false, reason: "ANTHROPIC_API_KEY is not configured.", usage };
@@ -286,6 +294,7 @@ export async function callClaudeAgent<T>({
       if (!result.ok) return result;
 
       const blocks = result.data.content ?? [];
+      countWebFetches(blocks, webFetches);
       const call = blocks.find(
         (block) => block.type === "tool_use" && block.name === tool.name,
       );
@@ -338,7 +347,7 @@ export async function callClaudeAgent<T>({
       console.error(reason);
       return { ok: false, reason, usage };
     }
-    return { ok: true, input: result.input, serverToolsSkipped: skipped, usage };
+    return { ok: true, input: result.input, serverToolsSkipped: skipped, usage, webFetches };
   } catch (err) {
     const reason = `Claude request failed: ${
       err instanceof Error ? err.message : String(err)

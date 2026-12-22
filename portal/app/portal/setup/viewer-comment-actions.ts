@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { getAuthContext } from "@/lib/auth";
 import { isServiceRoleConfigured } from "@/lib/env";
+import { viewerHasAccess } from "@/lib/match-only";
 import { notifyAdmin } from "@/lib/notify";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { getViewer } from "@/lib/viewers";
@@ -44,6 +45,10 @@ export async function addViewerComment(step: unknown, text: unknown): Promise<Vi
   if (!found.ok) return { ok: false, error: found.error };
   const viewer = found.viewer;
   if (!viewer) return { ok: false, error: "Your viewer access could not be found." };
+
+  const { data: client, error: clientError } = await supabase.from("clients").select("*").eq("id", viewer.clientId).maybeSingle();
+  if (clientError) return { ok: false, error: clientError.message };
+  if (!viewerHasAccess(client)) return { ok: false, error: "This portal is closed." };
 
   const { data: stepRow, error: stepError } = await supabase
     .from("setup_steps")

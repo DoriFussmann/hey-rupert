@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { landscapeSummary, matchingSummary, minus } from "./core.ts";
 import { summaryFactsText } from "./email-facts.ts";
+import { partnerSummary } from "./partner.ts";
 import type { CheckRow } from "../landscape/check.ts";
 import type { Competitor } from "../landscape/core.ts";
 import type { Investor } from "../landscape/investors.ts";
@@ -62,4 +63,39 @@ test("the landscape overview: competitors with sources, and who is on the outrea
   assert.deepEqual(s.steps[0].tables[0].details![0].find((d) => d.label === "Source")!.value, { text: "Raises $5M", href: "https://news.com/a" });
   const list = s.steps[1].tables[0].rows.map((r) => [r.name, r.outreach]);
   assert.deepEqual(list, [["Acme VC", "Yes"], ["Bolt", "No"], ["Jane Doe", "No"]]);
+});
+
+test("the partner's view: matched investors, nothing about the campaign, and the original untouched", () => {
+  const original = matchingSummary({
+    clientName: "Argentl",
+    dry: { totalFunds: 100, fundCount: 10, steps: [] },
+    landscape: { competitors: [competitor("Monk")], investors },
+    rows,
+    roster: { dry: 10, broughtBack: 1, added: 0, combined: 11, excluded: 0, total: 11, backed: 2, addedFailed: 0, addedMissing: 0, gone: 0 },
+    plan: {
+      inputs: { inboxes: 1, emailsPerInboxPerDay: 30, sendingDaysPerWeek: 5, warmupWeeks: 2, warmupPercent: 50, followUps: 3, followUpDelayDays: 7, contactsPerFund: 2, months: 3 },
+      capacityContacts: 3,
+      planned: [{ firmId: "F1", tier: "core", rank: 1, slots: 2 }, { firmId: "F2", tier: "core", rank: 2, slots: 1 }],
+      funds: [
+        { firmId: "F1", name: "Acme VC", website: "", source: "Dry Match", tier: "core", hit: [], backed: ["Monk"], sameStage: [], lookAlike: 0.5, focus: 2, contacts: 7, rank: 1 },
+        { firmId: "F2", name: "Bolt", website: "", source: "Brought back", tier: "core", hit: [], backed: ["Monk"], sameStage: [], lookAlike: 0.4, focus: 3, contacts: 7, rank: 2 },
+      ],
+    },
+  });
+  const overview = landscapeSummary({ clientName: "Argentl", companies: [competitor("Monk")], investors, rows, outreach: new Set(["F1"]) });
+  const before = JSON.stringify([original, overview]);
+  const shown = [partnerSummary(original), partnerSummary(overview)];
+  assert.equal(JSON.stringify([original, overview]), before);
+
+  // Every word the partner's browser gets, but for the row keys.
+  const words = JSON.stringify(shown);
+  assert.doesNotMatch(words, /inbox|month|emails?\b|contact|outreach roster|outreach list|in the plan|the plan\b/i);
+  const matched = shown[0].steps.at(-1)!;
+  assert.equal(matched.title, "Matched Investors");
+  assert.deepEqual(matched.headline, { value: 2, label: "Matched funds" });
+  assert.equal(matched.line, undefined);
+  assert.deepEqual(matched.tables[0].columns.map((c) => c.label), ["Tier", "Matched funds"]);
+  assert.equal(matched.tables[1].rows[0].name, "Acme VC");
+  assert.ok(!("contacts" in matched.tables[1].rows[0]));
+  assert.equal(shown[1].steps[1].headline?.label, "Investors, 1 matched");
 });

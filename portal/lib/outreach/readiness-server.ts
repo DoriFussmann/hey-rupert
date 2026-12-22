@@ -185,7 +185,8 @@ export type ScopeRow = { id: string; company: string; testPilot: boolean; status
  */
 async function weekScopeOf(supabase: ServiceClient, weekStart: string, week: Pick<WeekRecord, "results" | "flow">) {
   const [clientsRes, campaignsRes, scope, thisWeek] = await Promise.all([
-    supabase.from("clients").select("id, company_name, is_test_pilot").is("archived_at", null),
+    // Every column: is_match_only may not be in the database yet.
+    supabase.from("clients").select("*").is("archived_at", null),
     supabase.from("outreach_campaigns").select("client_id, live_at, send_start_day, paused_at, stopped_by"),
     readinessScope(supabase),
     thisWeekChoices(supabase, weekStart),
@@ -207,6 +208,8 @@ async function weekScopeOf(supabase: ServiceClient, weekStart: string, week: Pic
     });
   };
   const rows: ScopeRow[] = ((clientsRes.data ?? []) as Row[])
+    // Matching Only companies never send: they have no row at all.
+    .filter((c) => c.is_match_only !== true)
     .map((c) => {
       const id = String(c.id);
       const testPilot = c.is_test_pilot === true;

@@ -35,7 +35,7 @@ import { clientFacingList, visibleFundCount } from "@/lib/match/client-list-dedu
 import { withVerificationSnapshot, type PeopleStates } from "@/lib/match/list-snapshot";
 import { fourTierPushList } from "@/lib/match/tiers/server";
 import { loadPlanForRun, plannedIds } from "@/lib/match/capacity/server";
-import { publishListOnPortal } from "@/lib/match/portal-list-server";
+import { MATCH_ONLY_OLD_PUSH } from "@/lib/match-only";
 import { carryDuplicateFlags, listedContacts } from "@/lib/match/outreach-dedupe";
 import { runSiteBatch } from "@/lib/match/sites-server";
 import { IMPORT_MAX_BYTES, type ContactImportView } from "@/lib/match/contact-import";
@@ -53,6 +53,7 @@ import {
   investorFlagsFrom,
   retainInvestorFlags,
   type InvestorListPayload,
+  type SetupStepState,
 } from "@/lib/setup";
 import { loadSetupSteps, nowIso, setupTableError } from "@/lib/setup-server";
 import { createServiceClient } from "@/lib/supabase/admin";
@@ -531,8 +532,7 @@ export async function restoreHiddenFund(clientId: string, firmId: string): Promi
  * and rules version on the list. Refused without a confirmed plan for the
  * run. The client sees nothing and is not emailed until Rupert sends it
  * from the client page. The test client has no client page: its list is
- * published straight to its own test portal (never emailed), and so is a
- * Matching Only company's. Refused when the
+ * published straight to its own test portal (never emailed). Refused when the
  * run is not the client's newest or no longer reflects the client's data.
  */
 export async function pushRunToClient(
@@ -545,6 +545,10 @@ export async function pushRunToClient(
   if (!/^[0-9a-f-]{36}$/i.test(id) || !/^[0-9a-f-]{36}$/i.test(String(clientId ?? ""))) {
     return { ok: false, error: "Unknown run." };
   }
+  // Every column: is_match_only may not be in the database yet.
+  const { data: target, error: targetError } = await access.supabase.from("clients").select("*").eq("id", clientId).maybeSingle();
+  if (targetError) return { ok: false, error: targetError.message };
+  if (target?.is_match_only === true) return { ok: false, error: MATCH_ONLY_OLD_PUSH };
   const plan = await loadPlanForRun(access.supabase, clientId, id);
   if (!plan.ok) return plan;
   if (!plan.value) return { ok: false, error: "Confirm a campaign plan for this run on the Plan tab, then push." };
@@ -553,7 +557,7 @@ export async function pushRunToClient(
   return deliverList(access, clientId, built.value.list, built.value.people);
 }
 
-/** Saves a built list as the client's draft (or publishes it on the test client's or a Matching Only company's portal). */
+/** Saves a built list as the client's draft (or publishes it on the Test Pilot portal). */
 async function deliverList(
   access: { supabase: ReturnType<typeof createServiceClient> },
   clientId: string,
@@ -573,8 +577,7 @@ async function deliverList(
   const [{ data: client, error: clientError }, grouped] = await Promise.all([
     access.supabase
       .from("clients")
-      // Every column: is_match_only may not be in the database yet.
-      .select("*")
+      .select("id, is_match_sandbox")
       .eq("id", clientId)
       .maybeSingle(),
     loadSetupSteps(access.supabase, [clientId]),
@@ -582,9 +585,7 @@ async function deliverList(
   if (clientError) return { ok: false, error: clientError.message };
   if (!client) return { ok: false, error: "Client not found." };
   const rows = grouped.get(clientId) ?? [];
-  const matchOnly = client.is_match_only === true;
-  // Both are internal: their list goes straight on their own portal, never emailed.
-  const sandbox = client.is_match_sandbox === true || matchOnly;
+  const sandbox = client.is_match_sandbox === true;
   const row = rows.find((item) => item.step === "investor_list") ?? null;
   const later = rows.some((item) => item.step === "email_copy" && item.version > 0);
   if (!sandbox && row?.status === "confirmed" && later) {
@@ -617,7 +618,7 @@ async function deliverList(
   const withFlags = { ...fresh, ...retained, ...(carried ? { client_flags: carried } : {}) };
 
   if (sandbox) {
-    const published = await publishListOnPortal(access.supabase, clientId, row, withFlags, at, matchOnly ? "published" : "with_client");
+    const published = await publishSandboxList(access.supabase, clientId, row, withFlags, at);
     if (!published.ok) return published;
     revalidateMatch(clientId);
     revalidatePath("/portal", "layout");
@@ -639,6 +640,58 @@ async function deliverList(
 
   revalidateMatch(clientId);
   return { ok: true, funds: shown, sandbox };
+}
+
+/** Publishes the Match Sandbox's list on the Test Pilot portal. No email. */
+async function publishSandboxList(
+  supabase: ReturnType<typeof createServiceClient>,
+  clientId: string,
+  row: SetupStepState | null,
+  list: InvestorListPayload,
+  at: string,
+): Promise<Result<object>> {
+  const version = (row?.version ?? 0) + 1;
+  const values = {
+    client_id: clientId,
+    step: "investor_list" as const,
+    status: "with_client" as const,
+    draft: list,
+    published: list,
+    version,
+    published_at: at,
+    response: null,
+    history: [...(row?.history ?? []), { version, published_at: at, response: null }],
+    turn_since: at,
+    completed_at: null,
+    client_viewed_at: null,
+    updated_at: at,
+  };
+
+  if (row) {
+    const { data, error } = await supabase
+      .from("setup_steps")
+      .update(values)
+      .eq("client_id", clientId)
+      .eq("step", "investor_list")
+      .eq("version", row.version)
+      .select("client_id");
+    if (error) return { ok: false, error: setupTableError(error.message, error.code) };
+    if (!data || data.length === 0) {
+      return { ok: false, error: "This step changed meanwhile. Refresh and try again." };
+    }
+    return { ok: true };
+  }
+  const { error } = await supabase.from("setup_steps").insert(values);
+  if (error) {
+    return {
+      ok: false,
+      error:
+        error.code === "23505"
+          ? "This step changed meanwhile. Refresh and try again."
+          : setupTableError(error.message, error.code),
+    };
+  }
+  return { ok: true };
 }
 
 /** Whether the client has a company profile for matching, and whether one can be built. */

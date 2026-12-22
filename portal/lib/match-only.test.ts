@@ -5,18 +5,28 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   MATCH_ONLY_PAGES,
+  MATCH_ONLY_OLD_PUSH,
   buildBlocked,
+  builtFromNote,
   clientBadge,
+  contactName,
   filesSinceBuild,
+  filesWording,
   isMatchOnly,
   isMatchOnlyColumnError,
   matchOnlyAllows,
   matchOnlyNames,
   matchOnlyNotes,
+  ownSkipText,
   shareEmail,
   shareEmailProblem,
+  viewerHasAccess,
+  websiteNote,
+  websiteRead,
   withoutFillerName,
 } from "./match-only.ts";
+import { PDF_IMAGE_BUDGET_BYTES, unreadableFiles } from "./material-readability.ts";
+import { countWebFetches } from "./web-fetches.ts";
 
 const portal = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (path: string) => readFileSync(join(portal, path), "utf8");
@@ -130,4 +140,89 @@ test("the partner's email is refused without their own current link", () => {
   assert.match(shareEmailProblem("Hi", `${link}\nhttps://heyrupert.com/auth/setup?token=other`, link)!, /current link/);
   assert.match(shareEmailProblem("Hi", `Go to ${link}`, null)!, /no working link/);
   assert.match(shareEmailProblem("", `Go to ${link}`, link)!, /subject/);
+});
+
+test("the build claims the website only when a fetch brought back a usable page", () => {
+  const page = (data: string) => ({ type: "web_fetch_tool_result", content: { type: "web_fetch_result", content: { source: { type: "text", data } } } });
+  const count = (blocks: { type?: string; content?: unknown }[]) => {
+    const counts = { ok: 0, failed: 0 };
+    countWebFetches(blocks, counts);
+    return counts;
+  };
+  assert.deepEqual(count([{ type: "text" }, page("A company page. ".repeat(40))]), { ok: 1, failed: 0 });
+  assert.deepEqual(count([page("Loading"), { type: "web_fetch_tool_result", content: { type: "web_fetch_tool_result_error" } }]), { ok: 0, failed: 2 });
+
+  assert.equal(websiteRead({ serverToolsSkipped: true, webFetches: { ok: 0, failed: 0 } }), "not_read");
+  assert.equal(websiteRead({ serverToolsSkipped: false, webFetches: { ok: 0, failed: 0 } }), "not_read");
+  assert.equal(websiteRead({ serverToolsSkipped: false, webFetches: { ok: 0, failed: 1 } }), "failed");
+  assert.equal(websiteRead({ serverToolsSkipped: false, webFetches: { ok: 1, failed: 1 } }), "read");
+
+  const from = { read: ["deck.pdf"], skipped: ["old.ppt: no."], website: "https://acme.com" };
+  assert.equal(builtFromNote({ ...from, skipped: [], websiteRead: "read" }), "built from deck.pdf, https://acme.com.");
+  assert.equal(
+    builtFromNote({ ...from, websiteRead: "not_read" }),
+    "built from deck.pdf. The website https://acme.com was not read. Not read: old.ppt: no.",
+  );
+  assert.match(websiteNote("https://acme.com", "failed")!, /nothing usable/);
+  assert.equal(websiteNote("https://acme.com", "read"), null);
+  assert.equal(websiteNote(null, null), null);
+});
+
+test("with no readable file, web access is required and an unread website saves nothing", () => {
+  const server = read("lib/match-only-server.ts");
+  assert.match(server, /requireServerTools: noFile,/);
+  assert.ok(server.indexOf('if (noFile && site !== "read")') > 0);
+  assert.ok(server.indexOf('if (noFile && site !== "read")') < server.indexOf("await saveProfileState("));
+});
+
+test("the older push is refused for a Matching Only client before anything is built or written", () => {
+  const actions = read("app/admin/match-actions.ts");
+  const push = actions.slice(actions.indexOf("export async function pushRunToClient"), actions.indexOf("async function deliverList"));
+  assert.ok(push.indexOf("return { ok: false, error: MATCH_ONLY_OLD_PUSH }") > 0);
+  assert.ok(push.indexOf("MATCH_ONLY_OLD_PUSH") < push.indexOf("loadPlanForRun("));
+  assert.doesNotMatch(actions.slice(actions.indexOf("async function deliverList")), /match_?only/i);
+  assert.match(read("app/admin/matching/match-controls.tsx"), /\{matchOnly \? null : \(\s*<button[^>]*onClick=\{push\}/);
+  assert.match(MATCH_ONLY_OLD_PUSH, /never publish/);
+});
+
+test("files the AI can't read are known from their name and size", () => {
+  const mb = 1024 * 1024;
+  assert.equal(PDF_IMAGE_BUDGET_BYTES, 20 * mb);
+  const out = unreadableFiles([
+    { name: "deck.pdf", size: 15 * mb },
+    { name: "data.pdf", size: 10 * mb },
+    { name: "small.pdf", size: 4 * mb },
+    { name: "model.xlsx", size: 45 * mb },
+    { name: "photo.png", size: 6 * mb },
+    { name: "old.ppt", size: mb },
+  ]);
+  assert.deepEqual(out.map((line) => line.split(":")[0]), ["data.pdf", "photo.png", "old.ppt"]);
+  assert.match(out[0], /20\.0 MB the AI can read in one go/);
+  assert.equal(ownSkipText(out[2]), "old.ppt: Old PowerPoint format can't be read. Upload a PDF instead.");
+  assert.match(out[2], /Ask the client for a PDF\.$/);
+  assert.equal(ownSkipText("a.xls: Old Excel format can't be read. Ask the client for .xlsx or CSV."), "a.xls: Old Excel format can't be read. Upload .xlsx or CSV instead.");
+});
+
+test("archiving closes a Matching Only portal to partners, never a real client's", () => {
+  assert.equal(viewerHasAccess({ is_match_only: true, archived_at: "2026-12-22" }), false);
+  assert.equal(viewerHasAccess({ is_match_only: true, archived_at: null }), true);
+  assert.equal(viewerHasAccess({ archived_at: "2026-12-22" }), true);
+  assert.equal(viewerHasAccess(null), false);
+});
+
+test("lists show no name when none was typed", () => {
+  assert.equal(contactName({ is_match_only: true, first_name: "Matching", last_name: "Only" }, "Matching Only"), "");
+  assert.equal(contactName({ is_match_only: true, first_name: "Ana" }, "Ana"), "Ana");
+  assert.equal(contactName({ first_name: "Matching", last_name: "Only" }, "Matching Only"), "Matching Only");
+});
+
+test("open points read as built from the files, and other messages are left alone", () => {
+  // The exact texts core.ts writes: a reworded one there must be reworded here.
+  const core = read("lib/company-profile/core.ts");
+  for (const text of ["nothing the founder said or shared supports it", "a secondary sub-sector needs its own founder evidence and justification."]) assert.ok(core.includes(text), text);
+  assert.equal(
+    filesWording("Fintech: needs confirmation (nothing the founder said or shared supports it)."),
+    "Fintech: built from the files and website. Check it and confirm.",
+  );
+  assert.equal(filesWording("No HQ country."), "No HQ country.");
 });

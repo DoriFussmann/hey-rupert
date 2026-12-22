@@ -2,6 +2,7 @@
 import { askConfirm } from "@/components/confirm-dialog";
 
 import { useEffect, useState } from "react";
+import { withoutBoxMarks } from "@/lib/email-html";
 import { formatDate } from "@/lib/format";
 import { PORTAL_HOST } from "@/lib/portal-url";
 import { sendSetupEmail, type SetupEmailKind } from "@/app/admin/actions";
@@ -172,7 +173,7 @@ export function SetupLinkResult({
             <button
               type="button"
               className={copyButtonClass}
-              onClick={() => copy(emailDraft, "body")}
+              onClick={() => copy(withoutBoxMarks(emailDraft), "body")}
             >
               {copied === "body" ? "Copied" : "Copy Email"}
             </button>
