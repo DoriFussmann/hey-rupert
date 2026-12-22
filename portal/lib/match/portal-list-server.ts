@@ -1,4 +1,5 @@
 import "server-only";
+import { PUSHED_BOXES_KEY, type PartnerDedicatedFund } from "@/lib/match/dedicated";
 import { FINALIZED_WITH_PLAN, hasPlanStep } from "@/lib/match/summary/partner";
 import { asInvestorListDraft, investorListForClient } from "@/lib/setup";
 import { loadSetupStep, nowIso, setupTableError } from "@/lib/setup-server";
@@ -12,9 +13,14 @@ type Result = { ok: true } | { ok: false; error: string };
  * the company's portal at once, with no email (summary/partner.ts builds them
  * from the roster alone). A real client's wait for Push to Client Portal & Send, which needs a
  * confirmed narrative these clients never have. "published": it is theirs to
- * read, and there is nothing to confirm.
+ * read, and there is nothing to confirm. The Dedicated Funds are frozen with
+ * them; the boxes they came from stay on the draft, which only Rupert reads.
  */
-export async function publishPushedSummaries(supabase: ServiceClient, clientId: string): Promise<Result> {
+export async function publishPushedSummaries(
+  supabase: ServiceClient,
+  clientId: string,
+  mandates: { boxes: string[]; dedicated: PartnerDedicatedFund[] | null },
+): Promise<Result> {
   const loaded = await loadSetupStep(supabase, clientId, "investor_list");
   if (!loaded.ok) return loaded;
   const row = loaded.row;
@@ -33,7 +39,8 @@ export async function publishPushedSummaries(supabase: ServiceClient, clientId: 
     .from("setup_steps")
     .update({
       status: "published",
-      published: investorListForClient(draft),
+      draft: { ...((row.draft ?? {}) as Record<string, unknown>), [PUSHED_BOXES_KEY]: mandates.boxes },
+      published: { ...investorListForClient(draft), ...(mandates.dedicated ? { dedicated: mandates.dedicated } : {}) },
       version,
       published_at: at,
       response: null,

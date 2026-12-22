@@ -4,6 +4,8 @@ import { revalidatePath } from "next/cache";
 import { getAuthContext } from "@/lib/auth";
 import { isServiceRoleConfigured } from "@/lib/env";
 import { createServiceClient } from "@/lib/supabase/admin";
+import { partnerDedicated, readBoxes, type PartnerDedicatedFund } from "@/lib/match/dedicated";
+import { loadDedicated } from "@/lib/match/dedicated-server";
 import { publishPushedSummaries } from "@/lib/match/portal-list-server";
 import { FINALIZED_WITH_PLAN, hasPlanStep } from "@/lib/match/summary/partner";
 import { SUMMARY_MIGRATION, currentFinalization, finalizeMatching, pushAllToClient, reopenMatching, type Finalization } from "@/lib/match/summary/server";
@@ -74,16 +76,21 @@ export async function pushSummariesToClient(clientId: string): Promise<Result<{ 
     const { data: client, error } = await a.supabase.from("clients").select("*").eq("id", a.clientId).maybeSingle();
     if (error) return { ok: false, error: error.message };
     const matchOnly = client?.is_match_only === true;
+    const boxes = matchOnly ? readBoxes(client) : [];
+    let dedicated: PartnerDedicatedFund[] | null = null;
     if (matchOnly) {
       // Refused before anything is marked as pushed.
       const fin = await currentFinalization(a.supabase, a.clientId);
       if (!fin.ok) return fin;
       if (fin.value && hasPlanStep(fin.value.matching)) return { ok: false, error: FINALIZED_WITH_PLAN };
+      const loaded = await loadDedicated(a.supabase, a.clientId, boxes);
+      if (!loaded.ok) return loaded;
+      dedicated = partnerDedicated(loaded.value.funds);
     }
     const done = await pushAllToClient(a.supabase, a.clientId, a.email);
     if (!done.ok) return done;
     if (matchOnly) {
-      const published = await publishPushedSummaries(a.supabase, a.clientId);
+      const published = await publishPushedSummaries(a.supabase, a.clientId, { boxes, dedicated });
       if (!published.ok) return published;
       revalidatePath("/portal", "layout");
     }

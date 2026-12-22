@@ -2,6 +2,7 @@ import { DeskNote } from "@/components/desk/desk-note";
 import Link from "next/link";
 import { ResponseHistory } from "@/components/setup/response-history";
 import { FeedbackReplies } from "@/components/setup/feedback-replies";
+import { DedicatedFunds } from "@/components/setup/dedicated-funds";
 import { ViewerComments } from "@/components/setup/viewer-comments";
 import { InvestorListReview } from "@/app/portal/setup/investor-list/investor-list-review";
 import { SummariesReview } from "@/app/portal/setup/investor-list/summaries-review";
@@ -137,6 +138,7 @@ export default async function InvestorListPage() {
           </p>
         </header>
       )}
+      {visible && matchOnly && list.summaries && list.dedicated ? <DedicatedFunds funds={list.dedicated} /> : null}
       {visible && row && matchOnly && list.summaries ? <ViewerComments step="investor_list" /> : null}
       {visible && row && !matchOnly ? (
         <>

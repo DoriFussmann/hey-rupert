@@ -4,6 +4,8 @@ import { AdminMaterialUpload } from "@/app/admin/clients/[id]/admin-material-upl
 import { MaterialFileList } from "@/app/admin/clients/[id]/company-materials-card";
 import { BuildProfile } from "@/app/admin/clients/[id]/match-only/build-profile";
 import { DetailsForm } from "@/app/admin/clients/[id]/match-only/details-form";
+import { DedicatedPreview } from "@/app/admin/clients/[id]/match-only/dedicated-preview";
+import { MandateBoxes } from "@/app/admin/clients/[id]/match-only/mandate-boxes";
 import { RecordActions } from "@/app/admin/clients/[id]/match-only/record-actions";
 import { ShareWithPartner, type SharedPerson } from "@/app/admin/clients/[id]/match-only/share-with-partner";
 import { ProfileWorkspace } from "@/app/admin/clients/[id]/profile/profile-workspace";
@@ -15,6 +17,8 @@ import { isClaudeConfigured } from "@/lib/anthropic";
 import { isServiceRoleConfigured } from "@/lib/env";
 import { formatDate, formatDateAtTime } from "@/lib/format";
 import RME from "@/lib/match/engine/index.mjs";
+import { DEDICATED_MIGRATION_MISSING, boxesOutdated, readBoxes } from "@/lib/match/dedicated";
+import { loadDedicated } from "@/lib/match/dedicated-server";
 import { loadProfileState } from "@/lib/match/profile-server";
 import { matchPath, type MatchAnswers } from "@/lib/match/shared";
 import { filesSinceBuild, ownSkipText } from "@/lib/match-only";
@@ -76,13 +80,22 @@ export async function MatchOnlyClient({ client }: { client: Client }) {
   const rows = client.setup_steps ?? [];
   const { files } = materialsView(rows.find((row) => row.step === "materials"));
   const list = rows.find((row) => row.step === "investor_list");
-  const [links, loaded, comments, viewers] = await Promise.all([
+  // The boxes are read here, not with the client: they say who the founders are, so they stay off every other page.
+  const savedBoxes = async () => {
+    if (!service) return null;
+    const { data, error } = await service.from("clients").select("*").eq("id", client.id).maybeSingle();
+    if (error || !data) return { boxes: [], missing: false, result: { ok: false as const, error: error?.message ?? "Client not found." } };
+    const boxes = readBoxes(data);
+    return { boxes, missing: !("mandate_boxes" in data), result: await loadDedicated(service, client.id, boxes) };
+  };
+  const [links, loaded, comments, viewers, mandates] = await Promise.all([
     service && files.length > 0 ? adminFileLinks(service, client.id, files) : ({} as Record<string, string>),
     service
       ? loadProfileState(service, client.id)
       : Promise.resolve({ ok: false as const, error: "Service role key is not configured." }),
     listViewerComments(client.id, "investor_list"),
     listClientViewers(client.id),
+    savedBoxes(),
   ]);
   const profile = loaded.ok ? loaded.value : null;
   const website = client.company_website ?? "";
@@ -179,7 +192,25 @@ export async function MatchOnlyClient({ client }: { client: Client }) {
           </div>
         </Part>
 
-        <Part number={3} title="Matching">
+        <Part number={3} title="Dedicated Funds">
+          <div className="px-lg pb-lg">
+            <p className="mb-md text-body-sm text-muted">
+              Funds that back a particular kind of founder or business, whatever the industry. They show as their own group in the published match.
+            </p>
+            {!mandates ? (
+              <p className="text-body-sm text-error">Service role key is not configured.</p>
+            ) : mandates.missing ? (
+              <p role="alert" className="text-body-sm text-warning">{DEDICATED_MIGRATION_MISSING}</p>
+            ) : (
+              <>
+                <MandateBoxes key={mandates.boxes.join("|")} clientId={client.id} saved={mandates.boxes} />
+                <DedicatedPreview boxes={mandates.boxes} result={mandates.result} outdated={boxesOutdated(mandates.boxes, list?.draft, onPortal)} />
+              </>
+            )}
+          </div>
+        </Part>
+
+        <Part number={4} title="Matching">
           <div className="px-lg pb-lg">
             <p className="text-body-sm text-muted">
               {!profile
@@ -208,7 +239,7 @@ export async function MatchOnlyClient({ client }: { client: Client }) {
           </div>
         </Part>
 
-        <Part number={4} title="Share With Partner">
+        <Part number={5} title="Share With Partner">
           <ShareWithPartner
             clientId={client.id}
             company={client.company_name}

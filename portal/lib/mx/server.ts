@@ -1,5 +1,6 @@
 import "server-only";
 
+import { boxSuggestions } from "@/lib/match/dedicated";
 import { selectAll } from "@/lib/match/db-server";
 import { loadProfileState } from "@/lib/match/profile-server";
 import { loadCompanyProfile } from "@/lib/company-profile/server";
@@ -104,7 +105,9 @@ export async function startRun(supabase: ServiceClient, clientId: string, actor:
   const said =
     (Array.isArray(intake?.summary) ? (intake.summary as { topic_id?: string; answer?: string }[]).find((item) => item?.topic_id === MANDATE_TOPIC_ID)?.answer : null) ??
     ((intake?.topic_status as Record<string, { note?: string }> | null)?.[MANDATE_TOPIC_ID]?.note ?? null);
-  const profile = snapshotFromCompanyProfile(company.value.profile, company.value.index, { mandateSuggestions: suggestMandates(said) });
+  // A Matching Only client's boxes, as suggestions too. Best effort: unread, there is just nothing to suggest.
+  const { data: client } = await supabase.from("clients").select("*").eq("id", clientId).maybeSingle();
+  const profile = snapshotFromCompanyProfile(company.value.profile, company.value.index, { mandateSuggestions: boxSuggestions(client, suggestMandates(said)) });
   const { data: version } = await supabase.from("fdb_versions").select("version").eq("status", "published").order("seq", { ascending: false }).limit(1).maybeSingle<{ version: string }>();
   const engine = await engineFor(supabase, clientId);
   // Earlier open runs of this client are superseded (kept, never deleted).
