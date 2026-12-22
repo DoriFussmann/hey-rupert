@@ -23,6 +23,8 @@ import { researchSince } from "@/lib/mx/research";
 import type { ProposedComparable, ResearchedRound } from "@/lib/mx/research";
 import { CONFIG_VERSION, SCORING } from "@/lib/mx/scoring";
 import { UMBRELLA, mandateMatch } from "@/lib/fdb/mandates";
+import { MANDATE_TOPIC_ID } from "@/lib/intake";
+import { suggestMandates } from "@/lib/mx/mandate-suggest";
 
 // The new matching engine's server layer: reads the live profile and the
 // Funds Database, runs the pure steps, and keeps a run's working data in
@@ -97,7 +99,12 @@ export async function startRun(supabase: ServiceClient, clientId: string, actor:
   if (!state.value) return { ok: false, error: "The client has no profile yet. Fill the company profile first." };
   const company = await loadCompanyProfile(supabase, clientId, state.value);
   if (!company.ok) return company;
-  const profile = snapshotFromCompanyProfile(company.value.profile, company.value.index);
+  // Mandate Match: boxes suggested from the founder's own answer to the onboarding topic (never ticked for the admin).
+  const { data: intake } = await supabase.from("intake_interviews").select("summary, topic_status").eq("client_id", clientId).maybeSingle<{ summary: unknown; topic_status: unknown }>();
+  const said =
+    (Array.isArray(intake?.summary) ? (intake.summary as { topic_id?: string; answer?: string }[]).find((item) => item?.topic_id === MANDATE_TOPIC_ID)?.answer : null) ??
+    ((intake?.topic_status as Record<string, { note?: string }> | null)?.[MANDATE_TOPIC_ID]?.note ?? null);
+  const profile = snapshotFromCompanyProfile(company.value.profile, company.value.index, { mandateSuggestions: suggestMandates(said) });
   const { data: version } = await supabase.from("fdb_versions").select("version").eq("status", "published").order("seq", { ascending: false }).limit(1).maybeSingle<{ version: string }>();
   const engine = await engineFor(supabase, clientId);
   // Earlier open runs of this client are superseded (kept, never deleted).
