@@ -24,8 +24,10 @@ import {
 import { signFileLinks } from "@/lib/setup-server";
 import { markStepViewed } from "@/lib/step-views-server";
 import { createServiceClient } from "@/lib/supabase/admin";
+import { redirectMatchOnly } from "@/lib/match-only-portal";
 
 export default async function FramingPage() {
+  await redirectMatchOnly();
   const { client, item, row, viewAs } = await getPortalSetup("framing");
   const visible = Boolean(row && row.version > 0);
   const narrative = asNarrative(row?.published);

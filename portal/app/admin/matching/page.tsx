@@ -2,6 +2,7 @@ import { requireAdmin } from "@/lib/auth";
 import { getAdminClient, listClients } from "@/lib/data";
 import { isServiceRoleConfigured } from "@/lib/env";
 import { findSandboxId } from "@/lib/match/sandbox-server";
+import { MATCH_ONLY_LABEL } from "@/lib/match-only";
 import { asMatchTab } from "@/lib/match/shared";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { ClientPicker } from "@/app/admin/matching/client-picker";
@@ -36,7 +37,9 @@ export default async function MatchingPage({
     .filter((client) => !client.archived_at)
     .map((client) => ({ id: client.id, name: client.company_name }))
     .sort((a, b) => a.name.localeCompare(b.name));
-  const options = testClientId ? [...real, { id: testClientId, name: "Test client (Test Pilot)" }] : real;
+  const matchOnly = new Set(clients.filter((client) => client.is_match_only).map((client) => client.id));
+  const named = real.map((client) => (matchOnly.has(client.id) ? { ...client, name: `${client.name} (${MATCH_ONLY_LABEL})` } : client));
+  const options = testClientId ? [...named, { id: testClientId, name: "Test client (Test Pilot)" }] : named;
 
   return (
     <>
@@ -56,7 +59,7 @@ export default async function MatchingPage({
       ) : null}
       {picked ? (
         <div className="mb-xl">
-          <MatchingSteps key={picked.id} clientId={picked.id} clientName={picked.company_name} />
+          <MatchingSteps key={picked.id} clientId={picked.id} clientName={picked.company_name} matchOnly={picked.is_match_only === true} />
         </div>
       ) : null}
       {picked ? (

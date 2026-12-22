@@ -113,7 +113,7 @@ function summarize(row: ClientRow, sends: Sends, now: Date): NudgeClientSummary 
   };
 }
 
-/** Active clients (not archived, not the Match Sandbox) with their Setup rows and send dates. */
+/** Active clients (not archived, not the Match Sandbox, not Matching Only: they have no steps) with their Setup rows and send dates. */
 async function loadClients(supabase: ServiceClient, clientId?: string) {
   let query = supabase.from("clients").select("*").is("archived_at", null);
   if (clientId) query = query.eq("id", clientId);
@@ -121,7 +121,7 @@ async function loadClients(supabase: ServiceClient, clientId?: string) {
   if (error) return { ok: false as const, error: error.message };
 
   const clients = (data ?? []).filter(
-    (row) => (row as Record<string, unknown>).is_match_sandbox !== true,
+    (row) => (row as Record<string, unknown>).is_match_sandbox !== true && (row as Record<string, unknown>).is_match_only !== true,
   ) as Record<string, unknown>[];
   const ids = clients.map((row) => text(row.id));
   const errors: string[] = [];

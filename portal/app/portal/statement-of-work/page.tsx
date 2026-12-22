@@ -5,8 +5,10 @@ import { showHowItWorks } from "@/lib/how-it-works/tour";
 import { getPortalShell } from "@/lib/data";
 import { isSupabaseConfigured } from "@/lib/env";
 import { isEngagementStage } from "@/lib/types";
+import { redirectMatchOnly } from "@/lib/match-only-portal";
 
 export default async function StatementOfWorkPage() {
+  await redirectMatchOnly();
   const { client, viewAs } = await getPortalShell();
 
   if (

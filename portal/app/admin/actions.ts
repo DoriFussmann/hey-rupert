@@ -77,6 +77,12 @@ import {
   isTestPilotColumnError,
   testPilotEmail,
 } from "@/lib/test-pilot";
+import {
+  MATCH_ONLY_MIGRATION_MISSING,
+  isMatchOnlyColumnError,
+  matchOnlyNames,
+  matchOnlyNotes,
+} from "@/lib/match-only";
 
 const RAISE_STAGES = new Set<string>(["Pre-seed", "Seed", "Series A"]);
 
@@ -88,6 +94,12 @@ export type CreateClientInput = {
   company_website: string;
   /** Internal test client: no setup link, client emails and reminders off. */
   is_test_pilot: boolean;
+  /**
+   * A prospect or partner Rupert only matches (lib/match-only.ts): only the
+   * company name is needed. Counts as a test pilot everywhere, gets no Statement
+   * of Work, no link and no email, and is never linked to its prospect.
+   */
+  is_match_only?: boolean;
   /** Push the Forms SoW template into the portal right after the client is created. */
   push_statement_of_work?: boolean;
   raise_amount: string;
@@ -135,6 +147,7 @@ export type CreateClientResult =
       ok: true;
       clientId: string;
       testPilot: boolean;
+      matchOnly: boolean;
       linked: boolean;
       email: string;
       setupUrl: string | null;
@@ -260,17 +273,24 @@ export async function createClientRecord(
   const access = await requireAdminService();
   if (!access.ok) return access;
 
-  const testPilot = input.is_test_pilot === true;
+  const matchOnly = input.is_match_only === true;
+  const testPilot = matchOnly || input.is_test_pilot === true;
   // A test pilot only needs a company name; the rest gets placeholders.
-  const firstName = input.first_name.trim() || (testPilot ? "Test" : "");
-  const lastName = input.last_name.trim() || (testPilot ? "Pilot" : "");
+  const names = matchOnly ? matchOnlyNames(input.first_name, input.last_name) : null;
+  const firstName = names?.firstName ?? (input.first_name.trim() || (testPilot ? "Test" : ""));
+  const lastName = names?.lastName ?? (input.last_name.trim() || (testPilot ? "Pilot" : ""));
+  const typedEmail = input.email.trim().toLowerCase();
+  // Matching Only always gets the placeholder login; a typed email is kept in the notes (matchOnlyNotes says why).
   const email =
-    input.email.trim().toLowerCase() ||
+    (matchOnly ? "" : typedEmail) ||
     (testPilot ? testPilotEmail(randomUUID().slice(0, 8)) : "");
   const companyName = input.company_name.trim();
   const website = input.company_website.trim();
 
-  if (!firstName || !lastName || !email || !companyName) {
+  if (matchOnly && !companyName) {
+    return { ok: false, error: "The company name is required." };
+  }
+  if (!matchOnly && (!firstName || !lastName || !email || !companyName)) {
     return {
       ok: false,
       error: "First name, last name, email, and company name are required.",
@@ -380,10 +400,12 @@ export async function createClientRecord(
     raise_stage: raiseStage,
     vertical: blankToNull(input.vertical),
     geography: blankToNull(input.geography),
-    admin_notes: blankToNull(input.admin_notes),
+    admin_notes: blankToNull(matchOnly ? matchOnlyNotes(input.admin_notes, typedEmail) : input.admin_notes),
     ...(website ? { company_website: website } : {}),
-    stage: "sow",
+    // Matching and the portal's Investor Matching page need Setup open.
+    stage: matchOnly ? "setup" : "sow",
     ...(testPilot ? { is_test_pilot: true, emails_paused: true } : {}),
+    ...(matchOnly ? { is_match_only: true } : {}),
   });
 
   if (insertError) {
@@ -392,9 +414,11 @@ export async function createClientRecord(
     }
     return {
       ok: false,
-      error: isTestPilotColumnError(insertError.message)
-        ? TEST_PILOT_MIGRATION_MISSING
-        : insertError.message,
+      error: isMatchOnlyColumnError(insertError.message)
+        ? MATCH_ONLY_MIGRATION_MISSING
+        : isTestPilotColumnError(insertError.message)
+          ? TEST_PILOT_MIGRATION_MISSING
+          : insertError.message,
     };
   }
 
@@ -443,12 +467,13 @@ export async function createClientRecord(
   }
 
   let sow: { ok: true } | { ok: false; error: string } | undefined;
-  if (input.push_statement_of_work) {
+  if (input.push_statement_of_work && !matchOnly) {
     const pushed = await sendDefaultStatementOfWork(userId);
     sow = pushed.ok ? { ok: true } : { ok: false, error: pushed.error };
   }
 
-  // A prospect who booked a call with this email is now this client.
+  // A prospect who booked a call with this email is now this client. Not a Matching
+  // Only one: its prospect stays in the pipeline, not converted.
   if (!testPilot) {
     await linkProspectToClient(supabase, email, userId);
     // Their notes move to the client, and the standard nudge is set for a week out.
@@ -460,6 +485,7 @@ export async function createClientRecord(
     ok: true,
     clientId: userId,
     testPilot,
+    matchOnly,
     linked: Boolean(existingUser),
     email,
     setupUrl,

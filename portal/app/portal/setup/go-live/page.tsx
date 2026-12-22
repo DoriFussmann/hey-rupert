@@ -5,10 +5,12 @@ import { getPortalSetup } from "@/lib/portal-setup";
 import { isServiceRoleConfigured } from "@/lib/env";
 import { loadLaunchConfirmation, loadLiveState } from "@/lib/outreach/live-server";
 import { createServiceClient } from "@/lib/supabase/admin";
+import { redirectMatchOnly } from "@/lib/match-only-portal";
 
 export const dynamic = "force-dynamic";
 
 export default async function GoLivePage() {
+  await redirectMatchOnly();
   const { client, viewAs } = await getPortalSetup();
   const loaded = client?.id && isServiceRoleConfigured() ? await loadLiveState(createServiceClient(), client.id) : null;
   const state = loaded?.ok ? loaded.value : null;

@@ -10,8 +10,10 @@ import { EmailCopyReview } from "@/app/portal/setup/email-copy/email-copy-review
 import type { ClientCoreEmail } from "@/app/portal/setup/email-copy/typed-copy-review";
 import { getPortalSetup } from "@/lib/portal-setup";
 import { asEmailCopy, asInvestorList, questionsOf, tierCounts } from "@/lib/setup";
+import { redirectMatchOnly } from "@/lib/match-only-portal";
 
 export default async function EmailCopyPage() {
+  await redirectMatchOnly();
   const { client, item, row, viewAs } = await getPortalSetup("email_copy");
   const visible = Boolean(row && row.version > 0);
   const copy = asEmailCopy(row?.published);

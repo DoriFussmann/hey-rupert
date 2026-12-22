@@ -36,7 +36,9 @@ export async function ViewerComments({ step }: { step: ViewerCommentStep }) {
       <p className="mt-xs text-body-sm text-muted">
         {viewer
           ? `Your comments go to Rupert and are shown to ${company} on this page, under your name. They don't confirm or change anything.`
-          : "Left by the people you asked us to add as viewers. Rupert sees them too."}
+          : client.is_match_only
+            ? "Left by the people this portal is shared with."
+            : "Left by the people you asked us to add as viewers. Rupert sees them too."}
       </p>
       {comments.length > 0 ? (
         <ol className="mt-md space-y-md">

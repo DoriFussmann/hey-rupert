@@ -77,6 +77,8 @@ export type Client = {
   emails_paused?: boolean;
   /** Internal test client: client steps can be completed from the admin page. */
   is_test_pilot?: boolean;
+  /** A prospect or partner Rupert only matches (lib/match-only.ts). Also a test pilot. */
+  is_match_only?: boolean;
   /** The hidden Match Sandbox company (Fund Database → Match Sandbox). */
   is_match_sandbox?: boolean;
   /** When the client first moved to Live (null for clients live before it was recorded). */

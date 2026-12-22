@@ -41,10 +41,10 @@ const emptyTeamRow: TeamRow = { first_name: "", last_name: "", email: "" };
 
 type Created = {
   clientId: string;
-  testPilot: boolean;
+  matchOnly: boolean;
   linked: boolean;
   email: string;
-  /** Set-password details; none for a test pilot client. */
+  /** Set-password details; none for a Matching Only client. */
   setup: SetupLinkDetails | null;
   subject: string;
   sow: { ok: true } | { ok: false; error: string } | null;
@@ -112,7 +112,7 @@ export function AddClientButton({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [form, setForm] = useState(emptyForm);
-  const [testPilot, setTestPilot] = useState(false);
+  const [matchOnly, setMatchOnly] = useState(false);
   const [pushSow, setPushSow] = useState(true);
   const [created, setCreated] = useState<Created | null>(null);
   const [emailDraft, setEmailDraft] = useState("");
@@ -158,7 +158,7 @@ export function AddClientButton({
 
   function resetAll() {
     setForm({ ...emptyForm, ...initial });
-    setTestPilot(false);
+    setMatchOnly(false);
     setPushSow(true);
     setCreated(null);
     setEmailDraft("");
@@ -184,9 +184,10 @@ export function AddClientButton({
     try {
       const result = await createClientRecord({
         ...form,
-        is_test_pilot: testPilot,
-        push_statement_of_work: pushSow,
-        team: testPilot ? [] : team,
+        is_test_pilot: false,
+        is_match_only: matchOnly,
+        push_statement_of_work: pushSow && !matchOnly,
+        team: matchOnly ? [] : team,
       });
 
       if (!result.ok) {
@@ -206,7 +207,7 @@ export function AddClientButton({
           : null;
       setCreated({
         clientId: result.clientId,
-        testPilot: result.testPilot,
+        matchOnly: result.matchOnly,
         linked: result.linked,
         email: result.email,
         setup,
@@ -240,7 +241,7 @@ export function AddClientButton({
     }
   }
 
-  const required = !testPilot;
+  const required = !matchOnly;
 
   return (
     <>
@@ -278,8 +279,8 @@ export function AddClientButton({
                 </p>
                 <h2 id={titleId} className="mt-sm text-h3">
                   {created
-                    ? created.testPilot
-                      ? "Test Pilot Client Created"
+                    ? created.matchOnly
+                      ? "Matching Only Client Created"
                       : "New Client & Portal Created"
                     : "Add Client"}
                 </h2>
@@ -297,15 +298,15 @@ export function AddClientButton({
               <div className="flex flex-1 flex-col overflow-hidden">
                 <div className="grid flex-1 content-start gap-lg overflow-y-auto px-lg py-lg">
                   <p role="status" className="text-body-sm text-success">
-                    {created.testPilot
-                      ? "Test pilot client created. Client emails and reminders are off. Run the steps from the client page."
+                    {created.matchOnly
+                      ? "Client created. Next: open the client page, upload their deck or data pack, build the profile, then run the matching. Nothing is sent to them."
                       : `${
                           created.linked
                             ? "Linked to the login that already existed for this email."
                             : "Client and portal login created."
                         } Send them the link below to set their password.`}
                   </p>
-                  <SowPushStatus clientId={created.clientId} sow={created.sow} />
+                  {created.matchOnly ? null : <SowPushStatus clientId={created.clientId} sow={created.sow} />}
                   {created.setup && created.people.some((person) => person.role === "viewer" && person.setupUrl) ? (
                     <TeamWelcome
                       clientId={created.clientId}
@@ -362,7 +363,7 @@ export function AddClientButton({
                 className="flex flex-1 flex-col overflow-hidden"
               >
                 <div className="grid flex-1 content-start gap-lg overflow-y-auto px-lg py-lg sm:grid-cols-2">
-                  {!initial && !testPilot && choices.length > 0 ? (
+                  {!initial && choices.length > 0 ? (
                     <div className="sm:col-span-2">
                       <label className={labelClass}>
                         Start from a prospect
@@ -378,10 +379,28 @@ export function AddClientButton({
                       {picked ? (
                         <p className="mt-xs text-body-sm text-muted">
                           Filled from {picked.source}. Check each field before you add the client.
+                          {matchOnly ? " The prospect stays in your pipeline as it is." : ""}
                         </p>
                       ) : null}
                     </div>
                   ) : null}
+                  <label className="flex items-start gap-sm rounded-card border border-border bg-background px-md py-md sm:col-span-2">
+                    <input
+                      type="checkbox"
+                      className="mt-xs h-4 w-4 shrink-0 accent-primary"
+                      checked={matchOnly}
+                      onChange={(event) => setMatchOnly(event.target.checked)}
+                    />
+                    <span>
+                      <span className="block text-body-sm text-heading">Matching Only</span>
+                      <span className="mt-xs block text-body-sm text-muted">
+                        A prospect or partner you only want to match. Upload their deck or data
+                        pack on the client page and run matching. No emails, no documents, no
+                        invoice.
+                      </span>
+                    </span>
+                  </label>
+                  {matchOnly ? null : (
                   <label className="flex items-start gap-sm rounded-card border border-border bg-background px-md py-md sm:col-span-2">
                     <input
                       type="checkbox"
@@ -399,26 +418,11 @@ export function AddClientButton({
                       </span>
                     </span>
                   </label>
-                  <label className="flex items-start gap-sm rounded-card border border-border bg-background px-md py-md sm:col-span-2">
-                    <input
-                      type="checkbox"
-                      className="mt-xs h-4 w-4 shrink-0 accent-primary"
-                      checked={testPilot}
-                      onChange={(event) => setTestPilot(event.target.checked)}
-                    />
-                    <span>
-                      <span className="block text-body-sm text-heading">Test pilot</span>
-                      <span className="mt-xs block text-body-sm text-muted">
-                        An internal test client. You complete the client&apos;s steps from the
-                        client page, with content filled in from the company website. No
-                        emails, no reminders, no invoice.
-                      </span>
-                    </span>
-                  </label>
+                  )}
                   <p className="text-body-sm text-muted sm:col-span-2">
                     <span className="text-error">*</span> Required.
-                    {testPilot
-                      ? " Name and email are optional for a test pilot."
+                    {matchOnly
+                      ? " Only the company name is needed. Add the website too if you can."
                       : " A set-password link is created for the client."}
                   </p>
                   <label className={labelClass}>
@@ -454,11 +458,16 @@ export function AddClientButton({
                       value={form.email}
                       onChange={update("email")}
                       required={required}
-                      placeholder={testPilot ? "Optional: a placeholder login is used" : undefined}
+                      placeholder={matchOnly ? "Optional" : undefined}
                     />
+                    {matchOnly ? (
+                      <span className="mt-xs block text-body-sm normal-case tracking-normal text-muted">
+                        Kept in the notes. They get no login and no email.
+                      </span>
+                    ) : null}
                   </label>
 
-                  {!testPilot ? (
+                  {!matchOnly ? (
                     <div className="grid gap-sm rounded-card border border-border bg-background px-md py-md sm:col-span-2">
                       <div>
                         <p className="text-body-sm text-heading">Additional people</p>
@@ -545,8 +554,8 @@ export function AddClientButton({
                       inputMode="url"
                     />
                     <span className="mt-xs block text-body-sm normal-case tracking-normal text-muted">
-                      {testPilot
-                        ? "Recommended: the test intake and materials are written from this site."
+                      {matchOnly
+                        ? "Recommended: the profile is built from this site and the files."
                         : "Used by the intake and matching."}
                     </span>
                   </label>
@@ -620,7 +629,7 @@ export function AddClientButton({
                     Cancel
                   </button>
                   <button type="submit" disabled={pending} className={primaryButton}>
-                    {pending ? "Adding..." : testPilot ? "Add Test Pilot" : "Add Client"}
+                    {pending ? "Adding..." : matchOnly ? "Add Matching Only" : "Add Client"}
                   </button>
                 </div>
               </form>

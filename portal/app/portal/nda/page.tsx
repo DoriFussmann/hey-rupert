@@ -10,8 +10,10 @@ import {
 } from "@/lib/data";
 import { isSupabaseConfigured } from "@/lib/env";
 import { isKickoffReady } from "@/lib/service-order";
+import { redirectMatchOnly } from "@/lib/match-only-portal";
 
 export default async function NdaPage() {
+  await redirectMatchOnly();
   const { client, viewAs } = await getPortalShell();
 
   if (isSupabaseConfigured() && client && !client.sow_confirmed_at) {

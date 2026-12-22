@@ -2,6 +2,7 @@
 import { loadPart } from "@/app/admin/matching/load-part";
 import { askConfirm } from "@/components/confirm-dialog";
 
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { DryMatch } from "@/app/admin/matching/dry-match";
 import { CompetitiveLandscape } from "@/app/admin/matching/landscape";
@@ -156,9 +157,12 @@ function Steps({
 export function MatchingSteps({
   clientId,
   clientName,
+  matchOnly = false,
 }: {
   clientId: string;
   clientName: string;
+  /** A Matching Only company: the profile is built on its page, and Push goes straight to its portal. */
+  matchOnly?: boolean;
 }) {
   const [fin, setFin] = useState<Finalization | null | undefined>(undefined);
   const [planConfirmed, setPlanConfirmed] = useState(false);
@@ -240,6 +244,14 @@ export function MatchingSteps({
             <p className="text-heading">Building the company profile from the confirmed intake and the Company Brief…</p>
             <p className="mt-xs text-muted">The first time only. It takes about a minute; then Step 1 opens.</p>
           </>
+        ) : profile === "no_intake" && matchOnly ? (
+          <p className="text-muted">
+            Matching opens once the company profile is built.{" "}
+            <Link prefetch={false} href={`/admin/clients/${clientId}`} className="text-primary underline hover:text-primary-hover">
+              Upload the files and build it
+            </Link>
+            .
+          </p>
         ) : profile === "no_intake" ? (
           <p className="text-muted">Matching opens once the client confirms the intake: the company profile is built from it.</p>
         ) : (
@@ -305,7 +317,11 @@ export function MatchingSteps({
       {fin.peers ? <SummaryView summary={fin.peers} /> : null}
       <div className="flex flex-wrap items-center justify-end gap-md">
         <p className="mr-auto text-body-sm text-secondary">
-          {pushed
+          {matchOnly
+            ? pushed
+              ? "✓ The matching is on this company's portal. Pushing again replaces it."
+              : "Push to Client puts the matching on this company's portal. No email is sent."
+            : pushed
             ? "✓ Both summaries are on the client page. Pushing again replaces them."
             : `Push to Client sends ${fin.landscape || fin.peers ? "the summaries" : "the summary"} to the client page (not the client's portal yet).`}
         </p>

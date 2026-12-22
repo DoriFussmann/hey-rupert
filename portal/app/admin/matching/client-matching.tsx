@@ -214,6 +214,7 @@ export async function ClientMatching({
         pushBlocked={pushBlocked}
         planFunds={planned ? planned.size : null}
         sandbox={sandbox}
+        matchOnly={client.is_match_only === true}
         settings={state.value?.settings ?? null}
         hidden={hiddenList}
       />

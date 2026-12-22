@@ -167,6 +167,7 @@ function asClient(row: Record<string, unknown>): Client {
       row.archived_at != null ? String(row.archived_at) : null,
     emails_paused: row.emails_paused === true,
     is_test_pilot: row.is_test_pilot === true,
+    is_match_only: row.is_match_only === true,
     is_match_sandbox: row.is_match_sandbox === true,
     live_at: row.live_at != null ? String(row.live_at) : null,
     last_activity_at: String(row.last_activity_at ?? createdAt),

@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { getAuthContext } from "@/lib/auth";
 import { isServiceRoleConfigured } from "@/lib/env";
 import { createServiceClient } from "@/lib/supabase/admin";
+import { publishPushedSummaries } from "@/lib/match/portal-list-server";
 import { SUMMARY_MIGRATION, currentFinalization, finalizeMatching, pushAllToClient, reopenMatching, type Finalization } from "@/lib/match/summary/server";
 
 type Result<T> = ({ ok: true } & T) | { ok: false; error: string };
@@ -61,13 +62,23 @@ export async function reopenTheMatching(clientId: string): Promise<Result<{ fina
   }
 }
 
-/** Push to Client: both summaries go to the client's admin page (not the portal). */
+/**
+ * Push to Client: both summaries go to the client's admin page (not the portal).
+ * A Matching Only company has no step to send them from: they go on its portal, with no email.
+ */
 export async function pushSummariesToClient(clientId: string): Promise<Result<{ finalization: Finalization | null }>> {
   const a = await access(clientId);
   if (!a.ok) return a;
   try {
     const done = await pushAllToClient(a.supabase, a.clientId, a.email);
     if (!done.ok) return done;
+    const { data: client, error } = await a.supabase.from("clients").select("*").eq("id", a.clientId).maybeSingle();
+    if (error) return { ok: false, error: error.message };
+    if (client?.is_match_only === true) {
+      const published = await publishPushedSummaries(a.supabase, a.clientId);
+      if (!published.ok) return published;
+      revalidatePath("/portal", "layout");
+    }
     revalidatePath(`/admin/clients/${a.clientId}`);
     return await state(a.supabase, a.clientId);
   } catch (err) {

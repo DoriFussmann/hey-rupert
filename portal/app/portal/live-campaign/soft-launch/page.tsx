@@ -5,6 +5,7 @@ import { isSupabaseConfigured } from "@/lib/env";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { loadSoftLaunchStory } from "@/lib/outreach/soft-launch-story-server";
 import { SoftLaunchStoryView } from "@/components/soft-launch-story";
+import { redirectMatchOnly } from "@/lib/match-only-portal";
 
 export const dynamic = "force-dynamic";
 
@@ -13,6 +14,7 @@ const note = "max-w-prose rounded-card border border-border bg-surface px-lg py-
 // The client's Soft Launch Summary (CEO 2026-12-15). Open once Rupert releases the summary; Rupert,
 // viewing as the client, sees it as soon as the 10 sending days are done (a preview).
 export default async function SoftLaunchSummaryPage() {
+  await redirectMatchOnly();
   const [client, { viewAs }] = await Promise.all([getPortalClient(), getPortalSetup()]);
   const back = (
     <Link prefetch={false} href="/portal/live-campaign" className="text-body-sm text-primary underline underline-offset-2 hover:text-primary-hover">

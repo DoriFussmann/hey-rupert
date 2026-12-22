@@ -25,10 +25,10 @@ async function requireAdmin(clientId: string) {
   if (!isServiceRoleConfigured()) return { ok: false as const, error: "Service role key is not configured." };
   if (!UUID.test(String(clientId ?? ""))) return { ok: false as const, error: "Unknown client." };
   const supabase = createServiceClient();
-  const { data, error } = await supabase.from("clients").select("id").eq("id", clientId).maybeSingle();
+  const { data, error } = await supabase.from("clients").select("*").eq("id", clientId).maybeSingle();
   if (error) return { ok: false as const, error: error.message };
   if (!data) return { ok: false as const, error: "Client not found." };
-  return { ok: true as const, supabase };
+  return { ok: true as const, supabase, matchOnly: data.is_match_only === true };
 }
 
 /**
@@ -79,7 +79,8 @@ export async function registerAdminMaterialFile(
     "admin",
   );
   if (!attached.ok) return attached;
-  await recordMaterialFile(access.supabase, clientId, attached.file, "admin");
+  // A Matching Only company has no Desk.
+  if (!access.matchOnly) await recordMaterialFile(access.supabase, clientId, attached.file, "admin");
   revalidatePath(`/admin/clients/${clientId}`);
   revalidatePath("/portal", "layout");
   return { ok: true, file: attached.file };

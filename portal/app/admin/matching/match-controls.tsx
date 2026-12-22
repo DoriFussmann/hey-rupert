@@ -25,6 +25,7 @@ export function MatchControls({
   pushBlocked,
   planFunds,
   sandbox,
+  matchOnly = false,
   settings,
   hidden,
 }: {
@@ -37,6 +38,8 @@ export function MatchControls({
   /** Funds in the confirmed campaign plan, or null without one. */
   planFunds: number | null;
   sandbox: boolean;
+  /** A Matching Only company: Push publishes on its portal, like the test client's. */
+  matchOnly?: boolean;
   settings: MatchSettings | null;
   hidden: HiddenFund[];
 }) {
@@ -64,13 +67,15 @@ export function MatchControls({
 
   async function push() {
     if (!runId) return;
-    const question = sandbox
+    const question = matchOnly
+      ? "Publish the campaign plan on this company's portal? No email is sent."
+      : sandbox
       ? "Publish the campaign plan on the test client's own portal? No email is sent."
       : "Put the campaign plan's funds on the client's page as a draft? The client sees nothing until you send it from the client page. It replaces the draft list there.";
     if (!(await askConfirm(question))) return;
     void act("Pushing the investor list…", () => pushRunToClient(clientId, runId), (result) =>
       result.sandbox
-        ? `${n(result.funds)} funds are on the test client's portal.`
+        ? `${n(result.funds)} funds are on ${matchOnly ? "this company's" : "the test client's"} portal.`
         : `${n(result.funds)} funds are on the client's page as a draft (Investor Matching). The client sees nothing yet.`,
     );
   }
@@ -118,7 +123,9 @@ export function MatchControls({
         </div>
         <p className="mt-xs text-body-sm text-muted">
           {pushBlocked ??
-            `Push to client puts the confirmed campaign plan (${n(planFunds ?? 0)} funds) on the client's page as a draft. Nothing outside the plan is sent.`}
+            (matchOnly
+              ? `Push to Client puts the confirmed campaign plan (${n(planFunds ?? 0)} funds) on this company's portal. No email is sent.`
+              : `Push to client puts the confirmed campaign plan (${n(planFunds ?? 0)} funds) on the client's page as a draft. Nothing outside the plan is sent.`)}
         </p>
 
       </section>

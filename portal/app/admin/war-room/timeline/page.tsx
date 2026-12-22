@@ -9,7 +9,7 @@ import {
 } from "@/lib/timeline";
 
 export default async function TimelinePage() {
-  const clients = (await listClients()).filter((client) => !client.archived_at);
+  const clients = (await listClients()).filter((client) => !client.archived_at && !client.is_match_only);
   const now = new Date();
 
   const rows = clients

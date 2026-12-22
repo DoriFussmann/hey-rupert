@@ -5,8 +5,10 @@ import { TurnBanner } from "@/components/setup/turn-banner";
 import { formatDate } from "@/lib/format";
 import { getPortalSetup } from "@/lib/portal-setup";
 import { SETUP_TOTAL, isSetupOpen } from "@/lib/setup";
+import { redirectMatchOnly } from "@/lib/match-only-portal";
 
 export default async function SetupPage() {
+  await redirectMatchOnly();
   const { client, items } = await getPortalSetup();
   const open = isSetupOpen(client?.stage);
   const complete = items.filter((item) => item.status === "done").length;

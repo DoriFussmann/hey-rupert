@@ -38,7 +38,14 @@ export async function uploadAdminMaterial(clientId: string, file: File): Promise
  * the founder emailed). They join the client's own files, so Re-analyze all
  * picks them up, and the client sees them under Company Files.
  */
-export function AdminMaterialUpload({ clientId }: { clientId: string }) {
+export function AdminMaterialUpload({
+  clientId,
+  useThem = "Re-analyze all to use",
+}: {
+  clientId: string;
+  /** What makes the AI read a new file, as in "Re-analyze all to use it." */
+  useThem?: string;
+}) {
   const router = useRouter();
   const input = useRef<HTMLInputElement>(null);
   const [progress, setProgress] = useState<string | null>(null);
@@ -67,7 +74,7 @@ export function AdminMaterialUpload({ clientId }: { clientId: string }) {
     setNotice(
       errors.length > 0
         ? { kind: "error", text: [added > 0 ? `${added} added.` : "", ...errors].filter(Boolean).join(" ") }
-        : { kind: "ok", text: `${added} file${added === 1 ? "" : "s"} added. Re-analyze all to use ${added === 1 ? "it" : "them"}.` },
+        : { kind: "ok", text: `${added} file${added === 1 ? "" : "s"} added. ${useThem} ${added === 1 ? "it" : "them"}.` },
     );
   }
 

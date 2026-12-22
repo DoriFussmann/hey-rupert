@@ -9,11 +9,13 @@ import { isServiceRoleConfigured } from "@/lib/env";
 import { formatDateAtTime } from "@/lib/format";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { ReplyForm } from "./reply-form";
+import { redirectMatchOnly } from "@/lib/match-only-portal";
 
 export const metadata = { title: "The Desk" };
 
 /** One item on the client's Desk: what was asked, every answer, and the reply box. */
 export default async function DeskItemPage({ params }: { params: { itemId: string } }) {
+  await redirectMatchOnly();
   const { client, viewAs } = await getPortalShell();
   if (!client || !isServiceRoleConfigured() || !isDeskId(params.itemId)) notFound();
 

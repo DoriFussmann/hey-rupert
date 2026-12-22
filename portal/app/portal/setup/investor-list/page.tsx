@@ -12,6 +12,7 @@ import { formatDate } from "@/lib/format";
 import { adminFirstName } from "@/lib/investor-list-email";
 import { loadDealsDeck } from "@/lib/match/deals/server";
 import { loadProfileState } from "@/lib/match/profile-server";
+import { isMatchOnly } from "@/lib/match-only";
 import { getPortalSetup } from "@/lib/portal-setup";
 import { asInvestorList, fitTiersFor, investorListIntro, questionsOf } from "@/lib/setup";
 import { createServiceClient } from "@/lib/supabase/admin";
@@ -55,14 +56,17 @@ export default async function InvestorListPage() {
       })
     : "";
 
+  // Theirs to read: nothing to confirm, no emails to come.
+  const matchOnly = isMatchOnly(client);
+
   return (
     <>
       <p className="mb-md">
         <Link prefetch={false}
-          href="/portal/setup"
+          href={matchOnly ? "/portal" : "/portal/setup"}
           className="inline-flex min-h-[44px] items-center text-body text-primary underline"
         >
-          Setup
+          {matchOnly ? "Portal Home" : "Setup"}
         </Link>
       </p>
       {row?.status === "confirmed" ? (
@@ -97,6 +101,7 @@ export default async function InvestorListPage() {
           adminNote={list.admin_note}
           questions={questionsOf(row)}
           readOnly={viewAs}
+          matchOnly={matchOnly}
         />
       ) : visible && row ? (
         <InvestorListReview
@@ -116,6 +121,13 @@ export default async function InvestorListPage() {
           intro={intro}
           readOnly={viewAs}
         />
+      ) : matchOnly ? (
+        <header>
+          <h1 className="text-h1 text-heading">Investor Matching</h1>
+          <p className="mt-sm text-body text-secondary">
+            The matching for {company} isn&apos;t ready yet. It will show here once it is.
+          </p>
+        </header>
       ) : (
         <header>
           <h1 className="text-h1 text-heading">Your Investor List</h1>
@@ -125,14 +137,15 @@ export default async function InvestorListPage() {
           </p>
         </header>
       )}
-      {visible && row ? (
+      {visible && row && matchOnly ? <ViewerComments step="investor_list" /> : null}
+      {visible && row && !matchOnly ? (
         <>
           <FeedbackReplies step="investor_list" />
           <ViewerComments step="investor_list" />
           <ResponseHistory history={row.history} currentVersion={row.version} />
         </>
       ) : null}
-      <DeskNote step="investor_list" />
+      {matchOnly ? null : <DeskNote step="investor_list" />}
     </>
   );
 }

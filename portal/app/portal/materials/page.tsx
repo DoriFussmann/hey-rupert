@@ -4,6 +4,8 @@ import { TurnBanner } from "@/components/setup/turn-banner";
 import { MaterialsWorkspace } from "@/app/portal/materials/materials-workspace";
 import { formatDateAtTime } from "@/lib/format";
 import { getPortalView } from "@/lib/data";
+import { MatchOnlyFiles } from "@/app/portal/materials/match-only-files";
+import { isMatchOnly } from "@/lib/match-only";
 import { asMaterials } from "@/lib/setup";
 import { isServiceRoleConfigured } from "@/lib/env";
 import { createServiceClient } from "@/lib/supabase/admin";
@@ -13,6 +15,7 @@ import { loadMaterialFields } from "@/lib/material-fields-server";
 
 export default async function MaterialsPage() {
   const { client, viewAs } = await getPortalView();
+  if (client && isMatchOnly(client)) return <MatchOnlyFiles client={client} />;
   const open = Boolean(client?.intake_completed_at);
   const row = client?.setup_steps?.find((item) => item.step === "materials") ?? null;
   const submitted = row?.status === "submitted";
