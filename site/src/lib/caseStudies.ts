@@ -46,9 +46,9 @@ export const caseStudies: CaseStudy[] = [
     name: "Snout",
     role: "Fractional CFO",
     logo: caseLogo("snout.png"),
-    body: "Fractional CFO on Snout's $100M financing round.",
+    body: "Fractional CFO on Snout's financing of over $110M: a $100M facility and a $10M Series A.",
     href: "https://www.crowdfundinsider.com/2026/02/259184-pet-care-financing-startup-snout-lands-100m-facility-raises-10m-series-a/",
-    linkLabel: "$100M financing round",
+    linkLabel: "financing of over $110M",
   },
   {
     name: "Cornell Tech",

@@ -72,6 +72,14 @@ const monthly = [
   },
 ];
 
+// Track record: the home page's total and the Case Studies page's raises. Change them there too.
+const record = [
+  { value: "Over $250m", label: "Raised by companies Rupert's founder worked with as fractional CFO or advisor" },
+  { value: "5 raises", label: "Published case by case, all closed in 2025 and 2026" },
+  { value: "$500K to $110M+", label: "From a pre-seed round to a growth financing" },
+  { value: "3 to 6 months", label: "From start to close, in each of the five" },
+];
+
 const comparison = [
   {
     model: "Success-fee advisor or placement agent",
@@ -289,6 +297,30 @@ const jsonLd: Record<string, unknown>[] = [
           </tbody>
         </table>
       </div>
+    </section>
+
+    <section class="site-wrap section-block rule" aria-labelledby="record-heading">
+      <p class="type-label">Track record</p>
+      <h2 id="record-heading" class="type-h2 mt-md">Raises that closed.</h2>
+      <p class="type-body mt-md max-w-prose">
+        Rupert is run by its founder, <a href={sitePath("/about/")}>Dori Fussmann</a>,
+        a former investment banker and the founder and former CEO of The Vets.
+        Rupert, launched in 2026, is the name his fundraising work now runs
+        under.
+      </p>
+      <ul class="glance-grid mt-2xl" aria-label="Track record at a glance">
+        {
+          record.map((item) => (
+            <li class="experience-card experience-card--compact">
+              <p class="experience-card__value">{item.value}</p>
+              <p class="type-h4">{item.label}</p>
+            </li>
+          ))
+        }
+      </ul>
+      <p class="mt-xl">
+        <a class="btn-quiet" href={sitePath("/case-studies/")}>See the track record</a>
+      </p>
     </section>
 
     <section class="site-wrap section-block rule" aria-labelledby="fit-heading">

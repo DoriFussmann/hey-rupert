@@ -135,7 +135,7 @@ The database covers over 10,000 funds including non-US funds, and investor match
 
 Every email is written for the specific investor, not mass-distributed. The month-to-month structure means you are not locked into a long engagement if the right lead investor commits early—you can stop outreach the moment you have what you need. Because outreach runs from your inbox and relationships stay yours, you retain full control of the process alongside running the company.
 
-Two additional published case studies are worth noting. A 5% success fee on a $10M raise is $500,000 —which puts the flat-fee model's cost advantage in concrete terms at that scale. Rupert's published case studies include a $10M Series A for a US sustainable-finance company, closed in four months end to end—including two months of company reorganization before outreach began—and a $100M Series B for a US FinTech company, closed in three months with approximately 25 investors targeted. Both clients are anonymous at their request. No meeting rates, response rates, or success rates are claimed beyond the published case studies.
+Two additional published case studies are worth noting. A 5% success fee on a $10M raise is $500,000 —which puts the flat-fee model's cost advantage in concrete terms at that scale. Rupert's published case studies include a $10M Series A for a US sustainable-finance company, closed in four months end to end—including two months of company reorganization before outreach began—and a $100M financing facility for a US FinTech company, closed in three months with approximately 25 investors targeted. Both clients are anonymous at their request. No meeting rates, response rates, or success rates are claimed beyond the published case studies.
 
 ---
 
