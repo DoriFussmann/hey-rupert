@@ -735,3 +735,7 @@ The entry above was a misread. CEO: remove the filter; "action is the proof". A 
 - **Alternatives rejected:** a seven-column month (two always-empty columns); a stored snapshot (not needed at three clients; the same open item as the Overview's).
 - **Ideas offered (2026-12-22), waiting for a CEO go:** an email from the Send Day Guard on a return day nobody resumed; the client's own month on Live Campaign in place of Next 5 Sending Days.
 
+## 2026-12-23 — Instantly panel, made plain
+- **Decided (CEO):** the editor shows clearly whether it is saved; under it "Push to Instantly" (no "…") and "Compare With Instantly"; below them only Instantly's emails, by campaign tab like the editor's, as they look. No Rupert column, no second format.
+- **Decided (Claude):** Push does its own comparison (one click, one confirmation), so "compare first" is never a precondition; each Instantly email carries a chip naming whether and how it differs from the one above; the word-by-word diff stays only in Weekly Readiness.
+

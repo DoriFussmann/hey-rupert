@@ -30,6 +30,8 @@ import {
 } from "@/lib/setup";
 
 type Pending = null | "save" | "draft" | "send" | "push";
+/** Where the draft stands: all saved, a change waiting to be saved, being saved now, or a save that failed. */
+export type DraftSaveState = "saved" | "unsaved" | "saving" | "failed";
 /** Email Copy's three ways to push (CEO, 2026-12-23). */
 type PushChoice = "confirm" | "fyi" | "silent";
 const CHOICES: { key: PushChoice; label: string; detail: string }[] = [
@@ -97,6 +99,8 @@ export function DocumentStep({
   sendHint,
   autoSave = false,
   confirmChoice = false,
+  onSaveState,
+  saveRef,
 }: {
   clientId: string;
   step: SetupDocumentStep;
@@ -126,6 +130,10 @@ export function DocumentStep({
   autoSave?: boolean;
   /** Email Copy: one push, three choices (email + confirm, email as FYI, no email). */
   confirmChoice?: boolean;
+  /** Told whenever the draft's save state changes, so the editor itself can show it. */
+  onSaveState?: (state: DraftSaveState) => void;
+  /** Set to "save the draft now", for a Save button beside the editor. */
+  saveRef?: React.MutableRefObject<(() => void) | null>;
 }) {
   const router = useRouter();
   const [email, setEmail] = useState<ClientEmailDraft>(initialEmail);
@@ -190,6 +198,19 @@ export function DocumentStep({
     // `fullDraft` and `markSaved` are this render's: exactly the version `fullKey` names.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoSave, unsaved, busy, pending, fullKey, auto, clientId, step]);
+
+  const saveState: DraftSaveState = !unsaved ? "saved" : auto === "saving" || pending === "save" ? "saving" : auto === "failed" ? "failed" : "unsaved";
+  useEffect(() => {
+    onSaveState?.(saveState);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [saveState]);
+  useEffect(() => {
+    if (!saveRef) return;
+    saveRef.current = () => void onSave();
+    return () => {
+      saveRef.current = null;
+    };
+  });
 
   // Leaving with a change not saved yet asks first.
   useEffect(() => {

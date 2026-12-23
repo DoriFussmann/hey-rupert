@@ -40,7 +40,7 @@ function DiffText({ lines, side }: { lines: DiffLine[]; side: "left" | "right" }
 }
 
 /** A body as it looks (sanitised: basic formatting tags only, no scripts or handlers). */
-function Rendered({ body }: { body: string }) {
+export function Rendered({ body }: { body: string }) {
   return <div className="email-html" dangerouslySetInnerHTML={{ __html: sanitizeEmailHtml(body) }} />;
 }
 
