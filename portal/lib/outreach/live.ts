@@ -834,7 +834,11 @@ export type RoomCarry = {
    * `sentDays`: the days the campaign sent (the holds'); null when unreadable (then every overdue
    * follow-up counts: less room, never more). Absent: not counted, as before.
    */
-  waiting?: { sentDays: ReadonlySet<string> | null };
+  waiting?: {
+    sentDays: ReadonlySet<string> | null;
+    /** Only what was due before this day waits (a forecast for tomorrow made while today is still sending: today's own emails are going out, not waiting). Absent: everything before the day asked about. */
+    before?: string;
+  };
 };
 
 /** How far back a waiting email is still believed (a lead or follow-up older than this is a stale record, not a queue). */
@@ -843,7 +847,9 @@ export const WAITING_WITHIN_DAYS = 45;
 /** The carry from the client's holds (its merged day choices, and what waits in Instantly). No holds: no carry (as before). */
 export function roomCarry(holds: SendDayHolds | null | undefined, from: string): RoomCarry | null {
   if (!holds) return null;
-  return { sends: (d) => !isWeekendDay(d) && !offDayFor(d, holds.choices.get(d)), from, waiting: { sentDays: holds.sent } };
+  // Asked about a later day while today's window is open: today's loaded leads and due follow-ups are still going out.
+  const before = from > holds.today && !holds.windowClosed ? holds.today : undefined;
+  return { sends: (d) => !isWeekendDay(d) && !offDayFor(d, holds.choices.get(d)), from, waiting: { sentDays: holds.sent, ...(before ? { before } : {}) } };
 }
 
 /** The day a carried lead takes a place on: the first Send Day on or after `from` (null: none within 60 days). */
@@ -889,9 +895,10 @@ export function newInvestorRoom(
       const stopped = Boolean(c.replied_at || c.bounced_at || c.unsubscribed_at || c.sequence_stopped_at || c.fund_stopped_at);
       const sent = sentSincePush(c);
       const oldest = addDays(day, -WAITING_WITHIN_DAYS);
+      const until = carry.waiting.before ?? day;
       if (!sent) {
         // Loaded for an earlier day and still not emailed: it goes before anyone added now.
-        if (!stopped && first >= oldest) used += 1;
+        if (!stopped && first >= oldest && first < until) used += 1;
         continue;
       }
       // Its next follow-up, counted from the last email that really went (a late one moves the rest).
@@ -899,12 +906,13 @@ export function newInvestorRoom(
       if (c.sent_at && Date.parse(c.sent_at) >= Date.parse(sent)) {
         // A follow-up that already went today used one of today's places.
         if (step >= 2 && localDate(c.sent_at, settings.timezone) === day) {
-          used += 1;
+          // One that bounced today leaves its place free for the same-day Swap, as a bounced first email does.
+          if (!(freeBouncedFirsts && c.bounced_at && localDate(c.bounced_at, settings.timezone) === day)) used += 1;
           continue;
         }
         if (stopped || step - 1 >= Math.min(2, followups)) continue;
         const due = nextWeekday(addDays(localDate(c.sent_at, settings.timezone), settings.followup_days[step - 1]));
-        if (due === day || (due < day && due >= oldest && !carry.waiting.sentDays?.has(due))) used += 1;
+        if (due === day || (due < until && due >= oldest && !carry.waiting.sentDays?.has(due))) used += 1;
         continue;
       }
     }

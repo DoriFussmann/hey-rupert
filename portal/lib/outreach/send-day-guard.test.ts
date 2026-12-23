@@ -229,6 +229,7 @@ test("what still waits in Instantly takes places first: unsent leads and follow-
   const holdsAt = (now: string, extra: string[] = []) => sendDayHolds({ now: at(now), settings, pausedAt: null, sentAt: [...sentDays, ...extra], complete: true });
   const sent = (day: string, n: number, more: Record<string, unknown> = {}) =>
     Array.from({ length: n }, () => ({ slot: "active", pushed_at: `${day}T01:00:00Z`, first_sent_at: `${day}T15:00:00Z`, sent_at: `${day}T15:00:00Z`, last_step: 1, ...more }));
+  const straggler6 = () => sent("2026-12-08", 6);
   // No break. Thursday Dec 17's evening push loaded 30 for Friday; Instantly sent 20 of them. The 10
   // left were not counted before, so Friday evening's push loaded a full Monday on top of them.
   const friday = [...sent("2026-12-18", 20), ...Array.from({ length: 10 }, () => ({ slot: "active", pushed_at: "2026-12-18T01:00:00Z" }))];
@@ -266,7 +267,21 @@ test("what still waits in Instantly takes places first: unsent leads and follow-
   const later = holdsAt("2027-01-09T01:00:00Z", ["2027-01-04T15:00:00Z", "2027-01-05T15:00:00Z", "2027-01-06T15:00:00Z", "2027-01-07T15:00:00Z", "2027-01-08T15:00:00Z"]);
   assert.equal(newInvestorRoom(allWent, "2027-01-11", settings, 30, 2, null, false, roomCarry(later, "2027-01-11")), 10);
   assert.equal(newInvestorRoom(allWent, "2027-01-08", settings, 30, 2, null, false, roomCarry(later, "2027-01-08")), 30);
+  // Asked on Monday morning about TUESDAY (the next-batch card): Monday's own emails are going out, not
+  // waiting, so only what was due before Monday counts. (The 25 held follow-ups are from before Monday.)
+  const todays = [...contacts, ...Array.from({ length: 6 }, () => ({ slot: "active", pushed_at: "2027-01-04T12:00:00Z" }))];
+  assert.equal(newInvestorRoom(todays, "2027-01-05", settings, 30, 2, null, false, roomCarry(monMorning, "2027-01-05")), 5);
+  assert.equal(newInvestorRoom(todays, "2027-01-05", settings, 30, 2, null, false, roomCarry(monEvening, "2027-01-05")), 0, "once Monday's window has closed, Monday's unsent leads wait too");
+  // A follow-up that went today and bounced frees its place for the same-day Swap, as on main.
+  const bouncedFollowup = afterMonday.map((c, i) => (i === 0 ? { ...c, bounced_at: "2027-01-04T16:00:00Z" } : c));
+  assert.equal(newInvestorRoom(bouncedFollowup, "2027-01-04", settings, 30, 2, null, false, roomCarry(monEvening, "2027-01-04")), 5);
+  assert.equal(newInvestorRoom(bouncedFollowup, "2027-01-04", settings, 30, 2, null, true, roomCarry(monEvening, "2027-01-04")), 6);
+  // Nothing older than 45 days is believed to be waiting.
+  const old = Array.from({ length: 9 }, () => ({ slot: "active", pushed_at: "2026-11-02T01:00:00Z" }));
+  assert.equal(newInvestorRoom(old, "2027-01-04", settings, 30, 2, null, false, roomCarry(monMorning, "2027-01-04")), 30);
+  // The sent days unreadable: every overdue follow-up counts (less room, never more).
+  assert.equal(newInvestorRoom(straggler6(), "2026-12-21", settings, 30, 2, null, false, { sends: () => true, from: "2026-12-21", waiting: { sentDays: null } }), 24);
   // A follow-up overdue from a day the campaign DID send (a missed record, a fund Instantly stopped) is not a queue.
-  const straggler = sent("2026-12-08", 6);
+  const straggler = straggler6();
   assert.equal(newInvestorRoom(straggler, "2026-12-21", settings, 30, 2, null, false, roomCarry(friEvening, "2026-12-21")), 30);
 });
