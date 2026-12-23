@@ -159,7 +159,7 @@ export async function pushApprovedAction(clientId: string) {
   return withState(clientId, access.supabase, { pushed: pushed.value });
 }
 
-/** Creates the Instantly campaign of every copy group that has none yet (no leads), and writes the current text into the others. */
+/** Creates the Instantly campaign of every copy group that has none yet (no leads). Existing campaigns are not changed. */
 export async function createGroupCampaignsAction(clientId: string) {
   const access = await requireAdmin(clientId);
   if (!access.ok) return access;

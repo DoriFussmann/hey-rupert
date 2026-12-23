@@ -15,6 +15,7 @@
 
 import type { CopyEmail } from "../setup.ts";
 import { emailIssues, mergeFieldsIn, optOutFor, renderEmail, type CopyIssue } from "./copy.ts";
+import { canonicalEmailHtml, emailHtmlToText } from "./email-html.ts";
 
 export const SOURCE_COPY_VERSION = 3;
 
@@ -239,7 +240,23 @@ export type SourceCopy = {
   opt_out_line: string;
   /** The confirmed Plan the copy was written for. */
   plan_id?: string;
+  /**
+   * What Rupert adds under every email when it writes the sequence to Instantly: the opt-out line,
+   * and the client's postal address. Absent: both (as before). With one off, that piece is not
+   * added: the email goes out exactly as written.
+   */
+  footer?: { opt_out: boolean; address: boolean };
 };
+
+/** The footer switches of a copy; both on when it has none. */
+export function footerSwitches(copy: Pick<SourceCopy, "footer"> | null | undefined) {
+  return { optOut: copy?.footer?.opt_out !== false, address: copy?.footer?.address !== false };
+}
+
+/** The opt-out line as the emails carry it: empty when its switch is off. */
+export function shownOptOutLine(copy: Pick<SourceCopy, "footer" | "opt_out_line">) {
+  return footerSwitches(copy).optOut ? copy.opt_out_line : "";
+}
 
 function emptySequence(): CopyEmail[] {
   return Array.from({ length: SOURCE_SEQUENCE_LENGTH }, () => ({ subject: "", body: "" }));
@@ -270,7 +287,11 @@ function counts(value: unknown) {
 
 function asEmail(value: unknown): CopyEmail {
   const raw = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
-  return { subject: text(raw.subject, 300), body: text(raw.body, 10000) };
+  const subject = text(raw.subject, 300);
+  // A formatted body is always stored in its canonical form, and its text follows from it.
+  const html = typeof raw.html === "string" && raw.html.trim() ? canonicalEmailHtml(raw.html.slice(0, 60000)) : "";
+  if (html) return { subject, body: emailHtmlToText(html).slice(0, 10000), html };
+  return { subject, body: text(raw.body, 10000) };
 }
 
 export function asSourceCopy(value: unknown): SourceCopy {
@@ -298,7 +319,14 @@ export function asSourceCopy(value: unknown): SourceCopy {
   }
   groups.sort((a, b) => SOURCE_BUCKETS.indexOf(a.bucket) - SOURCE_BUCKETS.indexOf(b.bucket));
   const planId = text(raw.plan_id, 100).trim();
-  return { groups, opt_out_line: text(raw.opt_out_line, 300).trim(), ...(planId ? { plan_id: planId } : {}) };
+  const rawFooter = raw.footer && typeof raw.footer === "object" ? (raw.footer as Record<string, unknown>) : null;
+  const footer = rawFooter ? { opt_out: rawFooter.opt_out !== false, address: rawFooter.address !== false } : null;
+  return {
+    groups,
+    opt_out_line: text(raw.opt_out_line, 300).trim(),
+    ...(planId ? { plan_id: planId } : {}),
+    ...(footer && !(footer.opt_out && footer.address) ? { footer } : {}),
+  };
 }
 
 /**

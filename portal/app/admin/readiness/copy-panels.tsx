@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 import { ClientPanel, usePanels } from "@/app/admin/readiness/lead-table";
 import { StateIcon } from "@/app/admin/war-room/state-icon";
-import { copyDiff, copySummary, isWarning, sanitizeEmailHtml, type DiffLine, type EmailCompare } from "@/lib/outreach/copy-diff";
+import { copyDiff, copySummary, sanitizeEmailHtml, type DiffLine, type EmailCompare } from "@/lib/outreach/copy-diff";
 import { stepKey } from "@/lib/outreach/readiness-flow";
 import type { GuidedView } from "@/lib/outreach/readiness-server";
 
@@ -14,8 +14,7 @@ import type { GuidedView } from "@/lib/outreach/readiness-server";
 type StoredCampaign = { id: string | null; label: string; differ: number[] | null; note: string | null; emails?: EmailCompare[] };
 
 function Chip({ label }: { label: string }) {
-  const info = label === "Formatting differs";
-  return <span className={`rounded-full px-sm py-[1px] text-[11px] ${info ? "bg-background text-secondary" : "bg-[#FBEFD9] text-[#7A4E10]"}`}>{label}</span>;
+  return <span className="rounded-full bg-[#FBEFD9] px-sm py-[1px] text-[11px] text-[#7A4E10]">{label}</span>;
 }
 
 /** One side's text, line by line, the changed words marked (removed on the left, added on the right). */
@@ -42,7 +41,7 @@ function DiffText({ lines, side }: { lines: DiffLine[]; side: "left" | "right" }
 
 /** A body as it looks (sanitised: basic formatting tags only, no scripts or handlers). */
 function Rendered({ body }: { body: string }) {
-  return <div className="text-[13px] leading-[1.5] text-body [&_li]:ml-md [&_ol]:list-decimal [&_ul]:list-disc" dangerouslySetInnerHTML={{ __html: sanitizeEmailHtml(body) }} />;
+  return <div className="email-html" dangerouslySetInnerHTML={{ __html: sanitizeEmailHtml(body) }} />;
 }
 
 function Side({ title, children }: { title: string; children: ReactNode }) {
@@ -54,8 +53,12 @@ function Side({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function EmailBlock({ e }: { e: EmailCompare }) {
-  const formattingOnly = !e.labels.some(isWarning) && e.labels.includes("Formatting differs");
+/**
+ * One email, Rupert's side and Instantly's: the differing words marked; a formatting-only difference
+ * as both bodies look. `looks`: also show how each side looks under a difference in the words.
+ */
+export function EmailBlock({ e, looks = false }: { e: EmailCompare; looks?: boolean }) {
+  const formattingOnly = e.labels.length === 1 && e.labels[0] === "Formatting differs";
   const diff = e.rupert && e.instantly ? copyDiff(e.rupert.text, e.instantly.text) : null;
   const subjectDiff = e.rupert && e.instantly ? copyDiff(e.rupert.subject, e.instantly.subject) : null;
   return (
@@ -103,6 +106,16 @@ function EmailBlock({ e }: { e: EmailCompare }) {
           )}
         </Side>
       </div>
+      {looks && !formattingOnly && e.rupert && e.instantly ? (
+        <div className="mt-xs grid grid-cols-1 gap-sm md:grid-cols-2">
+          <Side title="As it looks · Rupert">
+            <Rendered body={e.rupert.body} />
+          </Side>
+          <Side title="As it looks · Instantly">
+            <Rendered body={e.instantly.body} />
+          </Side>
+        </div>
+      ) : null}
     </div>
   );
 }

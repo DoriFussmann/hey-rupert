@@ -9,6 +9,8 @@ import { draftClientEmailCopy, draftClientTypedCopy } from "@/app/admin/agent-ac
 import { TypedCopyEditor } from "@/app/admin/clients/[id]/setup/typed-copy-editor";
 import type { CompanyInfo } from "@/lib/outreach/company-info";
 import { SourceCopyEditor, type CopyNarrative } from "@/app/admin/clients/[id]/setup/source-copy-editor";
+import { InstantlySyncPanel } from "@/app/admin/clients/[id]/setup/instantly-sync-panel";
+import { copyTextKey, withImportedCopy } from "@/lib/outreach/copy-sync";
 import { SOURCE_COPY_VERSION, asSourceCopy, withPlanGroups, type SourceWorkspace } from "@/lib/outreach/source-copy";
 import { DocumentStep, sendStatus } from "@/app/admin/clients/[id]/setup/document-step";
 import { EmailCopyReview } from "@/app/portal/setup/email-copy/email-copy-review";
@@ -450,6 +452,15 @@ export function EmailCopyPanel({
           />
         }
       />
+      {sourceView && copy.by_source && copy.by_source.groups.length ? (
+        <InstantlySyncPanel
+          clientId={clientId}
+          version={row?.version ?? 0}
+          status={row?.status ?? null}
+          dirty={copyTextKey(asSourceCopy(copy.by_source)) !== copyTextKey(asEmailCopy(row?.published).by_source)}
+          onImport={(imported) => setCopy((current) => (current.by_source ? { ...current, by_source: withImportedCopy(current.by_source, imported) } : current))}
+        />
+      ) : null}
     </>
   );
 

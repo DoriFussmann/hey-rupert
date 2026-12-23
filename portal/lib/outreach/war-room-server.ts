@@ -20,6 +20,7 @@ import {
   campaignStatusText,
   comingUp,
   copyCell,
+  type CopySyncNote,
   deliveryCell,
   inboxCell,
   jobCell,
@@ -166,6 +167,7 @@ function liveClient(input: {
   company: string;
   campaign: Row;
   copyStatus: string | null;
+  copySync?: CopySyncNote | null;
   messages: RoomMessage[];
   data: CampaignData;
   instantly: Instantly;
@@ -272,7 +274,7 @@ function liveClient(input: {
       : { state: "na", value: "None", detail: "No sending day in the next 7 days." },
     leads: leadsCell({ remaining, dailyCap: next?.cap || todayDay.cap || settings.daily_limit, started, total: started + remaining }),
     schedule: scheduleCell({ week, paused, remaining }),
-    copy: copyCell({ status: input.copyStatus, version: campaign.copy_version == null ? null : Number(campaign.copy_version), unwritten }),
+    copy: copyCell({ status: input.copyStatus, version: campaign.copy_version == null ? null : Number(campaign.copy_version), unwritten, sync: input.copySync ?? null }),
   };
 
   // A plan note says the gaps are planned (a wave, a pause): the list running out and empty days aren't alarms.
@@ -425,6 +427,13 @@ export async function loadWarRoom(
   const clients = ((clientsRes.data ?? []) as Row[]).filter((c) => (options.testPilots || !c.is_test_pilot) && (!only || String(c.id) === only));
   const campaigns = new Map(((campaignsRes.data ?? []) as Row[]).map((row) => [String(row.client_id), row]));
   const copyStatus = new Map(((stepsRes.data ?? []) as Row[]).map((row) => [String(row.client_id), s(row.status)]));
+  // Each client's last stored comparison with Instantly (newest first; a missing table reads as none).
+  const copySync = new Map<string, CopySyncNote>();
+  const syncRes = await supabase.from("copy_sync_log").select("client_id, identical, differing, created_at").in("kind", ["check", "push"]).order("created_at", { ascending: false }).limit(300);
+  for (const row of (syncRes.data ?? []) as Row[]) {
+    const id = String(row.client_id);
+    if (!copySync.has(id)) copySync.set(id, { identical: typeof row.identical === "boolean" ? row.identical : null, differing: Number(row.differing) || 0, at: String(row.created_at) });
+  }
 
   const live = clients.filter((c) => campaigns.get(String(c.id))?.live_at);
   // Launching next: not live, and the client confirmed the email copy, which opens the Go Live step.
@@ -472,7 +481,7 @@ export async function loadWarRoom(
     }
     if (item.kept) keep?.set(String(item.c.id), { messages: item.kept, data: item.data, campaign: campaigns.get(String(item.c.id)) ?? {} });
     try {
-      rows.push(liveClient({ id: String(item.c.id), company, campaign: campaigns.get(String(item.c.id)) ?? {}, copyStatus: copyStatus.get(String(item.c.id)) ?? null, messages: item.messages, data: item.data, instantly, now }));
+      rows.push(liveClient({ id: String(item.c.id), company, campaign: campaigns.get(String(item.c.id)) ?? {}, copyStatus: copyStatus.get(String(item.c.id)) ?? null, copySync: copySync.get(String(item.c.id)) ?? null, messages: item.messages, data: item.data, instantly, now }));
     } catch (err) {
       errors.push(`${company}: ${err instanceof Error ? err.message : String(err)}`);
     }

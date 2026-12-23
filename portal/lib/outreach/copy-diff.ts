@@ -4,6 +4,7 @@
 // look. Pure; read-only toward Instantly (nothing here writes anywhere).
 
 import { copyLinks, copyWords, type CopyStep } from "./readiness.ts";
+import { comparableEmailHtml } from "./email-html.ts";
 
 // ---------------------------------------------------------------------------
 // Reading an email body as text
@@ -70,15 +71,18 @@ export const COPY_LABELS = [
 ] as const;
 export type CopyLabel = (typeof COPY_LABELS)[number];
 
-/** Labels that are information only: the email reads the same. */
-export const INFO_LABELS: readonly CopyLabel[] = ["Formatting differs", "Matches"];
+/**
+ * Labels that are information only. Since 2026-12-22 (CEO: the portal controls Instantly's copy,
+ * formatting included) only an identical email is: "Formatting differs" is a difference like any other.
+ */
+export const INFO_LABELS: readonly CopyLabel[] = ["Matches"];
 export const isWarning = (l: CopyLabel) => !INFO_LABELS.includes(l);
 
 /** The footer Rupert appends (group-campaign.ts groupSequenceSteps): the opt-out line, and the postal address under email 1. */
 export type CopyFooter = { optOutLine: string; postalAddress: string };
 
-const FORMAT_TAGS = /<\/?(b|strong|i|em|u|ul|ol|li)\b/gi;
-const formatTags = (html: string) => Array.from(html.matchAll(FORMAT_TAGS)).map((m) => m[0].toLowerCase().replace(/strong/, "b").replace(/em$/, "i")).join("");
+/** Whether two bodies are the same email, formatting and spacing included, whatever wrote the HTML. */
+export const sameEmailBody = (a: string, b: string) => comparableEmailHtml(a) === comparableEmailHtml(b);
 
 /** Words without the variables and without any web address (those are compared on their own). */
 const plainWords = (text: string) => copyWords(text.replace(/\{\{[^{}]*\}\}/g, " ").replace(/https?:\/\/[^\s<>"']+/gi, " ").replace(/\bhref\s*=\s*("[^"]*"|'[^']*')/gi, ""));
@@ -110,8 +114,8 @@ function classifyVariant(mine: CopyStep, theirs: CopyStep, footer: CopyFooter): 
   if (copyLinks(mine.body).join("\n") !== copyLinks(theirs.body).join("\n")) labels.push("Link differs");
   if (rw !== iw) labels.push("Text differs");
   if (labels.length) return labels;
-  const sameShape = readableText(mine.body) === readableText(theirs.body) && formatTags(mine.body) === formatTags(theirs.body);
-  return [sameShape ? "Matches" : "Formatting differs"];
+  // Identical = the same lines, lists, emphasis and links once both are written one way (email-html.ts).
+  return [sameEmailBody(mine.body, theirs.body) ? "Matches" : "Formatting differs"];
 }
 
 export type EmailCompare = {
@@ -147,16 +151,17 @@ export function compareCampaignCopy(rupert: CopyStep[], instantly: { variants: C
     for (const variant of theirs) for (const l of classifyVariant(mine, variant, footer)) all.add(l);
     // "Matches" only when every variant matches; a variant that differs wins.
     if (all.size > 1) all.delete("Matches");
-    if (Array.from(all).some(isWarning)) all.delete("Formatting differs");
+    // With a named difference, "Formatting differs" adds nothing.
+    if (Array.from(all).some((l) => isWarning(l) && l !== "Formatting differs")) all.delete("Formatting differs");
     out.push({ n: i + 1, labels: COPY_LABELS.filter((l) => all.has(l)), rupert: r, instantly: ins });
   }
   return out;
 }
 
-/** The emails with a warning (anything but Matches or Formatting differs). */
+/** The emails with a difference (anything but Matches). */
 export const warningEmails = (emails: EmailCompare[]) => emails.filter((e) => e.labels.some(isWarning));
 
-/** A client's state for the copy words: ok when every email matches or differs only in formatting; else a watch. Never red. */
+/** A client's state for the copy: ok when every email is identical; else a watch. Never red. */
 export function copyClientState(emails: EmailCompare[]): "ok" | "watch" {
   return warningEmails(emails).length ? "watch" : "ok";
 }

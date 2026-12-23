@@ -11,6 +11,7 @@ import { BUCKET_LABEL, HOOK_FIELD, type SourceBucket, type SourceGroupCopy } fro
 import { optOutFor } from "./copy.ts";
 import type { CopyEmail } from "../setup.ts";
 import { toInstantlySequenceHtml } from "./live.ts";
+import { withFooterHtml } from "./email-html.ts";
 
 /** Rupert's merge fields → Instantly's variables. */
 const INSTANTLY_FIELD: Record<string, string> = {
@@ -30,7 +31,7 @@ export function groupEmails(group: Pick<SourceGroupCopy, "emails">): CopyEmail[]
   return group.emails.filter((email) => email.body.trim());
 }
 
-/** The group's sequence steps for Instantly: its real text, the footer under every email. */
+/** The group's sequence steps for Instantly: its real text, the footer (when given) under every email. */
 export function groupSequenceSteps(
   group: Pick<SourceGroupCopy, "emails">,
   options: { optOutLine: string; postalAddress: string; delays: number[]; delayUnit: "days" | "minutes" },
@@ -38,12 +39,15 @@ export function groupSequenceSteps(
   const emails = groupEmails(group);
   return emails.map((email, i) => {
     const footer = [optOutFor(i, options.optOutLine).trim(), options.postalAddress.trim()].filter(Boolean).join("\n");
-    const body = footer ? `${email.body.trimEnd()}\n\n${footer}` : email.body;
+    // Copy written in the formatted editor goes as it is; plain-text copy as a <div> per line, as before.
+    const html = email.html
+      ? toInstantlyVariables(withFooterHtml(email.html, footer))
+      : toInstantlySequenceHtml(toInstantlyVariables(footer ? `${email.body.trimEnd()}\n\n${footer}` : email.body));
     return {
       type: "email",
       delay: i < emails.length - 1 ? options.delays[i] ?? 7 : 0,
       delay_unit: options.delayUnit,
-      variants: [{ subject: i === 0 ? toInstantlyVariables(email.subject.trim()) : "", body: toInstantlySequenceHtml(toInstantlyVariables(body)) }],
+      variants: [{ subject: i === 0 ? toInstantlyVariables(email.subject.trim()) : "", body: html }],
     };
   });
 }
