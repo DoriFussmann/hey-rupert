@@ -1,10 +1,10 @@
 import Link from "next/link";
 import { CARD, NOTE, chip } from "@/app/admin/war-room/ui";
-import { monthOf, type CalCell, type DayTotal } from "@/lib/outreach/ops-calendar";
+import { monthOf, type CalCell, type DayTotal, type Pace } from "@/lib/outreach/ops-calendar";
 import type { OpsCalendar } from "@/lib/outreach/ops-calendar-server";
 
 // The operations calendar's grid: a month of Monday to Friday, every client or one. Server-rendered,
-// no client script. Plain numbers went out; shaded ones are planned.
+// no client script. A grey day doesn't send; amber is the Soft Launch, green is full pace; solid went out, tinted is planned.
 
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri"];
 const dayNumber = (day: string) => String(Number(day.slice(8)));
@@ -31,9 +31,22 @@ function href(month: string, client: string | null) {
   return `/admin/war-room/calendar?${q.toString()}`;
 }
 
-/** A day's number: plain for what went out, shaded for what is planned. */
-function Count({ kind, value }: { kind: "sent" | "planned"; value: number }) {
-  return <span className={`font-mono tabular-nums ${kind === "sent" ? "text-heading" : "rounded-[4px] bg-primary-tint px-[5px] py-[1px] text-primary-hover"}`}>{value}</span>;
+type Tone = Pace | "mixed" | null;
+
+/** A sending day's colours by pace: amber for the Soft Launch (15 a day), green for full pace (30). Solid: went out. Tinted: planned. */
+const CHIP: Record<"soft" | "full" | "none", { sent: string; planned: string }> = {
+  soft: { sent: "bg-warning text-surface", planned: "bg-warning/15 text-warning" },
+  full: { sent: "bg-success text-surface", planned: "bg-success/15 text-success" },
+  none: { sent: "bg-heading text-surface", planned: "bg-primary-tint text-primary-hover" },
+};
+const CELL: Record<"soft" | "full", string> = { soft: "bg-warning/[0.07]", full: "bg-success/[0.07]" };
+/** A day nobody sends: grey, so the sending days stand out. */
+const QUIET = "bg-secondary/[0.13]";
+
+/** A day's number, as a chip: solid for what went out, tinted for what is planned, coloured by pace. */
+function Count({ kind, value, tone = null }: { kind: "sent" | "planned"; value: number; tone?: Tone }) {
+  const colours = CHIP[tone === "soft" || tone === "full" ? tone : "none"];
+  return <span className={`rounded-[4px] px-[5px] py-[1px] font-mono tabular-nums ${kind === "sent" ? `font-medium ${colours.sent}` : colours.planned}`}>{value}</span>;
 }
 
 function DayCell({ cal, index, total, only }: { cal: OpsCalendar; index: number; total: DayTotal; only: OpsCalendar["clients"][number] | null }) {
@@ -45,9 +58,11 @@ function DayCell({ cal, index, total, only }: { cal: OpsCalendar; index: number;
   const shownTotal = mine ? mine.total : total.total;
   const quiet = mine ? mine.kind === "off" : total.sending === 0;
   const why = mine ? mine.why : total.why;
+  const tone: Tone = mine ? mine.pace : total.pace;
+  const fill = quiet ? QUIET : tone === "soft" || tone === "full" ? CELL[tone] : "";
   return (
     <td
-      className={`h-[104px] w-1/5 border-l border-t border-border px-sm py-[6px] align-top first:border-l-0 ${inMonth ? "" : "bg-background/60 text-secondary/70"} ${quiet && inMonth ? "bg-background/40" : ""}`}
+      className={`h-[104px] w-1/5 border-l border-t border-border px-sm py-[6px] align-top first:border-l-0 ${fill} ${inMonth ? "" : "opacity-60"}`}
     >
       <div className="flex items-baseline justify-between gap-xs">
         <span className={`text-[12px] ${isToday ? "rounded-full bg-primary px-[7px] py-[1px] font-medium text-white" : inMonth ? "text-heading" : ""}`}>
@@ -61,7 +76,7 @@ function DayCell({ cal, index, total, only }: { cal: OpsCalendar; index: number;
         </span>
         {quiet ? null : (
           <span className="text-[15px] font-medium leading-none" title={mine ? cellText(mine, cal.today) : `${plural(total.total, "email")} across ${plural(total.sending, "client")}: ${plural(total.firsts, "new investor")}, ${plural(total.followups, "follow-up")}`}>
-            <Count kind={mine ? (mine.kind === "sent" ? "sent" : "planned") : kind} value={shownTotal} />
+            <Count kind={mine ? (mine.kind === "sent" ? "sent" : "planned") : kind} value={shownTotal} tone={tone} />
           </span>
         )}
       </div>
@@ -82,7 +97,7 @@ function DayCell({ cal, index, total, only }: { cal: OpsCalendar; index: number;
               <li key={c.id} className="flex items-baseline justify-between gap-xs" title={`${c.company}: ${cellText(cell, cal.today)}`}>
                 <span className="sr-only">{cellText(cell, cal.today)}: </span>
                 <span className="min-w-0 truncate text-secondary">{c.company}</span>
-                {cell.kind === "off" ? <span className="flex-none text-[11px] text-secondary/80">{SHORT[cell.reason ?? ""] ?? "–"}</span> : <Count kind={cell.kind} value={cell.total} />}
+                {cell.kind === "off" ? <span className="flex-none text-[11px] text-secondary/80">{SHORT[cell.reason ?? ""] ?? "–"}</span> : <Count kind={cell.kind} value={cell.total} tone={cell.pace} />}
               </li>
             );
           })}
@@ -172,9 +187,21 @@ export function CalendarView({ cal, clientId }: { cal: OpsCalendar; clientId?: s
         </div>
       </section>
 
-      <p className={`mt-sm max-w-[860px] ${NOTE}`}>
-        Plain numbers are emails that went out. Shaded numbers (<Count kind="planned" value={30} />) are planned: follow-ups due and new investors within each day&apos;s cap, an estimate
-        (replies stop follow-ups, and Instantly picks the order). Emails held by a break, an off day or a holiday go on the first days that send, follow-ups first. Weekends never send and aren&apos;t shown. To turn a day off or on, use{" "}
+      <ul aria-label="Colours" className="mt-sm flex flex-wrap items-center gap-x-md gap-y-xs text-[12px] text-secondary">
+        <li className="flex items-center gap-xs">
+          <span aria-hidden className={`inline-block h-[14px] w-[22px] rounded-[3px] border border-border ${QUIET}`} /> No sending
+        </li>
+        <li className="flex items-center gap-xs">
+          <Count kind="sent" value={15} tone="soft" /> <Count kind="planned" value={15} tone="soft" /> Soft Launch, up to 15 a day
+        </li>
+        <li className="flex items-center gap-xs">
+          <Count kind="sent" value={30} tone="full" /> <Count kind="planned" value={30} tone="full" /> Full pace, up to 30 a day
+        </li>
+        <li>Solid: went out. Tinted: planned.</li>
+      </ul>
+      <p className={`mt-xs max-w-[860px] ${NOTE}`}>
+        Planned numbers are an estimate: follow-ups due and new investors within each day&apos;s cap (replies stop follow-ups, and Instantly picks the order). Emails held by a break, an off day or a holiday go on the first days that send,
+        follow-ups first. A day&apos;s total is grey-blue when its clients run at different paces. Weekends never send and aren&apos;t shown. To turn a day off or on, use{" "}
         <Link prefetch={false} href="/admin/war-room/week" className="text-primary hover:underline">
           This Week
         </Link>

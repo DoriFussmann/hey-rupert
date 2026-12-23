@@ -3,7 +3,7 @@ import type { createServiceClient } from "@/lib/supabase/admin";
 import { loadCampaignData } from "@/lib/outreach/analytics-server";
 import { isApproved } from "@/lib/outreach/core";
 import { loadOutreachMessages } from "@/lib/outreach/core-server";
-import { EASTERN, breakDayText, localDate } from "@/lib/outreach/live";
+import { EASTERN, breakDayText, capForWeek, localDate, paceCap } from "@/lib/outreach/live";
 import { MONTHS_AHEAD, addMonths, clientCells, dayTotals, monthLabel, monthOf, monthSummary, monthWeeks, pickMonth, type CalClient, type DayCount, type DayTotal, type Month, type MonthSummary } from "@/lib/outreach/ops-calendar";
 import { targetSendDay } from "@/lib/outreach/presend";
 import { forecastDays } from "@/lib/outreach/war-room";
@@ -92,7 +92,8 @@ export async function loadOpsCalendar(supabase: ServiceClient, asked: string | u
         ? forecastDays({ today: holds.today, launchDay: data.launchDay, paceStart: data.paceStart, sendStartDay: data.sendStartDay, settings, followups: data.followups, contacts: messages, queued, nextPushDay: targetSendDay(now, tz), holds, count, followNew: true })
         : [];
       const startDay = data.sendStartDay && data.sendStartDay > data.paceStart ? data.sendStartDay : data.paceStart;
-      const cells = clientCells({ days, holds, startDay, sent, forecast });
+      const full = capForWeek(settings, settings.ramp.length + 1);
+      const cells = clientCells({ days, holds, startDay, sent, forecast, pace: { capOf: (day) => paceCap(settings, data.paceStart, day, holds), full } });
       const note = holds.pausedUntil
         ? `On a break until ${breakDayText(holds.pausedUntil)}`
         : holds.pausedFrom
