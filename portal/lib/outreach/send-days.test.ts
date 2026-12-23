@@ -4,6 +4,7 @@ import {
   DEFAULT_LIVE_SETTINGS,
   addDays,
   isPaceDay,
+  isWeekendDay,
   isSendDay,
   nthSendingDay,
   paceCap,
@@ -22,6 +23,7 @@ import {
 } from "./live.ts";
 import { commitment, goLiveFrom, softLaunchProgress } from "./soft-launch.ts";
 import { weekAhead } from "./war-room.ts";
+import { federalHolidayOn } from "./holidays.ts";
 import { upcomingDays } from "./presend.ts";
 import { dayPlan } from "./daily-check.ts";
 import { weekPlan } from "./readiness.ts";
@@ -102,12 +104,16 @@ test("no held day: every number equals the calendar rule's (the output before Se
   }
 });
 
-/** Contacts loaded on each Send Day so far, for the week-ahead views. */
+/**
+ * Contacts loaded on each Send Day so far, for the week-ahead views. A past day's first emails went
+ * out (first_sent_at, as the webhook records it): a lead with no send on record since its push is
+ * one still waiting in Instantly (live.ts RoomCarry.waiting), which is a held day's case, not this one.
+ */
 function contacts(start: string, through: string): PacedContact[] {
   const out: PacedContact[] = [];
   for (let d = start; d <= through; d = addDays(d, 1)) {
     if (!isPaceDay(d)) continue;
-    for (let i = 0; i < 5; i += 1) out.push({ slot: "active", pushed_at: `${addDays(d, -1)}T01:00:00Z`, planned_send_day: d });
+    for (let i = 0; i < 5; i += 1) out.push({ slot: "active", pushed_at: `${addDays(d, -1)}T01:00:00Z`, planned_send_day: d, ...(d < through ? { first_sent_at: `${d}T15:00:00Z` } : {}) });
   }
   return out;
 }
@@ -120,9 +126,18 @@ test("no held day: the week ahead (War Room, Weekly Readiness), the Next 5 Sendi
         const today = holds.today;
         const list = contacts(start, today);
         const base = { today, launchDay: start, paceStart: start, sendStartDay: start, settings, followups: 2, contacts: list, queued: 50, nextPushDay: sendingDayFrom(addDays(today, 1)) };
-        assert.deepEqual(weekAhead({ ...base, holds }), weekAhead(base));
+        // Identical up to a federal holiday. From the holiday on, the holds know what the calendar
+        // alone can't: the follow-ups due that day wait in Instantly and go on the next Send Day
+        // (tested below: "a holiday's follow-ups go on the next Send Day").
+        const holidayIn = (from: string, to: string) => {
+          for (let d = from; d <= to; d = addDays(d, 1)) if (!isWeekendDay(d) && federalHolidayOn(d)) return d;
+          return null;
+        };
+        const holiday = holidayIn(today, addDays(today, 6));
+        const upTo = (week: ReturnType<typeof weekAhead>) => (holiday ? week.filter((d) => d.day < holiday) : week);
+        assert.deepEqual(upTo(weekAhead({ ...base, holds })), upTo(weekAhead(base)));
         const plan = { weekStart: sendingDayFrom(addDays(today, 7 - new Date(`${today}T12:00:00Z`).getUTCDay() + 1)), launchDay: start, paceStart: start, sendStartDay: start, settings, followups: 2, contacts: list, waiting: 60, nextPushDay: base.nextPushDay };
-        assert.deepEqual(weekPlan({ ...plan, holds }), weekPlan(plan));
+        if (!holidayIn(today, addDays(plan.weekStart, 4))) assert.deepEqual(weekPlan({ ...plan, holds }), weekPlan(plan));
         const queue = list.map((c, i) => ({ ...c, id: String(i), fund_name: `F${i}`, firm_id: `f${i}`, tier: 1, wave: 1, position: i, status: "approved", approved_at: "2026-11-01", person: { email: `a${i}@x.vc` } })) as never[];
         const up = { settings, today, liveDay: start, paceStart: start, wave2Released: true, followupsPerContact: 2 };
         assert.deepEqual(upcomingDays(queue, { ...up, holds }), upcomingDays(queue, up));

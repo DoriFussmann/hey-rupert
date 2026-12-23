@@ -19,6 +19,7 @@ import {
   mergeClientChoices,
   nextSendingDay,
   sendsOn,
+  heldOn,
   weekdaysOf,
   type ChoiceSource,
   type SendDayEdit,
@@ -169,11 +170,13 @@ export async function loadThisWeek(supabase: ServiceClient, which: "this" | "nex
         const e = every.days[i];
         const source: ChoiceSource = mineTW?.[day] !== undefined ? "this-week" : mine3?.[day] !== undefined ? "readiness" : "default";
         const sending = sendsOn(day, merged?.[day], startDay);
+        // A break (or a pause today) holds the day whatever the choice: say so, and the plan shows nothing for it.
+        const held = sending ? heldOn(day, merged?.[day], startDay, d.holds) : null;
         return {
           day,
           sending,
           source,
-          reason: dayReason({ day, sending, source, startDay }),
+          reason: held ?? dayReason({ day, sending, source, startDay }),
           lock: cellLock({ day, now, startDay, today: clientToday, offToday }),
           planned: sending && p.sending ? { fresh: p.loaded + p.fits, followups: p.followups, total: p.loaded + p.fits + p.followups, cap: p.cap } : null,
           loaded: e.loaded,
@@ -182,7 +185,7 @@ export async function loadThisWeek(supabase: ServiceClient, which: "this" | "nex
         };
       });
       const friday = days[4];
-      const nextAfterWeek = nextSendingDay(friday, (day) => sendsOn(day, d.holds.choices.get(day), startDay));
+      const nextAfterWeek = nextSendingDay(friday, (day) => sendsOn(day, d.holds.choices.get(day), startDay) && !heldOn(day, d.holds.choices.get(day), startDay, d.holds));
       rows.push({ id: c.id, company: c.company, href: `/admin/clients/${c.id}/setup`, startDay, stopped, cells, nextAfterWeek });
     } catch (err) {
       errors.push(`${item.c.company}: ${err instanceof Error ? err.message : String(err)}`);

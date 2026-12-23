@@ -12,7 +12,7 @@ import { requireAdmin } from "@/lib/auth";
 import { listClients } from "@/lib/data";
 import { countWaitingOnUs } from "@/lib/desk-server";
 import { isServiceRoleConfigured } from "@/lib/env";
-import { addDays } from "@/lib/outreach/live";
+import { addDays, breakDayText } from "@/lib/outreach/live";
 import type { WeekDay } from "@/lib/outreach/war-room";
 import { currentClearedKeys } from "@/lib/outreach/war-room-cleared-server";
 import { loadWarRoom, type WarRoomClient } from "@/lib/outreach/war-room-server";
@@ -53,6 +53,12 @@ function laterDays(c: WarRoomClient, n = 4): string {
     else out.push({ from: d.day, to: d.day, text });
   }
   return out.map((g) => `${g.from === g.to ? weekday(g.from) : `${weekday(g.from)}–${weekday(g.to)}`}: ${g.text}`).join(" · ");
+}
+
+/** A week with no sending day because of a break: "On a break until Mon, Jan 4." Null: not that. */
+function breakNote(c: WarRoomClient): string | null {
+  const held = c.week.find((d) => d.reason === "break" && d.backDay);
+  return held?.backDay ? `On a break until ${breakDayText(held.backDay)}: nothing goes out before then.` : null;
 }
 
 function bounceText(c: WarRoomClient) {
@@ -173,7 +179,7 @@ export default async function WarRoomPage({ searchParams }: { searchParams?: { c
                 <li key={c.id} className={`${CARD} flex flex-wrap gap-x-lg gap-y-[2px] px-md py-sm text-[13px]`}>
                   <span className="w-[140px] flex-none font-medium text-heading">{c.company}</span>
                   <span className="min-w-0 flex-[1_1_480px]">
-                    <span className="text-[#2D2D2D]">{laterDays(c) || "No sending days in the rest of the week."}</span>
+                    <span className="text-[#2D2D2D]">{laterDays(c) || breakNote(c) || "No sending days in the rest of the week."}</span>
                     <span className="block">
                       <PlanNote clientId={c.id} company={c.company} note={c.planNote} />
                     </span>

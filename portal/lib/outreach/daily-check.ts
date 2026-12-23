@@ -7,7 +7,7 @@
 
 import { CLAIM_NOTE, domainOf } from "./bounce.ts";
 import { federalHolidayOn } from "./holidays.ts";
-import { addDays, firstDayOf, followupDaysFor, isWeekendDay, localDate, paceCap, type LiveSettings, type SendDayHolds } from "./live.ts";
+import { addDays, firstDayOf, followupDaysFor, isSendDay, localDate, paceCap, type LiveSettings, type SendDayHolds } from "./live.ts";
 import { displayNo, stepTitle } from "./readiness-flow.ts";
 import type { Cell, CellState } from "./war-room.ts";
 
@@ -16,7 +16,8 @@ export const VERDICT_TEXT: Record<Verdict, string> = { ok: "All good", watch: "W
 const RANK: Record<Verdict, number> = { ok: 0, watch: 1, problem: 2 };
 export const worse = (a: Verdict, b: Verdict): Verdict => (RANK[b] > RANK[a] ? b : a);
 
-const isSendingDay = (day: string) => !isWeekendDay(day) && !federalHolidayOn(day);
+/** The calendar alone (no client): live.ts isSendDay, the one rule. */
+const isSendingDay = (day: string) => isSendDay(day);
 const weekdayName = (day: string) => new Intl.DateTimeFormat("en-US", { weekday: "long", timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`));
 const shortDay = (day: string) => new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`));
 /** "step 14 (Campaign settings in Instantly)": a Weekly Readiness step as the page numbers it. */

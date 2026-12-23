@@ -518,21 +518,99 @@ export function withChoices(holds: SendDayHolds, choices: Record<string, boolean
   return { ...holds, choices: merged };
 }
 
-/** Whether the client means to send on `day`: a weekday, not turned off, not a holiday unless turned on (holidays.ts offDayFor). */
-const meantToSend = (day: string, holds: SendDayHolds) => !isWeekendDay(day) && !offDayFor(day, holds.choices.get(day));
+/**
+ * Why a day is not a sending day. The one list every view shows (War Room week strip and calendar,
+ * This Week, Weekly Readiness, the Daily Check, the client's plan):
+ * - `weekend`
+ * - `holiday`: a federal holiday the client has not turned on
+ * - `off`: the client's day choice (Weekly Readiness step 3, or This Week, which wins)
+ * - `before-start`: before the campaign's first sending day
+ * - `break`: paused now, with a return day still ahead (the day is inside the break)
+ * - `paused`: today, held by a pause, a stop or the Send Day Guard
+ * - `no-sends`: a past day the client meant to send and nothing went out (a pause, a stop, a failure)
+ */
+export type DayReason = "weekend" | "holiday" | "off" | "before-start" | "break" | "paused" | "no-sends";
+
+export type DayOptions = {
+  /** The campaign's first sending day: nothing goes out before it. Absent: not asked (as isSendDay). */
+  startDay?: string | null;
+  /** A day choice to use instead of the holds' (a page's unsaved edit, a plan's "what if this day sends"). Null or absent: the holds'. */
+  choice?: boolean | null;
+};
+
+/**
+ * THE calendar rule (CEO, 2026-12-22: one function every sending view reads). Null: the day sends.
+ * `counted` true asks whether it is a Send Day as the pace counts it: a past day (and today once
+ * the window has closed) is judged by its sends. `counted` false asks what the client is SET to do
+ * that day, whatever was sent (the plan a day is measured against): a past day the client meant to
+ * send is planned even when nothing went out.
+ * No holds: the calendar alone (weekend, holiday, the given choice, the start day).
+ */
+function whyNot(day: string, holds: SendDayHolds | null | undefined, options: DayOptions | undefined, counted: boolean): DayReason | null {
+  if (isWeekendDay(day)) return "weekend";
+  const choice = options?.choice ?? holds?.choices.get(day);
+  if (choice === false) return "off";
+  if (choice !== true && federalHolidayOn(day)) return "holiday";
+  if (options?.startDay && day < options.startDay) return "before-start";
+  if (!holds) return null;
+  const past = day < holds.today || (day === holds.today && holds.windowClosed);
+  if (past && counted) {
+    if (!holds.sent) return "no-sends";
+    if (holds.sentThrough && day <= holds.sentThrough) return holds.sent.has(day) ? null : "no-sends";
+    return null;
+  }
+  if (day < holds.today) return null;
+  if (heldByBreak(day, holds)) return "break";
+  return day === holds.today && holds.heldToday ? "paused" : null;
+}
 
 /** Whether `day` is a Send Day. No holds: the calendar rule (isPaceDay). */
 export function isSendDay(day: string, holds?: SendDayHolds | null): boolean {
-  if (!holds) return isPaceDay(day);
-  if (!meantToSend(day, holds)) return false;
-  const past = day < holds.today || (day === holds.today && holds.windowClosed);
-  if (past) {
-    if (!holds.sent) return false;
-    if (holds.sentThrough && day <= holds.sentThrough) return holds.sent.has(day);
-    return true;
+  return whyNot(day, holds, undefined, true) === null;
+}
+
+export type DayStatus = {
+  day: string;
+  /** A Send Day as the pace counts it: exactly isSendDay (a past day is judged by its sends). */
+  sends: boolean;
+  /** The client is set to send that day, whatever was sent: what a plan or a week strip shows. */
+  planned: boolean;
+  /** Why it is not planned; for a planned past day that sent nothing, `no-sends`. Null: it sends. */
+  reason: DayReason | null;
+  /** The federal holiday that day, if any (also when the client sends on it). */
+  holiday: string | null;
+  /** The day the break ends, when `reason` is `break`. */
+  backDay: string | null;
+};
+
+/** One day for one client: does it send, and if not, why. Every sending view reads this (or isSendDay, the same rule). */
+export function dayStatus(day: string, holds?: SendDayHolds | null, options?: DayOptions): DayStatus {
+  const plan = whyNot(day, holds, options, false);
+  const count = whyNot(day, holds, options, true);
+  const reason = plan ?? count;
+  return { day, sends: count === null, planned: plan === null, reason, holiday: federalHolidayOn(day), backDay: reason === "break" ? holds?.pausedUntil ?? null : null };
+}
+
+/** The reason in a few plain words, for a cell or a tooltip ("Christmas Day", "On a break until Mon, Jan 4"). Null: it sends. */
+export function dayReasonText(status: DayStatus): string | null {
+  switch (status.reason) {
+    case null:
+      return null;
+    case "weekend":
+      return "Weekend";
+    case "holiday":
+      return status.holiday ?? "Holiday";
+    case "off":
+      return "Off";
+    case "before-start":
+      return "Before the start";
+    case "break":
+      return status.backDay ? `On a break until ${breakDayText(status.backDay)}` : "On a break";
+    case "paused":
+      return "Paused";
+    case "no-sends":
+      return "Nothing was sent";
   }
-  if (heldByBreak(day, holds)) return false;
-  return !(day === holds.today && holds.heldToday);
 }
 
 /** "Mon, Jan 4": a day as the break notes say it. */
@@ -848,7 +926,8 @@ export const WAITING_WITHIN_DAYS = 45;
 export function roomCarry(holds: SendDayHolds | null | undefined, from: string): RoomCarry | null {
   if (!holds) return null;
   // Asked about a later day while today's window is open: today's loaded leads and due follow-ups are still going out.
-  const before = from > holds.today && !holds.windowClosed ? holds.today : undefined;
+  // (Only when today sends: on a day held by a break or a pause nothing is going out, so today's own emails wait too.)
+  const before = from > holds.today && !holds.windowClosed && isSendDay(holds.today, holds) ? holds.today : undefined;
   return { sends: (d) => !isWeekendDay(d) && !offDayFor(d, holds.choices.get(d)), from, waiting: { sentDays: holds.sent, ...(before ? { before } : {}) } };
 }
 

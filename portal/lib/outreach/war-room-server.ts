@@ -8,8 +8,7 @@ import { CLAIM_NOTE } from "@/lib/outreach/bounce";
 import { stoppedFollowups, withCountedReplies } from "@/lib/outreach/day-summary";
 import { fillEmailFingerprints, loadOutreachMessages, loadOutreachMessagesSlim, type OutreachMessageView, type SlimOutreachMessageView } from "@/lib/outreach/core-server";
 import { isApproved } from "@/lib/outreach/core";
-import { federalHolidayOn } from "@/lib/outreach/holidays";
-import { EASTERN, addDays, clockIn, firstDayOf, goLiveReached, isWeekendDay, localDate, newInvestorRoom, paceCap, replyLabelText, weekdaysBetween } from "@/lib/outreach/live";
+import { EASTERN, addDays, clockIn, dayStatus, firstDayOf, goLiveReached, localDate, newInvestorRoom, paceCap, replyLabelText, sendingDayNumber } from "@/lib/outreach/live";
 import { activeCampaignIdsOf } from "@/lib/outreach/live-server";
 import { targetSendDay } from "@/lib/outreach/presend";
 import {
@@ -190,6 +189,7 @@ function liveClient(input: {
   const nextPushDay = targetSendDay(now, tz);
   const week = weekAhead({ today, launchDay: data.launchDay, paceStart: data.paceStart, sendStartDay: data.sendStartDay, settings, followups: data.followups, contacts: messages, queued: paused ? 0 : remaining, nextPushDay, holds: data.holds });
   const todayDay = week[0];
+  const todayStatus = dayStatus(today, data.holds, { startDay: data.sendStartDay });
   const next = week.slice(1).find((d) => d.sending) ?? null;
 
   const stats = (from: string | null) => computeAnalytics({ messages: data.messages, events: data.events, replies: data.replies, timeZone: tz, period: { from, to: from ? today : null }, days: [] }).totals;
@@ -244,8 +244,10 @@ function liveClient(input: {
       now,
     }),
     sending: sendingCell({
-      weekday: !isWeekendDay(today),
-      holiday: federalHolidayOn(today),
+      // Today by the one calendar rule (live.ts dayStatus), as the week strip reads it.
+      weekday: todayStatus.reason !== "weekend",
+      holiday: todayStatus.reason === "holiday" ? todayStatus.holiday : null,
+      off: todayStatus.reason === "off",
       paused,
       planned,
       sent: todayStats.sent,
@@ -286,7 +288,8 @@ function liveClient(input: {
   }
 
   const startDay = data.sendStartDay && data.sendStartDay > data.launchDay ? data.sendStartDay : data.launchDay;
-  const sendingDay = today < startDay ? 0 : weekdaysBetween(startDay, today) + (isWeekendDay(startDay) ? 0 : 1);
+  // The Send Day the client is on, as the pace counts it (a holiday, an off day, a break don't count).
+  const sendingDay = today < startDay ? 0 : sendingDayNumber(data.paceStart, today, data.holds);
   const cap = todayDay.cap || next?.cap || settings.daily_limit;
   const warm = inbox ? instantly.warmup.get(inbox.toLowerCase()) : undefined;
   const score = warm?.health_score ?? fresh?.score ?? null;
