@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { checkCopySyncAction, importCopyFromInstantlyAction, lastCopySyncAction, pushCopyToInstantlyAction } from "@/app/admin/copy-sync-actions";
+import { checkCopySyncAction, importCopyFromInstantlyAction, lastCopySyncAction, pushCopyToInstantlyAction, recordCopyAgreedAction } from "@/app/admin/copy-sync-actions";
+import { useRouter } from "next/navigation";
 import { EmailBlock } from "@/app/admin/readiness/copy-panels";
 import { askConfirm } from "@/components/confirm-dialog";
 import { FlowPanel, flowButton, flowPrimaryButton } from "@/components/flow/flow-layout";
@@ -34,7 +35,8 @@ export function InstantlySyncPanel({
   const [state, setState] = useState<CopySyncState | null>(null);
   // Read from Instantly in this visit (a push needs it); otherwise the stored result of an earlier check.
   const [fresh, setFresh] = useState(false);
-  const [busy, setBusy] = useState<"check" | "push" | "import" | null>(null);
+  const [busy, setBusy] = useState<"check" | "push" | "import" | "agree" | null>(null);
+  const router = useRouter();
   const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
 
   useEffect(() => {
@@ -87,6 +89,18 @@ export function InstantlySyncPanel({
     setMessage({ kind: o.state.identical && o.notes.length === 0 ? "ok" : "error", text });
   }
 
+  async function agreed() {
+    if (!(await askConfirm(`Record v${version} as agreed with the client? Use this when they agreed to these emails with you directly. Their portal shows the version as confirmed, and they aren't asked again.`))) return;
+    setBusy("agree");
+    setMessage(null);
+    const r = await recordCopyAgreedAction(clientId, version);
+    setBusy(null);
+    if (!r.ok) return setMessage({ kind: "error", text: r.error });
+    setFresh(false);
+    setMessage({ kind: "ok", text: `v${version} is recorded as agreed. Check Against Instantly now: it also brings the waiting contacts to this version.` });
+    router.refresh();
+  }
+
   async function importNow() {
     if (!(await askConfirm("Replace the emails in the editor with Instantly's current emails (formatting included)? Nothing changes in Instantly, and nothing reaches the client until you push to the client portal."))) return;
     setBusy("import");
@@ -120,7 +134,16 @@ export function InstantlySyncPanel({
       {dirty || (state && fresh && state.draftDiffers) ? (
         <p className="mt-xs text-body-sm text-warning">The editor has changes that aren&apos;t in the client portal yet. Instantly gets the portal&apos;s version, not the draft.</p>
       ) : null}
-      {version > 0 && status && status !== "confirmed" ? <p className="mt-xs text-body-sm text-warning">The client hasn&apos;t confirmed v{version} yet.</p> : null}
+      {version > 0 && status && status !== "confirmed" ? (
+        <p className="mt-xs text-body-sm text-warning">
+          The client hasn&apos;t confirmed v{version} yet.{" "}
+          {status === "with_client" ? (
+            <button type="button" className="text-primary underline hover:text-primary-hover disabled:opacity-40" disabled={busy !== null || dirty} onClick={() => void agreed()}>
+              Agreed with the client already
+            </button>
+          ) : null}
+        </p>
+      ) : null}
 
       <div className="mt-md flex flex-wrap gap-sm">
         <button type="button" className={flowButton} disabled={busy !== null || version === 0} onClick={() => void check()} title="Reads Instantly and compares. Changes nothing in Instantly. When it is identical to a version the client confirmed, the contacts waiting to be added are brought to that version.">
