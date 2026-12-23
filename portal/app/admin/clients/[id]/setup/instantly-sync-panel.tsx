@@ -118,7 +118,7 @@ export function InstantlySyncPanel({
   const headline = state ? syncHeadline(state) : "Not checked yet";
 
   return (
-    <FlowPanel title="Instantly">
+    <FlowPanel title="Instantly: Does It Match?">
       <p className="text-body-sm text-secondary">
         Instantly sends what the client portal shows (v{version || "–"}), formatting included. Change the emails here, never in Instantly.
       </p>
@@ -169,6 +169,13 @@ export function InstantlySyncPanel({
         </p>
       ) : null}
 
+      {state && state.differing > 0 ? (
+        <p className="mt-md text-body-sm text-secondary">
+          Left: the client portal&apos;s version, which a push writes. Right: what Instantly holds now.{" "}
+          <mark className="rounded-sm bg-[#F8DCDC] px-[2px] text-[#7A1F1F]">Red</mark> is only in the portal&apos;s,{" "}
+          <mark className="rounded-sm bg-[#DDEFE2] px-[2px] text-[#1F4D2C]">green</mark> only in Instantly&apos;s.
+        </p>
+      ) : null}
       {state
         ? state.campaigns.map((c) => {
             const differ = (c.emails ?? []).filter((e) => !isMatch(e.labels));

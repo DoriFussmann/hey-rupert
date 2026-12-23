@@ -43,6 +43,11 @@ export type SetupResponse = {
   item_labels: Record<string, string>;
   version: number;
   at: string;
+  /**
+   * "rupert": the client was not asked. Rupert pushed this version as agreed with them and recorded
+   * it as confirmed (Email Copy's "no confirmation needed" pushes). Absent: the client's own answer.
+   */
+  by?: "rupert";
 };
 
 export type SetupHistoryEntry = {
@@ -1726,6 +1731,7 @@ export function asResponse(value: unknown): SetupResponse | null {
     item_labels,
     version: Number(raw.version) || 0,
     at: str(raw.at, 40),
+    ...(raw.by === "rupert" ? { by: "rupert" as const } : {}),
   };
 }
 

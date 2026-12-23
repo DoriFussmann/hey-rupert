@@ -1,5 +1,7 @@
 "use server";
 
+import { rebuildAfterCopyConfirmed } from "@/lib/outreach/campaign-server";
+
 import { revalidatePath } from "next/cache";
 import { getAuthContext } from "@/lib/auth";
 import { isServiceRoleConfigured } from "@/lib/env";
@@ -477,6 +479,84 @@ export async function pushSetupDocument(clientId: string, step: SetupDocumentSte
 }
 
 /**
+ * Email Copy, no confirmation needed (CEO, 2026-12-23): the client already agreed to this version
+ * with Rupert, so it is pushed to their portal and recorded as confirmed in one step, by Rupert
+ * (`response.by`), and they are not asked. `withEmail`: the email Rupert reviewed goes with it, as
+ * an update (FYI); without it nothing is sent. Not for a first version (the client confirms that
+ * one themselves) and not while their change request is open.
+ */
+export async function pushCopyNoConfirmation(
+  clientId: string,
+  draft: unknown,
+  withEmail: boolean,
+): Promise<{ ok: true; version: number; clientEmail: EmailResult | null } | { ok: false; error: string }> {
+  const access = await requireAdmin();
+  if (!access.ok) return access;
+  const step = "email_copy" as const;
+  const before = await loadSetupStep(access.supabase, clientId, step);
+  if (!before.ok) return before;
+  if (!before.row || before.row.version < 1) return { ok: false, error: "The first version needs the client's own confirmation: push it and ask them to confirm." };
+  if (before.row.status === "changes_requested") return { ok: false, error: "The client asked for changes: push the new version and ask them to confirm it." };
+  const email = normalizeDraft(clientId, step, draft);
+  if (withEmail) {
+    const emailProblem = clientEmailProblem(email.client_email);
+    if (emailProblem) return { ok: false, error: emailProblem };
+  }
+
+  const pushed = await writePush(access.supabase, clientId, step, draft);
+  if (!pushed.ok) return pushed;
+  const after = await loadSetupStep(access.supabase, clientId, step);
+  if (!after.ok) return after;
+  const row = after.row;
+  if (!row || row.version !== pushed.version) return { ok: false, error: "The email copy changed meanwhile. Refresh and try again." };
+  const at = nowIso();
+  const response = {
+    decision: "confirmed" as const,
+    note: withEmail ? "Updated by Rupert as agreed with you. No confirmation needed." : "Updated by Rupert as agreed with you. No confirmation needed; no email was sent.",
+    item_notes: {},
+    item_labels: {},
+    version: row.version,
+    at,
+    by: "rupert" as const,
+  };
+  const { data, error } = await access.supabase
+    .from("setup_steps")
+    .update({
+      status: "confirmed",
+      response,
+      history: row.history.map((entry) => (entry.version === row.version ? { ...entry, response } : entry)),
+      turn_since: at,
+      completed_at: at,
+      updated_at: at,
+    })
+    .eq("client_id", clientId)
+    .eq("step", step)
+    .eq("status", "with_client")
+    .eq("version", row.version)
+    .select("client_id");
+  if (error) return { ok: false, error: setupTableError(error.message, error.code) };
+  if (!data || data.length === 0) return { ok: false, error: `Version ${row.version} is in the client's portal, but it could not be recorded as confirmed: it waits for the client. Refresh and check.` };
+
+  const desk = await recordStepPublished(access.supabase, clientId, step, row.version);
+  // As when the client confirms: a campaign built and not live yet is rebuilt from the new version.
+  await rebuildAfterCopyConfirmed(access.supabase, clientId);
+
+  let clientEmail: EmailResult | null = null;
+  if (withEmail) {
+    clientEmail = await sendStepEmail(
+      access.supabase,
+      clientId,
+      step,
+      { subject: email.client_email.subject.replace(/\s+/g, " ").trim(), body: email.client_email.body.trim(), note: email.client_email.note },
+      { deskLink: desk?.portalLink },
+    );
+    if (clientEmail.ok) await recordEmailed(access.supabase, clientId, step, row.version);
+  }
+  revalidateSetup(clientId);
+  return { ok: true, version: row.version, clientEmail };
+}
+
+/**
  * Apply Changes & Move to Matching, for the Outreach Narrative: when the
  * client asked for changes that only fine-tune it, Rupert makes them and
  * records the new version as confirmed, without a second round of
@@ -680,6 +760,8 @@ export async function draftSetupEmail(
   clientId: string,
   step: SetupDocumentStep,
   draft: unknown,
+  /** Email Copy only. "fyi": the client already agreed; the email is an update, not a request to confirm. */
+  mode: "confirm" | "fyi" = "confirm",
 ): Promise<StepEmailResult> {
   const access = await requireAdmin();
   if (!access.ok) return access;
@@ -717,11 +799,11 @@ export async function draftSetupEmail(
     step === "framing"
       ? await draftNarrativeEmail(access.supabase, clientId, cleanNarrative(clientId, draft), version)
       : step === "email_copy"
-        ? await draftEmailCopyEmail(access.supabase, clientId, asEmailCopy(draft), version)
+        ? await draftEmailCopyEmail(access.supabase, clientId, asEmailCopy(draft), version, null, mode === "fyi" ? "fyi" : "confirm")
         : await draftInvestorListEmail(access.supabase, clientId, asInvestorListDraft(draft), version);
   if (!drafted.ok) return drafted;
 
-  const composed = await composeAiEmail(access.supabase, clientId, step, drafted.value);
+  const composed = await composeAiEmail(access.supabase, clientId, step, drafted.value, { fyi: step === "email_copy" && mode === "fyi" });
   if (!composed.ok) return composed;
   return {
     ok: true,

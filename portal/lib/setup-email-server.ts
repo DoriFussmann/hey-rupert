@@ -152,6 +152,8 @@ export async function composeAiEmail(
   clientId: string,
   step: SetupDocumentStep,
   drafted: ClientEmailDraft,
+  /** `fyi`: an update the client doesn't have to act on: no call offer, the link is only to look. */
+  options: { fyi?: boolean } = {},
 ): Promise<Prepared> {
   const context = await loadContext(supabase, clientId, step);
   if (!context.ok) return context;
@@ -161,9 +163,9 @@ export async function composeAiEmail(
     [
       values.greeting,
       drafted.body,
-      `Open your portal: ${context.portalLink}`,
+      options.fyi ? `See them in your portal: ${context.portalLink}` : `Open your portal: ${context.portalLink}`,
       // The last step before launch: offer the pre-launch call under the email.
-      step === "email_copy" ? launchCallText() : "",
+      step === "email_copy" && !options.fyi ? launchCallText() : "",
       context.signature,
     ].join(
       "\n\n",

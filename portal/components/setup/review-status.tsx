@@ -43,7 +43,11 @@ export function ReviewStatus({
     return (
       <TurnBanner
         owner="done"
-        title={`You confirmed this${row.response?.at ? ` on ${formatDateAtTime(row.response.at)}` : ""}.`}
+        title={
+          row.response?.by === "rupert" && row.response.version === row.version
+            ? `Rupert updated this${row.response.at ? ` on ${formatDateAtTime(row.response.at)}` : ""}, as agreed with you. Nothing to confirm.`
+            : `You confirmed this${row.response?.at ? ` on ${formatDateAtTime(row.response.at)}` : ""}.`
+        }
       />
     );
   }

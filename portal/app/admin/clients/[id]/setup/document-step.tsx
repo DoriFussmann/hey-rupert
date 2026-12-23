@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import {
   draftSetupEmail,
   saveSetupDraft,
+  pushCopyNoConfirmation,
   pushSetupDocument,
   sendSetupDocument,
 } from "@/app/admin/setup-actions";
@@ -29,6 +30,13 @@ import {
 } from "@/lib/setup";
 
 type Pending = null | "save" | "draft" | "send" | "push";
+/** Email Copy's three ways to push (CEO, 2026-12-23). */
+type PushChoice = "confirm" | "fyi" | "silent";
+const CHOICES: { key: PushChoice; label: string; detail: string }[] = [
+  { key: "confirm", label: "Email, ask them to confirm", detail: "The client gets the email and confirms the new version in their portal." },
+  { key: "fyi", label: "Email as an FYI, no confirmation", detail: "The client gets the email as an update. The version is recorded as agreed; they aren't asked to confirm." },
+  { key: "silent", label: "No email, no confirmation", detail: "Nothing is sent. The version is recorded as agreed, as something Rupert did; they see it next time they open the portal." },
+];
 type Message = { kind: "ok" | "error"; text: string } | null;
 
 const labelClass = "block text-label uppercase tracking-label text-muted";
@@ -57,6 +65,7 @@ export function sendStatus(row: SetupStepState | null) {
 function answerText(row: SetupStepState, version: number) {
   const response = row.history.find((item) => item.version === version)?.response;
   if (response) {
+    if (response.by === "rupert") return `No confirmation needed (recorded by Rupert) ${formatDateAtTime(response.at)}`;
     return `${response.decision === "confirmed" ? "Confirmed" : "Changes requested"} ${formatDateAtTime(response.at)}`;
   }
   if (version !== row.version) return "No answer";
@@ -87,6 +96,7 @@ export function DocumentStep({
   clientPreview,
   sendHint,
   autoSave = false,
+  confirmChoice = false,
 }: {
   clientId: string;
   step: SetupDocumentStep;
@@ -114,6 +124,8 @@ export function DocumentStep({
   sendHint?: string;
   /** Saves the draft by itself shortly after each change. The client still sees nothing until a push. */
   autoSave?: boolean;
+  /** Email Copy: one push, three choices (email + confirm, email as FYI, no email). */
+  confirmChoice?: boolean;
 }) {
   const router = useRouter();
   const [email, setEmail] = useState<ClientEmailDraft>(initialEmail);
@@ -122,6 +134,12 @@ export function DocumentStep({
   const [pending, setPending] = useState<Pending>(null);
   const [message, setMessage] = useState<Message>(null);
 
+  // A first version is always confirmed by the client; so is the answer to their change request.
+  const mustConfirm = !row?.version || row.status === "changes_requested";
+  const [choice, setChoice] = useState<PushChoice>("confirm");
+  const effective: PushChoice = confirmChoice && !mustConfirm ? choice : "confirm";
+  // Which choice the email in the box was drafted for (this visit): a draft for the other one says the wrong thing.
+  const [draftedFor, setDraftedFor] = useState<PushChoice | null>(null);
   const reachable = item.status !== "open";
   const locked = busy || pending !== null;
   const unsaved = dirty || JSON.stringify(email) !== savedEmail;
@@ -209,12 +227,13 @@ export function DocumentStep({
     setPending("draft");
     setMessage(null);
     try {
-      const result = await draftSetupEmail(clientId, step, fullDraft);
+      const result = await draftSetupEmail(clientId, step, fullDraft, effective === "fyi" ? "fyi" : "confirm");
       if (!result.ok) {
         setMessage({ kind: "error", text: result.error });
         return;
       }
       setEmail({ ...result.email, note: email.note });
+      setDraftedFor(effective);
       setPausedNote(result.pausedNote);
       setMessage({ kind: "ok", text: "Email drafted. Read it through, edit it, then save or send." });
     } catch (err) {
@@ -304,12 +323,79 @@ export function DocumentStep({
     }
   }
 
+  /** Email Copy, no confirmation needed: with the email as an FYI, or with no email at all. */
+  async function onPushAgreed(withEmail: boolean) {
+    const blocker = problem ?? (withEmail ? clientEmailProblem(email) : null);
+    if (blocker) {
+      setMessage({ kind: "error", text: blocker });
+      return;
+    }
+    const question = [
+      warning ? `${warning}\n\nPush anyway?` : "",
+      withEmail
+        ? `Push version ${nextVersion} to the client's portal and email ${to || "the client"} as an update?`
+        : `Push version ${nextVersion} to the client's portal with no email? Nothing is sent to ${to || "the client"}.`,
+      "They are NOT asked to confirm: the version is recorded as agreed with them, by you.",
+      withEmail && draftedFor === "confirm" ? "Careful: the email in the box was drafted to ask for a confirmation. Read it once more, or draft it again." : "",
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+    if (!(await askConfirm(question))) return;
+    setPending(withEmail ? "send" : "push");
+    setMessage(null);
+    try {
+      const result = await pushCopyNoConfirmation(clientId, fullDraft, withEmail);
+      if (!result.ok) {
+        setMessage({ kind: "error", text: result.error });
+        return;
+      }
+      markSaved();
+      const base = `Version ${result.version} is in the client's portal, recorded as agreed (no confirmation asked).`;
+      setMessage(
+        !withEmail
+          ? { kind: "ok", text: `${base} No email was sent.` }
+          : result.clientEmail?.ok
+            ? { kind: "ok", text: `${base} The email was sent.` }
+            : { kind: "error", text: `${base} But the email was not sent: ${result.clientEmail && !result.clientEmail.ok ? result.clientEmail.reason : "unknown reason"}` },
+      );
+      router.refresh();
+    } catch (err) {
+      setMessage({ kind: "error", text: errorText(err, "Unable to push.") });
+    } finally {
+      setPending(null);
+    }
+  }
+
   const history = [...(row?.history ?? [])].sort((a, b) => b.version - a.version);
+  const noEmail = confirmChoice && effective === "silent";
+  const choicePanel = confirmChoice ? (
+    <FlowPanel title="How to Push">
+      <div className="grid gap-sm" role="radiogroup" aria-label="How to push this version">
+        {CHOICES.map((c) => {
+          const disabled = locked || (mustConfirm && c.key !== "confirm");
+          return (
+            <label key={c.key} className={`flex items-start gap-sm text-body-sm ${disabled ? "opacity-50" : "cursor-pointer"}`}>
+              <input type="radio" name={`push-choice-${step}`} className="mt-[3px]" checked={effective === c.key} disabled={disabled} onChange={() => setChoice(c.key)} />
+              <span>
+                <span className="text-heading">{c.label}</span>
+                <span className="block text-muted">{c.detail}</span>
+              </span>
+            </label>
+          );
+        })}
+      </div>
+      {mustConfirm ? (
+        <p className="text-body-sm text-muted">{row?.version ? "The client asked for changes: they confirm the new version." : "A first version is confirmed by the client."}</p>
+      ) : null}
+    </FlowPanel>
+  ) : null;
 
   return (
     <>
+      {choicePanel}
+      {noEmail ? null : (
       <FlowPanel
-        title="Email to the Client"
+        title={confirmChoice ? (effective === "fyi" ? "Email to the Client: an Update" : "Email to the Client: Asks Them to Confirm") : "Email to the Client"}
         meta={to ? `To ${to}` : undefined}
         actions={
           <>
@@ -365,7 +451,13 @@ export function DocumentStep({
             />
           </ModalButton>
         ) : null}
+        {confirmChoice && draftedFor && draftedFor !== effective && email.body.trim() ? (
+          <p className="text-body-sm text-warning">
+            This email was drafted {draftedFor === "fyi" ? "as an update" : "to ask for a confirmation"}. Click Draft Email to write it {effective === "fyi" ? "as an update" : "as a request to confirm"}.
+          </p>
+        ) : null}
       </FlowPanel>
+      )}
 
       <FlowPanel
         actions={
@@ -378,6 +470,24 @@ export function DocumentStep({
       >
         {sendHint ? <p className="text-body-sm text-secondary">{sendHint}</p> : null}
         <div className="grid gap-xs">
+          {confirmChoice ? (
+            <button
+              type="button"
+              className={`${flowPrimaryButton} w-full`}
+              disabled={locked || !reachable}
+              title={!reachable ? ADMIN_BLOCKED[step] : undefined}
+              onClick={() => (effective === "confirm" ? void onSend() : void onPushAgreed(effective === "fyi"))}
+            >
+              {pending === "send" || pending === "push"
+                ? "Pushing…"
+                : effective === "confirm"
+                  ? `Push v${nextVersion} & Email: Ask to Confirm`
+                  : effective === "fyi"
+                    ? `Push v${nextVersion} & Email: FYI, No Confirmation`
+                    : `Push v${nextVersion}: No Email, No Confirmation`}
+            </button>
+          ) : (
+            <>
           <button
             type="button"
             className={`${flowPrimaryButton} w-full`}
@@ -402,6 +512,8 @@ export function DocumentStep({
               {pending === "push" ? "Pushing…" : `Push to Client Portal, No Email (v${nextVersion})`}
             </button>
           ) : null}
+            </>
+          )}
           <button type="button" className={`${flowButton} w-full`} disabled={locked} onClick={onSave}>
             {pending === "save" ? "Saving…" : "Save Draft"}
           </button>
