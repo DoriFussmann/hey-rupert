@@ -749,6 +749,9 @@ export type PacedContact = {
   planned_send_day?: string | null;
   /** When Instantly actually sent the first email (webhook, step 1): beats the planned day once known. */
   first_sent_at?: string | null;
+  /** The last step Instantly sent (1 the first email, 2 the first follow-up, …) and when: what is still waiting is read from these. */
+  last_step?: number | null;
+  sent_at?: string | null;
 };
 
 /** HH:MM on the clock of `timeZone`. */
@@ -822,12 +825,25 @@ export function pushChunking(input: { weekly: boolean; skipIfInCampaign?: boolea
  * client sends on a day (its merged day choices); `from`: the first day still open to send (the day
  * the push fills, or the first day a forecast covers). Absent: no carry, exactly as before.
  */
-export type RoomCarry = { sends: (day: string) => boolean; from: string };
+export type RoomCarry = {
+  sends: (day: string) => boolean;
+  from: string;
+  /**
+   * Also count what is still waiting in Instantly from earlier days (CEO, 2026-12-22): a lead loaded
+   * and never emailed, and a follow-up that came due on a day nothing was sent (a break, a pause).
+   * `sentDays`: the days the campaign sent (the holds'); null when unreadable (then every overdue
+   * follow-up counts: less room, never more). Absent: not counted, as before.
+   */
+  waiting?: { sentDays: ReadonlySet<string> | null };
+};
 
-/** The carry from the client's holds (its merged day choices). No holds: no carry (as before). */
+/** How far back a waiting email is still believed (a lead or follow-up older than this is a stale record, not a queue). */
+export const WAITING_WITHIN_DAYS = 45;
+
+/** The carry from the client's holds (its merged day choices, and what waits in Instantly). No holds: no carry (as before). */
 export function roomCarry(holds: SendDayHolds | null | undefined, from: string): RoomCarry | null {
   if (!holds) return null;
-  return { sends: (d) => !isWeekendDay(d) && !offDayFor(d, holds.choices.get(d)), from };
+  return { sends: (d) => !isWeekendDay(d) && !offDayFor(d, holds.choices.get(d)), from, waiting: { sentDays: holds.sent } };
 }
 
 /** The day a carried lead takes a place on: the first Send Day on or after `from` (null: none within 60 days). */
@@ -869,6 +885,29 @@ export function newInvestorRoom(
     if (c.slot !== "active" || !c.pushed_at) continue;
     const added = firstDayOf(c, settings)!;
     const first = startDay && startDay > added ? startDay : added;
+    if (carry?.waiting && first < day) {
+      const stopped = Boolean(c.replied_at || c.bounced_at || c.unsubscribed_at || c.sequence_stopped_at || c.fund_stopped_at);
+      const sent = sentSincePush(c);
+      const oldest = addDays(day, -WAITING_WITHIN_DAYS);
+      if (!sent) {
+        // Loaded for an earlier day and still not emailed: it goes before anyone added now.
+        if (!stopped && first >= oldest) used += 1;
+        continue;
+      }
+      // Its next follow-up, counted from the last email that really went (a late one moves the rest).
+      const step = Number(c.last_step) || 1;
+      if (c.sent_at && Date.parse(c.sent_at) >= Date.parse(sent)) {
+        // A follow-up that already went today used one of today's places.
+        if (step >= 2 && localDate(c.sent_at, settings.timezone) === day) {
+          used += 1;
+          continue;
+        }
+        if (stopped || step - 1 >= Math.min(2, followups)) continue;
+        const due = nextWeekday(addDays(localDate(c.sent_at, settings.timezone), settings.followup_days[step - 1]));
+        if (due === day || (due < day && due >= oldest && !carry.waiting.sentDays?.has(due))) used += 1;
+        continue;
+      }
+    }
     if (carry && first < carry.from && !carry.sends(first) && !sentSincePush(c) && !c.bounced_at) {
       // Loaded for an off day and not gone yet: it waits in Instantly and goes on the first Send Day still open.
       if (target === day) used += 1;
