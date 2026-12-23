@@ -730,3 +730,8 @@ The entry above was a misread. CEO: remove the filter; "action is the proof". A 
 - **Alternatives rejected:** patching each view with the break check (four more copies of the rule); moving the week strip onto `upcomingDays` (it needs the queue's rows and lists sending days only); capping emails due on their own day (changes every client's numbers; left as a known gap).
 - **Review (Opus):** found the 30-a-day fallback during a break, "Weekend" labels on break days, the closed-window count, a missed past day counted twice, the first-day-back red cell, and the This Week note on an off today; all fixed before the PR. Left as known gaps: see STATUS.md.
 
+## 2026-12-22 — Operations calendar in the War Room (package 3)
+- **Decided (Claude):** Monday to Friday only (nothing is ever sent at a weekend); past days show real sends, later days the same forecast as the week strip, told apart by shading; one grid for all clients with a filter per client rather than a row per client under the month (three clients fit in a cell; the filter carries the detail). Read-only: days are changed in This Week. Two months ahead at most: the forecast thins with distance, and day choices are only loaded five weeks ahead.
+- **Alternatives rejected:** a seven-column month (two always-empty columns); a stored snapshot (not needed at three clients; the same open item as the Overview's).
+- **Ideas offered (2026-12-22), waiting for a CEO go:** an email from the Send Day Guard on a return day nobody resumed; the client's own month on Live Campaign in place of Next 5 Sending Days.
+
