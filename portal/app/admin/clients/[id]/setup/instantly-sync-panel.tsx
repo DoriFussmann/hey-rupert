@@ -153,6 +153,22 @@ export function InstantlySyncPanel({
           {busy === "push" ? "Writing to Instantly…" : "Push to Instantly…"}
         </button>
       </div>
+      {/* Always say why Push is closed, or that it is open. */}
+      {version > 0 && !dirty ? (
+        <p className="mt-sm text-body-sm text-secondary">
+          {canPush
+            ? "Push to Instantly is open: it writes the emails above over Instantly\u2019s, after a confirmation."
+            : !shown
+              ? "Push to Instantly is closed until you compare: click Compare With Instantly."
+              : shown.identical
+                ? "Nothing to push: Instantly already has exactly these emails."
+                : shown.unread > 0
+                  ? "Push to Instantly is closed: a campaign couldn\u2019t be read. Compare again."
+                  : !fresh
+                    ? "This is the last stored comparison. Click Compare With Instantly to open the push."
+                    : "Nothing to push: this client has no Instantly campaign yet."}
+        </p>
+      ) : null}
       {version === 0 ? (
         <p className="mt-sm text-body-sm text-muted">Push the emails to the client&apos;s portal first (How to Push, on the left).</p>
       ) : dirty ? (
