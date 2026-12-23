@@ -702,6 +702,11 @@ The entry above was a misread. CEO: remove the filter; "action is the proof". A 
 - **Decided (Claude):** the return day goes into the one rule (`isSendDay`, through the holds) rather than into each view; it is read from the notes as the evening email already does (no new field yet: package 4); only an exact day counts; a pause with no day keeps the old forecast and says so. Held follow-ups are shown going first on the days back. The evening push is not changed here (it acts on campaigns; flagged as a gap).
 - **Alternatives rejected:** writing `send_day_choices` rows for the break days (This Week only reaches next week, and resuming early would leave stale rows); hiding the tables while paused (the client loses the view of what comes next).
 
+## 2026-12-22 — Copy agreed outside the portal
+- **Decided (CEO):** when a client has agreed to the emails with Rupert directly, they are not asked to confirm again in the portal.
+- **Decided (Claude):** an explicit admin action records that version as confirmed and says who recorded it (the record never claims the client clicked Confirm). The rule that waiting contacts only move to a confirmed version stays.
+- **Rejected:** dropping the confirmed-only rule for the contact refresh (an unconfirmed version would reach contacts without anyone saying the client agreed).
+
 ## 2026-12-22 — The push counts what still waits in Instantly
 - **Why:** on resuming Jan 4 the evening push would have loaded a full day of new investors behind 27 (Argentl) and 14 (Dex World) leads never emailed and a week of follow-ups the break held.
 - **Decided (CEO):** fix it before Jan 4.
