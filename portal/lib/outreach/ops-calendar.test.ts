@@ -153,3 +153,25 @@ test("today after the window has closed: what went, or nothing was sent; a day w
   const today = clientCells({ days, holds: open, startDay: "2026-12-02", sent: new Map([["2026-12-10", { firsts: 12, followups: 3 }]]), forecast: forecastDays({ today: "2026-12-10", launchDay: "2026-12-02", paceStart: "2026-12-02", sendStartDay: "2026-12-02", settings: S, followups: 1, contacts, queued: 0, nextPushDay: "2026-12-11", holds: open, count: 2 }) }).find((c) => c.day === "2026-12-10")!;
   assert.deepEqual([today.firsts, today.followups, today.sentSoFar], [12, 3, 15]);
 });
+
+test("the pace colours a sending day: Soft Launch or full pace per client, shared or mixed for the day", () => {
+  const { holds, sent, forecast } = breakClient();
+  const days = monthWeeks("2026-12").flat();
+  // Soft Launch (15) through Dec 15, full pace (30) from Dec 16.
+  const pace = { capOf: (day: string) => (day < "2026-12-16" ? 15 : 30), full: 30 };
+  const cells = clientCells({ days, holds, startDay: "2026-12-02", sent, forecast, pace });
+  const by = new Map(cells.map((c) => [c.day, c]));
+  assert.deepEqual([by.get("2026-12-10")!.pace, by.get("2026-12-10")!.cap], ["soft", 15]);
+  assert.deepEqual([by.get("2026-12-17")!.pace, by.get("2026-12-17")!.cap], ["full", 30]);
+  // A day that doesn't send has no pace; without the pace given, no cell has one.
+  assert.equal(by.get("2026-12-25")!.pace, null);
+  assert.equal(clientCells({ days, holds, startDay: "2026-12-02", sent, forecast }).every((c) => c.pace === null), true);
+  // A planned day takes the pace from its cap.
+  const jan = clientCells({ days: monthWeeks("2027-01").flat(), holds, startDay: "2026-12-02", sent, forecast, pace });
+  assert.equal(jan.find((c) => c.day === "2027-01-04")!.pace, "soft");
+
+  const slow = clientCells({ days, holds, startDay: "2026-12-02", sent, forecast, pace: { capOf: () => 15, full: 30 } });
+  const totals = new Map(dayTotals(days, [{ id: "a", company: "A", href: "", cells }, { id: "b", company: "B", href: "", cells: slow }]).map((t) => [t.day, t.pace]));
+  assert.deepEqual([totals.get("2026-12-10"), totals.get("2026-12-17"), totals.get("2026-12-25")], ["soft", "mixed", null]);
+  assert.equal(dayTotals(days, [{ id: "a", company: "A", href: "", cells }]).find((t) => t.day === "2026-12-17")!.pace, "full");
+});
