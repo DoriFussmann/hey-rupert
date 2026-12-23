@@ -12,7 +12,7 @@ import { copyTextKey, importInstantlyCopy, refreshPlan, syncCounts, type CopySyn
 import { loadOutreachMessages } from "@/lib/outreach/core-server";
 import { expectedGroupSequences, footerTexts, loadLiveRow, writeGroupSequences } from "@/lib/outreach/live-server";
 import { readCampaign } from "@/lib/outreach/readiness";
-import { BUCKET_LABEL, SOURCE_BUCKETS } from "@/lib/outreach/source-copy";
+import { BUCKET_LABEL, SOURCE_BUCKETS, type SourceCopy } from "@/lib/outreach/source-copy";
 import { asEmailCopy } from "@/lib/setup";
 import { loadSetupStep } from "@/lib/setup-server";
 import type { createServiceClient } from "@/lib/supabase/admin";
@@ -20,13 +20,12 @@ import type { createServiceClient } from "@/lib/supabase/admin";
 type ServiceClient = ReturnType<typeof createServiceClient>;
 type Result<T> = { ok: true; value: T } | { ok: false; error: string };
 
-const sourceJson = (value: unknown) => {
-  const copy = asEmailCopy(value);
-  return copyTextKey(copy.copy_version === 3 ? copy.by_source : null);
-};
-
-/** The published copy against what each of the client's Instantly campaigns holds now. Read-only. */
-export async function readCopySync(supabase: ServiceClient, clientId: string): Promise<Result<CopySyncState>> {
+/**
+ * Copy against what each of the client's Instantly campaigns holds now. Read-only. The copy is the
+ * one in the client's portal (published), or `editor`: exactly what the admin has in the editor
+ * (CEO, 2026-12-23: the comparison is of what you see in the portal's editor with Instantly).
+ */
+export async function readCopySync(supabase: ServiceClient, clientId: string, editor?: SourceCopy): Promise<Result<CopySyncState>> {
   if (!isInstantlyConfigured()) return { ok: false, error: "Instantly isn't set up (INSTANTLY_API_KEY)." };
   const step = await loadSetupStep(supabase, clientId, "email_copy");
   if (!step.ok) return step;
@@ -34,7 +33,8 @@ export async function readCopySync(supabase: ServiceClient, clientId: string): P
   if (!step.row || published.copy_version !== 3 || !published.by_source) {
     return { ok: false, error: "This client has no published copy by source: push the Email Copy to the client portal first." };
   }
-  const expected = await expectedGroupSequences(supabase, clientId);
+  const inPortal = !editor || copyTextKey(editor) === copyTextKey(published.by_source);
+  const expected = await expectedGroupSequences(supabase, clientId, inPortal ? undefined : editor);
   if (!expected.ok) return expected;
   const campaigns: CopySyncCampaign[] = await Promise.all(
     expected.value.map(async (group): Promise<CopySyncCampaign> => {
@@ -53,7 +53,7 @@ export async function readCopySync(supabase: ServiceClient, clientId: string): P
     value: {
       version: step.row.version,
       status: step.row.status,
-      draftDiffers: sourceJson(step.row.draft) !== sourceJson(step.row.published),
+      draftDiffers: !inPortal,
       campaigns,
       ...syncCounts(campaigns),
       token,
@@ -117,10 +117,12 @@ export async function checkCopySync(
   supabase: ServiceClient,
   clientId: string,
   actor: string | null,
-  options: { refresh?: boolean } = {},
+  options: { refresh?: boolean; editor?: SourceCopy } = {},
 ): Promise<Result<{ state: CopySyncState; note: string | null; contacts: ContactRefresh | null }>> {
-  const state = await readCopySync(supabase, clientId);
+  const state = await readCopySync(supabase, clientId, options.editor);
   if (!state.ok) return state;
+  // Emails still only in the editor say nothing about the client's state: shown, not stored, and no contact is touched.
+  if (state.value.draftDiffers) return { ok: true, value: { state: state.value, note: null, contacts: null } };
   const contacts = options.refresh && state.value.identical ? await refreshWaitingContacts(supabase, clientId, state.value) : null;
   const note = await log(supabase, clientId, "check", actor, state.value, { state: state.value, ...(contacts ? { contacts } : {}) });
   return { ok: true, value: { state: state.value, note: [note, contacts?.note].filter(Boolean).join(" ") || null, contacts } };
@@ -160,7 +162,7 @@ export type CopyPushOutcome = ContactRefresh & {
 export async function pushCopyToInstantly(supabase: ServiceClient, clientId: string, token: string, actor: string | null): Promise<Result<CopyPushOutcome>> {
   const before = await readCopySync(supabase, clientId);
   if (!before.ok) return before;
-  if (before.value.token !== token) return { ok: false, error: "The copy changed since this preview was made. Check again, then push." };
+  if (before.value.token !== token) return { ok: false, error: "These emails aren't the ones in the client's portal (or they changed since the comparison). Push them to the client's portal first, compare again, then push to Instantly." };
   if (!before.value.campaigns.some((c) => c.campaignId)) return { ok: false, error: "This client has no Instantly campaign yet. Campaigns are created with the current text on Go Live." };
   if (before.value.unread > 0) return { ok: false, error: "A campaign couldn't be read in Instantly, so what the push would replace isn't known. Check again." };
   // What Instantly holds now is recorded BEFORE anything is written: without that record there is no push.

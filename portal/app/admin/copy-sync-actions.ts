@@ -7,6 +7,7 @@ import { isServiceRoleConfigured } from "@/lib/env";
 import { checkCopySync, importCopyFromInstantly, lastCopySync, pushCopyToInstantly, type ContactRefresh, type CopyPushOutcome, type CopySyncRecord } from "@/lib/outreach/copy-sync-server";
 import type { CopySyncState, ImportedCopy } from "@/lib/outreach/copy-sync";
 import { createServiceClient } from "@/lib/supabase/admin";
+import { asSourceCopy } from "@/lib/outreach/source-copy";
 import { rebuildAfterCopyConfirmed } from "@/lib/outreach/campaign-server";
 import { loadSetupStep } from "@/lib/setup-server";
 import { revalidatePath } from "next/cache";
@@ -30,11 +31,16 @@ export async function lastCopySyncAction(clientId: string): Promise<Result<{ rec
   return { ok: true, record: await lastCopySync(access.supabase, clientId) };
 }
 
-/** Reads Instantly now and compares it with the published copy. Changes nothing in Instantly. When identical, the waiting contacts are brought to that copy. */
-export async function checkCopySyncAction(clientId: string): Promise<Result<{ state: CopySyncState; note: string | null; contacts: ContactRefresh | null }>> {
+/**
+ * Reads Instantly now and compares it with the emails in the admin's editor (`editor`, exactly as
+ * shown). Changes nothing in Instantly. When they are also the client's portal version, identical,
+ * and confirmed, the waiting contacts are brought to it.
+ */
+export async function checkCopySyncAction(clientId: string, editor: unknown): Promise<Result<{ state: CopySyncState; note: string | null; contacts: ContactRefresh | null }>> {
   const access = await requireAdmin(clientId);
   if (!access.ok) return access;
-  const checked = await checkCopySync(access.supabase, clientId, access.actor, { refresh: true });
+  const copy = asSourceCopy(editor);
+  const checked = await checkCopySync(access.supabase, clientId, access.actor, { refresh: true, editor: copy.groups.length ? copy : undefined });
   return checked.ok ? { ok: true, ...checked.value } : checked;
 }
 
