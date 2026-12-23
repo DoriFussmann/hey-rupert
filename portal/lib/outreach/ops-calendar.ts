@@ -107,6 +107,10 @@ export function clientCells(input: { days: string[]; holds: SendDayHolds; startD
     if (day < holds.today) {
       // What went out is the record, whatever the day was meant to be.
       if (wentTotal > 0) return { day, kind: "sent", reason: null, why: null, ...went, total: wentTotal, cap: null };
+      // Nothing went. A day inside the pause that is still on reads as the pause does, not as a failure.
+      if (status.reason === "no-sends" && holds.pausedFrom && day >= holds.pausedFrom) {
+        return holds.pausedUntil ? off("break", `On a break until ${breakDayText(holds.pausedUntil)}`) : off("paused", "Paused");
+      }
       return off(status.reason ?? "no-sends", dayReasonText(status) ?? "Nothing was sent");
     }
     if (!status.planned) return day === holds.today && wentTotal > 0 ? { day, kind: "sent", reason: null, why: null, ...went, total: wentTotal, cap: null } : off(status.reason, dayReasonText(status));

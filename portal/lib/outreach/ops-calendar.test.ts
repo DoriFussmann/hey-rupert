@@ -71,8 +71,9 @@ test("a client's month: what went out, why a day didn't send, the break, and the
   assert.deepEqual(show("2026-12-10"), ["sent", null, null, 15]);
   // A day the client meant to send and nothing went out.
   assert.deepEqual(show("2026-12-08"), ["off", "no-sends", "Nothing was sent", 0]);
-  // Paused Dec 18 (a past day, no sends); from today the break, by name.
-  assert.deepEqual(show("2026-12-18"), ["off", "no-sends", "Nothing was sent", 0]);
+  // Paused Dec 18: the days since, and from today on, are the break, by name.
+  assert.deepEqual(show("2026-12-18"), ["off", "break", "On a break until Mon, Jan 4", 0]);
+  assert.deepEqual(show("2026-12-21"), ["off", "break", "On a break until Mon, Jan 4", 0]);
   assert.deepEqual(show("2026-12-22"), ["off", "break", "On a break until Mon, Jan 4", 0]);
   assert.deepEqual(show("2026-12-25"), ["off", "holiday", "Christmas Day", 0]);
   assert.deepEqual(show("2026-12-31"), ["off", "break", "On a break until Mon, Jan 4", 0]);
