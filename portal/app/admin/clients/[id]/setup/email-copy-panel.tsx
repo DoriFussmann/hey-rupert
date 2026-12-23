@@ -440,6 +440,7 @@ export function EmailCopyPanel({
         problem={[...problems, ...(pushWarning && typedMode ? [pushWarning] : [])].join(" ") || null}
         busy={drafting}
         autoSave
+        confirmChoice
         pushSummary={bySource ? "" : "Pushes the emails above to the client's portal as a new version, and sends them this email. They confirm there, ask a question, or ask for changes."}
         clientPreview={
           <EmailCopyReview
@@ -452,15 +453,6 @@ export function EmailCopyPanel({
           />
         }
       />
-      {sourceView && copy.by_source && copy.by_source.groups.length ? (
-        <InstantlySyncPanel
-          clientId={clientId}
-          version={row?.version ?? 0}
-          status={row?.status ?? null}
-          dirty={copyTextKey(asSourceCopy(copy.by_source)) !== copyTextKey(asEmailCopy(row?.published).by_source)}
-          onImport={(imported) => setCopy((current) => (current.by_source ? { ...current, by_source: withImportedCopy(current.by_source, imported) } : current))}
-        />
-      ) : null}
     </>
   );
 
@@ -475,6 +467,16 @@ export function EmailCopyPanel({
             narrative={narrative}
             company={company}
             workspace={workspace}
+            // Under the emails, in the wide column: the side-by-side needs the room.
+            between={
+        <InstantlySyncPanel
+                clientId={clientId}
+                version={row?.version ?? 0}
+                status={row?.status ?? null}
+                dirty={copyTextKey(asSourceCopy(copy.by_source)) !== copyTextKey(asEmailCopy(row?.published).by_source)}
+                onImport={(imported) => setCopy((current) => (current.by_source ? { ...current, by_source: withImportedCopy(current.by_source, imported) } : current))}
+              />
+            }
           />
         ) : (
           <FlowPanel title="Email Copy">

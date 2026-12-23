@@ -757,6 +757,8 @@ export async function draftEmailCopyEmail(
   copy: EmailCopyPayload,
   version: number,
   override?: PromptOverride | null,
+  /** "fyi": the founder already agreed to this version; the email only tells them it is in place. */
+  mode: "confirm" | "fyi" = "confirm",
 ): Promise<AgentResult<ClientEmailDraft>> {
   const bySource = copy.copy_version === SOURCE_COPY_VERSION && copy.by_source ? copy.by_source : null;
   const tiers = copy.copy_version === 2 || copy.copy_version === SOURCE_COPY_VERSION ? [] : fitTiersFor(copy.tier_scheme);
@@ -822,9 +824,26 @@ export async function draftEmailCopyEmail(
     : list
     ? campaignFactsText(campaignFacts(list, await loadOverrides(supabase, clientId), copy.copy_version === 2 ? copy.typed : null))
     : "";
+  // What the founder has now, so an update can say what changed.
+  const previous = mode === "fyi" && emailRow ? asEmailCopy(emailRow.published) : null;
+  const previousText = previous?.by_source
+    ? previous.by_source.groups
+        .map((group) => `### ${BUCKET_LABEL[group.bucket]}\n${group.emails.map((email, index) => `#### ${SOURCE_SEQUENCE_LABELS[index]}${email.subject ? `\nSubject: ${email.subject}` : ""}\n${email.body}`).join("\n\n")}`)
+        .join("\n\n")
+    : "";
   const context = [
+    mode === "fyi"
+      ? [
+          "# What this email is (this overrides anything above about asking the founder to review or confirm)",
+          "An update, for information only. The founder has ALREADY agreed to these changes with Rupert, and the new version is already in place.",
+          "Do NOT ask them to review, confirm, approve or reply. Do not describe next steps that depend on their confirmation.",
+          "Say in two or three short sentences what changed from the previous version (compare the two below; if only the layout or formatting changed, say that), that the updated emails are in their portal if they want to look, and that nothing is needed from them.",
+          "The subject says it is an update (for example: \"Your investor emails: updated\"), never a request.",
+        ].join("\n")
+      : "",
     ...founderLines(loaded.client, version),
     facts ? `# Campaign facts (use these numbers exactly)\n${facts}` : "",
+    previousText ? `# The previous version (what the founder has seen)\n${previousText}` : "",
     "# The email copy (Rupert's edited version)",
     copyText,
     list && !bySource ? `# Investor list (types and counts only)\n${listBrief(list)}` : "",

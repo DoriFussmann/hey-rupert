@@ -713,3 +713,8 @@ The entry above was a misread. CEO: remove the filter; "action is the proof". A 
 - **Decided (Claude):** read what waits from the records, not from the pause (the pause is gone once resumed): unsent loaded leads, and the next follow-up from `last_step` / `sent_at`. Only overdue follow-ups from days with no sends count, so a missed webhook can't shrink every later day. It rides on the carry the push already passes, so nothing pinned changes.
 - **Alternatives rejected:** a one-off manual hold of the push for the first week back (forgotten next time); lowering Instantly's daily limit (it already caps the total; the problem is leads loaded early and going out of order).
 
+## 2026-12-23 — Email Copy: three ways to push
+- **Decided (CEO):** Email Copy has three pushes: with an email that asks for confirmation; with an email as an FYI, no confirmation required; with no email and no confirmation (logged as something the admin did). The email draft is written for the chosen one. The comparison with Instantly sits in the wide column between the emails and the Narrative, not in the left column ("3 words in a line", unreadable).
+- **Decided (Claude):** one push button with the three choices as a radio group above it, so the email and the button can't disagree; a no-confirmation push records `response.by = "rupert"` and the client's page says Rupert updated it (never "You confirmed"); a first version and the answer to a client's change request still need the client's confirmation; the Narrative and Investor List keep their two buttons.
+- **Superseded:** the "Agreed with the client already" link of 2026-12-22 stays only for a version that already waits for the client.
+

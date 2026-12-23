@@ -69,7 +69,7 @@ export async function recordCopyAgreedAction(clientId: string, version: number):
   if (!row || row.version !== version) return { ok: false, error: "The email copy changed meanwhile. Refresh and try again." };
   if (row.status !== "with_client") return { ok: false, error: row.status === "confirmed" ? "This version is already confirmed." : "The client asked for changes or a question is open: answer it first." };
   const at = new Date().toISOString();
-  const response = { decision: "confirmed" as const, note: `Agreed with Rupert outside the portal; recorded by ${access.actor ?? "Rupert"}.`, item_notes: {}, item_labels: {}, version, at };
+  const response = { decision: "confirmed" as const, note: "Agreed with Rupert directly. No confirmation needed.", item_notes: {}, item_labels: {}, version, at, by: "rupert" as const };
   const { data, error } = await access.supabase
     .from("setup_steps")
     .update({
