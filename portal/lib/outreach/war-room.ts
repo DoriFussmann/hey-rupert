@@ -3,8 +3,7 @@
 // says nothing; anything else says what to look at. Pure module: the rules
 // only, no loading. Data comes from war-room-server.ts.
 
-import { addDays, firstDayOf, followupDaysFor, isWeekendDay, paceCap, paceStartFromDay, type LiveSettings, type PacedContact, type SendDayHolds } from "./live.ts";
-import { federalHolidayOn } from "./holidays.ts";
+import { WAITING_WITHIN_DAYS, addDays, dayStatus, firstDayOf, followupDaysFor, localDate, nextWeekday, paceCap, paceStartFromDay, sentSincePush, type DayReason, type LiveSettings, type PacedContact, type SendDayHolds } from "./live.ts";
 
 export type CellState = "ok" | "watch" | "problem" | "pending" | "na";
 
@@ -149,10 +148,13 @@ export function sendingCell(input: {
   remaining: number;
   /** The campaign's first sending day, when it is still ahead ("Fri, Dec 4"). */
   startsOn?: string | null;
+  /** Today is off for this client (This Week or Weekly Readiness), or held for the day by the Send Day Guard. */
+  off?: boolean;
 }): Cell {
   if (!input.weekday) return cell("na", "Weekend", "No sending at the weekend.");
   if (input.startsOn) return cell("na", "Not started", `The first emails go out ${input.startsOn}.`);
   if (input.holiday) return cell("na", "Holiday", `No sending today: ${input.holiday}.`);
+  if (input.off) return cell("na", "Off", "No sending today: the day is off for this client (This Week), and the Send Day Guard holds it.");
   if (input.paused) return cell("na", "Paused", "Paused: nothing is set to go out.");
   const delivered = Math.max(0, input.sent - input.bounced);
   const progress = `${delivered} of ${input.planned}`;
@@ -246,9 +248,13 @@ export function leadsCell(input: { remaining: number; dailyCap: number; started:
 /** One calendar day of a client's week ahead. */
 export type WeekDay = {
   day: string;
-  /** A day emails go out: a weekday that isn't a federal holiday. */
+  /** A day the client is set to send (live.ts dayStatus, the one calendar rule). */
   sending: boolean;
   holiday: string | null;
+  /** Why it doesn't send (live.ts DayReason); null or absent on a sending day. */
+  reason?: DayReason | null;
+  /** The day a break ends, when `reason` is `break`. */
+  backDay?: string | null;
   /** Before the campaign's first sending day: nothing goes out yet. */
   before?: boolean;
   cap: number;
@@ -265,8 +271,20 @@ export type WeekDay = {
  * start day); follow-ups on the days Instantly sends them, unless the contact replied, bounced,
  * unsubscribed or was stopped. After today, each sending day's free places are filled from the
  * investors still waiting, as the evening push does. An estimate: replies stop follow-ups.
+ *
+ * Which days send is live.ts dayStatus, the one calendar rule (CEO, 2026-12-22): the client's day
+ * choices, a break with a return day and a pause today all count, as everywhere else. With the
+ * client's holds, an email whose day doesn't send is not lost: it waits in Instantly and goes on
+ * the first days that do send, follow-ups first, in the room each day's cap leaves after the
+ * emails due that very day (those are shown as due, as always, even past the cap), and the
+ * contact's later follow-ups are counted from the day it really goes (forecastDays). Without holds: the calendar
+ * alone, exactly as before.
  */
-export function weekAhead(input: {
+export function weekAhead(input: ForecastInput): WeekDay[] {
+  return forecastDays({ ...input, count: 7 });
+}
+
+export type ForecastInput = {
   today: string;
   launchDay: string;
   sendStartDay: string | null;
@@ -280,12 +298,29 @@ export function weekAhead(input: {
   nextPushDay: string;
   /** The client's first sending day (live.ts paceStartOf). Absent: worked out from launchDay. */
   paceStart?: string | null;
-  /** Weekly Readiness's day choice for this client (true: sends, even on a holiday; false: off). Absent: weekdays that aren't holidays. */
+  /** A day choice to use instead of the holds' (true: sends, even on a holiday; false: off). Null or undefined: the holds' choice, else weekdays that aren't holidays. */
   sendingOn?: (day: string) => boolean | null | undefined;
-  /** The client's Send Day holds (live.ts): the Soft Launch counts Send Days. Absent: the calendar rule. */
+  /** The client's Send Day holds (live.ts): its day choices, a break, a pause, the days it sent. Absent: the calendar rule. */
   holds?: SendDayHolds | null;
-}): WeekDay[] {
-  const { settings } = input;
+};
+
+/** An email still to go: a first email (`step` 0) or a follow-up (`step` 1 the first, 2 the second) of contact `c`. */
+type Pending = { c: number; step: number; day: string; late: boolean; /** No record of the contact's last email: its follow-ups are taken to go on their day (as live.ts newInvestorRoom counts them). */ assumed?: boolean };
+
+/**
+ * `count` calendar days from `today` as they will run (weekAhead is the first seven; the War Room's
+ * calendar asks for a month). `followNew`: also count the follow-ups of the new investors the
+ * forecast itself adds on later days (a month needs them; the week strip never did and keeps its
+ * numbers).
+ */
+export function forecastDays(input: ForecastInput & { count: number; followNew?: boolean }): WeekDay[] {
+  const { settings, holds } = input;
+  const perContact = Math.max(0, Math.min(2, input.followups));
+  const status = (day: string) => dayStatus(day, holds, { startDay: input.sendStartDay, choice: input.sendingOn?.(day) });
+  const stoppedOf = (c: PacedContact) => Boolean(c.replied_at || c.bounced_at || c.unsubscribed_at || c.sequence_stopped_at || c.fund_stopped_at);
+
+  // By the calendar alone: every email on the day its contact's first day gives it. All there is
+  // without holds; with holds, the days already past.
   const loaded = new Map<string, number>();
   const due = new Map<string, number>();
   for (const c of input.contacts) {
@@ -293,26 +328,147 @@ export function weekAhead(input: {
     const added = firstDayOf(c, settings)!;
     const first = input.sendStartDay && input.sendStartDay > added ? input.sendStartDay : added;
     loaded.set(first, (loaded.get(first) ?? 0) + 1);
-    if (c.replied_at || c.bounced_at || c.unsubscribed_at || c.sequence_stopped_at || c.fund_stopped_at) continue;
+    if (stoppedOf(c)) continue;
     for (const d of followupDaysFor(first, settings.followup_days, input.followups)) due.set(d, (due.get(d) ?? 0) + 1);
   }
+
+  // With holds: what is still to go, per contact, from the day the campaign's clock is at.
+  const from = holds ? holds.today : null;
+  const pending: Pending[] = [];
+  /** Emails that went today already (a late follow-up, a first email): they keep today's place. */
+  let wentFirsts = 0;
+  let wentFollowups = 0;
+  if (holds && from) {
+    // What waits is believed back to this day (live.ts WAITING_WITHIN_DAYS), counted from the first day that sends.
+    let firstOpen = from;
+    for (let i = 0; i < 60 && !status(firstOpen).planned; i += 1) firstOpen = addDays(firstOpen, 1);
+    const oldest = addDays(firstOpen, -WAITING_WITHIN_DAYS);
+    input.contacts.forEach((c, index) => {
+      if (c.slot !== "active" || !c.pushed_at) return;
+      const stopped = stoppedOf(c);
+      const sent = sentSincePush(c);
+      if (!sent) {
+        const added = firstDayOf(c, settings)!;
+        const first = input.sendStartDay && input.sendStartDay > added ? input.sendStartDay : added;
+        if (first >= from) pending.push({ c: index, step: 0, day: first, late: false });
+        // Loaded for an earlier day and never emailed: it waits in Instantly (not when stopped, not a stale record).
+        else if (!stopped && first >= oldest) pending.push({ c: index, step: 0, day: from, late: true });
+        return;
+      }
+      const firstDay = localDate(sent, settings.timezone);
+      if (firstDay === from) wentFirsts += 1;
+      // The last email that really went, when the record has it; else the calendar from the first email.
+      const known = c.sent_at && Date.parse(c.sent_at) >= Date.parse(sent);
+      if (!known) {
+        if (stopped) return;
+        const days = followupDaysFor(firstDay, settings.followup_days, perContact);
+        const next = days.findIndex((d) => d >= from);
+        if (next >= 0) pending.push({ c: index, step: next + 1, day: days[next], late: false, assumed: true });
+        return;
+      }
+      const step = Math.max(1, Number(c.last_step) || 1);
+      const lastDay = localDate(c.sent_at as string, settings.timezone);
+      if (step >= 2 && lastDay === from) wentFollowups += 1;
+      if (stopped || step - 1 >= perContact) return;
+      const next = nextWeekday(addDays(lastDay, settings.followup_days[step - 1]));
+      if (next >= from) pending.push({ c: index, step, day: next, late: false });
+      // Overdue from a day nothing was sent (a break, a pause, an off day): it waits. From a day that did send: a missed record, not a queue.
+      else if (next >= oldest && !holds.sent?.has(next)) pending.push({ c: index, step, day: from, late: true });
+    });
+  }
+
+  /** The email after `p`, counted from the day `p` goes, as Instantly does. Null: none. */
+  const after = (p: Pending, day: string): Pending | null => {
+    if (p.step >= perContact) return null;
+    if (p.c >= 0 && stoppedOf(input.contacts[p.c])) return null;
+    return { c: p.c, step: p.step + 1, day: nextWeekday(addDays(day, settings.followup_days[p.step])), late: false, ...(p.assumed ? { assumed: true } : {}) };
+  };
+
   let left = Math.max(0, input.queued);
-  return Array.from({ length: 7 }, (_, i) => {
-    const day = addDays(input.today, i);
-    const holiday = federalHolidayOn(day);
-    const choice = isWeekendDay(day) ? undefined : input.sendingOn?.(day);
-    const sending = choice ?? (!isWeekendDay(day) && !holiday);
-    if (!sending) return { day, sending, holiday, cap: 0, firsts: 0, loaded: 0, followups: 0 };
-    if (input.sendStartDay && day < input.sendStartDay) return { day, sending: false, holiday: null, before: true, cap: 0, firsts: 0, loaded: 0, followups: 0 };
+  const end = addDays(input.today, input.count - 1);
+  const out: WeekDay[] = [];
+  let queue = pending;
+  for (let day = from && from < input.today ? from : input.today; day <= end; day = addDays(day, 1)) {
+    const shown = day >= input.today;
+    const i = shown ? out.length : -1;
+    const st = status(day);
+    const off = (): WeekDay =>
+      st.reason === "before-start"
+        ? { day, sending: false, holiday: null, before: true, reason: st.reason, cap: 0, firsts: 0, loaded: 0, followups: 0 }
+        : { day, sending: false, holiday: st.holiday, reason: st.reason, ...(st.backDay ? { backDay: st.backDay } : {}), cap: 0, firsts: 0, loaded: 0, followups: 0 };
+    if (!from || day < from) {
+      // No holds, or a day already past: the calendar's numbers.
+      if (!st.planned) {
+        if (shown) out.push(off());
+        continue;
+      }
+      // A past day the client was set to send and nothing went (a pause, a failure): its emails
+      // were not sent then. They are counted where they wait, from today on, not here as well.
+      if (from && !st.sends) {
+        if (shown) out.push({ day, sending: false, holiday: st.holiday, reason: st.reason, cap: 0, firsts: 0, loaded: 0, followups: 0 });
+        continue;
+      }
+      const cap = paceCap(settings, input.paceStart ?? paceStartFromDay(input.launchDay), day, holds);
+      const followups = due.get(day) ?? 0;
+      const here = loaded.get(day) ?? 0;
+      // A day whose evening push already ran keeps what it has; later days are filled from the line.
+      const extra = !shown || i === 0 || day < input.nextPushDay || (from !== null && day < from) ? 0 : Math.min(Math.max(0, cap - followups - here), left);
+      left -= extra;
+      if (shown) out.push({ day, sending: true, holiday: st.holiday, cap, firsts: here + extra, loaded: here, followups });
+      continue;
+    }
+    if (!st.planned) {
+      // Nothing goes: what was due waits for the next day that sends.
+      if (shown) out.push(off());
+      continue;
+    }
     // The pace: the Soft Launch for the client's first 10 sending days (holidays don't count), then full pace once Go Live is approved.
-    const cap = paceCap(settings, input.paceStart ?? paceStartFromDay(input.launchDay), day, input.holds);
-    const followups = due.get(day) ?? 0;
-    const here = loaded.get(day) ?? 0;
+    const cap = paceCap(settings, input.paceStart ?? paceStartFromDay(input.launchDay), day, holds);
+    let followups = day === from ? wentFollowups : 0;
+    let here = day === from ? wentFirsts : 0;
+    const going: Pending[] = [];
+    const waiting: Pending[] = [];
+    const later: Pending[] = [];
+    // Today once the window has closed: what was to go and didn't is not going today. It waits.
+    const closed = day === from && Boolean(holds?.windowClosed);
+    for (const p of queue) {
+      if (p.day > day) later.push(p);
+      else if (closed && !(p.assumed && p.day === day && !p.late)) later.push({ ...p, late: true });
+      else if (p.day === day && !p.late) going.push(p);
+      else waiting.push(p);
+    }
+    // Due today: it goes. What waited goes in the room the cap leaves, follow-ups first, the rest tomorrow.
+    for (const p of going) {
+      if (p.step === 0) here += 1;
+      else followups += 1;
+    }
+    let room = Math.max(0, cap - followups - here);
+    waiting.sort((a, b) => (a.step === 0 ? 1 : 0) - (b.step === 0 ? 1 : 0));
+    for (const p of waiting) {
+      if (room <= 0) {
+        later.push({ ...p, late: true });
+        continue;
+      }
+      room -= 1;
+      going.push(p);
+      if (p.step === 0) here += 1;
+      else followups += 1;
+    }
+    for (const p of going) {
+      const next = after(p, day);
+      if (next) later.push(next);
+    }
     // A day whose evening push already ran keeps what it has; later days are filled from the line.
-    const extra = i === 0 || day < input.nextPushDay ? 0 : Math.min(Math.max(0, cap - followups - here), left);
+    const extra = !shown || i === 0 || day < input.nextPushDay ? 0 : Math.min(Math.max(0, cap - followups - here), left);
     left -= extra;
-    return { day, sending, holiday, cap, firsts: here + extra, loaded: here, followups };
-  });
+    if (input.followNew && extra > 0 && perContact > 0) {
+      const next = nextWeekday(addDays(day, settings.followup_days[0]));
+      for (let n = 0; n < extra; n += 1) later.push({ c: -1, step: 1, day: next, late: false });
+    }
+    queue = later;
+    if (shown) out.push({ day, sending: true, holiday: st.holiday, cap, firsts: here + extra, loaded: here, followups });
+  }
+  return out;
 }
 
 export function scheduleCell(input: { week: WeekDay[]; paused: boolean; remaining: number }): Cell {

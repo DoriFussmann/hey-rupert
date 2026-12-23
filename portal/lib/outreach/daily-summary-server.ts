@@ -7,7 +7,7 @@ import { loadDailyCheck } from "@/lib/outreach/daily-check-server";
 import { stoppedFollowups } from "@/lib/outreach/day-summary";
 import { bounceTrend, eveningEmail, investorsReached, quietReason, returnDate, type EveningClient, type EveningInput, type EveningPause } from "@/lib/outreach/evening-email";
 import { classifyBounce, type BounceKind } from "@/lib/outreach/firm-block";
-import { EASTERN, firstDayOf, goLiveReached, isWeekendDay, localDate, newInvestorRoom, paceCap } from "@/lib/outreach/live";
+import { EASTERN, firstDayOf, goLiveReached, isWeekendDay, localDate, newInvestorRoom, paceCap, roomCarry } from "@/lib/outreach/live";
 import { jobStatuses, resultHadErrors, SCHEDULED_JOBS, type JobRunRow } from "@/lib/outreach/scheduled-jobs";
 import { loadDayChoices } from "@/lib/outreach/sending-days-server";
 import { federalHolidayOn } from "@/lib/outreach/holidays";
@@ -53,7 +53,7 @@ function dayNumbers(d: WarRoomClientData) {
   const swaps = data.messages.filter((m) => m.replaces_message_id && bouncedIds.has(m.replaces_message_id) && m.pushed_at && firstDayOf(m, data.settings) === today);
   const planned = isWeekendDay(today)
     ? 0
-    : Math.max(0, todayCap - newInvestorRoom(data.messages, today, data.settings, todayCap, data.followups, data.sendStartDay) - swaps.length - stopped.length);
+    : Math.max(0, todayCap - newInvestorRoom(data.messages, today, data.settings, todayCap, data.followups, data.sendStartDay, false, roomCarry(data.holds, today)) - swaps.length - stopped.length);
   const bounceKinds: Record<BounceKind, number> = { address: 0, firm: 0, unknown: 0 };
   for (const m of bouncedToday) {
     // What Instantly said, or a corrected address. A fund Rupert blocked on its own inference isn't a stated reason.
