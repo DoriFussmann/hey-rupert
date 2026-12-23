@@ -30,6 +30,7 @@ import {
   isWeekendDay,
   localDate,
   newInvestorRoom,
+  heldByBreak,
   sentSincePush,
   type LiveSettings,
   type PacedContact,
@@ -299,7 +300,10 @@ export function upcomingDays<T extends QueueMessage & PacedContact>(
   const sim: T[] = messages.map((m) => ({ ...m }));
   const days: UpcomingDay[] = [];
   const sendingOn = options.sendingOn;
-  const sends = sendingOn ? (d: string) => !isWeekendDay(d) && !offDayFor(d, sendingOn(d)) : isBusinessDay;
+  // A break (paused, with a known return day) holds every day before that day: the days shown start when sending does.
+  const onBreak = options.holds?.pausedUntil ? options.holds : null;
+  const meant = sendingOn ? (d: string) => !isWeekendDay(d) && !offDayFor(d, sendingOn(d)) : isBusinessDay;
+  const sends = onBreak ? (d: string) => meant(d) && !heldByBreak(d, onBreak) : meant;
   const after = (d: string) => {
     let next = d;
     do next = addDays(next, 1);
@@ -308,17 +312,33 @@ export function upcomingDays<T extends QueueMessage & PacedContact>(
   };
   let day = sends(options.today) ? options.today : after(options.today);
   // Leads loaded for an earlier day that was turned off take places from the first day shown (live.ts RoomCarry).
-  const carry = sendingOn ? { sends, from: day } : null;
+  const carry = sendingOn || onBreak ? { sends, from: day } : null;
+  // Follow-ups that came due while the break held them: they wait in Instantly and go first once it
+  // sends again, within each day's cap, before any new investor gets a place.
+  let late = 0;
+  if (onBreak) {
+    const from = onBreak.pausedFrom ?? onBreak.today;
+    for (const c of sim) {
+      if (c.slot !== "active" || !c.pushed_at || c.replied_at || c.bounced_at || c.unsubscribed_at || c.sequence_stopped_at || c.fund_stopped_at) continue;
+      const added = localDate(c.pushed_at, settings.timezone);
+      const sent = sentSincePush(c);
+      const first = sent ? localDate(sent, settings.timezone) : c.planned_send_day && c.planned_send_day > added ? c.planned_send_day : added;
+      for (const d of followupDaysFor(first, settings.followup_days, options.followupsPerContact)) if (d >= from && d < day && !onBreak.sent?.has(d)) late += 1;
+    }
+  }
   for (let i = 0; i < (options.count ?? 5); i += 1) {
     const cap = paceCap(settings, options.paceStart ?? paceStartFromDay(options.liveDay), day, options.holds);
-    const room = newInvestorRoom(sim, day, settings, cap, options.followupsPerContact, undefined, false, carry);
+    const free = newInvestorRoom(sim, day, settings, cap, options.followupsPerContact, undefined, false, carry);
+    const lateToday = Math.min(late, free);
+    late -= lateToday;
+    const room = free - lateToday;
     // Only days after today get new investors here: today's were added by this morning's push.
     // A full day takes no one: dripQueue reads a limit of 0 as "no limit", which put the whole line on that day.
     const taken = day === options.today || room <= 0 ? [] : dripQueue(sim, { delayDays: settings.wave2_delay_days, releasedEarly: options.wave2Released, limit: room, now: pushInstant(day) });
     const stamp = `${day}T17:00:00.000Z`;
     for (const m of taken) m.pushed_at = stamp;
     let firsts = 0;
-    let followups = 0;
+    let followups = lateToday;
     const fundsToday: string[] = [];
     for (const c of sim) {
       if (c.slot !== "active" || !c.pushed_at) continue;

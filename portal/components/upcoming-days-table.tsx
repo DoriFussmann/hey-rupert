@@ -11,13 +11,15 @@ const dayText = (day: string) =>
 /** Funds named on a row: three fit on one line beside the numbers. */
 const FUNDS_SHOWN = 3;
 
-export function UpcomingDaysTable({ days, today, paused }: { days: UpcomingDay[]; today: string; paused: boolean }) {
+export function UpcomingDaysTable({ days, today, paused, backDay }: { days: UpcomingDay[]; today: string; paused: boolean; /** Paused for a break, due back this day (YYYY-MM-DD). */ backDay?: string | null }) {
   if (days.length === 0) return null;
   return (
     <section className="mt-lg rounded-card border border-border bg-surface px-lg py-lg">
-      <h2 className="text-h3">Next 5 Sending Days</h2>
+      <h2 className="text-h3">{paused && backDay ? "First 5 Sending Days Back" : "Next 5 Sending Days"}</h2>
       <p className="mt-xs text-body-sm text-secondary">
-        {paused
+        {paused && backDay
+          ? `Your campaign is on a break, so nothing goes out until ${dayText(backDay)}. This is what the first days back look like: follow-ups that came due during the break go first.`
+          : paused
           ? "Your campaign is paused, so nothing goes out until it starts again. This is what the days look like once it does."
           : "Weekdays, 9am to 5pm Eastern. A follow-up goes 5 business days after the first email."}
       </p>
