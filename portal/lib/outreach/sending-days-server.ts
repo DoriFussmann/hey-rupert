@@ -4,6 +4,7 @@ import { asFlow, honouredChoices } from "@/lib/outreach/readiness-flow";
 import { addDays, localDate, paceStartOf, sendDayHolds, type LiveSettings, type SendDayHolds } from "@/lib/outreach/live";
 import { SOURCE_BUCKETS } from "@/lib/outreach/source-copy";
 import { mergeDayChoices, type ChoiceMap } from "@/lib/outreach/send-day-guard";
+import { returnDate } from "@/lib/outreach/evening-email";
 
 // The clients' day choices, as the live jobs read them: a weekday turned off, or a holiday turned
 // on, for one client. Two sources, merged (send-day-guard.ts mergeDayChoices; This Week wins):
@@ -115,6 +116,9 @@ export type SendDayRow = {
   send_start_day?: unknown;
   settings: LiveSettings;
   paused_at?: unknown;
+  /** The notes a paused campaign's return day is read from ("Back Jan 4"). Missing while paused: they are read. */
+  stop_note?: unknown;
+  plan_note?: unknown;
   holiday_paused_at?: unknown;
   instantly_campaign_id?: unknown;
   instantly_campaign_ids?: unknown;
@@ -132,6 +136,17 @@ function campaignIds(row: { instantly_campaign_id?: unknown; instantly_campaign_
   return Array.from(new Set(ids.filter(Boolean)));
 }
 
+/**
+ * The day a paused campaign is due back, as the evening email reads it: the first exact date in the
+ * War Room plan note, then the stop note ("Back Jan 4, 2027"). Null: not paused, no date, or only a month.
+ */
+export function backDayOf(row: { paused_at?: unknown; stop_note?: unknown; plan_note?: unknown }, timezone: string): string | null {
+  if (!row.paused_at) return null;
+  const note = (v: unknown) => (typeof v === "string" ? v : null);
+  const back = returnDate([note(row.plan_note), note(row.stop_note)], localDate(String(row.paused_at), timezone));
+  return back?.exact ? back.day : null;
+}
+
 /** One page of sends is plenty: 1,000 emails is 33 Send Days at full pace, well past the Soft Launch and its grace. */
 const SENT_PAGE = 1000;
 
@@ -147,10 +162,11 @@ export async function loadSendDays(supabase: ServiceClient, clientId: string, ro
   const start = paceStartOf({ liveAt: row.live_at ? String(row.live_at) : null, sendStartDay: row.send_start_day ? String(row.send_start_day) : null, settings });
   if (!start) return null;
   let full: SendDayRow = row;
-  if (!("group_campaigns" in row) || !("holiday_paused_at" in row)) {
+  const notesMissing = Boolean(row.paused_at) && !("stop_note" in row && "plan_note" in row);
+  if (!("group_campaigns" in row) || !("holiday_paused_at" in row) || notesMissing) {
     const { data, error } = await supabase
       .from("outreach_campaigns")
-      .select("holiday_paused_at, instantly_campaign_id, instantly_campaign_ids, group_campaigns")
+      .select("holiday_paused_at, instantly_campaign_id, instantly_campaign_ids, group_campaigns, stop_note, plan_note")
       .eq("client_id", clientId)
       .maybeSingle();
     if (error) return sendDayHolds({ now, settings, pausedAt: row.paused_at ? String(row.paused_at) : null, sentAt: null });
@@ -186,6 +202,7 @@ export async function loadSendDays(supabase: ServiceClient, clientId: string, ro
     now,
     settings,
     pausedAt: full.paused_at ? String(full.paused_at) : null,
+    backDay: backDayOf(full, settings.timezone),
     holidayPausedAt: full.holiday_paused_at ? String(full.holiday_paused_at) : null,
     choices,
     sentAt: sent ? sent.at : null,

@@ -17,6 +17,7 @@ import {
   isWeekendDay,
   localDate,
   sendDayHolds,
+  planPauseNote,
   sendingPlan,
   weekLabel,
   weekRange,
@@ -24,7 +25,7 @@ import {
   type PlanWeek,
   type SendDayHolds,
 } from "@/lib/outreach/live";
-import { CHOICES_AHEAD_DAYS, loadDayChoicesBetween } from "@/lib/outreach/sending-days-server";
+import { backDayOf, CHOICES_AHEAD_DAYS, loadDayChoicesBetween } from "@/lib/outreach/sending-days-server";
 
 type ServiceClient = ReturnType<typeof createServiceClient>;
 type Result<T> = { ok: true; value: T } | { ok: false; error: string };
@@ -70,6 +71,8 @@ export type CampaignData = {
   /** Every reply, with its visibility. */
   replies: (AnalyticsReply & { visibility: string; fund_name: string; label: string | null })[];
   plan: PlanWeek[];
+  /** The line over the plan while the campaign is paused (live.ts planPauseNote). */
+  planPause?: string | null;
   activeTotal: number;
   /** Follow-ups per contact: 2 for copy by fund type, 1 for copy by source. */
   followups: number;
@@ -80,7 +83,7 @@ export type CampaignData = {
 export async function loadCampaignData(supabase: ServiceClient, clientId: string, preloaded?: (OutreachMessageView | SlimOutreachMessageView)[]): Promise<Result<CampaignData | null>> {
   const { data: live, error } = await supabase
     .from("outreach_campaigns")
-    .select("live_at, settings, paused_at, holiday_paused_at, instantly_campaign_id, instantly_campaign_ids, group_campaigns, send_start_day")
+    .select("live_at, settings, paused_at, stop_note, plan_note, holiday_paused_at, instantly_campaign_id, instantly_campaign_ids, group_campaigns, send_start_day")
     .eq("client_id", clientId)
     .maybeSingle();
   if (error) return { ok: false, error: error.message };
@@ -139,6 +142,7 @@ export async function loadCampaignData(supabase: ServiceClient, clientId: string
     now,
     settings,
     pausedAt: live.paused_at ? String(live.paused_at) : null,
+    backDay: backDayOf(live, settings.timezone),
     holidayPausedAt: live.holiday_paused_at ? String(live.holiday_paused_at) : null,
     choices,
     sentAt: events.rows.filter((e) => e.event_type === "email_sent").map((e) => String(e.received_at)),
@@ -212,6 +216,7 @@ export async function loadCampaignData(supabase: ServiceClient, clientId: string
           count: active.filter((m) => m.tier === tier && isApproved(m)).length,
         })),
       }),
+      planPause: planPauseNote(holds),
       activeTotal,
       followups,
     },

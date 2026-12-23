@@ -696,3 +696,9 @@ The entry above was a misread. CEO: remove the filter; "action is the proof". A 
 - **Rejected:** a rich-text library (TipTap): its own HTML would have to be translated to Instantly's and back; pushing automatically on save or on the client's confirmation (CEO); a client-side editor (CEO); converting old typed "•" bullets to real lists on open (an unrelated edit would have restructured the email).
 - **Ideas declined (CEO):** flagging copy that names a date already past.
 
+## 2026-12-22 — A dated break is part of the Send Days
+- **Why:** with all three clients on the holiday break (paused Dec 18, back Jan 4), the Sending Plan and the client's Next 5 Sending Days still showed full pace through the holidays: a pause was only known for today, and the return day lived in the note's text.
+- **Decided (CEO):** fix the forecasts now; then one calendar function for every view, an operations calendar in the War Room, and breaks as data (in that order).
+- **Decided (Claude):** the return day goes into the one rule (`isSendDay`, through the holds) rather than into each view; it is read from the notes as the evening email already does (no new field yet: package 4); only an exact day counts; a pause with no day keeps the old forecast and says so. Held follow-ups are shown going first on the days back. The evening push is not changed here (it acts on campaigns; flagged as a gap).
+- **Alternatives rejected:** writing `send_day_choices` rows for the break days (This Week only reaches next week, and resuming early would leave stale rows); hiding the tables while paused (the client loses the view of what comes next).
+

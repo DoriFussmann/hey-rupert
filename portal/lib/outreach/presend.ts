@@ -30,6 +30,8 @@ import {
   isWeekendDay,
   localDate,
   newInvestorRoom,
+  nextWeekday,
+  heldByBreak,
   sentSincePush,
   type LiveSettings,
   type PacedContact,
@@ -299,7 +301,10 @@ export function upcomingDays<T extends QueueMessage & PacedContact>(
   const sim: T[] = messages.map((m) => ({ ...m }));
   const days: UpcomingDay[] = [];
   const sendingOn = options.sendingOn;
-  const sends = sendingOn ? (d: string) => !isWeekendDay(d) && !offDayFor(d, sendingOn(d)) : isBusinessDay;
+  // A break (paused, with a known return day) holds every day before that day: the days shown start when sending does.
+  const onBreak = options.holds?.pausedUntil ? options.holds : null;
+  const meant = sendingOn ? (d: string) => !isWeekendDay(d) && !offDayFor(d, sendingOn(d)) : isBusinessDay;
+  const sends = onBreak ? (d: string) => meant(d) && !heldByBreak(d, onBreak) : meant;
   const after = (d: string) => {
     let next = d;
     do next = addDays(next, 1);
@@ -309,16 +314,63 @@ export function upcomingDays<T extends QueueMessage & PacedContact>(
   let day = sends(options.today) ? options.today : after(options.today);
   // Leads loaded for an earlier day that was turned off take places from the first day shown (live.ts RoomCarry).
   const carry = sendingOn ? { sends, from: day } : null;
+  // What a pause kept waiting in Instantly (the holds know when it began): it goes first once the
+  // campaign sends again, within each day's cap, before any new investor gets a place.
+  // - A lead loaded but never emailed gets its first email on the first day shown.
+  // - A follow-up that came due during the pause goes on the first days shown; the contact's next
+  //   follow-up is counted from the day that one goes, as Instantly does.
+  const paused = options.holds?.pausedFrom ? options.holds : null;
+  const stopped = (c: T) => Boolean(c.replied_at || c.bounced_at || c.unsubscribed_at || c.sequence_stopped_at || c.fund_stopped_at);
+  /** Contacts with a follow-up held by the pause: their follow-ups are counted here, not from their first email's day. */
+  const held = new Set<T>();
+  /** Held follow-ups waiting to go, oldest first: each is the follow-up's number (0 the first, 1 the second). */
+  const queue: number[] = [];
+  /** Follow-ups after a held one, by the day they come due. */
+  const dueLater = new Map<string, number[]>();
+  if (paused) {
+    const from = paused.pausedFrom as string;
+    for (const c of sim) {
+      if (c.slot !== "active" || !c.pushed_at || stopped(c)) continue;
+      const sent = sentSincePush(c);
+      if (!sent) {
+        const added = localDate(c.pushed_at, settings.timezone);
+        const first = c.planned_send_day && c.planned_send_day > added ? c.planned_send_day : added;
+        if (first < day) c.planned_send_day = day;
+        continue;
+      }
+      const dues = followupDaysFor(localDate(sent, settings.timezone), settings.followup_days, options.followupsPerContact);
+      const waiting = dues.findIndex((d) => d >= from && d < day && !paused.sent?.has(d));
+      if (waiting < 0) continue;
+      held.add(c);
+      queue.push(waiting);
+    }
+  }
+  const perContact = Math.max(0, Math.min(2, options.followupsPerContact));
   for (let i = 0; i < (options.count ?? 5); i += 1) {
     const cap = paceCap(settings, options.paceStart ?? paceStartFromDay(options.liveDay), day, options.holds);
-    const room = newInvestorRoom(sim, day, settings, cap, options.followupsPerContact, undefined, false, carry);
+    for (const [due, numbers] of Array.from(dueLater)) {
+      if (due > day) continue;
+      queue.push(...numbers);
+      dueLater.delete(due);
+    }
+    // The room without the held contacts' follow-ups (counted from the queue instead).
+    const roomList = held.size > 0 ? sim.map((c) => (held.has(c) ? { ...c, sequence_stopped_at: day } : c)) : sim;
+    const free = newInvestorRoom(roomList, day, settings, cap, options.followupsPerContact, undefined, false, carry);
+    const going = queue.splice(0, Math.min(queue.length, free));
+    for (const number of going) {
+      if (number + 1 >= perContact) continue;
+      const next = nextWeekday(addDays(day, settings.followup_days[number + 1]));
+      dueLater.set(next, [...(dueLater.get(next) ?? []), number + 1]);
+    }
+    const lateToday = going.length;
+    const room = free - lateToday;
     // Only days after today get new investors here: today's were added by this morning's push.
     // A full day takes no one: dripQueue reads a limit of 0 as "no limit", which put the whole line on that day.
     const taken = day === options.today || room <= 0 ? [] : dripQueue(sim, { delayDays: settings.wave2_delay_days, releasedEarly: options.wave2Released, limit: room, now: pushInstant(day) });
     const stamp = `${day}T17:00:00.000Z`;
     for (const m of taken) m.pushed_at = stamp;
     let firsts = 0;
-    let followups = 0;
+    let followups = lateToday;
     const fundsToday: string[] = [];
     for (const c of sim) {
       if (c.slot !== "active" || !c.pushed_at) continue;
@@ -329,7 +381,7 @@ export function upcomingDays<T extends QueueMessage & PacedContact>(
       if (first === day) {
         firsts += 1;
         fundsToday.push(c.fund_name);
-      } else if (!c.replied_at && !c.bounced_at && !c.unsubscribed_at && !c.sequence_stopped_at && !c.fund_stopped_at && followupDaysFor(first, settings.followup_days, options.followupsPerContact).includes(day)) {
+      } else if (!held.has(c) && !c.replied_at && !c.bounced_at && !c.unsubscribed_at && !c.sequence_stopped_at && !c.fund_stopped_at && followupDaysFor(first, settings.followup_days, options.followupsPerContact).includes(day)) {
         followups += 1;
       }
     }

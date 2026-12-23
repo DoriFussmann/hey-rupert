@@ -754,7 +754,7 @@ export function LivePanel({ clientId }: { clientId: string }) {
             {state.plan.length > 0 ? (
               <FlowPanel title="Sending Plan" meta={live ? undefined : "(if it starts the next weekday)"} flush>
                 <div className="px-md py-md">
-                  <SendingPlanTable weeks={state.plan} />
+                  <SendingPlanTable weeks={state.plan} pause={state.planPause} />
                 </div>
               </FlowPanel>
             ) : null}

@@ -499,3 +499,39 @@ import { replyText as textOf } from "./live.ts";
 test("a reply written above a forwarded email keeps only the reply", () => {
   assert.equal(textOf("We huddled. We are going to have to pass.\n\n---------- Forwarded message ---------\nFrom: Liron\nHi Pat,", ""), "We huddled. We are going to have to pass.");
 });
+
+import { addDays as plusDays, sendDayHolds, isPaceDay as paceDay, planPauseNote } from "./live.ts";
+
+test("upcomingDays: on a break the days start on the return day, and follow-ups held by the break go first", () => {
+  const settings = { ...asLiveSettings({}), ramp: [15, 15], followup_days: [7, 7] as [number, number], full_pace_from: "2026-12-16" };
+  const sentAt: string[] = [];
+  for (let d = "2026-12-02"; d <= "2026-12-18"; d = plusDays(d, 1)) if (paceDay(d)) sentAt.push(`${d}T15:00:00Z`);
+  const holds = sendDayHolds({ now: Date.parse("2026-12-22T17:00:00Z"), settings, pausedAt: "2026-12-18T23:56:00Z", backDay: "2027-01-04", sentAt, complete: true });
+  // 40 first emails went Dec 15 (follow-ups due Dec 22 and 29, both in the break), 10 went Dec 18 (due Dec 25 and Jan 1).
+  const dec15 = Array.from({ length: 40 }, (_, i) => ({ ...qm(`a${i}`, `A${i}`, 1, 0, { pushed_at: "2026-12-15T15:00:00Z", first_sent_at: "2026-12-15T16:00:00Z" }), fund_name: `Fund A${i}` }));
+  const dec18 = Array.from({ length: 10 }, (_, i) => ({ ...qm(`b${i}`, `B${i}`, 1, 0, { pushed_at: "2026-12-18T15:00:00Z", first_sent_at: "2026-12-18T16:00:00Z" }), fund_name: `Fund B${i}` }));
+  // 5 were loaded on the last evening and never emailed: they wait in Instantly.
+  const loaded = Array.from({ length: 5 }, (_, i) => ({ ...qm(`l${i}`, `L${i}`, 1, 0, { pushed_at: "2026-12-18T01:02:00Z" }), fund_name: `Fund L${i}` }));
+  const waiting = Array.from({ length: 200 }, (_, i) => ({ ...qm(`w${i}`, `W${i}`, 1, 0), fund_name: `Fund W${i}` }));
+  const all = [...dec15, ...dec18, ...loaded, ...waiting];
+  const days = upcomingDays(all, { settings, today: "2026-12-22", liveDay: "2026-12-02", paceStart: "2026-12-02", wave2Released: false, followupsPerContact: 2, holds, count: 6 });
+  assert.deepEqual(days.map((d) => d.day), ["2027-01-04", "2027-01-05", "2027-01-06", "2027-01-07", "2027-01-08", "2027-01-11"]);
+  // The 5 loaded leads get their first email on the day back. Each of the 50 contacts has ONE follow-up
+  // waiting (not both): 25 fit beside the 5 first emails, the other 25 go the next day, and new investors
+  // take what is left. The second follow-up comes a week after the first one went (Jan 4 + 7 = Jan 11).
+  assert.deepEqual(days.map((d) => d.firsts), [5, 5, 30, 30, 30, 0]);
+  assert.deepEqual(days.map((d) => d.followups), [25, 25, 0, 0, 0, 30]);
+  assert.equal(days[0].funds[0], "Fund L0");
+  assert.match(planPauseNote(holds) ?? "", /until Mon, Jan 4/);
+  // The return day has come and nobody has resumed yet: the note says so, and what was held still goes first.
+  const dueBack = sendDayHolds({ now: Date.parse("2027-01-04T14:00:00Z"), settings, pausedAt: "2026-12-18T23:56:00Z", backDay: "2027-01-04", sentAt, complete: true });
+  assert.match(planPauseNote(dueBack) ?? "", /due to start again Mon, Jan 4/);
+  const back = upcomingDays(all, { settings, today: "2027-01-04", liveDay: "2026-12-02", paceStart: "2026-12-02", wave2Released: false, followupsPerContact: 2, holds: dueBack });
+  assert.deepEqual(back.slice(0, 2).map((d) => [d.day, d.firsts, d.followups]), [["2027-01-04", 5, 25], ["2027-01-05", 5, 25]]);
+  // No return day: as before, from the next weekday.
+  const noDate = sendDayHolds({ now: Date.parse("2026-12-22T17:00:00Z"), settings, pausedAt: "2026-12-18T23:56:00Z", sentAt, complete: true });
+  const plain = upcomingDays(all, { settings, today: "2026-12-22", liveDay: "2026-12-02", paceStart: "2026-12-02", wave2Released: false, followupsPerContact: 2, holds: noDate });
+  assert.equal(plain[0].day, "2026-12-22");
+  assert.match(planPauseNote(noDate) ?? "", /no return day/);
+  assert.equal(planPauseNote(null), null);
+});
