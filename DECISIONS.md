@@ -735,6 +735,10 @@ The entry above was a misread. CEO: remove the filter; "action is the proof". A 
 - **Alternatives rejected:** a seven-column month (two always-empty columns); a stored snapshot (not needed at three clients; the same open item as the Overview's).
 - **Ideas offered (2026-12-22), waiting for a CEO go:** an email from the Send Day Guard on a return day nobody resumed; the client's own month on Live Campaign in place of Next 5 Sending Days.
 
+## 2026-12-23 — Instantly panel, made plain
+- **Decided (CEO):** the editor shows clearly whether it is saved; under it "Push to Instantly" (no "…") and "Compare With Instantly"; below them only Instantly's emails, by campaign tab like the editor's, as they look. No Rupert column, no second format.
+- **Decided (Claude):** Push does its own comparison (one click, one confirmation), so "compare first" is never a precondition; each Instantly email carries a chip naming whether and how it differs from the one above; the word-by-word diff stays only in Weekly Readiness.
+
 ## 2026-12-23 — The Calendar controls sending: a day on or off, and a day's own email cap
 - **Decided (CEO):** the War Room's Calendar is the main hub and the source of truth for sending: per day and client, on/off and a number of emails; everything else follows it. Go to build and merge given in the same message.
 - **Decided (Claude):** one table stays the truth (`send_day_choices`, which every job already read): the Calendar writes the day choice there and a new `cap` column, rather than a second store the jobs would have to learn. The number can only lower the day (never above the Soft Launch pace or 30 a day): raising it would undo the protections the pace exists for. Nothing is sent to Instantly at Save; the Send Day Guard and the evening push apply it, as they do for an off day. This Week stays (same rows, two weeks). Calendar colours (#413): grey no sending, amber Soft Launch, green full pace.

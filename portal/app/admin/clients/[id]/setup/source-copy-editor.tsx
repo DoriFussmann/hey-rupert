@@ -354,6 +354,8 @@ export function SourceCopyEditor({
   company,
   workspace,
   between,
+  saveState,
+  onSaveNow,
 }: {
   copy: SourceCopy;
   onChange: (next: SourceCopy) => void;
@@ -365,6 +367,9 @@ export function SourceCopyEditor({
   workspace: SourceWorkspace | null;
   /** Shown between the emails and the Narrative (the Instantly panel). */
   between?: React.ReactNode;
+  /** Whether the emails as shown are saved (the draft; the client sees nothing until a push). */
+  saveState?: "saved" | "unsaved" | "saving" | "failed";
+  onSaveNow?: () => void;
 }) {
   const [active, setActive] = useState(0);
   const [preview, setPreview] = useState(false);
@@ -405,6 +410,19 @@ export function SourceCopyEditor({
   return (
     <>
       <FlowPanel title="Email Copy">
+        {saveState ? (
+          <div className="mb-md flex flex-wrap items-center gap-sm rounded-md border border-border bg-background px-md py-sm text-body-sm" role="status" aria-live="polite">
+            <span className={saveState === "saved" ? "text-success" : saveState === "failed" ? "text-error" : "text-warning"}>
+              {saveState === "saved" ? "✓ All changes saved" : saveState === "saving" ? "Saving…" : saveState === "failed" ? "Not saved: the last save failed" : "Unsaved changes: saving in a moment"}
+            </span>
+            {saveState !== "saved" && onSaveNow ? (
+              <button type="button" className="rounded-md border border-border bg-surface px-sm py-px text-secondary hover:text-heading disabled:opacity-40" disabled={saveState === "saving"} onClick={onSaveNow}>
+                Save Now
+              </button>
+            ) : null}
+            <span className="text-muted">Saved here only. The client and Instantly see nothing until you push.</span>
+          </div>
+        ) : null}
         <div className="flex flex-wrap items-center gap-sm" role="tablist" aria-label="Group">
           {copy.groups.map((entry, i) => {
             const status = groupStatus(entry);

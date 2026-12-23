@@ -4,7 +4,7 @@ import { askConfirm } from "@/components/confirm-dialog";
 
 import type { PreviewLeads } from "@/lib/outreach/preview";
 import { EmailBodyField } from "@/components/email-body-field";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { draftClientEmailCopy, draftClientTypedCopy } from "@/app/admin/agent-actions";
 import { TypedCopyEditor } from "@/app/admin/clients/[id]/setup/typed-copy-editor";
 import type { CompanyInfo } from "@/lib/outreach/company-info";
@@ -12,7 +12,7 @@ import { SourceCopyEditor, type CopyNarrative } from "@/app/admin/clients/[id]/s
 import { InstantlySyncPanel } from "@/app/admin/clients/[id]/setup/instantly-sync-panel";
 import { copyTextKey, withImportedCopy } from "@/lib/outreach/copy-sync";
 import { SOURCE_COPY_VERSION, asSourceCopy, withPlanGroups, type SourceWorkspace } from "@/lib/outreach/source-copy";
-import { DocumentStep, sendStatus } from "@/app/admin/clients/[id]/setup/document-step";
+import { DocumentStep, sendStatus, type DraftSaveState } from "@/app/admin/clients/[id]/setup/document-step";
 import { EmailCopyReview } from "@/app/portal/setup/email-copy/email-copy-review";
 import {
   EMAIL_SEQUENCE_LABELS,
@@ -116,6 +116,9 @@ export function EmailCopyPanel({
   const [savedKey, setSavedKey] = useState(JSON.stringify(initial));
   const [tier, setTier] = useState<FitTier>(1);
   const [drafting, setDrafting] = useState(false);
+  // The draft's save state, shown on the editor itself; and "save now" for its button.
+  const [saveState, setSaveState] = useState<DraftSaveState>("saved");
+  const saveRef = useRef<(() => void) | null>(null);
   const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
   const problems = emailCopyProblems(copy);
   const changesRequested = row?.status === "changes_requested";
@@ -441,6 +444,8 @@ export function EmailCopyPanel({
         busy={drafting}
         autoSave
         confirmChoice
+        onSaveState={setSaveState}
+        saveRef={saveRef}
         pushSummary={bySource ? "" : "Pushes the emails above to the client's portal as a new version, and sends them this email. They confirm there, ask a question, or ask for changes."}
         clientPreview={
           <EmailCopyReview
@@ -467,7 +472,9 @@ export function EmailCopyPanel({
             narrative={narrative}
             company={company}
             workspace={workspace}
-            // Under the emails, in the wide column: the side-by-side needs the room.
+            saveState={saveState}
+            onSaveNow={() => saveRef.current?.()}
+            // Under the emails, in the wide column.
             between={
         <InstantlySyncPanel
                 clientId={clientId}
