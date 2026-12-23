@@ -8,8 +8,7 @@ import { CLAIM_NOTE } from "@/lib/outreach/bounce";
 import { stoppedFollowups, withCountedReplies } from "@/lib/outreach/day-summary";
 import { fillEmailFingerprints, loadOutreachMessages, loadOutreachMessagesSlim, type OutreachMessageView, type SlimOutreachMessageView } from "@/lib/outreach/core-server";
 import { isApproved } from "@/lib/outreach/core";
-import { federalHolidayOn } from "@/lib/outreach/holidays";
-import { EASTERN, addDays, clockIn, firstDayOf, goLiveReached, isWeekendDay, localDate, newInvestorRoom, paceCap, replyLabelText, weekdaysBetween } from "@/lib/outreach/live";
+import { EASTERN, addDays, clockIn, dayStatus, firstDayOf, goLiveReached, isWeekendDay, localDate, newInvestorRoom, paceCap, replyLabelText, roomCarry, sendingDayNumber, weekdaysBetween } from "@/lib/outreach/live";
 import { activeCampaignIdsOf } from "@/lib/outreach/live-server";
 import { targetSendDay } from "@/lib/outreach/presend";
 import {
@@ -190,6 +189,7 @@ function liveClient(input: {
   const nextPushDay = targetSendDay(now, tz);
   const week = weekAhead({ today, launchDay: data.launchDay, paceStart: data.paceStart, sendStartDay: data.sendStartDay, settings, followups: data.followups, contacts: messages, queued: paused ? 0 : remaining, nextPushDay, holds: data.holds });
   const todayDay = week[0];
+  const todayStatus = dayStatus(today, data.holds, { startDay: data.sendStartDay });
   const next = week.slice(1).find((d) => d.sending) ?? null;
 
   const stats = (from: string | null) => computeAnalytics({ messages: data.messages, events: data.events, replies: data.replies, timeZone: tz, period: { from, to: from ? today : null }, days: [] }).totals;
@@ -216,7 +216,8 @@ function liveClient(input: {
         sentOnDay: data.events.filter((e) => e.event_type === "email_sent" && e.lead_email && sameDay(e.at)).map((e) => String(e.lead_email)),
       }).length
     : 0;
-  const planned = todayDay.sending ? Math.max(0, todayCap - newInvestorRoom(messages, today, settings, todayCap, data.followups, data.sendStartDay) - swapsToday - stopped) : 0;
+  // What still waits in Instantly from earlier days counts too (roomCarry, as the evening push): on the first day back from a break today is not empty.
+  const planned = todayDay.sending ? Math.max(0, todayCap - newInvestorRoom(messages, today, settings, todayCap, data.followups, data.sendStartDay, false, roomCarry(data.holds, today)) - swapsToday - stopped) : 0;
   const unhandled = bouncedToday.filter((m) => !m.bounce || m.bounce.note === CLAIM_NOTE).length;
 
   const pending = data.replies.filter((r) => r.visibility === "pending" && !r.auto);
@@ -244,8 +245,11 @@ function liveClient(input: {
       now,
     }),
     sending: sendingCell({
-      weekday: !isWeekendDay(today),
-      holiday: federalHolidayOn(today),
+      // Today by the one calendar rule (live.ts dayStatus), as the week strip reads it.
+      weekday: todayStatus.reason !== "weekend",
+      holiday: todayStatus.reason === "holiday" ? todayStatus.holiday : null,
+      // Off by choice, or held for the day by the Send Day Guard alone (not a pause or a stop: that reads Paused).
+      off: todayStatus.reason === "off" || (todayStatus.reason === "paused" && !paused),
       paused,
       planned,
       sent: todayStats.sent,
@@ -272,7 +276,7 @@ function liveClient(input: {
           pushAhead: nextPushDay <= next.day,
         })
       : { state: "na", value: "None", detail: "No sending day in the next 7 days." },
-    leads: leadsCell({ remaining, dailyCap: next?.cap || todayDay.cap || settings.daily_limit, started, total: started + remaining }),
+    leads: leadsCell({ remaining, dailyCap: next?.cap || todayDay.cap || todayCap || settings.daily_limit, started, total: started + remaining }),
     schedule: scheduleCell({ week, paused, remaining }),
     copy: copyCell({ status: input.copyStatus, version: campaign.copy_version == null ? null : Number(campaign.copy_version), unwritten, sync: input.copySync ?? null }),
   };
@@ -286,8 +290,11 @@ function liveClient(input: {
   }
 
   const startDay = data.sendStartDay && data.sendStartDay > data.launchDay ? data.sendStartDay : data.launchDay;
-  const sendingDay = today < startDay ? 0 : weekdaysBetween(startDay, today) + (isWeekendDay(startDay) ? 0 : 1);
-  const cap = todayDay.cap || next?.cap || settings.daily_limit;
+  // The Send Day the client is on, as the pace counts it (a holiday, an off day, a break don't count).
+  // Sends unreadable: no past day can be counted, so the weekday count as before rather than "day 1".
+  const sendingDay = today < startDay ? 0 : data.holds.sent ? sendingDayNumber(data.paceStart, today, data.holds) : weekdaysBetween(startDay, today) + (isWeekendDay(startDay) ? 0 : 1);
+  // No sending day in the strip (a break): the pace's cap for today, never the bare daily limit.
+  const cap = todayDay.cap || next?.cap || todayCap || settings.daily_limit;
   const warm = inbox ? instantly.warmup.get(inbox.toLowerCase()) : undefined;
   const score = warm?.health_score ?? fresh?.score ?? null;
   const landed = warm && typeof warm.landed_inbox === "number" && typeof warm.landed_spam === "number" && warm.landed_inbox + warm.landed_spam > 0 ? warm.landed_inbox / (warm.landed_inbox + warm.landed_spam) : null;

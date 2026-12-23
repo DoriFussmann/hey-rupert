@@ -1,5 +1,5 @@
-import { offDayFor, federalHolidayOn } from "./holidays.ts";
-import { addDays, isWeekendDay } from "./live.ts";
+import { federalHolidayOn } from "./holidays.ts";
+import { addDays, dayReasonText, dayStatus, isWeekendDay, type SendDayHolds } from "./live.ts";
 
 // The Send Day Guard (was "the holiday guard", CEO 2026-12-11): every day at 10:00 UTC (5 am ET in
 // winter, 2 am PT) it pauses a client's campaigns on a day the client doesn't send (a federal holiday,
@@ -60,11 +60,23 @@ export function mergeClientChoices(stepThree: Record<string, boolean> | undefine
 /** Where a day's state comes from. */
 export type ChoiceSource = "this-week" | "readiness" | "default";
 
-/** Whether a client sends on `day` given its choice: a weekday, on or after its start, not off (offDayFor). */
+/**
+ * Whether a client sends on `day` given its choice: a weekday, on or after its start, not off. The
+ * one calendar rule (live.ts dayStatus) asked about the choice alone, with no holds: what the
+ * checkbox shows. A break or a pause on top is `heldOn`.
+ */
 export function sendsOn(day: string, choice: boolean | undefined, startDay: string | null) {
-  if (isWeekendDay(day)) return false;
-  if (startDay && day < startDay) return false;
-  return !offDayFor(day, choice);
+  return dayStatus(day, null, { startDay, choice }).planned;
+}
+
+/**
+ * A day the choice would send but the campaign won't: inside a break (paused, with a return day
+ * ahead), or today while paused. The words for the cell ("On a break until Mon, Jan 4"); null: not held.
+ */
+export function heldOn(day: string, choice: boolean | undefined, startDay: string | null, holds: SendDayHolds | null | undefined): string | null {
+  if (!holds || day < holds.today) return null;
+  const status = dayStatus(day, holds, { startDay, choice });
+  return status.reason === "break" || status.reason === "paused" ? dayReasonText(status) : null;
 }
 
 /** One cell's rule: can it be changed now, and if not, why (plain words for the tooltip). */

@@ -20,14 +20,14 @@
 
 import { emailConfirmed, VERIFY_FRESH_DAYS, type CheckSteps } from "../match/verify.ts";
 import { validButFormatDiffers } from "./bounce.ts";
-import { federalHolidayOn, offDayFor } from "./holidays.ts";
+import { federalHolidayOn } from "./holidays.ts";
 import {
   addDays,
   paceCap,
   paceStartFromDay,
+  dayStatus,
   dripQueue,
   followupDaysFor,
-  isWeekendDay,
   localDate,
   newInvestorRoom,
   nextWeekday,
@@ -303,7 +303,8 @@ export function upcomingDays<T extends QueueMessage & PacedContact>(
   const sendingOn = options.sendingOn;
   // A break (paused, with a known return day) holds every day before that day: the days shown start when sending does.
   const onBreak = options.holds?.pausedUntil ? options.holds : null;
-  const meant = sendingOn ? (d: string) => !isWeekendDay(d) && !offDayFor(d, sendingOn(d)) : isBusinessDay;
+  // The one calendar rule (live.ts dayStatus): the day choice when one is given, else Business Days; then the break.
+  const meant = (d: string) => dayStatus(d, null, { choice: sendingOn?.(d) }).planned;
   const sends = onBreak ? (d: string) => meant(d) && !heldByBreak(d, onBreak) : meant;
   const after = (d: string) => {
     let next = d;
