@@ -454,6 +454,8 @@ export type SendDayHolds = {
   heldToday: string | null;
   /** Paused now with a known return day: no day before it is a Send Day. Null or absent: not paused, or no date known. */
   pausedUntil?: string | null;
+  /** The return day read from the notes while paused, reached or not (pausedUntil is set only while it is still ahead). */
+  pausedBack?: string | null;
   /** The day the current pause began (campaign time zone), when paused. For follow-ups the pause has kept waiting. */
   pausedFrom?: string | null;
   /** The client's honoured Weekly Readiness day choices (true sends, a holiday too; false is off). */
@@ -500,6 +502,7 @@ export function sendDayHolds(input: {
     windowClosed: clockIn(input.now, tz) >= input.settings.to,
     heldToday,
     pausedUntil: input.pausedAt && input.backDay && input.backDay > today ? input.backDay : null,
+    pausedBack: input.pausedAt && input.backDay ? input.backDay : null,
     pausedFrom: input.pausedAt ? localDate(input.pausedAt, tz) : null,
     choices: input.choices ?? new Map(),
     sent,
@@ -544,6 +547,7 @@ export const breakDayText = (day: string) =>
 export function planPauseNote(holds?: SendDayHolds | null): string | null {
   if (!holds?.pausedFrom) return null;
   if (holds.pausedUntil) return `On a break: no emails go out until ${breakDayText(holds.pausedUntil)}. The plan picks up from that day, follow-ups first.`;
+  if (holds.pausedBack) return `Paused: sending was due to start again ${breakDayText(holds.pausedBack)} and picks up once the campaign is resumed. The weeks below assume the next weekday.`;
   return "Paused, with no return day set: the weeks below assume sending starts again on the next weekday.";
 }
 
