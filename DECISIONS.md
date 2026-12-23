@@ -702,11 +702,21 @@ The entry above was a misread. CEO: remove the filter; "action is the proof". A 
 - **Decided (Claude):** the return day goes into the one rule (`isSendDay`, through the holds) rather than into each view; it is read from the notes as the evening email already does (no new field yet: package 4); only an exact day counts; a pause with no day keeps the old forecast and says so. Held follow-ups are shown going first on the days back. The evening push is not changed here (it acts on campaigns; flagged as a gap).
 - **Alternatives rejected:** writing `send_day_choices` rows for the break days (This Week only reaches next week, and resuming early would leave stale rows); hiding the tables while paused (the client loses the view of what comes next).
 
+## 2026-12-22 — Copy agreed outside the portal
+- **Decided (CEO):** when a client has agreed to the emails with Rupert directly, they are not asked to confirm again in the portal.
+- **Decided (Claude):** an explicit admin action records that version as confirmed and says who recorded it (the record never claims the client clicked Confirm). The rule that waiting contacts only move to a confirmed version stays.
+- **Rejected:** dropping the confirmed-only rule for the contact refresh (an unconfirmed version would reach contacts without anyone saying the client agreed).
+
 ## 2026-12-22 — The push counts what still waits in Instantly
 - **Why:** on resuming Jan 4 the evening push would have loaded a full day of new investors behind 27 (Argentl) and 14 (Dex World) leads never emailed and a week of follow-ups the break held.
 - **Decided (CEO):** fix it before Jan 4.
 - **Decided (Claude):** read what waits from the records, not from the pause (the pause is gone once resumed): unsent loaded leads, and the next follow-up from `last_step` / `sent_at`. Only overdue follow-ups from days with no sends count, so a missed webhook can't shrink every later day. It rides on the carry the push already passes, so nothing pinned changes.
 - **Alternatives rejected:** a one-off manual hold of the push for the first week back (forgotten next time); lowering Instantly's daily limit (it already caps the total; the problem is leads loaded early and going out of order).
+
+## 2026-12-23 — Email Copy: three ways to push
+- **Decided (CEO):** Email Copy has three pushes: with an email that asks for confirmation; with an email as an FYI, no confirmation required; with no email and no confirmation (logged as something the admin did). The email draft is written for the chosen one. The comparison with Instantly sits in the wide column between the emails and the Narrative, not in the left column ("3 words in a line", unreadable).
+- **Decided (Claude):** one push button with the three choices as a radio group above it, so the email and the button can't disagree; a no-confirmation push records `response.by = "rupert"` and the client's page says Rupert updated it (never "You confirmed"); a first version and the answer to a client's change request still need the client's confirmation; the Narrative and Investor List keep their two buttons.
+- **Superseded:** the "Agreed with the client already" link of 2026-12-22 stays only for a version that already waits for the client.
 
 ## 2026-12-22 — One calendar function every sending view reads (package 2)
 - **Why:** the break rule lived in `isSendDay`, but the War Room week strip, This Week, Weekly Readiness, the Daily Check and the Next Batch cell each decided days themselves, so the strip showed follow-ups going out during the break and the Next Batch cell showed room the push would not use.

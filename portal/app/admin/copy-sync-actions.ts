@@ -7,6 +7,9 @@ import { isServiceRoleConfigured } from "@/lib/env";
 import { checkCopySync, importCopyFromInstantly, lastCopySync, pushCopyToInstantly, type ContactRefresh, type CopyPushOutcome, type CopySyncRecord } from "@/lib/outreach/copy-sync-server";
 import type { CopySyncState, ImportedCopy } from "@/lib/outreach/copy-sync";
 import { createServiceClient } from "@/lib/supabase/admin";
+import { rebuildAfterCopyConfirmed } from "@/lib/outreach/campaign-server";
+import { loadSetupStep } from "@/lib/setup-server";
+import { revalidatePath } from "next/cache";
 
 type Result<T> = ({ ok: true } & T) | { ok: false; error: string };
 
@@ -50,4 +53,43 @@ export async function pushCopyToInstantlyAction(clientId: string, token: string)
   if (typeof token !== "string" || !/^[0-9a-f]{32}$/.test(token)) return { ok: false, error: "Check against Instantly first." };
   const pushed = await pushCopyToInstantly(access.supabase, clientId, token, access.actor);
   return pushed.ok ? { ok: true, outcome: pushed.value } : pushed;
+}
+
+/**
+ * The client agreed to this version with Rupert outside the portal (a call, an email): records the
+ * published version as confirmed, saying who recorded it, without asking the client to confirm again
+ * (CEO, 2026-12-22). Only a version still waiting for the client, and only the one the admin saw.
+ */
+export async function recordCopyAgreedAction(clientId: string, version: number): Promise<Result<{ version: number }>> {
+  const access = await requireAdmin(clientId);
+  if (!access.ok) return access;
+  const loaded = await loadSetupStep(access.supabase, clientId, "email_copy");
+  if (!loaded.ok) return loaded;
+  const row = loaded.row;
+  if (!row || row.version !== version) return { ok: false, error: "The email copy changed meanwhile. Refresh and try again." };
+  if (row.status !== "with_client") return { ok: false, error: row.status === "confirmed" ? "This version is already confirmed." : "The client asked for changes or a question is open: answer it first." };
+  const at = new Date().toISOString();
+  const response = { decision: "confirmed" as const, note: "Agreed with Rupert directly. No confirmation needed.", item_notes: {}, item_labels: {}, version, at, by: "rupert" as const };
+  const { data, error } = await access.supabase
+    .from("setup_steps")
+    .update({
+      status: "confirmed",
+      response,
+      history: row.history.map((entry) => (entry.version === version ? { ...entry, response } : entry)),
+      turn_since: at,
+      completed_at: at,
+      updated_at: at,
+    })
+    .eq("client_id", clientId)
+    .eq("step", "email_copy")
+    .eq("status", "with_client")
+    .eq("version", version)
+    .select("client_id");
+  if (error) return { ok: false, error: error.message };
+  if (!data || data.length === 0) return { ok: false, error: "The email copy changed meanwhile. Refresh and try again." };
+  // As when the client confirms: a campaign built and not live yet is rebuilt from the new version.
+  await rebuildAfterCopyConfirmed(access.supabase, clientId);
+  revalidatePath(`/admin/clients/${clientId}`);
+  revalidatePath("/portal/setup/email-copy");
+  return { ok: true, version };
 }

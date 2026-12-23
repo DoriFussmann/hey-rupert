@@ -353,6 +353,7 @@ export function SourceCopyEditor({
   narrative,
   company,
   workspace,
+  between,
 }: {
   copy: SourceCopy;
   onChange: (next: SourceCopy) => void;
@@ -362,6 +363,8 @@ export function SourceCopyEditor({
   company: CompanyInfo;
   /** The confirmed Plan's funds, once loaded. */
   workspace: SourceWorkspace | null;
+  /** Shown between the emails and the Narrative (the Instantly panel). */
+  between?: React.ReactNode;
 }) {
   const [active, setActive] = useState(0);
   const [preview, setPreview] = useState(false);
@@ -512,6 +515,7 @@ export function SourceCopyEditor({
           </label>
         </div>
       </FlowPanel>
+      {between}
       <Narrative narrative={narrative} />
       {company.oneLiner || company.sections.length > 0 ? (
         <FlowPanel title="Company at a Glance">

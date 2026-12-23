@@ -35,8 +35,7 @@ export function ResponseHistory({
                 Version {entry.version} · sent {formatDateAtTime(entry.published_at)}
               </p>
               <p className="mt-xs text-heading">
-                {who}{" "}
-                {response.decision === "confirmed" ? "confirmed" : "asked for changes"}
+                {response.by === "rupert" ? "Rupert updated this" : `${who} ${response.decision === "confirmed" ? "confirmed" : "asked for changes"}`}
                 {response.at ? ` on ${formatDateAtTime(response.at)}` : ""}
               </p>
               {response.note ? (
