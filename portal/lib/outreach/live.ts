@@ -460,6 +460,8 @@ export type SendDayHolds = {
   pausedFrom?: string | null;
   /** The client's honoured Weekly Readiness day choices (true sends, a holiday too; false is off). */
   choices: ReadonlyMap<string, boolean>;
+  /** Days with their own email cap, set in the War Room's Calendar: the day's cap is the lower of this and the pace (dayCap). Absent: none. */
+  caps?: ReadonlyMap<string, number>;
   /** Days (campaign time zone) with at least one email sent. Null: unreadable, so no past day counts (never shorter at 15). */
   sent: ReadonlySet<string> | null;
   /** The sends are complete through this day; a past day after it (only past a long history) is judged as a future one. */
@@ -479,6 +481,8 @@ export function sendDayHolds(input: {
   backDay?: string | null;
   holidayPausedAt?: string | null;
   choices?: ReadonlyMap<string, boolean> | null;
+  /** Days with their own email cap (the War Room's Calendar). */
+  caps?: ReadonlyMap<string, number> | null;
   sentAt: readonly string[] | null;
   complete?: boolean;
 }): SendDayHolds {
@@ -505,6 +509,7 @@ export function sendDayHolds(input: {
     pausedBack: input.pausedAt && input.backDay ? input.backDay : null,
     pausedFrom: input.pausedAt ? localDate(input.pausedAt, tz) : null,
     choices: input.choices ?? new Map(),
+    ...(input.caps?.size ? { caps: input.caps } : {}),
     sent,
     sentThrough,
   };
@@ -790,9 +795,23 @@ export function capForWeek(settings: Pick<LiveSettings, "ramp" | "daily_limit">,
   return Math.max(0, Math.min(MAX_DAILY_EMAILS, cap));
 }
 
-/** The day's cap by the one pace rule, for a client whose first sending day is `start`. */
+/**
+ * A day's cap once the Calendar's own number for that day is counted (CEO, 2026-12-23): the lower of
+ * the pace's cap and the day's. It only ever lowers: the Soft Launch and the 30-a-day ceiling stand.
+ * Every cap that reaches a view, the evening push or Instantly's daily limit goes through here.
+ */
+export function dayCap(paceCapOfDay: number, day: string, holds?: SendDayHolds | null) {
+  const own = holds?.caps?.get(day);
+  return own === undefined ? paceCapOfDay : Math.max(0, Math.min(paceCapOfDay, Math.floor(own)));
+}
+
+/** The lowest and highest number the Calendar takes for a day (above the pace it changes nothing). */
+export const DAY_CAP_MIN = 1;
+export const DAY_CAP_MAX = MAX_DAILY_EMAILS;
+
+/** The day's cap by the one pace rule, for a client whose first sending day is `start`: the pace, or the day's own lower cap. */
 export function paceCap(settings: Pick<LiveSettings, "ramp" | "daily_limit"> & PaceGate, start: string, day: string, holds?: SendDayHolds | null) {
-  return capForWeek(settings, paceWeek(start, day, settings, holds));
+  return dayCap(capForWeek(settings, paceWeek(start, day, settings, holds)), day, holds);
 }
 
 /**

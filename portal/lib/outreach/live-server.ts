@@ -59,6 +59,7 @@ import {
   testAddress,
   addDays,
   capForWeek,
+  dayCap,
   paceStartOf,
   paceWeekOf,
   softLaunchHint,
@@ -287,7 +288,7 @@ function nextBatchOf(messages: OutreachMessageView[], r: LiveRow, holds: SendDay
   const tz = settings.timezone;
   const day = targetSendDay(now, tz);
   const week = paceWeekOf(r, settings, day, holds);
-  const cap = capForWeek(settings, week);
+  const cap = dayCap(capForWeek(settings, week), day, holds);
   const room = newInvestorRoom(messages, day, settings, cap, emailsPerContact(messages) - 1, r.send_start_day, false, roomCarry(holds, day));
   const queue = dripQueue(messages, { delayDays: settings.wave2_delay_days, releasedEarly: Boolean(r.wave2_pushed_at), limit: 0, now: pushInstant(day) });
   const start = paceStartOf({ liveAt: r.live_at, sendStartDay: r.send_start_day, settings });
@@ -976,7 +977,7 @@ async function pushBatchDetailed(
   const week = paceWeekOf(row.value, settings, today, holds);
   const followups = emailsPerContact(messages.value) - 1;
   // Leads loaded for a day that was then turned off still wait in Instantly: they take places on this day first.
-  const room = newInvestorRoom(messages.value, today, settings, capForWeek(settings, week), followups, row.value.send_start_day, options.freeBouncedFirsts, roomCarry(holds, today));
+  const room = newInvestorRoom(messages.value, today, settings, dayCap(capForWeek(settings, week), today, holds), followups, row.value.send_start_day, options.freeBouncedFirsts, roomCarry(holds, today));
   // A test run's contact limit (test runs only): never more than that many contacts in Instantly.
   const redirect = testMode || settings.redirect_to_test_inbox;
   const pushedSoFar = messages.value.filter((m) => m.pushed_at).length;
@@ -1653,7 +1654,7 @@ export async function pushSwapToday(supabase: ServiceClient, clientId: string): 
     if (freed > 0) {
       holds = await loadSendDays(supabase, clientId, row.value);
       const week = paceWeekOf(row.value, settings, today, holds);
-      const limit = Math.min(MAX_DAILY_EMAILS + freed, capForWeek(settings, week) + freed);
+      const limit = Math.min(MAX_DAILY_EMAILS + freed, dayCap(capForWeek(settings, week), today, holds) + freed);
       await forEachCampaign(activeCampaignIdsOf(row.value), (id) => updateCampaign(id, { daily_limit: limit }));
       if (row.value.inbox_email) await updateAccount(String(row.value.inbox_email), { daily_limit: limit });
     }
@@ -1703,8 +1704,9 @@ export async function runDueWaves(supabase: ServiceClient) {
     // Send Day only if it sent; `day` counts unless the client held it.
     const holds = await loadSendDays(supabase, String(row.client_id), { ...row, settings });
     const week = paceWeekOf(row, settings, day, holds);
-    // Each group campaign, and the inbox itself (which holds the total across them), at this week's cap.
-    const cap = capForWeek(settings, week);
+    // Each group campaign, and the inbox itself (which holds the total across them), at this week's cap,
+    // or the day's own lower cap when the Calendar set one (dayCap).
+    const cap = dayCap(capForWeek(settings, week), day, holds);
     const limited = await forEachCampaign(activeCampaignIdsOf(row), (id) => updateCampaign(id, { daily_limit: cap }));
     if (!limited.ok) errors.push(`${row.client_id}: daily limit not updated: ${limited.error}`);
     if (row.inbox_email) {
@@ -1741,11 +1743,12 @@ export async function pushWeek(supabase: ServiceClient, clientId: string, input:
 export async function runHolidayGuard(supabase: ServiceClient, now = Date.now()) {
   const { data, error } = await supabase
     .from("outreach_campaigns")
-    .select("client_id, live_at, settings, paused_at, holiday_paused_at, instantly_campaign_id, instantly_campaign_ids, group_campaigns, retired_campaign_ids")
+    .select("client_id, live_at, send_start_day, settings, paused_at, holiday_paused_at, instantly_campaign_id, instantly_campaign_ids, group_campaigns, retired_campaign_ids, inbox_email")
     .not("live_at", "is", null);
-  if (error) return { paused: [] as string[], resumed: [] as string[], errors: [tableError(error.message, error.code)] };
+  if (error) return { paused: [] as string[], resumed: [] as string[], capped: [] as string[], errors: [tableError(error.message, error.code)] };
   const paused: string[] = [];
   const resumed: string[] = [];
+  const capped: string[] = [];
   const errors: string[] = [];
   for (const row of data ?? []) {
     const ids = activeCampaignIdsOf(row);
@@ -1777,8 +1780,30 @@ export async function runHolidayGuard(supabase: ServiceClient, now = Date.now())
       const saved = await saveLive(supabase, clientId, { holiday_paused_at: null });
       if (!saved.ok) errors.push(`${clientId}: Send Day Guard: day-off pause not cleared: ${saved.error}`);
     }
+    // A day the Calendar touched for this client (a cap set, changed or cleared after last evening's
+    // push set Instantly's limit): today's limit is set again, to the pace or the day's own lower cap.
+    if (!holiday && !row.paused_at) {
+      try {
+        const { data: touched, error: readError } = await supabase.from("send_day_choices").select("day").eq("client_id", clientId).eq("day", today).limit(1);
+        if (!readError && touched?.length) {
+          const holds = await loadSendDays(supabase, clientId, { ...row, settings });
+          const cap = dayCap(capForWeek(settings, paceWeekOf(row, settings, today, holds)), today, holds);
+          const limited = await forEachCampaign(ids, (id) => updateCampaign(id, { daily_limit: cap }));
+          if (!limited.ok) errors.push(`${clientId}: Send Day Guard: today's cap of ${cap} not set: ${limited.error}`);
+          else {
+            if (row.inbox_email) {
+              const inbox = await updateAccount(String(row.inbox_email), { daily_limit: Math.min(MAX_DAILY_EMAILS, cap) });
+              if (!inbox.ok) errors.push(`${clientId}: Send Day Guard: the inbox's cap of ${cap} not set: ${inbox.error}`);
+            }
+            capped.push(clientId);
+          }
+        }
+      } catch (err) {
+        errors.push(`${clientId}: Send Day Guard: today's cap not set: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
   }
-  return { paused, resumed, errors };
+  return { paused, resumed, capped, errors };
 }
 
 export async function setPaused(supabase: ServiceClient, clientId: string, paused: boolean): Promise<Result<null>> {

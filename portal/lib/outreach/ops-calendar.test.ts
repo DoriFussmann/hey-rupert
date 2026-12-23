@@ -166,12 +166,114 @@ test("the pace colours a sending day: Soft Launch or full pace per client, share
   // A day that doesn't send has no pace; without the pace given, no cell has one.
   assert.equal(by.get("2026-12-25")!.pace, null);
   assert.equal(clientCells({ days, holds, startDay: "2026-12-02", sent, forecast }).every((c) => c.pace === null), true);
-  // A planned day takes the pace from its cap.
-  const jan = clientCells({ days: monthWeeks("2027-01").flat(), holds, startDay: "2026-12-02", sent, forecast, pace });
-  assert.equal(jan.find((c) => c.day === "2027-01-04")!.pace, "soft");
+  // A planned day takes its colour from the pace given, not from a day's own lower cap.
+  const jan = clientCells({ days: monthWeeks("2027-01").flat(), holds: { ...holds, caps: new Map([["2027-01-04", 5]]) }, startDay: "2026-12-02", sent, forecast, pace });
+  assert.equal(jan.find((c) => c.day === "2027-01-04")!.pace, "full");
 
   const slow = clientCells({ days, holds, startDay: "2026-12-02", sent, forecast, pace: { capOf: () => 15, full: 30 } });
   const totals = new Map(dayTotals(days, [{ id: "a", company: "A", href: "", cells }, { id: "b", company: "B", href: "", cells: slow }]).map((t) => [t.day, t.pace]));
   assert.deepEqual([totals.get("2026-12-10"), totals.get("2026-12-17"), totals.get("2026-12-25")], ["soft", "mixed", null]);
   assert.equal(dayTotals(days, [{ id: "a", company: "A", href: "", cells }]).find((t) => t.day === "2026-12-17")!.pace, "full");
+});
+
+// The Calendar's controls (CEO, 2026-12-23): a day on or off and a day's own email cap, per client.
+
+import { checkCalendarEdits, calChangeLines, lastCalendarDay } from "./ops-calendar.ts";
+import { dayCap, paceCap } from "./live.ts";
+import { weekAhead } from "./war-room.ts";
+
+test("a day's own cap only ever lowers the pace, everywhere the cap is read", () => {
+  const caps = new Map([["2026-12-10", 5], ["2026-12-11", 40]]);
+  const holds = { ...sendDayHolds({ now: noon("2026-12-09"), settings: S, sentAt: paced("2026-12-02", "2026-12-08").map(at), complete: true, caps }) };
+  assert.equal(dayCap(15, "2026-12-10", holds), 5);
+  assert.equal(dayCap(15, "2026-12-11", holds), 15);
+  assert.equal(dayCap(15, "2026-12-14", holds), 15);
+  assert.equal(dayCap(15, "2026-12-10", null), 15);
+  assert.equal(paceCap(S, "2026-12-02", "2026-12-10", holds), 5);
+  assert.equal(paceCap(S, "2026-12-02", "2026-12-14", holds), 15);
+  // No caps: the holds carry none, and nothing changes.
+  assert.equal(sendDayHolds({ now: noon("2026-12-09"), settings: S, sentAt: [], complete: true }).caps, undefined);
+});
+
+test("a capped day in the forecast: no more than the cap goes, follow-ups first; the rest waits for the next day; new investors fill only the cap", () => {
+  const sentDays = paced("2026-12-02", "2026-12-09");
+  // 8 follow-ups due Thu Dec 10 and 6 leads loaded for it; the day is capped at 5.
+  const contacts: PacedContact[] = [
+    ...Array.from({ length: 8 }, () => ({ slot: "active", pushed_at: "2026-12-02T01:00:00Z", first_sent_at: at("2026-12-03"), sent_at: at("2026-12-03"), last_step: 1 }) as PacedContact),
+    ...Array.from({ length: 6 }, () => ({ slot: "active", pushed_at: "2026-12-09T01:00:00Z", planned_send_day: "2026-12-10" }) as PacedContact),
+  ];
+  const base = { today: "2026-12-10", launchDay: "2026-12-02", paceStart: "2026-12-02", sendStartDay: "2026-12-02", settings: S, followups: 1, contacts, queued: 50, nextPushDay: "2026-12-11" };
+  const capped = sendDayHolds({ now: noon("2026-12-10"), settings: S, sentAt: sentDays.map(at), complete: true, caps: new Map([["2026-12-10", 5], ["2026-12-14", 4]]) });
+  const week = weekAhead({ ...base, holds: capped });
+  assert.deepEqual([week[0].cap, week[0].followups, week[0].loaded], [5, 5, 0]);
+  // Fri Dec 11 at the pace (15): the other 3 follow-ups and the 6 leads, then 6 new.
+  assert.deepEqual([week[1].cap, week[1].followups, week[1].loaded, week[1].firsts], [15, 3, 6, 12]);
+  // Mon Dec 14 capped at 4: 4 new investors, no more.
+  assert.deepEqual([week[4].day, week[4].cap, week[4].firsts], ["2026-12-14", 4, 4]);
+  // Without the cap: all 14 on the day.
+  const plain = weekAhead({ ...base, holds: sendDayHolds({ now: noon("2026-12-10"), settings: S, sentAt: sentDays.map(at), complete: true }) });
+  assert.deepEqual([plain[0].cap, plain[0].followups, plain[0].loaded], [15, 8, 6]);
+});
+
+test("the controls a cell carries: the choice, the day's own cap, the pace, and why it can't be changed", () => {
+  const { holds, sent, forecast } = breakClient();
+  const days = [...monthWeeks("2026-12"), ...monthWeeks("2027-01").slice(1)].flat();
+  const withCap = { ...holds, caps: new Map([["2027-01-05", 8]]), choices: new Map([["2027-01-06", false]]) };
+  const cells = clientCells({ days, holds: withCap, startDay: "2026-12-02", sent, forecast, pace: { capOf: () => 15, full: 30 }, now: noon("2026-12-22") });
+  const by = new Map(cells.map((c) => [c.day, c]));
+  // Past days carry none.
+  assert.equal(by.get("2026-12-10")!.edit, undefined);
+  // Inside the break: shown, locked, with the reason.
+  assert.match(by.get("2026-12-23")!.edit!.lock ?? "", /On a break until Mon, Jan 4/);
+  // The return day on: open.
+  assert.deepEqual(by.get("2027-01-04")!.edit, { on: true, own: null, pace: 15, lock: null });
+  assert.deepEqual(by.get("2027-01-05")!.edit, { on: true, own: 8, pace: 15, lock: null });
+  assert.deepEqual(by.get("2027-01-06")!.edit, { on: false, own: null, pace: 15, lock: null });
+  // A holiday is off until turned on, and can be.
+  assert.deepEqual(by.get("2027-01-18")!.edit, { on: false, own: null, pace: 15, lock: null });
+  // Without the clock: no controls.
+  assert.equal(clientCells({ days, holds, startDay: "2026-12-02", sent, forecast, pace: { capOf: () => 15, full: 30 } }).every((c) => c.edit === undefined), true);
+});
+
+test("saving from the Calendar: real changes only, within the rules, or nothing at all", () => {
+  const now = noon("2026-12-22");
+  const state = { on: new Map<string, boolean>([["2027-01-18", false]]), own: new Map<string, number>([["2027-01-05", 8]]) };
+  const client = {
+    startDay: "2026-12-02",
+    today: "2026-12-22",
+    on: (day: string) => state.on.get(day) ?? true,
+    own: (day: string) => state.own.get(day) ?? null,
+    held: (day: string) => (day < "2027-01-04" ? "On a break until Mon, Jan 4: resume the campaign to send before then." : null),
+  };
+  const check = (edits: Parameters<typeof checkCalendarEdits>[0]["edits"]) => checkCalendarEdits({ edits, now, lastDay: lastCalendarDay("2026-12-22"), clients: new Map([["a", client]]) });
+  assert.equal(lastCalendarDay("2026-12-22"), "2027-02-28");
+  // A day off, a cap set, a cap cleared, a holiday turned on with a cap.
+  const ok = check([
+    { clientId: "a", day: "2027-01-04", sending: false },
+    { clientId: "a", day: "2027-01-06", cap: 10 },
+    { clientId: "a", day: "2027-01-05", cap: null },
+    { clientId: "a", day: "2027-01-18", sending: true, cap: 5 },
+  ]);
+  assert.deepEqual(ok.refused, []);
+  assert.deepEqual(ok.save.map((c) => [c.day, c.sending, c.cap]), [["2027-01-04", false, null], ["2027-01-06", true, 10], ["2027-01-05", true, null], ["2027-01-18", true, 5]]);
+  // Turning a capped day off clears its cap.
+  assert.deepEqual(check([{ clientId: "a", day: "2027-01-05", sending: false }]).save.map((c) => [c.sending, c.cap, c.was.cap]), [[false, null, 8]]);
+  // A cap on a day that stays off does nothing; the same state again is no change.
+  assert.deepEqual(check([{ clientId: "a", day: "2027-01-18", cap: 5 }, { clientId: "a", day: "2027-01-05", cap: 8 }, { clientId: "a", day: "2027-01-07", sending: true }]), { save: [], refused: [] });
+  // Refused: a break day, a weekend, a past day, a day beyond the Calendar, a bad number, an unknown client.
+  const reason = (edit: Parameters<typeof checkCalendarEdits>[0]["edits"][number]) => check([edit]).refused[0]?.reason ?? "";
+  assert.match(reason({ clientId: "a", day: "2026-12-29", sending: false }), /On a break/);
+  assert.match(reason({ clientId: "a", day: "2027-01-09", sending: false }), /Not a weekday/);
+  assert.match(reason({ clientId: "a", day: "2026-12-21", sending: false }), /Not a weekday/);
+  assert.match(reason({ clientId: "a", day: "2027-03-01", sending: false }), /Not a weekday/);
+  for (const cap of [0, 31, 2.5, -1, Number.NaN]) assert.match(reason({ clientId: "a", day: "2027-01-06", cap }), /whole number from 1 to 30/);
+  assert.match(reason({ clientId: "b", day: "2027-01-06", cap: 5 }), /Not a live client/);
+  // Today after 09:55 UTC is closed.
+  const late = checkCalendarEdits({ edits: [{ clientId: "a", day: "2027-01-05", sending: false }], now: Date.parse("2027-01-05T10:30:00Z"), lastDay: "2027-03-31", clients: new Map([["a", { ...client, today: "2027-01-05", held: () => null }]]) });
+  assert.match(late.refused[0].reason, /closed at 09:55 UTC/);
+
+  assert.deepEqual(calChangeLines("Argentl", ok.save[0]), ["Argentl off Mon Jan 4"]);
+  assert.deepEqual(calChangeLines("Argentl", ok.save[1]), ["Argentl Wed Jan 6: up to 10 emails (was the pace)"]);
+  assert.deepEqual(calChangeLines("Argentl", ok.save[2]), ["Argentl Tue Jan 5: back to the pace (was 8)"]);
+  assert.deepEqual(calChangeLines("Argentl", ok.save[3]), ["Argentl on Mon Jan 18", "Argentl Mon Jan 18: up to 5 emails (was the pace)"]);
 });

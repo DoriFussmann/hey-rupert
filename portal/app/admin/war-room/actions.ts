@@ -1,9 +1,12 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
 import { requireAdmin } from "@/lib/auth";
 import { isServiceRoleConfigured } from "@/lib/env";
 import { previewClientSummary, releaseAndGoLive, saveNote, undoGoLive, undoSummary } from "@/lib/outreach/soft-launch-server";
+import { saveCalendar } from "@/lib/outreach/ops-calendar-server";
+import type { CalEdit } from "@/lib/outreach/ops-calendar";
 import { saveSendDays } from "@/lib/outreach/send-day-guard-server";
 import { clearAttention, restoreAttention } from "@/lib/outreach/war-room-cleared-server";
 import { createServiceClient } from "@/lib/supabase/admin";
@@ -136,4 +139,48 @@ export async function saveSendDaysAction(weekStart: string, edits: { clientId: s
   const result = await saveSendDays(createServiceClient(), { weekStart, edits: list, by: user?.email ?? null });
   revalidatePath("/admin/war-room/week");
   return result;
+}
+
+// ---------------------------------------------------------------------------
+// Calendar: a day on or off and a day's own email cap, per client.
+
+/**
+ * Saves the Calendar's form. Each changeable day carries its state when the page was drawn (`was`:
+ * client | day | on | cap) beside its checkbox and number, so only real changes are sent on; refused
+ * as a whole if any of them can no longer be made. Answers by sending the page back with a note.
+ */
+export async function saveCalendarAction(form: FormData) {
+  const { user } = await requireAdmin();
+  const back = (note: string, ok: boolean) => {
+    const q = new URLSearchParams();
+    const m = text(form.get("m"), 7);
+    const client = text(form.get("client"), 64);
+    if (/^\d{4}-\d{2}$/.test(m)) q.set("m", m);
+    if (isClientId(client)) q.set("client", client);
+    q.set(ok ? "saved" : "error", note.slice(0, 600));
+    redirect(`/admin/war-room/calendar?${q.toString()}`);
+  };
+  if (!isServiceRoleConfigured()) return back("The War Room needs the service role key.", false);
+  const edits: CalEdit[] = [];
+  for (const raw of form.getAll("was").slice(0, MAX * 4)) {
+    const [clientId, day, on, cap, pace] = String(raw).split("|");
+    if (!isClientId(clientId) || !/^\d{4}-\d{2}-\d{2}$/.test(day ?? "")) continue;
+    const key = `${clientId}|${day}`;
+    const sending = form.get(`on:${key}`) === "1";
+    const typed = text(form.get(`cap:${key}`), 4).trim();
+    const number = typed === "" ? null : Number(typed);
+    // The pace's own number (or more) typed in means "the pace": a day's number only ever lowers it.
+    const wanted = number !== null && Number(pace) > 0 && number >= Number(pace) ? null : number;
+    const edit: CalEdit = { clientId, day };
+    if (sending !== (on === "1")) edit.sending = sending;
+    // The number counts only on a day left on.
+    if (sending && String(wanted ?? "") !== (cap ?? "")) edit.cap = wanted !== null && Number.isNaN(wanted) ? -1 : wanted;
+    if (edit.sending !== undefined || edit.cap !== undefined) edits.push(edit);
+  }
+  if (!edits.length) return back("Nothing changed.", false);
+  const result = await saveCalendar(createServiceClient(), { edits, by: user?.email ?? null });
+  revalidatePath("/admin/war-room/calendar");
+  revalidatePath("/admin/war-room/week");
+  revalidatePath("/admin/war-room");
+  return back(result.ok ? `Saved: ${result.changes.join("; ")}.${result.note ? ` ${result.note}` : ""}` : result.error, result.ok);
 }

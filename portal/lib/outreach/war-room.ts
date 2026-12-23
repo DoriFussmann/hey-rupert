@@ -437,6 +437,12 @@ export function forecastDays(input: ForecastInput & { count: number; followNew?:
       else if (p.day === day && !p.late) going.push(p);
       else waiting.push(p);
     }
+    // A day with its own cap (the Calendar): Instantly sends no more than that, so what is due today
+    // beyond it waits too, with the rest (follow-ups first).
+    if (holds?.caps?.has(day) && going.length > Math.max(0, cap - followups - here)) {
+      going.sort((a, b) => (a.step === 0 ? 1 : 0) - (b.step === 0 ? 1 : 0));
+      waiting.unshift(...going.splice(Math.max(0, cap - followups - here)));
+    }
     // Due today: it goes. What waited goes in the room the cap leaves, follow-ups first, the rest tomorrow.
     for (const p of going) {
       if (p.step === 0) here += 1;

@@ -4,7 +4,8 @@
 // rule every sending view reads. Pure: the loader is ops-calendar-server.ts, the page
 // app/admin/war-room/calendar.
 
-import { addDays, breakDayText, dayReasonText, dayStatus, isWeekendDay, type DayReason, type SendDayHolds } from "./live.ts";
+import { DAY_CAP_MAX, DAY_CAP_MIN, addDays, breakDayText, dayReasonText, dayStatus, isWeekendDay, type DayReason, type SendDayHolds } from "./live.ts";
+import { cellLock, dayName, sendsOn } from "./send-day-guard.ts";
 import type { WeekDay } from "./war-room.ts";
 
 /** "2027-01". */
@@ -86,7 +87,17 @@ export type CalCell = {
   pace: Pace | null;
   /** Today: what has gone out so far, beside what is planned. */
   sentSoFar?: number;
+  /** The day's controls (today and later, when the pace and the clock are given); absent on a past day. */
+  edit?: CellEdit;
 };
+
+/**
+ * What the Calendar lets Rupert set for one client and day (CEO, 2026-12-23: the Calendar is where
+ * sending is controlled). `on`: the day choice as it stands (send_day_choices over Weekly Readiness
+ * step 3, else weekdays that aren't holidays). `own`: the day's own email cap, null for the pace's.
+ * `pace`: the pace's cap that day (what `own` can only go below). `lock`: why it can't be changed now.
+ */
+export type CellEdit = { on: boolean; own: number | null; pace: number; lock: string | null };
 
 /** A client's campaign is paused and the calendar can't say when it sends again. */
 export type OpenPause = { since: string | null; wasDue: string | null };
@@ -106,18 +117,44 @@ export function clientCells(input: {
   startDay: string | null;
   sent: ReadonlyMap<string, DayCount>;
   forecast: WeekDay[];
-  /** The client's pace: each day's cap (live.ts paceCap) and the cap at full pace. Absent: cells carry no pace. */
+  /**
+   * The client's pace: each day's cap by the pace alone (live.ts capForWeek of its pace week, before
+   * the day's own cap) and the cap at full pace. Absent: cells carry no pace.
+   */
   pace?: { capOf: (day: string) => number; full: number };
+  /** The clock, to say which days can still be changed (send-day-guard.ts cellLock). Absent: no controls. */
+  now?: number;
 }): CalCell[] {
   const { holds } = input;
-  const paceAt = (cap: number | null): Pace | null => (input.pace && cap ? (cap >= input.pace.full ? "full" : "soft") : null);
+  const paceOf = (day: string): Pace | null => {
+    const cap = input.pace ? input.pace.capOf(day) : 0;
+    return input.pace && cap ? (cap >= input.pace.full ? "full" : "soft") : null;
+  };
   const sentCell = (day: string, went: DayCount): CalCell => {
-    const cap = input.pace ? input.pace.capOf(day) : null;
-    return { day, kind: "sent", reason: null, why: null, ...went, total: went.firsts + went.followups, cap, pace: paceAt(cap) };
+    const pace = input.pace ? input.pace.capOf(day) : null;
+    const own = holds.caps?.get(day);
+    const cap = pace === null ? null : own === undefined ? pace : Math.min(pace, own);
+    return { day, kind: "sent", reason: null, why: null, ...went, total: went.firsts + went.followups, cap, pace: paceOf(day) };
+  };
+  const offToday = !sendsOn(holds.today, holds.choices.get(holds.today), input.startDay);
+  /** The controls for a day from today on. */
+  const editOf = (day: string): { edit: CellEdit } | Record<string, never> => {
+    if (input.now === undefined || !input.pace || day < holds.today) return {};
+    const status = dayStatus(day, holds, { startDay: input.startDay });
+    const held =
+      status.reason === "break"
+        ? `${dayReasonText(status)}: resume the campaign to send before then.`
+        : holds.pausedFrom && !holds.pausedUntil
+          ? "The campaign is paused: resume it first."
+          : null;
+    const lock = cellLock({ day, now: input.now, startDay: input.startDay, today: holds.today, offToday }) ?? held;
+    return { edit: { on: sendsOn(day, holds.choices.get(day), input.startDay), own: holds.caps?.get(day) ?? null, pace: input.pace.capOf(day), lock } };
   };
   const ahead = new Map(input.forecast.map((d) => [d.day, d]));
   const openPause = Boolean(holds.pausedFrom) && !holds.pausedUntil;
-  return input.days.map((day): CalCell => {
+  return input.days.map((day): CalCell => ({ ...cellOf(day), ...editOf(day) }));
+
+  function cellOf(day: string): CalCell {
     const status = dayStatus(day, holds, { startDay: input.startDay });
     const went = input.sent.get(day) ?? { firsts: 0, followups: 0 };
     const wentTotal = went.firsts + went.followups;
@@ -142,8 +179,8 @@ export function clientCells(input: {
     // Today once emails have gone: never less than what already went.
     const firsts = day === holds.today ? Math.max(plan.firsts, went.firsts) : plan.firsts;
     const followups = day === holds.today ? Math.max(plan.followups, went.followups) : plan.followups;
-    return { day, kind: "planned", reason: null, why: null, firsts, followups, total: firsts + followups, cap: plan.cap, pace: paceAt(plan.cap), ...(day === holds.today ? { sentSoFar: wentTotal } : {}) };
-  });
+    return { day, kind: "planned", reason: null, why: null, firsts, followups, total: firsts + followups, cap: plan.cap, pace: paceOf(day), ...(day === holds.today ? { sentSoFar: wentTotal } : {}) };
+  }
 }
 
 export type CalClient = { id: string; company: string; href: string; cells: CalCell[] };
@@ -204,4 +241,77 @@ export function monthSummary(month: Month, cells: CalCell[], today: string): Mon
     if (c.total > 0) sendingDays += 1;
   }
   return { sent, planned, sendingDays };
+}
+
+// ---------------------------------------------------------------------------
+// Saving from the Calendar: a day on or off, and a day's own email cap.
+
+/** One change asked for: the day's choice (absent: as it is) and its own cap (absent: as it is; null: back to the pace). */
+export type CalEdit = { clientId: string; day: string; sending?: boolean; cap?: number | null };
+
+/** A change to write: the day's row as it will stand, and what it was. */
+export type CalSave = { clientId: string; day: string; sending: boolean; cap: number | null; was: { sending: boolean; cap: number | null } };
+
+/**
+ * Checks a Save against the rules as they stand now. A day must be a weekday from today to `lastDay`
+ * that can still be changed (send-day-guard.ts cellLock: open until 09:55 UTC that morning, not
+ * before the start) and not held by a break or a pause. A cap is a whole number from 1 to 30, only on
+ * a day that sends; turning a day off clears its cap. Changes that change nothing are dropped. Any
+ * refused edit refuses the whole Save, so a stale page writes nothing.
+ */
+export function checkCalendarEdits(input: {
+  edits: CalEdit[];
+  now: number;
+  lastDay: string;
+  clients: Map<string, { startDay: string | null; today: string; on: (day: string) => boolean; own: (day: string) => number | null; held: (day: string) => string | null }>;
+}): { save: CalSave[]; refused: (CalEdit & { reason: string })[] } {
+  const save: CalSave[] = [];
+  const refused: (CalEdit & { reason: string })[] = [];
+  const seen = new Set<string>();
+  for (const e of input.edits) {
+    const key = `${e.clientId}|${e.day}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const client = input.clients.get(e.clientId);
+    if (!client) {
+      refused.push({ ...e, reason: "Not a live client." });
+      continue;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(e.day) || isWeekendDay(e.day) || e.day < client.today || e.day > input.lastDay) {
+      refused.push({ ...e, reason: "Not a weekday the Calendar can change." });
+      continue;
+    }
+    const was = { sending: client.on(e.day), cap: client.own(e.day) };
+    const sending = e.sending ?? was.sending;
+    // Off: the day's cap goes with it.
+    const cap = !sending ? null : e.cap === undefined ? was.cap : e.cap;
+    if (sending === was.sending && cap === was.cap) continue;
+    const lock = cellLock({ day: e.day, now: input.now, startDay: client.startDay, today: client.today, offToday: !client.on(client.today) }) ?? client.held(e.day);
+    if (lock) {
+      refused.push({ ...e, reason: lock });
+      continue;
+    }
+    if (cap !== null && (!Number.isInteger(cap) || cap < DAY_CAP_MIN || cap > DAY_CAP_MAX)) {
+      refused.push({ ...e, reason: `Emails for a day: a whole number from ${DAY_CAP_MIN} to ${DAY_CAP_MAX}, or empty for the pace.` });
+      continue;
+    }
+    save.push({ clientId: e.clientId, day: e.day, sending, cap, was });
+  }
+  return { save, refused };
+}
+
+/** A change in words, for the admin email and the page: "Argentl off Mon Jan 4", "Argentl Tue Jan 5: up to 10 emails (was the pace)". */
+export function calChangeLines(company: string, change: CalSave): string[] {
+  const lines: string[] = [];
+  if (change.sending !== change.was.sending) lines.push(`${company} ${change.sending ? "on" : "off"} ${dayName(change.day)}`);
+  if (change.sending && change.cap !== change.was.cap) {
+    const now = change.cap === null ? "back to the pace" : `up to ${change.cap} email${change.cap === 1 ? "" : "s"}`;
+    lines.push(`${company} ${dayName(change.day)}: ${now} (was ${change.was.cap === null ? "the pace" : change.was.cap})`);
+  }
+  return lines;
+}
+
+/** The last day the Calendar shows, and so can change: the end of the month MONTHS_AHEAD after today's. */
+export function lastCalendarDay(today: string): string {
+  return addDays(`${addMonths(monthOf(today), MONTHS_AHEAD + 1)}-01`, -1);
 }

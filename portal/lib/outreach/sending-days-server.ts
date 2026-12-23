@@ -107,8 +107,28 @@ export async function loadDayChoicesBetween(supabase: ServiceClient, clientId: s
   return mergeDayChoices(a, b).get(clientId) ?? new Map();
 }
 
-/** How far ahead the day choices are read: Weekly Readiness sets at most next week's. */
-export const CHOICES_AHEAD_DAYS = 35;
+/**
+ * One client's own email caps by day (send_day_choices.cap, set in the War Room's Calendar) from
+ * `from` to `to`. A separate read from the choices on purpose: a read error here (or the column not
+ * applied yet) means no caps, and never loses a day choice.
+ */
+export async function loadDayCapsBetween(supabase: ServiceClient, clientId: string, from: string, to: string): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  try {
+    const { data, error } = await supabase.from("send_day_choices").select("day, cap").eq("client_id", clientId).gte("day", from).lte("day", to).not("cap", "is", null);
+    if (error || !Array.isArray(data)) return out;
+    for (const r of data as { day: unknown; cap: unknown }[]) {
+      const cap = Number(r.cap);
+      if (Number.isInteger(cap) && cap >= 1) out.set(String(r.day).slice(0, 10), cap);
+    }
+  } catch {
+    // No caps.
+  }
+  return out;
+}
+
+/** How far ahead the day choices and caps are read: the War Room's Calendar sets them up to two months ahead (ops-calendar.ts MONTHS_AHEAD). */
+export const CHOICES_AHEAD_DAYS = 100;
 
 /** The campaign row fields the holds need (any of the campaign-id fields and holiday_paused_at may be missing: then they are read). */
 export type SendDayRow = {
@@ -174,8 +194,9 @@ export async function loadSendDays(supabase: ServiceClient, clientId: string, ro
   }
   const today = localDate(now, settings.timezone);
   const ids = campaignIds(full);
-  const [choices, sent] = await Promise.all([
+  const [choices, caps, sent] = await Promise.all([
     loadDayChoicesBetween(supabase, clientId, start, addDays(today, CHOICES_AHEAD_DAYS)),
+    loadDayCapsBetween(supabase, clientId, today, addDays(today, CHOICES_AHEAD_DAYS)),
     ids.length === 0
       ? Promise.resolve({ at: [] as string[], complete: true })
       : (async () => {
@@ -205,6 +226,7 @@ export async function loadSendDays(supabase: ServiceClient, clientId: string, ro
     backDay: backDayOf(full, settings.timezone),
     holidayPausedAt: full.holiday_paused_at ? String(full.holiday_paused_at) : null,
     choices,
+    caps,
     sentAt: sent ? sent.at : null,
     complete: sent ? sent.complete : true,
   });
