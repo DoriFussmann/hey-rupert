@@ -718,3 +718,8 @@ The entry above was a misread. CEO: remove the filter; "action is the proof". A 
 - **Decided (Claude):** one push button with the three choices as a radio group above it, so the email and the button can't disagree; a no-confirmation push records `response.by = "rupert"` and the client's page says Rupert updated it (never "You confirmed"); a first version and the answer to a client's change request still need the client's confirmation; the Narrative and Investor List keep their two buttons.
 - **Superseded:** the "Agreed with the client already" link of 2026-12-22 stays only for a version that already waits for the client.
 
+## 2026-12-23 — The comparison is of the editor
+- **Decided (CEO):** the flow is: write the emails in the portal, push to Instantly, compare; the comparison only proves that what is seen in the portal is what Instantly holds. Importing from Instantly is a one-off for the current clients, not part of the flow.
+- **Why:** after an import, the comparison still used the client-portal version (with the old P.S.), so it showed a difference that was in neither the editor nor Instantly.
+- **Decided (Claude):** compare the editor's emails as shown; keep the order portal first, then Instantly (Instantly never holds emails the client's portal doesn't show), with the panel saying so instead of a silent mismatch. Rejected: one button that publishes to the client's portal and Instantly together (a client-facing publish would happen without choosing how to tell the client).
+

@@ -474,6 +474,7 @@ export function EmailCopyPanel({
                 version={row?.version ?? 0}
                 status={row?.status ?? null}
                 dirty={copyTextKey(asSourceCopy(copy.by_source)) !== copyTextKey(asEmailCopy(row?.published).by_source)}
+                copy={asSourceCopy(copy.by_source)}
                 onImport={(imported) => setCopy((current) => (current.by_source ? { ...current, by_source: withImportedCopy(current.by_source, imported) } : current))}
               />
             }

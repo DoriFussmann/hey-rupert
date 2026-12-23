@@ -26,7 +26,10 @@ export type CopySyncState = {
   /** The Email Copy step's published version and its status ("confirmed", "with_client"…). */
   version: number;
   status: string;
-  /** Rupert's draft has changes the published version doesn't. They are not part of a push. */
+  /**
+   * The emails that were compared (the editor's) are not the ones in the client's portal yet. A push
+   * to Instantly writes the portal's version, so it waits until they are pushed there.
+   */
   draftDiffers: boolean;
   campaigns: CopySyncCampaign[];
   /** Every campaign was read and every email is identical. */

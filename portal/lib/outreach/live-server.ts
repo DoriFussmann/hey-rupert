@@ -25,7 +25,7 @@ import {
 import { advanceStage } from "@/lib/kickoff";
 import { ensureContactGroups, loadCampaignState, loadGroupCopy, rebuildAfterCopyConfirmed } from "@/lib/outreach/campaign-server";
 import { groupCampaignName, groupEmails, groupLeadFor, groupSequenceSteps, matchesGroup } from "@/lib/outreach/group-campaign";
-import { asSourceBucket, BUCKET_LABEL, footerSwitches, SOURCE_BUCKETS, type SourceBucket, type SourceGroupCopy } from "@/lib/outreach/source-copy";
+import { asSourceBucket, BUCKET_LABEL, footerSwitches, SOURCE_BUCKETS, type SourceBucket, type SourceCopy, type SourceGroupCopy } from "@/lib/outreach/source-copy";
 import { offDayFor } from "@/lib/outreach/holidays";
 import { loadDayChoices, loadSendDays } from "@/lib/outreach/sending-days-server";
 import { appPasswordFailure, checkAppPasswordForm, type AppPasswordInput, sameInbox } from "@/lib/outreach/inbox-connect";
@@ -1206,16 +1206,24 @@ export async function writeGroupSequences(supabase: ServiceClient, clientId: str
 export async function expectedGroupSequences(
   supabase: ServiceClient,
   clientId: string,
+  /** Copy to build from in place of the published one (the editor's, for a comparison). Never used to write. */
+  override?: SourceCopy,
 ): Promise<Result<{ bucket: SourceBucket; label: string; campaignId: string | null; steps: { subject: string; body: string }[]; footer: { optOutLine: string; postalAddress: string } }[]>> {
   const [row, messages, testMode, groups] = await Promise.all([
     loadLiveRow(supabase, clientId),
     loadOutreachMessages(supabase, clientId),
     isTestPilot(supabase, clientId),
-    loadGroupCopy(supabase, clientId),
+    override ? Promise.resolve(new Map(override.groups.map((group) => [group.bucket, group] as const))) : loadGroupCopy(supabase, clientId),
   ]);
   if (!row.ok) return row;
   if (!messages.ok) return messages;
-  const [optOut, postalAddress] = await footerPieces(supabase, clientId);
+  let [optOut, postalAddress] = await footerPieces(supabase, clientId);
+  if (override) {
+    // The same rule as footerPieces, from the given copy's own line and switches.
+    const on = footerSwitches(override);
+    optOut = on.optOut ? override.opt_out_line.trim() || FALLBACK_OPT_OUT_LINE : "";
+    postalAddress = on.address ? await postalAddressOf(supabase, clientId) : "";
+  }
   const out: { bucket: SourceBucket; label: string; campaignId: string | null; steps: { subject: string; body: string }[]; footer: { optOutLine: string; postalAddress: string } }[] = [];
   for (const bucket of SOURCE_BUCKETS) {
     const group = groups.get(bucket);
