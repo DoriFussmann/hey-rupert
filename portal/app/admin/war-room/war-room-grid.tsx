@@ -23,6 +23,30 @@ function CheckCell({ cell }: { cell: Cell }) {
   );
 }
 
+const shortDate = (day: string) => new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`));
+
+/** Why a day of the strip doesn't send, in a few words (the reason is live.ts dayStatus's). */
+function offLabel(d: WeekDay): string {
+  switch (d.reason) {
+    case "holiday":
+      return d.holiday ?? "Holiday";
+    case "off":
+      return "Off";
+    case "before-start":
+      return "Not started";
+    case "break":
+      return d.backDay ? `On a break until ${shortDate(d.backDay)}` : "On a break";
+    case "paused":
+      return "Paused";
+    case "no-sends":
+      return "Nothing was sent";
+    case "weekend":
+      return "Weekend";
+    default:
+      return d.holiday ?? (d.before ? "Not started" : "Weekend");
+  }
+}
+
 export function WeekStrip({ week }: { week: WeekDay[] }) {
   return (
     <div className="flex gap-[4px]">
@@ -30,7 +54,7 @@ export function WeekStrip({ week }: { week: WeekDay[] }) {
         const total = d.firsts + d.followups;
         const mostlyFollowups = d.sending && total > 0 && d.followups > d.firsts;
         return (
-          <div key={d.day} className="text-center" title={d.sending ? `${d.firsts} new, ${d.followups} follow-ups, cap ${d.cap}` : d.holiday ?? (d.before ? "Not started" : "Weekend")}>
+          <div key={d.day} className="text-center" title={d.sending ? `${d.firsts} new, ${d.followups} follow-ups, cap ${d.cap}` : offLabel(d)}>
             <div className="mb-[2px] text-[10px] text-secondary">{weekdayOf(d.day)}</div>
             <div
               className={`grid h-[28px] w-[34px] place-items-center rounded-md font-mono text-[11px] ${
@@ -38,7 +62,7 @@ export function WeekStrip({ week }: { week: WeekDay[] }) {
               }`}
             >
               {d.sending ? total : "–"}
-              <span className="sr-only">{d.sending ? ` emails: ${d.firsts} new, ${d.followups} follow-ups` : ` ${d.holiday ?? (d.before ? "not started" : "weekend")}`}</span>
+              <span className="sr-only">{d.sending ? ` emails: ${d.firsts} new, ${d.followups} follow-ups` : ` ${offLabel(d)}`}</span>
             </div>
           </div>
         );

@@ -148,13 +148,13 @@ export function sendingCell(input: {
   remaining: number;
   /** The campaign's first sending day, when it is still ahead ("Fri, Dec 4"). */
   startsOn?: string | null;
-  /** Today is turned off for this client (This Week or Weekly Readiness): the Send Day Guard holds it. */
+  /** Today is off for this client (This Week or Weekly Readiness), or held for the day by the Send Day Guard. */
   off?: boolean;
 }): Cell {
   if (!input.weekday) return cell("na", "Weekend", "No sending at the weekend.");
   if (input.startsOn) return cell("na", "Not started", `The first emails go out ${input.startsOn}.`);
   if (input.holiday) return cell("na", "Holiday", `No sending today: ${input.holiday}.`);
-  if (input.off) return cell("na", "Off", "No sending today: the day is turned off for this client (This Week).");
+  if (input.off) return cell("na", "Off", "No sending today: the day is off for this client (This Week), and the Send Day Guard holds it.");
   if (input.paused) return cell("na", "Paused", "Paused: nothing is set to go out.");
   const delivered = Math.max(0, input.sent - input.bounced);
   const progress = `${delivered} of ${input.planned}`;
@@ -275,8 +275,9 @@ export type WeekDay = {
  * Which days send is live.ts dayStatus, the one calendar rule (CEO, 2026-12-22): the client's day
  * choices, a break with a return day and a pause today all count, as everywhere else. With the
  * client's holds, an email whose day doesn't send is not lost: it waits in Instantly and goes on
- * the first days that do send, follow-ups first, within each day's cap, and the contact's later
- * follow-ups are counted from the day it really goes (forecastDays). Without holds: the calendar
+ * the first days that do send, follow-ups first, in the room each day's cap leaves after the
+ * emails due that very day (those are shown as due, as always, even past the cap), and the
+ * contact's later follow-ups are counted from the day it really goes (forecastDays). Without holds: the calendar
  * alone, exactly as before.
  */
 export function weekAhead(input: ForecastInput): WeekDay[] {
@@ -304,7 +305,7 @@ export type ForecastInput = {
 };
 
 /** An email still to go: a first email (`step` 0) or a follow-up (`step` 1 the first, 2 the second) of contact `c`. */
-type Pending = { c: number; step: number; day: string; late: boolean };
+type Pending = { c: number; step: number; day: string; late: boolean; /** No record of the contact's last email: its follow-ups are taken to go on their day (as live.ts newInvestorRoom counts them). */ assumed?: boolean };
 
 /**
  * `count` calendar days from `today` as they will run (weekAhead is the first seven; the War Room's
@@ -362,7 +363,7 @@ export function forecastDays(input: ForecastInput & { count: number; followNew?:
         if (stopped) return;
         const days = followupDaysFor(firstDay, settings.followup_days, perContact);
         const next = days.findIndex((d) => d >= from);
-        if (next >= 0) pending.push({ c: index, step: next + 1, day: days[next], late: false });
+        if (next >= 0) pending.push({ c: index, step: next + 1, day: days[next], late: false, assumed: true });
         return;
       }
       const step = Math.max(1, Number(c.last_step) || 1);
@@ -380,7 +381,7 @@ export function forecastDays(input: ForecastInput & { count: number; followNew?:
   const after = (p: Pending, day: string): Pending | null => {
     if (p.step >= perContact) return null;
     if (p.c >= 0 && stoppedOf(input.contacts[p.c])) return null;
-    return { c: p.c, step: p.step + 1, day: nextWeekday(addDays(day, settings.followup_days[p.step])), late: false };
+    return { c: p.c, step: p.step + 1, day: nextWeekday(addDays(day, settings.followup_days[p.step])), late: false, ...(p.assumed ? { assumed: true } : {}) };
   };
 
   let left = Math.max(0, input.queued);
@@ -399,6 +400,12 @@ export function forecastDays(input: ForecastInput & { count: number; followNew?:
       // No holds, or a day already past: the calendar's numbers.
       if (!st.planned) {
         if (shown) out.push(off());
+        continue;
+      }
+      // A past day the client was set to send and nothing went (a pause, a failure): its emails
+      // were not sent then. They are counted where they wait, from today on, not here as well.
+      if (from && !st.sends) {
+        if (shown) out.push({ day, sending: false, holiday: st.holiday, reason: st.reason, cap: 0, firsts: 0, loaded: 0, followups: 0 });
         continue;
       }
       const cap = paceCap(settings, input.paceStart ?? paceStartFromDay(input.launchDay), day, holds);
@@ -422,8 +429,11 @@ export function forecastDays(input: ForecastInput & { count: number; followNew?:
     const going: Pending[] = [];
     const waiting: Pending[] = [];
     const later: Pending[] = [];
+    // Today once the window has closed: what was to go and didn't is not going today. It waits.
+    const closed = day === from && Boolean(holds?.windowClosed);
     for (const p of queue) {
       if (p.day > day) later.push(p);
+      else if (closed && !(p.assumed && p.day === day && !p.late)) later.push({ ...p, late: true });
       else if (p.day === day && !p.late) going.push(p);
       else waiting.push(p);
     }

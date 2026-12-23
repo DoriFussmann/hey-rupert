@@ -162,7 +162,8 @@ export async function loadThisWeek(supabase: ServiceClient, which: "this" | "nex
       };
       const plan = weekPlan({ ...base, waiting, available, paused: stopped, sendingOn: sendingOnFrom(merged) });
       // Every weekday sending: what is loaded and due on a day that is off (what pausing it moves on).
-      const every = weekPlan({ ...base, waiting: 0, sendingOn: () => true });
+      // (Today held by the guard for an off day counts as sending here too: the note says what the off day moves.)
+      const every = weekPlan({ ...base, holds: d.holds.heldToday && !stopped ? { ...d.holds, heldToday: null } : d.holds, waiting: 0, sendingOn: () => true });
       const clientToday = localDate(now, settings.timezone);
       const offToday = !sendsOn(clientToday, merged?.[clientToday], startDay);
       const cells: WeekCell[] = days.map((day, i) => {

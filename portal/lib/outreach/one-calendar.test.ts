@@ -246,3 +246,44 @@ test("a month ahead (the calendar): the new investors the forecast adds get thei
   // The week strip keeps its numbers: no follow-ups for the ones it adds.
   assert.equal(forecastDays(base).reduce((n, d) => n + d.followups, 0), 0);
 });
+
+// From the review of this change.
+
+test("after the window has closed: what didn't go today waits for tomorrow, and the strip's room is the push's", () => {
+  const sent = pacedDays("2026-12-02", "2026-12-10");
+  // 15 loaded for Thu Dec 10; only 5 went.
+  const contacts = Array.from({ length: 15 }, (_, i) => contact({ day: "2026-12-10", ...(i < 5 ? { first_sent_at: at("2026-12-10"), sent_at: at("2026-12-10"), last_step: 1 } : {}) }));
+  const h = holds({ now: evening("2026-12-10"), sent });
+  const week = weekAhead({ today: "2026-12-10", launchDay: "2026-12-02", paceStart: "2026-12-02", sendStartDay: "2026-12-02", settings: S, followups: 1, contacts, queued: 40, nextPushDay: "2026-12-11", holds: h });
+  assert.deepEqual([week[0].loaded, week[0].followups], [5, 0]);
+  assert.deepEqual([week[1].loaded, week[1].firsts], [10, 15]);
+  const room = newInvestorRoom(contacts, "2026-12-11", S, 15, 1, "2026-12-02", false, roomCarry(h, "2026-12-11"));
+  assert.equal(room, 5);
+  assert.equal(week[1].cap - week[1].followups - week[1].loaded, room);
+  // At noon the same 10 are still going out today.
+  const midday = weekAhead({ today: "2026-12-10", launchDay: "2026-12-02", paceStart: "2026-12-02", sendStartDay: "2026-12-02", settings: S, followups: 1, contacts, queued: 40, nextPushDay: "2026-12-11", holds: holds({ now: noon("2026-12-10"), sent: sent.slice(0, -1) }) });
+  assert.deepEqual([midday[0].loaded, midday[1].loaded], [15, 0]);
+});
+
+test("a past day that sent nothing is not counted twice: its emails show where they wait, not on the day as well", () => {
+  // Paused Mon Dec 14 and Tue Dec 15, resumed Wed Dec 16. 10 follow-ups came due Monday; 5 leads were loaded for Monday.
+  const sent = pacedDays("2026-12-02", "2026-12-11");
+  const contacts = [
+    ...Array.from({ length: 10 }, () => contact({ day: "2026-12-07", first_sent_at: at("2026-12-07"), sent_at: at("2026-12-07"), last_step: 1 })),
+    ...Array.from({ length: 5 }, () => contact({ day: "2026-12-14" })),
+  ];
+  const h = holds({ now: noon("2026-12-16"), sent });
+  const plan = weekPlan({ weekStart: "2026-12-14", launchDay: "2026-12-02", paceStart: "2026-12-02", sendStartDay: "2026-12-02", settings: S, followups: 1, contacts, waiting: 0, nextPushDay: "2026-12-17", holds: h });
+  assert.deepEqual(plan.days.map((d) => [d.sending, d.followups, d.loaded]), [[false, 0, 0], [false, 0, 0], [true, 10, 5], [true, 0, 0], [true, 0, 0]]);
+});
+
+test("the first day back, resumed: today's plan counts what the break held (the War Room's and Day done's sum)", () => {
+  const { contacts } = onBreak();
+  const sent = pacedDays("2026-12-02", "2026-12-17");
+  const h = holds({ now: noon("2027-01-04"), sent });
+  // Without the carry the day looked empty (room 15 of 15); with it, full.
+  assert.equal(newInvestorRoom(contacts, "2027-01-04", S, 15, 2, "2026-12-02"), 15);
+  assert.equal(newInvestorRoom(contacts, "2027-01-04", S, 15, 2, "2026-12-02", false, roomCarry(h, "2027-01-04")), 0);
+  const week = weekAhead({ today: "2027-01-04", launchDay: "2026-12-02", paceStart: "2026-12-02", sendStartDay: "2026-12-02", settings: S, followups: 2, contacts, queued: 40, nextPushDay: "2027-01-05", holds: h });
+  assert.deepEqual([week[0].sending, week[0].followups, week[0].loaded], [true, 15, 0]);
+});

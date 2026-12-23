@@ -109,11 +109,11 @@ test("no held day: every number equals the calendar rule's (the output before Se
  * out (first_sent_at, as the webhook records it): a lead with no send on record since its push is
  * one still waiting in Instantly (live.ts RoomCarry.waiting), which is a held day's case, not this one.
  */
-function contacts(start: string, through: string): PacedContact[] {
+function contacts(start: string, through: string, sentToday = false): PacedContact[] {
   const out: PacedContact[] = [];
   for (let d = start; d <= through; d = addDays(d, 1)) {
     if (!isPaceDay(d)) continue;
-    for (let i = 0; i < 5; i += 1) out.push({ slot: "active", pushed_at: `${addDays(d, -1)}T01:00:00Z`, planned_send_day: d, ...(d < through ? { first_sent_at: `${d}T15:00:00Z` } : {}) });
+    for (let i = 0; i < 5; i += 1) out.push({ slot: "active", pushed_at: `${addDays(d, -1)}T01:00:00Z`, planned_send_day: d, ...(d < through || sentToday ? { first_sent_at: `${d}T15:00:00Z` } : {}) });
   }
   return out;
 }
@@ -124,7 +124,7 @@ test("no held day: the week ahead (War Room, Weekly Readiness), the Next 5 Sendi
       for (const settings of SETTINGS) {
         const holds = holdsAt({ start, now, settings });
         const today = holds.today;
-        const list = contacts(start, today);
+        const list = contacts(start, today, holds.windowClosed);
         const base = { today, launchDay: start, paceStart: start, sendStartDay: start, settings, followups: 2, contacts: list, queued: 50, nextPushDay: sendingDayFrom(addDays(today, 1)) };
         // Identical up to a federal holiday. From the holiday on, the holds know what the calendar
         // alone can't: the follow-ups due that day wait in Instantly and go on the next Send Day
