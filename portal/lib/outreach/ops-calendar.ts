@@ -114,6 +114,10 @@ export function clientCells(input: { days: string[]; holds: SendDayHolds; startD
       return off(status.reason ?? "no-sends", dayReasonText(status) ?? "Nothing was sent");
     }
     if (!status.planned) return day === holds.today && wentTotal > 0 ? { day, kind: "sent", reason: null, why: null, ...went, total: wentTotal, cap: null } : off(status.reason, dayReasonText(status));
+    // Today once the window has closed is a day like any past one: what went, or nothing.
+    if (day === holds.today && holds.windowClosed) {
+      return wentTotal > 0 ? { day, kind: "sent", reason: null, why: null, ...went, total: wentTotal, cap: null } : off("no-sends", "Nothing was sent");
+    }
     if (openPause && day > holds.today) return off("paused", holds.pausedBack ? `Paused: was due back ${breakDayText(holds.pausedBack)}` : "Paused, no return day");
     const plan = ahead.get(day);
     if (!plan || !plan.sending) return { day, kind: "planned", reason: null, why: null, firsts: 0, followups: 0, total: 0, cap: null, ...(day === holds.today ? { sentSoFar: wentTotal } : {}) };
@@ -149,7 +153,7 @@ export function dayTotals(days: string[], clients: CalClient[]): DayTotal[] {
       total: live.reduce((n, c) => n + c.total, 0),
       firsts: live.reduce((n, c) => n + c.firsts, 0),
       followups: live.reduce((n, c) => n + c.followups, 0),
-      sending: live.filter((c) => c.total > 0 || c.kind === "planned").length,
+      sending: live.filter((c) => c.total > 0).length,
       why: live.length === 0 && whys.length === 1 && whys[0] ? whys[0] : null,
     };
   });
@@ -176,7 +180,7 @@ export function monthSummary(month: Month, cells: CalCell[], today: string): Mon
       sent += c.sentSoFar ?? 0;
       planned += Math.max(0, c.total - (c.sentSoFar ?? 0));
     } else planned += c.total;
-    if (c.total > 0 || c.kind === "planned") sendingDays += 1;
+    if (c.total > 0) sendingDays += 1;
   }
   return { sent, planned, sendingDays };
 }

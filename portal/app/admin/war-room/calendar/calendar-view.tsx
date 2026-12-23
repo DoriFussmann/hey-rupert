@@ -12,6 +12,9 @@ const shortMonth = (day: string) => new Intl.DateTimeFormat("en-US", { month: "s
 const longDay = (day: string) => new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`));
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
+/** A client's off day in a word, for its line in the all-clients cell (the tooltip has the full reason). */
+const SHORT: Record<string, string> = { weekend: "Weekend", holiday: "Holiday", off: "Off", "before-start": "Not started", break: "Break", paused: "Paused", "no-sends": "None sent" };
+
 /** A cell's emails in words, for the tooltip and screen readers. */
 function cellText(c: CalCell, today: string): string {
   if (c.kind === "off") return c.why ?? "Nothing goes out";
@@ -44,13 +47,17 @@ function DayCell({ cal, index, total, only }: { cal: OpsCalendar; index: number;
   const why = mine ? mine.why : total.why;
   return (
     <td
-      aria-label={longDay(day)}
       className={`h-[104px] w-1/5 border-l border-t border-border px-sm py-[6px] align-top first:border-l-0 ${inMonth ? "" : "bg-background/60 text-secondary/70"} ${quiet && inMonth ? "bg-background/40" : ""}`}
     >
       <div className="flex items-baseline justify-between gap-xs">
         <span className={`text-[12px] ${isToday ? "rounded-full bg-primary px-[7px] py-[1px] font-medium text-white" : inMonth ? "text-heading" : ""}`}>
           {inMonth ? dayNumber(day) : `${shortMonth(day)} ${dayNumber(day)}`}
-          {isToday ? <span className="sr-only"> (today)</span> : null}
+          <span className="sr-only">
+            {" "}
+            {longDay(day)}
+            {isToday ? " (today)" : ""}
+            {mine ? `: ${cellText(mine, cal.today)}` : ""}
+          </span>
         </span>
         {quiet ? null : (
           <span className="text-[15px] font-medium leading-none" title={mine ? cellText(mine, cal.today) : `${plural(total.total, "email")} across ${plural(total.sending, "client")}: ${plural(total.firsts, "new investor")}, ${plural(total.followups, "follow-up")}`}>
@@ -73,8 +80,9 @@ function DayCell({ cal, index, total, only }: { cal: OpsCalendar; index: number;
             const cell = c.cells[index];
             return (
               <li key={c.id} className="flex items-baseline justify-between gap-xs" title={`${c.company}: ${cellText(cell, cal.today)}`}>
+                <span className="sr-only">{cellText(cell, cal.today)}: </span>
                 <span className="min-w-0 truncate text-secondary">{c.company}</span>
-                {cell.kind === "off" ? <span className="flex-none text-[11px] text-secondary/80">{cell.reason === "break" ? "Break" : cell.reason === "no-sends" ? "None sent" : (cell.why ?? "–")}</span> : <Count kind={cell.kind} value={cell.total} />}
+                {cell.kind === "off" ? <span className="flex-none text-[11px] text-secondary/80">{SHORT[cell.reason ?? ""] ?? "–"}</span> : <Count kind={cell.kind} value={cell.total} />}
               </li>
             );
           })}

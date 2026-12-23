@@ -44,7 +44,8 @@ export async function loadOpsCalendar(supabase: ServiceClient, asked: string | u
     .filter((c) => !c.is_test_pilot && liveAt.has(String(c.id)))
     .map((c) => ({ id: String(c.id), company: String(c.company_name ?? "Client") }))
     .sort((a, b) => a.company.localeCompare(b.company));
-  const earliest = Array.from(liveAt.values()).sort()[0] ?? null;
+  // The first listed client's first month (not a Test Pilot's or an archived client's).
+  const earliest = list.map((c) => liveAt.get(c.id) as string).sort()[0] ?? null;
   const month = pickMonth(asked, today, earliest ? localDate(earliest, EASTERN) : null);
   const weeks = monthWeeks(month);
   const days = weeks.flat();

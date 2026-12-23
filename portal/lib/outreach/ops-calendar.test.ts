@@ -92,7 +92,8 @@ test("a client's month: what went out, why a day didn't send, the break, and the
   assert.deepEqual(dec, { sent: 10 * 11 + 5 * 7, planned: 0, sendingDays: 11 });
   const jan = monthSummary("2027-01", cells, holds.today);
   assert.equal(jan.sent, 0);
-  assert.equal(jan.sendingDays, 19);
+  // 19 weekdays that aren't holidays; the list of 100 runs out, and 3 of them have nothing due.
+  assert.equal(jan.sendingDays, 16);
   assert.equal(jan.planned, cells.filter((c) => c.day.startsWith("2027-01")).reduce((n, c) => n + c.total, 0));
 });
 
@@ -131,4 +132,24 @@ test("all clients: each day's sum, and the shared reason once when nobody sends"
   const other = sendDayHolds({ now: noon("2026-12-22"), settings: S, sentAt: [], complete: true, choices: new Map([["2026-12-29", false]]) });
   const c = { id: "c", company: "C", href: "", cells: clientCells({ days, holds: other, startDay: "2026-12-02", sent: new Map(), forecast: [] }) };
   assert.equal(dayTotals(days, [a, c])[1].why, null);
+});
+
+test("today after the window has closed: what went, or nothing was sent; a day with no emails is not a sending day", () => {
+  const sentDays = paced("2026-12-02", "2026-12-09");
+  const days = monthWeeks("2026-12").flat();
+  const contacts: PacedContact[] = Array.from({ length: 8 }, () => ({ slot: "active", pushed_at: "2026-12-09T01:00:00Z", planned_send_day: "2026-12-10" }));
+  const closed = sendDayHolds({ now: Date.parse("2026-12-10T23:30:00Z"), settings: S, sentAt: sentDays.map(at), complete: true });
+  const forecast = forecastDays({ today: "2026-12-10", launchDay: "2026-12-02", paceStart: "2026-12-02", sendStartDay: "2026-12-02", settings: S, followups: 1, contacts, queued: 0, nextPushDay: "2026-12-11", holds: closed, count: 22, followNew: true });
+  const cells = clientCells({ days, holds: closed, startDay: "2026-12-02", sent: new Map(), forecast });
+  const by = new Map(cells.map((c) => [c.day, c]));
+  assert.deepEqual([by.get("2026-12-10")!.kind, by.get("2026-12-10")!.why], ["off", "Nothing was sent"]);
+  // The 8 wait for tomorrow; after that nothing is due, and those days are not sending days.
+  assert.equal(by.get("2026-12-11")!.total, 8);
+  assert.deepEqual([by.get("2026-12-15")!.kind, by.get("2026-12-15")!.total], ["planned", 0]);
+  assert.equal(monthSummary("2026-12", cells, "2026-12-10").sendingDays, 2);
+  assert.equal(dayTotals(days, [{ id: "a", company: "A", href: "", cells }]).find((t) => t.day === "2026-12-15")!.sending, 0);
+  // More went today than the plan knew of: never less than what went.
+  const open = sendDayHolds({ now: noon("2026-12-10"), settings: S, sentAt: sentDays.map(at), complete: true });
+  const today = clientCells({ days, holds: open, startDay: "2026-12-02", sent: new Map([["2026-12-10", { firsts: 12, followups: 3 }]]), forecast: forecastDays({ today: "2026-12-10", launchDay: "2026-12-02", paceStart: "2026-12-02", sendStartDay: "2026-12-02", settings: S, followups: 1, contacts, queued: 0, nextPushDay: "2026-12-11", holds: open, count: 2 }) }).find((c) => c.day === "2026-12-10")!;
+  assert.deepEqual([today.firsts, today.followups, today.sentSoFar], [12, 3, 15]);
 });
