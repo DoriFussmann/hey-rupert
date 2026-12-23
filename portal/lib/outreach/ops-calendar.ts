@@ -139,7 +139,7 @@ export function clientCells(input: {
   const offToday = !sendsOn(holds.today, holds.choices.get(holds.today), input.startDay);
   /** The controls for a day from today on. */
   const editOf = (day: string): { edit: CellEdit } | Record<string, never> => {
-    if (input.now === undefined || !input.pace || day < holds.today) return {};
+    if (input.now === undefined || !input.pace || day < holds.today || day > lastCalendarDay(holds.today)) return {};
     const status = dayStatus(day, holds, { startDay: input.startDay });
     const held =
       status.reason === "break"
@@ -253,8 +253,8 @@ export type CalEdit = { clientId: string; day: string; sending?: boolean; cap?: 
 export type CalSave = { clientId: string; day: string; sending: boolean; cap: number | null; was: { sending: boolean; cap: number | null } };
 
 /**
- * Checks a Save against the rules as they stand now. A day must be a weekday from today to `lastDay`
- * that can still be changed (send-day-guard.ts cellLock: open until 09:55 UTC that morning, not
+ * Checks a Save against the rules as they stand now. A day must be a weekday from the client's today
+ * to the last day the Calendar shows for it (lastCalendarDay) that can still be changed (send-day-guard.ts cellLock: open until 09:55 UTC that morning, not
  * before the start) and not held by a break or a pause. A cap is a whole number from 1 to 30, only on
  * a day that sends; turning a day off clears its cap. Changes that change nothing are dropped. Any
  * refused edit refuses the whole Save, so a stale page writes nothing.
@@ -262,7 +262,6 @@ export type CalSave = { clientId: string; day: string; sending: boolean; cap: nu
 export function checkCalendarEdits(input: {
   edits: CalEdit[];
   now: number;
-  lastDay: string;
   clients: Map<string, { startDay: string | null; today: string; on: (day: string) => boolean; own: (day: string) => number | null; held: (day: string) => string | null }>;
 }): { save: CalSave[]; refused: (CalEdit & { reason: string })[] } {
   const save: CalSave[] = [];
@@ -277,7 +276,7 @@ export function checkCalendarEdits(input: {
       refused.push({ ...e, reason: "Not a live client." });
       continue;
     }
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(e.day) || isWeekendDay(e.day) || e.day < client.today || e.day > input.lastDay) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(e.day) || isWeekendDay(e.day) || e.day < client.today || e.day > lastCalendarDay(client.today)) {
       refused.push({ ...e, reason: "Not a weekday the Calendar can change." });
       continue;
     }

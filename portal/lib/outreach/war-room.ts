@@ -373,7 +373,8 @@ export function forecastDays(input: ForecastInput & { count: number; followNew?:
       const next = nextWeekday(addDays(lastDay, settings.followup_days[step - 1]));
       if (next >= from) pending.push({ c: index, step, day: next, late: false });
       // Overdue from a day nothing was sent (a break, a pause, an off day): it waits. From a day that did send: a missed record, not a queue.
-      else if (next >= oldest && !holds.sent?.has(next)) pending.push({ c: index, step, day: from, late: true });
+      // (Or from a day with its own cap: the day sent, but not past its cap.)
+      else if (next >= oldest && (!holds.sent?.has(next) || holds.caps?.has(next))) pending.push({ c: index, step, day: from, late: true });
     });
   }
 

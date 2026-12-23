@@ -162,25 +162,32 @@ export async function saveCalendarAction(form: FormData) {
   };
   if (!isServiceRoleConfigured()) return back("The War Room needs the service role key.", false);
   const edits: CalEdit[] = [];
+  const asides: string[] = [];
   for (const raw of form.getAll("was").slice(0, MAX * 4)) {
     const [clientId, day, on, cap, pace] = String(raw).split("|");
     if (!isClientId(clientId) || !/^\d{4}-\d{2}-\d{2}$/.test(day ?? "")) continue;
     const key = `${clientId}|${day}`;
     const sending = form.get(`on:${key}`) === "1";
     const typed = text(form.get(`cap:${key}`), 4).trim();
-    const number = typed === "" ? null : Number(typed);
-    // The pace's own number (or more) typed in means "the pace": a day's number only ever lowers it.
-    const wanted = number !== null && Number(pace) > 0 && number >= Number(pace) ? null : number;
     const edit: CalEdit = { clientId, day };
     if (sending !== (on === "1")) edit.sending = sending;
-    // The number counts only on a day left on.
-    if (sending && String(wanted ?? "") !== (cap ?? "")) edit.cap = wanted !== null && Number.isNaN(wanted) ? -1 : wanted;
+    // The number: only when it was changed on the page (a stored number left alone is never rewritten).
+    if (typed !== (cap ?? "")) {
+      const number = typed === "" ? null : Number(typed);
+      if (!sending) asides.push(`The number typed for ${day} wasn't saved: the day is off.`);
+      else if (number !== null && Number(pace) > 0 && number >= Number(pace)) {
+        // At or above the pace means "the pace": a day's number only ever lowers it.
+        if ((cap ?? "") !== "") edit.cap = null;
+        asides.push(`${number} for ${day} is not below the pace (${pace} that day), so the day stays at the pace: a day's number can only lower it.`);
+      } else edit.cap = number !== null && Number.isNaN(number) ? -1 : number;
+    }
     if (edit.sending !== undefined || edit.cap !== undefined) edits.push(edit);
   }
-  if (!edits.length) return back("Nothing changed.", false);
+  const aside = asides.length ? ` ${asides.slice(0, 3).join(" ")}` : "";
+  if (!edits.length) return back(asides.length ? asides.slice(0, 3).join(" ") : "Nothing changed.", false);
   const result = await saveCalendar(createServiceClient(), { edits, by: user?.email ?? null });
   revalidatePath("/admin/war-room/calendar");
   revalidatePath("/admin/war-room/week");
   revalidatePath("/admin/war-room");
-  return back(result.ok ? `Saved: ${result.changes.join("; ")}.${result.note ? ` ${result.note}` : ""}` : result.error, result.ok);
+  return back(result.ok ? `Saved: ${result.changes.join("; ")}.${result.note ? ` ${result.note}` : ""}${aside}` : result.error, result.ok);
 }

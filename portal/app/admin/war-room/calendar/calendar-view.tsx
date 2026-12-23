@@ -228,7 +228,8 @@ export function CalendarView({ cal, clientId, saved, error }: { cal: OpsCalendar
         </p>
       ) : null}
 
-      <form action={saveCalendarAction}>
+      {/* Keyed by what was drawn: another month or client, or a fresh read after a Save, starts the fields again, so nothing typed for one client is ever left in another's boxes. */}
+      <form key={`${cal.month}|${only?.id ?? "all"}|${cal.generatedAt}`} action={saveCalendarAction}>
       <input type="hidden" name="m" value={cal.month} />
       {only ? <input type="hidden" name="client" value={only.id} /> : null}
       {editable ? (

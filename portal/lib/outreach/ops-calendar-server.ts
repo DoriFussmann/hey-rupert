@@ -11,7 +11,6 @@ import {
   checkCalendarEdits,
   clientCells,
   dayTotals,
-  lastCalendarDay,
   monthLabel,
   monthOf,
   monthSummary,
@@ -200,7 +199,7 @@ export async function saveCalendar(supabase: ServiceClient, input: { edits: CalE
       },
     });
   }
-  const checked = checkCalendarEdits({ edits, now, lastDay: lastCalendarDay(localDate(now, EASTERN)), clients: rules });
+  const checked = checkCalendarEdits({ edits, now, clients: rules });
   if (checked.refused.length) {
     const r = checked.refused[0];
     return { ok: false, error: `${company.get(r.clientId) ?? "A client"}, ${r.day}: ${r.reason} Nothing was saved.` };

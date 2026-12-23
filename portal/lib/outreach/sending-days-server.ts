@@ -110,19 +110,19 @@ export async function loadDayChoicesBetween(supabase: ServiceClient, clientId: s
 /**
  * One client's own email caps by day (send_day_choices.cap, set in the War Room's Calendar) from
  * `from` to `to`. A separate read from the choices on purpose: a read error here (or the column not
- * applied yet) means no caps, and never loses a day choice.
+ * applied yet) loses no day choice. Null: the caps couldn't be read (the holds say so: capsUnread).
  */
-export async function loadDayCapsBetween(supabase: ServiceClient, clientId: string, from: string, to: string): Promise<Map<string, number>> {
+export async function loadDayCapsBetween(supabase: ServiceClient, clientId: string, from: string, to: string): Promise<Map<string, number> | null> {
   const out = new Map<string, number>();
   try {
     const { data, error } = await supabase.from("send_day_choices").select("day, cap").eq("client_id", clientId).gte("day", from).lte("day", to).not("cap", "is", null);
-    if (error || !Array.isArray(data)) return out;
+    if (error || !Array.isArray(data)) return null;
     for (const r of data as { day: unknown; cap: unknown }[]) {
       const cap = Number(r.cap);
       if (Number.isInteger(cap) && cap >= 1) out.set(String(r.day).slice(0, 10), cap);
     }
   } catch {
-    // No caps.
+    return null;
   }
   return out;
 }
@@ -196,7 +196,8 @@ export async function loadSendDays(supabase: ServiceClient, clientId: string, ro
   const ids = campaignIds(full);
   const [choices, caps, sent] = await Promise.all([
     loadDayChoicesBetween(supabase, clientId, start, addDays(today, CHOICES_AHEAD_DAYS)),
-    loadDayCapsBetween(supabase, clientId, today, addDays(today, CHOICES_AHEAD_DAYS)),
+    // From the first sending day: a past capped day keeps its cap (what it was held to, and what still waits from it).
+    loadDayCapsBetween(supabase, clientId, start, addDays(today, CHOICES_AHEAD_DAYS)),
     ids.length === 0
       ? Promise.resolve({ at: [] as string[], complete: true })
       : (async () => {
@@ -227,6 +228,7 @@ export async function loadSendDays(supabase: ServiceClient, clientId: string, ro
     holidayPausedAt: full.holiday_paused_at ? String(full.holiday_paused_at) : null,
     choices,
     caps,
+    capsUnread: caps === null,
     sentAt: sent ? sent.at : null,
     complete: sent ? sent.complete : true,
   });

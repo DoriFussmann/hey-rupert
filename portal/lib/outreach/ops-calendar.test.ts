@@ -231,6 +231,9 @@ test("the controls a cell carries: the choice, the day's own cap, the pace, and 
   assert.deepEqual(by.get("2027-01-06")!.edit, { on: false, own: null, pace: 15, lock: null });
   // A holiday is off until turned on, and can be.
   assert.deepEqual(by.get("2027-01-18")!.edit, { on: false, own: null, pace: 15, lock: null });
+  // Past the last day the Calendar can change (the end of the second month ahead): shown, no controls.
+  const far = clientCells({ days: ["2027-02-26", "2027-03-01"], holds: withCap, startDay: "2026-12-02", sent, forecast: [], pace: { capOf: () => 15, full: 30 }, now: noon("2026-12-22") });
+  assert.deepEqual(far.map((c) => Boolean(c.edit)), [true, false]);
   // Without the clock: no controls.
   assert.equal(clientCells({ days, holds, startDay: "2026-12-02", sent, forecast, pace: { capOf: () => 15, full: 30 } }).every((c) => c.edit === undefined), true);
 });
@@ -245,7 +248,7 @@ test("saving from the Calendar: real changes only, within the rules, or nothing 
     own: (day: string) => state.own.get(day) ?? null,
     held: (day: string) => (day < "2027-01-04" ? "On a break until Mon, Jan 4: resume the campaign to send before then." : null),
   };
-  const check = (edits: Parameters<typeof checkCalendarEdits>[0]["edits"]) => checkCalendarEdits({ edits, now, lastDay: lastCalendarDay("2026-12-22"), clients: new Map([["a", client]]) });
+  const check = (edits: Parameters<typeof checkCalendarEdits>[0]["edits"]) => checkCalendarEdits({ edits, now, clients: new Map([["a", client]]) });
   assert.equal(lastCalendarDay("2026-12-22"), "2027-02-28");
   // A day off, a cap set, a cap cleared, a holiday turned on with a cap.
   const ok = check([
@@ -269,11 +272,35 @@ test("saving from the Calendar: real changes only, within the rules, or nothing 
   for (const cap of [0, 31, 2.5, -1, Number.NaN]) assert.match(reason({ clientId: "a", day: "2027-01-06", cap }), /whole number from 1 to 30/);
   assert.match(reason({ clientId: "b", day: "2027-01-06", cap: 5 }), /Not a live client/);
   // Today after 09:55 UTC is closed.
-  const late = checkCalendarEdits({ edits: [{ clientId: "a", day: "2027-01-05", sending: false }], now: Date.parse("2027-01-05T10:30:00Z"), lastDay: "2027-03-31", clients: new Map([["a", { ...client, today: "2027-01-05", held: () => null }]]) });
+  const late = checkCalendarEdits({ edits: [{ clientId: "a", day: "2027-01-05", sending: false }], now: Date.parse("2027-01-05T10:30:00Z"), clients: new Map([["a", { ...client, today: "2027-01-05", held: () => null }]]) });
   assert.match(late.refused[0].reason, /closed at 09:55 UTC/);
 
   assert.deepEqual(calChangeLines("Argentl", ok.save[0]), ["Argentl off Mon Jan 4"]);
   assert.deepEqual(calChangeLines("Argentl", ok.save[1]), ["Argentl Wed Jan 6: up to 10 emails (was the pace)"]);
   assert.deepEqual(calChangeLines("Argentl", ok.save[2]), ["Argentl Tue Jan 5: back to the pace (was 8)"]);
   assert.deepEqual(calChangeLines("Argentl", ok.save[3]), ["Argentl on Mon Jan 18", "Argentl Mon Jan 18: up to 5 emails (was the pace)"]);
+});
+
+import { newInvestorRoom, roomCarry } from "./live.ts";
+
+test("the day after a capped day: the follow-ups the cap held still wait, for the push's room and for the forecast", () => {
+  // 12 follow-ups came due Tue Jan 12, capped at 5: 5 went.
+  const sentDays = paced("2027-01-04", "2027-01-12");
+  const contacts: PacedContact[] = Array.from({ length: 12 }, (_, i) =>
+    i < 5
+      ? ({ slot: "active", pushed_at: "2027-01-04T01:00:00Z", first_sent_at: at("2027-01-05"), sent_at: at("2027-01-12"), last_step: 2 } as PacedContact)
+      : ({ slot: "active", pushed_at: "2027-01-04T01:00:00Z", first_sent_at: at("2027-01-05"), sent_at: at("2027-01-05"), last_step: 1 } as PacedContact),
+  );
+  const caps = new Map([["2027-01-12", 5]]);
+  const evening = sendDayHolds({ now: Date.parse("2027-01-13T01:00:00Z"), settings: S, sentAt: sentDays.map(at), complete: true, caps });
+  assert.equal(newInvestorRoom(contacts, "2027-01-13", S, 15, 1, "2027-01-04", false, roomCarry(evening, "2027-01-13")), 8);
+  // Without the cap on record the 7 would be taken for a missed record, and the room for 15.
+  const uncapped = sendDayHolds({ now: Date.parse("2027-01-13T01:00:00Z"), settings: S, sentAt: sentDays.map(at), complete: true });
+  assert.equal(newInvestorRoom(contacts, "2027-01-13", S, 15, 1, "2027-01-04", false, roomCarry(uncapped, "2027-01-13")), 15);
+  // The next morning's forecast still shows them.
+  const morning = sendDayHolds({ now: noon("2027-01-13"), settings: S, sentAt: sentDays.map(at), complete: true, caps });
+  const week = weekAhead({ today: "2027-01-13", launchDay: "2027-01-04", paceStart: "2027-01-04", sendStartDay: "2027-01-04", settings: S, followups: 1, contacts, queued: 0, nextPushDay: "2027-01-14", holds: morning });
+  assert.equal(week[0].followups, 7);
+  // Caps that couldn't be read are said so, never taken for "no cap".
+  assert.equal(sendDayHolds({ now: noon("2027-01-13"), settings: S, sentAt: [], complete: true, caps: null, capsUnread: true }).capsUnread, true);
 });

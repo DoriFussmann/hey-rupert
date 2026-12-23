@@ -131,7 +131,7 @@ export async function loadCampaignData(supabase: ServiceClient, clientId: string
     // The client's Weekly Readiness day choices, for its Send Days.
     loadDayChoicesBetween(supabase, clientId, paceStart, addDays(today, CHOICES_AHEAD_DAYS)),
     // Its own email caps by day (the War Room's Calendar).
-    loadDayCapsBetween(supabase, clientId, today, addDays(today, CHOICES_AHEAD_DAYS)),
+    loadDayCapsBetween(supabase, clientId, paceStart, addDays(today, CHOICES_AHEAD_DAYS)),
   ]);
   if (!messages.ok) return messages;
   if (!events.ok) return events;
@@ -148,6 +148,7 @@ export async function loadCampaignData(supabase: ServiceClient, clientId: string
     holidayPausedAt: live.holiday_paused_at ? String(live.holiday_paused_at) : null,
     choices,
     caps,
+    capsUnread: caps === null,
     sentAt: events.rows.filter((e) => e.event_type === "email_sent").map((e) => String(e.received_at)),
     complete: true,
   });
