@@ -373,7 +373,8 @@ export function forecastDays(input: ForecastInput & { count: number; followNew?:
       const next = nextWeekday(addDays(lastDay, settings.followup_days[step - 1]));
       if (next >= from) pending.push({ c: index, step, day: next, late: false });
       // Overdue from a day nothing was sent (a break, a pause, an off day): it waits. From a day that did send: a missed record, not a queue.
-      else if (next >= oldest && !holds.sent?.has(next)) pending.push({ c: index, step, day: from, late: true });
+      // (Or from a day with its own cap: the day sent, but not past its cap.)
+      else if (next >= oldest && (!holds.sent?.has(next) || holds.caps?.has(next))) pending.push({ c: index, step, day: from, late: true });
     });
   }
 
@@ -436,6 +437,12 @@ export function forecastDays(input: ForecastInput & { count: number; followNew?:
       else if (closed && !(p.assumed && p.day === day && !p.late)) later.push({ ...p, late: true });
       else if (p.day === day && !p.late) going.push(p);
       else waiting.push(p);
+    }
+    // A day with its own cap (the Calendar): Instantly sends no more than that, so what is due today
+    // beyond it waits too, with the rest (follow-ups first).
+    if (holds?.caps?.has(day) && going.length > Math.max(0, cap - followups - here)) {
+      going.sort((a, b) => (a.step === 0 ? 1 : 0) - (b.step === 0 ? 1 : 0));
+      waiting.unshift(...going.splice(Math.max(0, cap - followups - here)));
     }
     // Due today: it goes. What waited goes in the room the cap leaves, follow-ups first, the rest tomorrow.
     for (const p of going) {

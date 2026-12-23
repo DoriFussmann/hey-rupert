@@ -460,6 +460,10 @@ export type SendDayHolds = {
   pausedFrom?: string | null;
   /** The client's honoured Weekly Readiness day choices (true sends, a holiday too; false is off). */
   choices: ReadonlyMap<string, boolean>;
+  /** Days with their own email cap, set in the War Room's Calendar: the day's cap is the lower of this and the pace (dayCap). Absent: none. */
+  caps?: ReadonlyMap<string, number>;
+  /** The caps couldn't be read: a job that would set Instantly's limit says so instead of taking "no cap" for an answer. */
+  capsUnread?: true;
   /** Days (campaign time zone) with at least one email sent. Null: unreadable, so no past day counts (never shorter at 15). */
   sent: ReadonlySet<string> | null;
   /** The sends are complete through this day; a past day after it (only past a long history) is judged as a future one. */
@@ -479,6 +483,10 @@ export function sendDayHolds(input: {
   backDay?: string | null;
   holidayPausedAt?: string | null;
   choices?: ReadonlyMap<string, boolean> | null;
+  /** Days with their own email cap (the War Room's Calendar). */
+  caps?: ReadonlyMap<string, number> | null;
+  /** The caps couldn't be read. */
+  capsUnread?: boolean;
   sentAt: readonly string[] | null;
   complete?: boolean;
 }): SendDayHolds {
@@ -505,6 +513,8 @@ export function sendDayHolds(input: {
     pausedBack: input.pausedAt && input.backDay ? input.backDay : null,
     pausedFrom: input.pausedAt ? localDate(input.pausedAt, tz) : null,
     choices: input.choices ?? new Map(),
+    ...(input.caps?.size ? { caps: input.caps } : {}),
+    ...(input.capsUnread ? { capsUnread: true as const } : {}),
     sent,
     sentThrough,
   };
@@ -790,9 +800,23 @@ export function capForWeek(settings: Pick<LiveSettings, "ramp" | "daily_limit">,
   return Math.max(0, Math.min(MAX_DAILY_EMAILS, cap));
 }
 
-/** The day's cap by the one pace rule, for a client whose first sending day is `start`. */
+/**
+ * A day's cap once the Calendar's own number for that day is counted (CEO, 2026-12-23): the lower of
+ * the pace's cap and the day's. It only ever lowers: the Soft Launch and the 30-a-day ceiling stand.
+ * Every cap that reaches a view, the evening push or Instantly's daily limit goes through here.
+ */
+export function dayCap(paceCapOfDay: number, day: string, holds?: SendDayHolds | null) {
+  const own = holds?.caps?.get(day);
+  return own === undefined ? paceCapOfDay : Math.max(0, Math.min(paceCapOfDay, Math.floor(own)));
+}
+
+/** The lowest and highest number the Calendar takes for a day (above the pace it changes nothing). */
+export const DAY_CAP_MIN = 1;
+export const DAY_CAP_MAX = MAX_DAILY_EMAILS;
+
+/** The day's cap by the one pace rule, for a client whose first sending day is `start`: the pace, or the day's own lower cap. */
 export function paceCap(settings: Pick<LiveSettings, "ramp" | "daily_limit"> & PaceGate, start: string, day: string, holds?: SendDayHolds | null) {
-  return capForWeek(settings, paceWeek(start, day, settings, holds));
+  return dayCap(capForWeek(settings, paceWeek(start, day, settings, holds)), day, holds);
 }
 
 /**
@@ -914,6 +938,8 @@ export type RoomCarry = {
    */
   waiting?: {
     sentDays: ReadonlySet<string> | null;
+    /** Days with their own cap (the Calendar): a follow-up due on one may not have gone though the day sent, so it waits too. */
+    cappedDays?: ReadonlyMap<string, number>;
     /** Only what was due before this day waits (a forecast for tomorrow made while today is still sending: today's own emails are going out, not waiting). Absent: everything before the day asked about. */
     before?: string;
   };
@@ -928,7 +954,7 @@ export function roomCarry(holds: SendDayHolds | null | undefined, from: string):
   // Asked about a later day while today's window is open: today's loaded leads and due follow-ups are still going out.
   // (Only when today sends: on a day held by a break or a pause nothing is going out, so today's own emails wait too.)
   const before = from > holds.today && !holds.windowClosed && isSendDay(holds.today, holds) ? holds.today : undefined;
-  return { sends: (d) => !isWeekendDay(d) && !offDayFor(d, holds.choices.get(d)), from, waiting: { sentDays: holds.sent, ...(before ? { before } : {}) } };
+  return { sends: (d) => !isWeekendDay(d) && !offDayFor(d, holds.choices.get(d)), from, waiting: { sentDays: holds.sent, ...(holds.caps ? { cappedDays: holds.caps } : {}), ...(before ? { before } : {}) } };
 }
 
 /** The day a carried lead takes a place on: the first Send Day on or after `from` (null: none within 60 days). */
@@ -991,7 +1017,7 @@ export function newInvestorRoom(
         }
         if (stopped || step - 1 >= Math.min(2, followups)) continue;
         const due = nextWeekday(addDays(localDate(c.sent_at, settings.timezone), settings.followup_days[step - 1]));
-        if (due === day || (due < until && due >= oldest && !carry.waiting.sentDays?.has(due))) used += 1;
+        if (due === day || (due < until && due >= oldest && (!carry.waiting.sentDays?.has(due) || carry.waiting.cappedDays?.has(due)))) used += 1;
         continue;
       }
     }

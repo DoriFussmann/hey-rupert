@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { CARD, NOTE, chip } from "@/app/admin/war-room/ui";
 import { monthOf, type CalCell, type DayTotal, type Pace } from "@/lib/outreach/ops-calendar";
+import { saveCalendarAction } from "@/app/admin/war-room/actions";
 import type { OpsCalendar } from "@/lib/outreach/ops-calendar-server";
 
 // The operations calendar's grid: a month of Monday to Friday, every client or one. Server-rendered,
@@ -33,6 +34,46 @@ function href(month: string, client: string | null) {
 
 type Tone = Pace | "mixed" | null;
 
+const BOX = "h-[14px] w-[14px] flex-none cursor-pointer accent-[rgb(var(--c-primary))] disabled:cursor-not-allowed disabled:opacity-50";
+const NUMBER =
+  "h-[20px] w-[40px] flex-none rounded-[4px] border border-border bg-surface px-[4px] text-right font-mono text-[11px] tabular-nums text-heading placeholder:text-secondary/60 focus:border-primary focus:outline-none disabled:cursor-not-allowed disabled:opacity-50";
+
+/**
+ * One client's controls for one day: sends or not, and the most emails that day (empty: the pace's
+ * cap, shown faint). Plain form fields, read by saveCalendarAction with the state the page was drawn
+ * with (`was`). A locked day shows them greyed with the reason; nothing of it is sent.
+ */
+function Controls({ clientId, company, cell, part }: { clientId: string; company: string; cell: CalCell; part: "on" | "cap" }) {
+  const e = cell.edit;
+  if (!e) return null;
+  const key = `${clientId}|${cell.day}`;
+  const locked = Boolean(e.lock);
+  if (part === "on") {
+    return (
+      <>
+        {locked ? null : <input type="hidden" name="was" value={`${key}|${e.on ? 1 : 0}|${e.own ?? ""}|${e.pace}`} />}
+        <input type="checkbox" name={`on:${key}`} value="1" defaultChecked={e.on} disabled={locked} aria-label={`${company} sends on ${longDay(cell.day)}`} title={e.lock ?? `${company}: sends this day`} className={BOX} />
+      </>
+    );
+  }
+  return (
+    <input
+      type="number"
+      name={`cap:${key}`}
+      min={1}
+      max={30}
+      step={1}
+      inputMode="numeric"
+      defaultValue={e.own ?? ""}
+      placeholder={e.pace ? String(e.pace) : ""}
+      disabled={locked}
+      aria-label={`${company}: most emails on ${longDay(cell.day)}`}
+      title={e.lock ?? `Most emails this day. Empty: the pace (${e.pace}). It can only go below the pace.`}
+      className={NUMBER}
+    />
+  );
+}
+
 /** A sending day's colours by pace: amber for the Soft Launch (15 a day), green for full pace (30). Solid: went out. Tinted: planned. */
 const CHIP: Record<"soft" | "full" | "none", { sent: string; planned: string }> = {
   soft: { sent: "bg-warning text-surface", planned: "bg-warning/15 text-warning" },
@@ -60,9 +101,11 @@ function DayCell({ cal, index, total, only }: { cal: OpsCalendar; index: number;
   const why = mine ? mine.why : total.why;
   const tone: Tone = mine ? mine.pace : total.pace;
   const fill = quiet ? QUIET : tone === "soft" || tone === "full" ? CELL[tone] : "";
+  // A day some client can still be changed on: its lines show even when nobody sends (to turn a holiday on).
+  const open = cal.clients.some((c) => c.cells[index]?.edit && !c.cells[index].edit?.lock);
   return (
     <td
-      className={`h-[104px] w-1/5 border-l border-t border-border px-sm py-[6px] align-top first:border-l-0 ${fill} ${inMonth ? "" : "opacity-60"}`}
+      className={`h-[112px] w-1/5 border-l border-t border-border px-sm py-[6px] align-top first:border-l-0 ${fill} ${inMonth ? "" : "opacity-60"}`}
     >
       <div className="flex items-baseline justify-between gap-xs">
         <span className={`text-[12px] ${isToday ? "rounded-full bg-primary px-[7px] py-[1px] font-medium text-white" : inMonth ? "text-heading" : ""}`}>
@@ -82,22 +125,33 @@ function DayCell({ cal, index, total, only }: { cal: OpsCalendar; index: number;
       </div>
       {why ? <p className="mt-[6px] text-[12px] leading-snug text-secondary">{why}</p> : null}
       {mine ? (
-        mine.kind === "off" ? null : (
-          <p className="mt-[6px] text-[12px] leading-snug text-secondary">
-            {mine.total === 0 && mine.kind === "planned" ? "Nothing due" : `${mine.firsts} new · ${plural(mine.followups, "follow-up")}`}
-            {mine.kind === "planned" && mine.cap ? <span className="block">up to {mine.cap} a day</span> : null}
-            {mine.sentSoFar !== undefined ? <span className="block">{mine.sentSoFar} sent so far</span> : null}
-          </p>
-        )
-      ) : total.why ? null : (
-        <ul className="mt-[6px] flex flex-col gap-[1px] text-[12px] leading-snug">
+        <>
+          {mine.kind === "off" ? null : (
+            <p className="mt-[6px] text-[12px] leading-snug text-secondary">
+              {mine.total === 0 && mine.kind === "planned" ? "Nothing due" : `${mine.firsts} new · ${plural(mine.followups, "follow-up")}`}
+              {mine.kind === "planned" && mine.cap && !mine.edit ? <span className="block">up to {mine.cap} a day</span> : null}
+              {mine.sentSoFar !== undefined ? <span className="block">{mine.sentSoFar} sent so far</span> : null}
+            </p>
+          )}
+          {mine.edit && only ? (
+            <p className="mt-[6px] flex items-center gap-[6px] text-[12px] text-secondary" title={mine.edit.lock ?? undefined}>
+              <Controls clientId={only.id} company={only.company} cell={mine} part="on" />
+              <span>Sends, up to</span>
+              <Controls clientId={only.id} company={only.company} cell={mine} part="cap" />
+            </p>
+          ) : null}
+        </>
+      ) : total.why && !open ? null : (
+        <ul className="mt-[6px] flex flex-col gap-[3px] text-[12px] leading-snug">
           {cal.clients.map((c) => {
             const cell = c.cells[index];
             return (
-              <li key={c.id} className="flex items-baseline justify-between gap-xs" title={`${c.company}: ${cellText(cell, cal.today)}`}>
+              <li key={c.id} className="flex items-center gap-[5px]" title={`${c.company}: ${cellText(cell, cal.today)}`}>
                 <span className="sr-only">{cellText(cell, cal.today)}: </span>
-                <span className="min-w-0 truncate text-secondary">{c.company}</span>
+                <Controls clientId={c.id} company={c.company} cell={cell} part="on" />
+                <span className="min-w-0 flex-1 truncate text-secondary">{c.company}</span>
                 {cell.kind === "off" ? <span className="flex-none text-[11px] text-secondary/80">{SHORT[cell.reason ?? ""] ?? "–"}</span> : <Count kind={cell.kind} value={cell.total} tone={cell.pace} />}
+                <Controls clientId={c.id} company={c.company} cell={cell} part="cap" />
               </li>
             );
           })}
@@ -107,7 +161,8 @@ function DayCell({ cal, index, total, only }: { cal: OpsCalendar; index: number;
   );
 }
 
-export function CalendarView({ cal, clientId }: { cal: OpsCalendar; clientId?: string }) {
+export function CalendarView({ cal, clientId, saved, error }: { cal: OpsCalendar; clientId?: string; saved?: string; error?: string }) {
+  const editable = cal.clients.some((c) => c.cells.some((cell) => cell.edit && !cell.edit.lock));
   const only = cal.clients.find((c) => c.id === clientId) ?? null;
   const summary = only ? only.summary : cal.summary;
   // Every client with the same note (a shared break): said once.
@@ -162,6 +217,29 @@ export function CalendarView({ cal, clientId }: { cal: OpsCalendar; clientId?: s
         </p>
       ) : null}
 
+      {saved ? (
+        <p role="status" className="mb-sm rounded-[8px] border border-success/30 bg-success/10 px-md py-xs text-[13px] text-success">
+          {saved}
+        </p>
+      ) : null}
+      {error ? (
+        <p role="alert" className="mb-sm rounded-[8px] border border-error/30 bg-error/10 px-md py-xs text-[13px] text-error">
+          {error}
+        </p>
+      ) : null}
+
+      {/* Keyed by what was drawn: another month or client, or a fresh read after a Save, starts the fields again, so nothing typed for one client is ever left in another's boxes. */}
+      <form key={`${cal.month}|${only?.id ?? "all"}|${cal.generatedAt}`} action={saveCalendarAction}>
+      <input type="hidden" name="m" value={cal.month} />
+      {only ? <input type="hidden" name="client" value={only.id} /> : null}
+      {editable ? (
+        <div className="mb-sm flex flex-wrap items-center gap-sm">
+          <button type="submit" className="rounded-[8px] bg-primary px-md py-[6px] text-[13px] font-medium text-white hover:bg-primary-hover">
+            Save changes
+          </button>
+          <span className="text-[12px] text-secondary">Tick a day on or off per client, and set the most emails for a day (empty: the pace). A day can be changed until 09:55 UTC that morning.</span>
+        </div>
+      ) : null}
       <section className={CARD} aria-label={`${cal.label}, ${only ? only.company : "all clients"}`}>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[820px] table-fixed border-collapse text-left">
@@ -186,6 +264,7 @@ export function CalendarView({ cal, clientId }: { cal: OpsCalendar; clientId?: s
           </table>
         </div>
       </section>
+      </form>
 
       <ul aria-label="Colours" className="mt-sm flex flex-wrap items-center gap-x-md gap-y-xs text-[12px] text-secondary">
         <li className="flex items-center gap-xs">
@@ -201,11 +280,7 @@ export function CalendarView({ cal, clientId }: { cal: OpsCalendar; clientId?: s
       </ul>
       <p className={`mt-xs max-w-[860px] ${NOTE}`}>
         Planned numbers are an estimate: follow-ups due and new investors within each day&apos;s cap (replies stop follow-ups, and Instantly picks the order). Emails held by a break, an off day or a holiday go on the first days that send,
-        follow-ups first. A day&apos;s total is grey-blue when its clients run at different paces. Weekends never send and aren&apos;t shown. To turn a day off or on, use{" "}
-        <Link prefetch={false} href="/admin/war-room/week" className="text-primary hover:underline">
-          This Week
-        </Link>
-        .
+        follow-ups first. A day&apos;s total is grey-blue when its clients run at different paces. Weekends never send and aren&apos;t shown. What is set here is what every sending job reads: the Send Day Guard, the evening push, Instantly&apos;s daily limit, This Week, Weekly Readiness and the client&apos;s plan.
       </p>
     </>
   );
