@@ -25,7 +25,7 @@ import {
   type PlanWeek,
   type SendDayHolds,
 } from "@/lib/outreach/live";
-import { backDayOf, CHOICES_AHEAD_DAYS, loadDayChoicesBetween } from "@/lib/outreach/sending-days-server";
+import { backDayOf, CHOICES_AHEAD_DAYS, loadDayCapsBetween, loadDayChoicesBetween } from "@/lib/outreach/sending-days-server";
 
 type ServiceClient = ReturnType<typeof createServiceClient>;
 type Result<T> = { ok: true; value: T } | { ok: false; error: string };
@@ -96,7 +96,7 @@ export async function loadCampaignData(supabase: ServiceClient, clientId: string
   const today = localDate(now, tz);
   const paceStart = paceStartOf({ liveAt: String(live.live_at), sendStartDay: live.send_start_day ? String(live.send_start_day) : null, settings }) ?? launchDay;
 
-  const [messages, events, replies, instantlyReplies, choices] = await Promise.all([
+  const [messages, events, replies, instantlyReplies, choices, caps] = await Promise.all([
     preloaded ? Promise.resolve({ ok: true as const, value: preloaded }) : loadOutreachMessages(supabase, clientId),
     selectAll<Record<string, unknown>>((from, to) =>
       supabase
@@ -130,6 +130,8 @@ export async function loadCampaignData(supabase: ServiceClient, clientId: string
     ),
     // The client's Weekly Readiness day choices, for its Send Days.
     loadDayChoicesBetween(supabase, clientId, paceStart, addDays(today, CHOICES_AHEAD_DAYS)),
+    // Its own email caps by day (the War Room's Calendar).
+    loadDayCapsBetween(supabase, clientId, paceStart, addDays(today, CHOICES_AHEAD_DAYS)),
   ]);
   if (!messages.ok) return messages;
   if (!events.ok) return events;
@@ -145,6 +147,8 @@ export async function loadCampaignData(supabase: ServiceClient, clientId: string
     backDay: backDayOf(live, settings.timezone),
     holidayPausedAt: live.holiday_paused_at ? String(live.holiday_paused_at) : null,
     choices,
+    caps,
+    capsUnread: caps === null,
     sentAt: events.rows.filter((e) => e.event_type === "email_sent").map((e) => String(e.received_at)),
     complete: true,
   });
