@@ -1163,7 +1163,8 @@ function emailCopyTool(scheme: TierScheme): ClaudeTool {
 }
 
 function responseNotes(response: SetupResponse | null) {
-  if (!response) return "";
+  // Rupert's own record of an agreed version is not something the client asked for.
+  if (!response || response.by === "rupert") return "";
   const notes = [
     response.note,
     ...Object.entries(response.item_notes).map(([key, value]) =>

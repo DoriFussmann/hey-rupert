@@ -98,6 +98,8 @@ export function splitNote(note: string): { label: string; text: string }[] {
 
 /** The points in one answer from the client. */
 export function pointsFromResponse(response: SetupResponse, author: string): FeedbackPoint[] {
+  // A version Rupert recorded as agreed (no confirmation asked) is not something the client said.
+  if (response.by === "rupert") return [];
   const points: FeedbackPoint[] = [];
   const seen = new Map<string, number>();
   const add = (key: string, group: string, part: { label: string; text: string }) => {

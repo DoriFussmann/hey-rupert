@@ -168,3 +168,9 @@ test("a narrative goes to the client only with all four parts confirmed", () => 
     "First confirm the 3 strongest selling points, finalize the Outreach Narrative and confirm the Company Materials Feedback.",
   );
 });
+
+test("a version Rupert recorded as agreed is not client feedback", () => {
+  const response = { decision: "confirmed" as const, note: "Updated by Rupert as agreed with you. No confirmation needed; no email was sent.", item_notes: {}, item_labels: {}, version: 3, at: "2026-12-23T18:44:00Z" };
+  assert.equal(pointsFromResponse({ ...response, by: "rupert" }, "Liron").length, 0);
+  assert.equal(pointsFromResponse(response, "Liron").length, 1);
+});

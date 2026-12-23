@@ -124,7 +124,7 @@ export function ClientAnswer({
       <p
         className={`text-label uppercase tracking-label ${confirmed ? "text-success" : "text-warning"}`}
       >
-        {confirmed ? "Client confirmed" : "Client asked for changes"} · version{" "}
+        {response.by === "rupert" ? "No confirmation needed (recorded by Rupert)" : confirmed ? "Client confirmed" : "Client asked for changes"} · version{" "}
         {response.version} · {formatDateAtTime(response.at)}
       </p>
       {response.note ? (
