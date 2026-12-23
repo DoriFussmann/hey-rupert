@@ -418,7 +418,7 @@ export async function loadWarRoom(
   const [clientsRes, campaignsRes, stepsRes, cronRes, eventRes] = await Promise.all([
     supabase.from("clients").select("id, company_name, stage, archived_at, is_test_pilot").is("archived_at", null),
     supabase.from("outreach_campaigns").select("*"),
-    supabase.from("setup_steps").select("client_id, step, status").eq("step", "email_copy"),
+    supabase.from("setup_steps").select("client_id, step, status, version").eq("step", "email_copy"),
     supabase.from("cron_runs").select("job, started_at, ok").order("started_at", { ascending: false }).limit(200),
     supabase.from("outreach_events").select("received_at").order("received_at", { ascending: false }).limit(1),
   ]);
@@ -427,12 +427,13 @@ export async function loadWarRoom(
   const clients = ((clientsRes.data ?? []) as Row[]).filter((c) => (options.testPilots || !c.is_test_pilot) && (!only || String(c.id) === only));
   const campaigns = new Map(((campaignsRes.data ?? []) as Row[]).map((row) => [String(row.client_id), row]));
   const copyStatus = new Map(((stepsRes.data ?? []) as Row[]).map((row) => [String(row.client_id), s(row.status)]));
+  const copyVersion = new Map(((stepsRes.data ?? []) as Row[]).map((row) => [String(row.client_id), row.version == null ? null : Number(row.version)]));
   // Each client's last stored comparison with Instantly (newest first; a missing table reads as none).
   const copySync = new Map<string, CopySyncNote>();
-  const syncRes = await supabase.from("copy_sync_log").select("client_id, identical, differing, created_at").in("kind", ["check", "push"]).order("created_at", { ascending: false }).limit(300);
+  const syncRes = await supabase.from("copy_sync_log").select("client_id, identical, differing, copy_version, created_at").in("kind", ["check", "push"]).order("created_at", { ascending: false }).limit(300);
   for (const row of (syncRes.data ?? []) as Row[]) {
     const id = String(row.client_id);
-    if (!copySync.has(id)) copySync.set(id, { identical: typeof row.identical === "boolean" ? row.identical : null, differing: Number(row.differing) || 0, at: String(row.created_at) });
+    if (!copySync.has(id)) copySync.set(id, { identical: typeof row.identical === "boolean" ? row.identical : null, differing: Number(row.differing) || 0, at: String(row.created_at), current: copyVersion.get(id) != null && Number(row.copy_version) === copyVersion.get(id) });
   }
 
   const live = clients.filter((c) => campaigns.get(String(c.id))?.live_at);

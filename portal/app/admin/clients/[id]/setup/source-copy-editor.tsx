@@ -4,7 +4,7 @@ import { askConfirm } from "@/components/confirm-dialog";
 import { Fragment, useRef, useState } from "react";
 import { RichEmailField } from "@/components/rich-email-field";
 import { EmailHtmlView } from "@/components/email-html-view";
-import { canonicalEmailHtml, emailHtmlToText } from "@/lib/outreach/email-html";
+import { emailHtmlToText, textLinesHtml } from "@/lib/outreach/email-html";
 import { ChevronDown } from "@/components/chevron";
 import type { CompanyInfo } from "@/lib/outreach/company-info";
 import { inputClass } from "@/app/admin/clients/[id]/setup/shared";
@@ -321,7 +321,7 @@ function EmailEditor({
       <RichEmailField
         className={inputClass}
         // Copy written before the formatted editor opens as its lines; it is stored as HTML from the first edit.
-        value={email.html ?? canonicalEmailHtml(email.body)}
+        value={email.html ?? textLinesHtml(email.body)}
         onChange={(value) => onChange("html", value)}
         placeholder="Body"
         label={`${label} body`}

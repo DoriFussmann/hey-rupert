@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { pastedEmailHtml, canonicalEmailHtml, comparableEmailHtml, emailHtmlToText, fillEmailHtml, fromInstantlyVariables, parseEmailHtml, withFooterHtml } from "./email-html.ts";
+import { markEmailFields, pastedEmailHtml, canonicalEmailHtml, comparableEmailHtml, emailHtmlToText, fillEmailHtml, fromInstantlyVariables, parseEmailHtml, withFooterHtml } from "./email-html.ts";
 
 // Instantly's own HTML for Argentl's first email (Weekly Readiness, 2026-12-11), shortened.
 const INSTANTLY =
@@ -84,4 +84,36 @@ test("blocks keep where a <p> was", () => {
 test("a paste: paragraphs keep their spacing; Google Docs' not-bold wrapper is not bold", () => {
   assert.equal(pastedEmailHtml("<p>One</p><p>Two</p><ul><li>a</li></ul>"), "<div>One</div><div><br /></div><div>Two</div><div><br /></div><ul><li>a</li></ul>");
   assert.equal(pastedEmailHtml('<meta charset="utf-8"><b style="font-weight:normal;" id="docs-internal-guid-1"><p><span style="font-weight:400">Plain</span> <span style="font-weight:700">Bold</span></p></b>'), "<div>Plain <strong>Bold</strong></div>");
+});
+
+test("a field inside a link's address: filled with quotes escaped, never wrapped in a tag", () => {
+  const html = canonicalEmailHtml('<div><a href="https://x.co/?f={{fund_name}}">{{fund_name}}</a></div>');
+  assert.equal(fillEmailHtml(html, { fund_name: 'A" onmouseover="x' }, { mark: true }), '<div><a href="https://x.co/?f=A&quot; onmouseover=&quot;x"><mark>A" onmouseover="x</mark></a></div>');
+  assert.equal(markEmailFields(html), '<div><a href="https://x.co/?f={{fund_name}}"><mark>{{fund_name}}</mark></a></div>');
+});
+
+test("never a false identical: what the canonical form can't keep is named, and a blank nbsp line is a line", async () => {
+  const { emailHtmlLoss } = await import("./email-html.ts");
+  const { sameEmailBody, compareCampaignCopy } = await import("./copy-diff.ts");
+  assert.equal(canonicalEmailHtml("<div>a</div><div>&nbsp;</div><div>b</div>"), "<div>a</div><div><br /></div><div>b</div>");
+  assert.equal(sameEmailBody("<div>a</div><div>&nbsp;</div><div>b</div>", "<div>a</div><div>b</div>"), false);
+  for (const odd of ["<h1>a</h1>", "<blockquote>a</blockquote>", '<div style="text-align:center;color:red">a</div>', "<div><s>a</s></div>", "<div>a<sup>2</sup></div>", '<div>a</div><img src="https://x.co/i.png">', "<div>a</div><hr>", "<table><tr><td>a</td></tr></table>", '<div><a href="{{link}}">a</a></div>', "<div>a&nbsp;&nbsp;&nbsp;b</div>", "<ul><li>a<br>b</li></ul>", "<ul><li>a<ul><li>b</li></ul></li></ul>", '<div><font color="red">a</font></div>']) {
+    assert.ok(emailHtmlLoss(odd).length > 0, odd);
+    assert.equal(sameEmailBody(odd, canonicalEmailHtml(odd)), false, odd);
+  }
+  for (const fine of ['<div dir="ltr">a <b>b</b></div><ul><li><div dir="ltr">c</div></li></ul>', '<div><span style="font-weight:700">a</span> <a href="https://x.co" target="_blank" rel="noopener">l</a></div>', "plain\ntext"]) {
+    assert.deepEqual(emailHtmlLoss(fine), [], fine);
+  }
+  const step = (subject: string) => ({ subject, body: "<div>a</div>" });
+  assert.deepEqual(compareCampaignCopy([step("Quick question")], [{ variants: [step("Quickquestion")] }], { optOutLine: "", postalAddress: "" })[0].labels, ["Subject differs"]);
+});
+
+test("stable and exact: writing the canonical form twice changes nothing; entities decode once; text is never read as HTML", async () => {
+  const { textLinesHtml } = await import("./email-html.ts");
+  for (const odd of ["<div>a <b> </b> b</div>", '<div>x <a href="https://x.co">link </a></div>', "<div> a  <i>b </i> </div>"]) {
+    const once = canonicalEmailHtml(odd);
+    assert.equal(canonicalEmailHtml(once), once, odd);
+  }
+  assert.equal(canonicalEmailHtml("<div>caf&eacute; &pound;5 &euro; &copy; &#38;lt;</div>"), "<div>café £5 € © &amp;lt;</div>");
+  assert.equal(textLinesHtml("Email me <john@x.com>\nline two &amp; three"), "<div>Email me &lt;john@x.com&gt;</div><div>line two &amp;amp; three</div>");
 });

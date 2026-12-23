@@ -328,7 +328,7 @@ export function scheduleCell(input: { week: WeekDay[]; paused: boolean; remainin
 }
 
 /** The last stored comparison of the portal's copy with Instantly's (copy_sync_log): a check or a push. */
-export type CopySyncNote = { identical: boolean | null; differing: number; at: string };
+export type CopySyncNote = { identical: boolean | null; differing: number; at: string; /** It compared the copy version the client portal shows now. */ current: boolean };
 
 export function copyCell(input: { status: string | null; version: number | null; unwritten: number; sync?: CopySyncNote | null }): Cell {
   const v = input.version ? `v${input.version}` : "No copy";
@@ -336,11 +336,13 @@ export function copyCell(input: { status: string | null; version: number | null;
   if (input.status !== "confirmed") return cell("watch", "Open", `The email copy isn't confirmed (${input.status ? input.status.replace(/_/g, " ") : "not started"}).`);
   if (input.unwritten > 0) return cell("watch", `${input.unwritten} unwritten`, `${plural(input.unwritten, "fund")} in the campaign ${input.unwritten === 1 ? "has" : "have"} no copy and won't be sent.`);
   // Instantly must hold exactly the portal's emails, formatting included (CEO, 2026-12-22).
-  if (input.sync && input.sync.identical === false) {
-    const what = input.sync.differing > 0 ? `${plural(input.sync.differing, "email")} in Instantly ${input.sync.differing === 1 ? "differs" : "differ"} from the portal's` : "Instantly's emails couldn't all be read";
-    return cell("watch", "Instantly differs", `Copy ${v}, confirmed by the client, but ${what} (checked ${input.sync.at.slice(0, 10)}). Open Email Copy: Check Against Instantly, then Push to Instantly.`);
+  // A comparison of an earlier version says nothing about this one.
+  const sync = input.sync?.current ? input.sync : null;
+  if (sync && sync.identical === false) {
+    const what = sync.differing > 0 ? `${plural(sync.differing, "email")} in Instantly ${sync.differing === 1 ? "differs" : "differ"} from the portal's` : "Instantly's emails couldn't all be read";
+    return cell("watch", "Instantly differs", `Copy ${v}, confirmed by the client, but ${what} (checked ${sync.at.slice(0, 10)}). Open Email Copy: Check Against Instantly, then Push to Instantly.`);
   }
-  return cell("ok", v, `Copy ${v}, confirmed by the client.${input.sync?.identical ? " Instantly's emails are identical." : ""}`);
+  return cell("ok", v, `Copy ${v}, confirmed by the client.${sync?.identical ? " Instantly's emails are identical." : ""}`);
 }
 
 // ---------------------------------------------------------------------------

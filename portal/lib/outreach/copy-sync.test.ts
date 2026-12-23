@@ -114,10 +114,25 @@ test("War Room copy cell: a stored difference with Instantly is a watch; identic
   const { copyCell } = await import("./war-room.ts");
   const base = { status: "confirmed", version: 5, unwritten: 0 };
   assert.equal(copyCell(base).state, "ok");
-  const differs = copyCell({ ...base, sync: { identical: false, differing: 2, at: "2026-12-22T12:30:00Z" } });
+  const differs = copyCell({ ...base, sync: { identical: false, differing: 2, at: "2026-12-22T12:30:00Z", current: true } });
   assert.equal(differs.state, "watch");
   assert.equal(differs.value, "Instantly differs");
   assert.match(differs.detail, /2 emails in Instantly differ/);
-  assert.match(copyCell({ ...base, sync: { identical: true, differing: 0, at: "2026-12-22T12:30:00Z" } }).detail, /identical/);
-  assert.equal(copyCell({ ...base, status: "with_client", sync: { identical: false, differing: 2, at: "x" } }).value, "Open");
+  assert.match(copyCell({ ...base, sync: { identical: true, differing: 0, at: "2026-12-22T12:30:00Z", current: true } }).detail, /identical/);
+  assert.equal(copyCell({ ...base, sync: { identical: false, differing: 2, at: "x", current: false } }).state, "ok");
+  assert.equal(copyCell({ ...base, status: "with_client", sync: { identical: false, differing: 2, at: "x", current: true } }).value, "Open");
+});
+
+test("import: <p> emails keep their spacing; formatting the portal can't keep is said", () => {
+  const got = importInstantlyCopy([{ bucket: "market", label: "Market Fit", steps: [{ variants: [{ subject: "S", body: '<p>One</p><p>Two</p><img src="https://x.co/a.png">' }] }] }], { optOutLine: "", postalAddress: "" });
+  assert.equal(got.groups[0].emails[0].html, "<div>One</div><div><br /></div><div>Two</div>");
+  assert.match(got.notes.join(" "), /an image/);
+});
+
+test("a field with formatting inside it is an error", async () => {
+  const { sourceEmailIssues } = await import("./source-copy.ts");
+  const bad = { subject: "S", html: "<div>Hi {{first_<strong>name</strong>}}, {{focus}}</div>", body: "Hi {{first_name}}, {{focus}}" };
+  assert.ok(sourceEmailIssues(bad, 0, "market").some((i) => i.level === "error" && /formatting inside/.test(i.text)));
+  const good = { subject: "S", html: "<div>Hi <strong>{{first_name}}</strong>, {{focus}}</div>", body: "Hi {{first_name}}, {{focus}}" };
+  assert.ok(!sourceEmailIssues(good, 0, "market").some((i) => /formatting inside/.test(i.text)));
 });

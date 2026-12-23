@@ -11,13 +11,26 @@ export type Block =
   | { type: "line"; inlines: Inline[]; /** Came from a <p> (which has its own spacing in mail clients). */ p?: boolean }
   | { type: "list"; ordered: boolean; items: Inline[][] };
 
-const ENTITIES: Record<string, string> = { nbsp: " ", amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", rsquo: "’", lsquo: "‘", rdquo: "”", ldquo: "“", hellip: "…", mdash: "—", ndash: "–", bull: "•", middot: "·" };
+const ENTITIES: Record<string, string> = {
+  nbsp: "\u00a0", amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", rsquo: "’", lsquo: "‘", rdquo: "”", ldquo: "“", sbquo: "‚", bdquo: "„",
+  hellip: "…", mdash: "—", ndash: "–", bull: "•", middot: "·", copy: "©", reg: "®", trade: "™", deg: "°", plusmn: "±", times: "×", divide: "÷",
+  pound: "£", euro: "€", yen: "¥", cent: "¢", sect: "§", para: "¶", laquo: "«", raquo: "»", iexcl: "¡", iquest: "¿", frac12: "½", frac14: "¼", frac34: "¾",
+  larr: "←", rarr: "→", uarr: "↑", darr: "↓", prime: "′", Prime: "″", micro: "µ", shy: "", zwnj: "", zwj: "", ensp: " ", emsp: " ", thinsp: " ",
+  agrave: "à", aacute: "á", acirc: "â", atilde: "ã", auml: "ä", aring: "å", aelig: "æ", ccedil: "ç", egrave: "è", eacute: "é", ecirc: "ê", euml: "ë",
+  igrave: "ì", iacute: "í", icirc: "î", iuml: "ï", ntilde: "ñ", ograve: "ò", oacute: "ó", ocirc: "ô", otilde: "õ", ouml: "ö", oslash: "ø",
+  ugrave: "ù", uacute: "ú", ucirc: "û", uuml: "ü", yacute: "ý", yuml: "ÿ", szlig: "ß",
+  Agrave: "À", Aacute: "Á", Acirc: "Â", Atilde: "Ã", Auml: "Ä", Aring: "Å", AElig: "Æ", Ccedil: "Ç", Egrave: "È", Eacute: "É", Ecirc: "Ê", Euml: "Ë",
+  Igrave: "Ì", Iacute: "Í", Icirc: "Î", Iuml: "Ï", Ntilde: "Ñ", Ograve: "Ò", Oacute: "Ó", Ocirc: "Ô", Otilde: "Õ", Ouml: "Ö", Oslash: "Ø",
+  Ugrave: "Ù", Uacute: "Ú", Ucirc: "Û", Uuml: "Ü", Yacute: "Ý",
+};
 
+/** One pass: "&#38;lt;" is the text "&lt;", not "<". */
 function decode(text: string) {
-  return text
-    .replace(/&#x([0-9a-f]+);/gi, (m, hex: string) => safeCodePoint(parseInt(hex, 16), m))
-    .replace(/&#(\d+);/g, (m, dec: string) => safeCodePoint(Number(dec), m))
-    .replace(/&([a-z]+);/gi, (match, name: string) => ENTITIES[name.toLowerCase()] ?? match);
+  return text.replace(/&(?:#x([0-9a-f]+)|#(\d+)|([a-z][a-z0-9]*));/gi, (match, hex?: string, dec?: string, name?: string) => {
+    if (hex) return safeCodePoint(parseInt(hex, 16), match);
+    if (dec) return safeCodePoint(Number(dec), match);
+    return ENTITIES[name!] ?? ENTITIES[name!.toLowerCase()] ?? match;
+  });
 }
 function safeCodePoint(n: number, fallback: string) {
   return Number.isFinite(n) && n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : fallback;
@@ -66,20 +79,25 @@ function marksOf(tag: string, attrs: string): Marks {
   return marks;
 }
 
-/** Joins neighbours with the same marks, collapses spaces as HTML does, trims the line's ends. */
+/** Joins neighbours with the same marks, collapses spaces as HTML does, trims the line's ends. Writing its result again changes nothing. */
 function tidyLine(inlines: Inline[]): Inline[] {
   const out: Inline[] = [];
   for (const piece of inlines) {
-    const text = piece.text.replace(/[\s\u00a0]+/g, " ");
-    if (!text) continue;
+    let text = piece.text.replace(/[\s\u00a0]+/g, " ");
     const last = out[out.length - 1];
+    if (last ? last.text.endsWith(" ") : true) text = text.replace(/^ /, "");
+    if (!text) continue;
     const same = last && Boolean(last.bold) === Boolean(piece.bold) && Boolean(last.italic) === Boolean(piece.italic) && Boolean(last.underline) === Boolean(piece.underline) && (last.href ?? "") === (piece.href ?? "");
-    if (same) last.text = (last.text + text).replace(/ {2,}/g, " ");
-    else out.push({ ...piece, text: last && last.text.endsWith(" ") && text.startsWith(" ") ? text.slice(1) : text });
+    if (same) last.text += text;
+    else out.push({ ...piece, text });
   }
-  if (out.length) out[0].text = out[0].text.replace(/^ +/, "");
-  if (out.length) out[out.length - 1].text = out[out.length - 1].text.replace(/ +$/, "");
-  return out.filter((piece) => piece.text !== "");
+  while (out.length) {
+    const last = out[out.length - 1];
+    last.text = last.text.replace(/ +$/, "");
+    if (last.text) break;
+    out.pop();
+  }
+  return out;
 }
 
 function linesOfText(text: string): Block[] {
@@ -101,7 +119,25 @@ function trimBlocks(blocks: Block[]) {
 
 /** Reads a body (HTML from an editor, from Instantly or a paste; or plain text) as lines and lists. */
 export function parseEmailHtml(body: string): Block[] {
-  if (!isEmailHtml(body)) return trimBlocks(linesOfText(decode(body)));
+  return readEmailHtml(body).blocks;
+}
+
+/**
+ * What the canonical form cannot keep of a body, named ("an image", "a heading"…); empty when it
+ * keeps everything. A body with a loss is never "identical" to another: what was dropped could be
+ * the difference.
+ */
+export function emailHtmlLoss(body: string): string[] {
+  return readEmailHtml(body).lossy;
+}
+
+const KEPT_INLINE = new Set(["b", "strong", "i", "em", "u", "a", "span", "font", "html", "body", "meta", "head", "title", "tbody", "wbr"]);
+const LOSSY_BLOCK: Record<string, string> = { h1: "a heading", h2: "a heading", h3: "a heading", h4: "a heading", h5: "a heading", h6: "a heading", blockquote: "a quote block", table: "a table", pre: "preformatted text", hr: "a rule" };
+
+function readEmailHtml(body: string): { blocks: Block[]; lossy: string[] } {
+  if (!isEmailHtml(body)) return { blocks: trimBlocks(linesOfText(decode(body).replace(/\u00a0/g, " "))), lossy: [] };
+  const lossy = new Set<string>();
+  let liLines = 0;
   const blocks: Block[] = [];
   let cur: Inline[] = [];
   let pendingBr = false;
@@ -112,17 +148,24 @@ export function parseEmailHtml(body: string): Block[] {
   const inlineStack: { tag: string; marks: Marks }[] = [];
 
   const hasContent = () => cur.some((piece) => /[^\s\u00a0]/.test(piece.text));
+  // A block holding only a non-breaking space is a blank line in a mail client.
+  const hasNbsp = () => cur.some((piece) => piece.text.includes("\u00a0"));
   const pushLine = (inlines: Inline[]) => {
+    if (inlines.some((piece) => /[\s\u00a0]\u00a0|\u00a0[\s\u00a0]/.test(piece.text))) lossy.add("several spaces in a row");
     const line = tidyLine(inlines);
     if (listDepth > 0 && list) {
-      if (line.length) list.items.push(line);
+      if (line.length) {
+        list.items.push(line);
+        liLines += 1;
+        if (liLines > 1) lossy.add("a list item with several lines");
+      }
       return;
     }
     blocks.push({ type: "line", inlines: line, ...(line.length && blockStack[blockStack.length - 1] === "p" ? { p: true } : {}) });
   };
   const boundary = () => {
     if (hasContent()) pushLine(cur);
-    else if (pendingBr) pushLine([]);
+    else if (pendingBr || hasNbsp()) pushLine([]);
     cur = [];
     pendingBr = false;
   };
@@ -157,8 +200,21 @@ export function parseEmailHtml(body: string): Block[] {
       continue;
     }
     if (DROPPED.has(tag)) {
+      if (tag !== "head" && tag !== "title" && tag !== "noscript") lossy.add(tag === "style" ? "its own styles" : "embedded content");
       if (!closing && !/\/\s*$/.test(attrs)) dropUntil = tag;
       continue;
+    }
+    if (!closing) {
+      // Anything that changes the look and has no place in the canonical form.
+      if (LOSSY_BLOCK[tag]) lossy.add(LOSSY_BLOCK[tag]);
+      else if (tag === "img") lossy.add("an image");
+      else if (!BLOCK.has(tag) && !KEPT_INLINE.has(tag) && tag !== "br") lossy.add(`<${tag}>`);
+      const style = attr(attrs, "style");
+      if (style && style.split(";").some((d) => d.trim() && !/^(?:font-weight|font-style|text-decoration(?:-line)?)\s*:/i.test(d.trim()))) lossy.add("styling (colour, size or alignment)");
+      if (/(?:^|\s)(?:align|color|bgcolor|size|face|start|type)\s*=/i.test(attrs)) lossy.add("styling (colour, size or alignment)");
+      if (tag === "a" && attr(attrs, "href") !== undefined && !safeHref(attr(attrs, "href"))) lossy.add("a link with an address that isn't a web address");
+      if ((tag === "ul" || tag === "ol") && listDepth > 0) lossy.add("a list inside a list");
+      if (tag === "li") liLines = 0;
     }
     if (tag === "br") {
       if (pendingBr) {
@@ -207,7 +263,7 @@ export function parseEmailHtml(body: string): Block[] {
   }
   boundary();
   if (list && list.items.length === 0) blocks.splice(blocks.indexOf(list), 1);
-  return trimBlocks(blocks);
+  return { blocks: trimBlocks(blocks), lossy: Array.from(lossy) };
 }
 
 function inlineHtml(inlines: Inline[]) {
@@ -256,14 +312,18 @@ export function comparableEmailHtml(body: string) {
  * one in the place it came from, so an empty line is put between two paragraphs that had none.
  */
 export function pastedEmailHtml(html: string) {
-  const blocks = parseEmailHtml(html);
+  return blocksToHtml(spacedParagraphs(parseEmailHtml(html)));
+}
+
+/** Blocks with an empty line after each <p> that has none: the spacing a <p> has by itself. */
+export function spacedParagraphs(blocks: Block[]): Block[] {
   const out: Block[] = [];
   blocks.forEach((block, i) => {
     out.push(block);
     const next = blocks[i + 1];
     if (block.type === "line" && block.p && next && !(next.type === "line" && next.inlines.length === 0)) out.push({ type: "line", inlines: [] });
   });
-  return blocksToHtml(out);
+  return out.map((block) => (block.type === "line" && block.p ? { type: "line", inlines: block.inlines } : block));
 }
 
 /** The body as plain text: a line per line, a list item as "• item" (or "1. item"). */
@@ -280,9 +340,9 @@ export function emailHtmlToText(body: string) {
   return blocksToText(parseEmailHtml(body));
 }
 
-/** Lines of plain text (a footer) as canonical HTML lines. */
+/** Plain text (a footer, or copy written before the formatted editor) as canonical HTML lines: never read as HTML, nothing decoded. */
 export function textLinesHtml(text: string) {
-  return blocksToHtml(linesOfText(text.trim()));
+  return blocksToHtml(trimBlocks(linesOfText(text)));
 }
 
 /** A body with a footer under it, one empty line between, as the plain-text copy always had it. */
@@ -298,12 +358,28 @@ export function withFooterHtml(html: string, footer: string) {
  * text (the canonical form has no attribute but a link's href).
  */
 export function fillEmailHtml(html: string, values: Record<string, string | null | undefined>, options: { mark?: boolean; missing?: (field: string) => string } = {}) {
-  return html.replace(/\{\{\s*([^{}<>]*?)\s*\}\}/g, (whole, field: string) => {
-    const value = (values[field] ?? "").trim();
-    if (value) return options.mark ? `<mark>${escapeText(value)}</mark>` : escapeText(value);
-    if (!options.mark) return whole;
-    return `<mark data-missing="">${escapeText(options.missing?.(field) ?? whole)}</mark>`;
-  });
+  const FIELD = /\{\{\s*([^{}<>]*?)\s*\}\}/g;
+  // Text and tags apart: a field inside a tag (a link's address) is filled without a <mark>, quotes escaped.
+  return html
+    .split(/(<[^>]*>)/)
+    .map((part) => {
+      if (part.startsWith("<")) return part.replace(FIELD, (whole, field: string) => ((values[field] ?? "").trim() ? escapeAttr((values[field] ?? "").trim()) : whole));
+      return part.replace(FIELD, (whole, field: string) => {
+        const value = (values[field] ?? "").trim();
+        if (value) return options.mark ? `<mark>${escapeText(value)}</mark>` : escapeText(value);
+        if (!options.mark) return whole;
+        return `<mark data-missing="">${escapeText(options.missing?.(field) ?? whole)}</mark>`;
+      });
+    })
+    .join("");
+}
+
+/** A canonical body with each {{field}} in its text wrapped in <mark>, to show the fields in colour. */
+export function markEmailFields(html: string) {
+  return html
+    .split(/(<[^>]*>)/)
+    .map((part) => (part.startsWith("<") ? part : part.replace(/\{\{\s*[^{}<>]*?\s*\}\}/g, (field) => `<mark>${field}</mark>`)))
+    .join("");
 }
 
 /** Instantly's own variables back to Rupert's fields (the reverse of group-campaign.ts toInstantlyVariables). */

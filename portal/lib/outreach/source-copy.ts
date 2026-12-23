@@ -373,6 +373,11 @@ export function sourceEmailIssues(email: CopyEmail, index: number, bucket: Sourc
   const issues = emailIssues(email, index, "others", SOURCE_MAX_WORDS, where, SOURCE_FIELDS[bucket], SOURCE_SEQUENCE_LABELS);
   const at = `${where}, ${SOURCE_SEQUENCE_LABELS[index] ?? `Email ${index + 1}`}`;
   if (!email.body.trim()) return issues;
+  // A field must sit in one piece of text: "{{first_" in bold and "name}}" not would be sent as written.
+  const fieldsOf = (value: string) => Array.from(value.matchAll(/\{\{\s*([^{}]*?)\s*\}\}/g), (m) => m[1]).sort().join("|");
+  if (email.html && fieldsOf(email.html) !== fieldsOf(email.body)) {
+    issues.push({ level: "error", where: at, text: "has a field with formatting inside it (part of a {{field}} is bold, italic or a link); select the whole field and clear its formatting." });
+  }
   const hook = HOOK_FIELD[bucket];
   if (index === 0 && !mergeFieldsIn(email.body).includes(hook)) {
     issues.push({

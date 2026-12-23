@@ -182,6 +182,8 @@ export function RichEmailField({
           onFocus={onFocus}
           onKeyDown={onKeyDown}
           onPaste={onPaste}
+          // A drop would put HTML in the editor that the stored form doesn't keep: paste instead.
+          onDrop={(event) => event.preventDefault()}
         />
         {!value && placeholder ? (
           <p className={`${className} pointer-events-none absolute inset-0 border-transparent bg-transparent text-muted`} aria-hidden>

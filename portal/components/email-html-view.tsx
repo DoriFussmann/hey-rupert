@@ -1,4 +1,4 @@
-import { fillEmailHtml, withFooterHtml } from "@/lib/outreach/email-html";
+import { fillEmailHtml, markEmailFields, withFooterHtml } from "@/lib/outreach/email-html";
 
 /**
  * A formatted email body (CopyEmail.html, the canonical form) as it is sent: lists, bold and spacing
@@ -20,6 +20,6 @@ export function EmailHtmlView({
   className?: string;
 }) {
   const whole = withFooterHtml(html, footer);
-  const shown = values ? fillEmailHtml(whole, values, { mark: true, missing }) : whole.replace(/\{\{\s*[^{}<>]*?\s*\}\}/g, (field) => `<mark>${field}</mark>`);
+  const shown = values ? fillEmailHtml(whole, values, { mark: true, missing }) : markEmailFields(whole);
   return <div className={`email-html ${className}`} dangerouslySetInnerHTML={{ __html: shown }} />;
 }

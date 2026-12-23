@@ -6,7 +6,7 @@ import type { CopyEmail } from "../setup.ts";
 import { renderSourceContact } from "./campaign.ts";
 import type { EmailCompare } from "./copy-diff.ts";
 import { emailsHash, writtenEmails } from "./core.ts";
-import { blocksToHtml, blocksToText, fromInstantlyVariables, parseEmailHtml, type Block } from "./email-html.ts";
+import { blocksToHtml, blocksToText, emailHtmlLoss, fromInstantlyVariables, parseEmailHtml, spacedParagraphs, type Block } from "./email-html.ts";
 import { asSourceBucket, SOURCE_SEQUENCE_LENGTH, type SourceBucket, type SourceCopy, type SourceGroupCopy } from "./source-copy.ts";
 
 // ---------------------------------------------------------------------------
@@ -106,7 +106,9 @@ export function importInstantlyCopy(
     const steps = c.steps.slice(0, SOURCE_SEQUENCE_LENGTH).map((step, i) => {
       if (step.variants.length > 1) notes.push(`${c.label}, email ${i + 1}: ${step.variants.length} active variants in Instantly; the first was taken.`);
       const v = step.variants[0] ?? { subject: "", body: "" };
-      return { subject: fromInstantlyVariables(v.subject).trim(), blocks: parseEmailHtml(fromInstantlyVariables(v.body)) };
+      const loss = emailHtmlLoss(v.body);
+      if (loss.length) notes.push(`${c.label}, email ${i + 1}: Instantly's email has ${loss.join(", ")}, which the portal doesn't keep; it was taken without. Check it in the editor.`);
+      return { subject: fromInstantlyVariables(v.subject).trim(), blocks: spacedParagraphs(parseEmailHtml(fromInstantlyVariables(v.body))) };
     });
     return { bucket: c.bucket, steps };
   });

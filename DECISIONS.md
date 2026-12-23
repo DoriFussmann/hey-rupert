@@ -677,3 +677,22 @@ The entry above was a misread. CEO: remove the filter; "action is the proof". A 
 - **Decided (Claude):** the group is its own section beside the Final Roster and never changes the roster or its counts; boxes are stored on the client and never reach the partner's browser; the partner line does not say the funds back founders "like this one" (with one box ticked that states the founder's identity), and the admin is warned that the listed funds let a reader work out what was ticked; unticking can be taken off the portal at once with its own button; a roster mark needs more than a shared website.
 - **Rejected (for now):** filtering the group with the new engine's rules (L; revisit when the new engine can publish); removing a roster fund that invests only in other founders automatically (the admin sees "Mandate: check" and decides in Step 4).
 
+## 2026-12-22 — Email copy controls Instantly
+- **Decided (CEO):**
+  - The portal controls the campaigns' text and formatting; Instantly mirrors it; anything not completely identical is flagged.
+  - A write to Instantly only from a button with a confirmation ("too sensitive" for an automatic push).
+  - Clients cannot edit the emails: they comment and confirm, as today. Every change goes through Rupert.
+  - Each client's starting copy is Instantly's current emails (imported), not the portal's older text.
+  - The opt-out line and the postal address under the emails: undecided ("it looks strange to pitch an investor and put your address there"). Until decided, both are off for a client whose Instantly emails don't have them, so nothing is added.
+  - Campaigns stay paused until 2026-01-04 and are not switched on before this works.
+- **Decided (Claude):**
+  - One canonical HTML form (`email-html.ts`) for storing, sending and comparing, written without a library: a tolerant reader and a fixed set of tags. The editor is a contentEditable with the browser's own commands; its output is always passed through the canonical form.
+  - `html` is stored beside `body` instead of replacing it: every reader of the text (checks, per-contact emails, `matchesGroup`, client pages) keeps working, and copy nobody edits is sent as before.
+  - The push sends the *published* copy (what the client portal shows), never the draft; an unconfirmed version is allowed with a warning, since the CEO is the gate.
+  - After a push, and after a check that finds Instantly identical, contacts not yet in Instantly are rewritten from the copy. Left alone: pushed contacts, text edited after approval, contacts with a missing field.
+  - What Instantly held before a push is kept in `copy_sync_log`.
+  - "Update Text in Instantly" on Go Live removed: one writer of campaign text only.
+  - Reviewer on the same tier as the builder (Fable): the change decides what investors receive.
+- **Rejected:** a rich-text library (TipTap): its own HTML would have to be translated to Instantly's and back; pushing automatically on save or on the client's confirmation (CEO); a client-side editor (CEO); converting old typed "•" bullets to real lists on open (an unrelated edit would have restructured the email).
+- **Ideas declined (CEO):** flagging copy that names a date already past.
+

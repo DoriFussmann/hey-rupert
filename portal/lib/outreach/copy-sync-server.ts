@@ -62,25 +62,68 @@ export async function readCopySync(supabase: ServiceClient, clientId: string): P
   };
 }
 
-async function log(supabase: ServiceClient, clientId: string, kind: "check" | "push" | "import", actor: string | null, state: Pick<CopySyncState, "version" | "identical" | "differing"> | null, result: Record<string, unknown>) {
-  const { error } = await supabase.from("copy_sync_log").insert({
-    client_id: clientId,
-    kind,
-    copy_version: state?.version ?? null,
-    identical: state?.identical ?? null,
-    differing: state?.differing ?? 0,
-    actor,
-    result,
-  });
+type LogState = Pick<CopySyncState, "version" | "identical" | "differing" | "campaigns"> | null;
+const logValues = (state: LogState) => ({
+  copy_version: state?.version ?? null,
+  // Nothing to compare (no campaign yet) is "not known", not "differs".
+  identical: state && state.campaigns.some((c) => c.campaignId) ? state.identical : null,
+  differing: state?.differing ?? 0,
+});
+
+async function log(supabase: ServiceClient, clientId: string, kind: "check" | "push" | "import", actor: string | null, state: LogState, result: Record<string, unknown>) {
+  const { error } = await supabase.from("copy_sync_log").insert({ client_id: clientId, kind, actor, result, ...logValues(state) });
   return error ? `The record of this ${kind} wasn't saved (${error.message}).` : null;
 }
 
-/** A check, stored as the client's latest known state. */
-export async function checkCopySync(supabase: ServiceClient, clientId: string, actor: string | null): Promise<Result<{ state: CopySyncState; note: string | null }>> {
+export type ContactRefresh = {
+  /** Contacts not yet in Instantly whose emails were written again from the published copy. */
+  refreshed: number;
+  /** Left as they were: edited after their approval, or a field has no value. */
+  edited: number;
+  unfilled: number;
+  note: string | null;
+};
+
+/**
+ * The contacts waiting to be added must carry the copy their campaign holds (matchesGroup holds
+ * back any that differ): writes their emails again from the published copy. Only called when
+ * Instantly holds that copy (after a push that read back, or a check that found it identical), and
+ * only does anything once the client has confirmed that copy.
+ */
+async function refreshWaitingContacts(supabase: ServiceClient, clientId: string, copy: Pick<CopySyncState, "version" | "status">): Promise<ContactRefresh> {
+  // Their approval is the client's confirmation of the copy: an unconfirmed version doesn't reach
+  // them. Until it is confirmed they keep the old text and are held back when leads are added.
+  if (copy.status !== "confirmed") {
+    return { refreshed: 0, edited: 0, unfilled: 0, note: `The client hasn't confirmed v${copy.version}, so the contacts waiting to be added keep their old emails and won't be added. Check again once it is confirmed.` };
+  }
+  const [messages, groups] = await Promise.all([loadOutreachMessages(supabase, clientId), loadGroupCopy(supabase, clientId)]);
+  if (!messages.ok) return { refreshed: 0, edited: 0, unfilled: 0, note: `The waiting contacts' emails weren't updated: ${messages.error}` };
+  const plan = refreshPlan(messages.value, groups);
+  let refreshed = 0;
+  for (let i = 0; i < plan.rows.length; i += 300) {
+    const { data, error } = await supabase.rpc("outreach_refresh_emails", { p_client: clientId, p_rows: plan.rows.slice(i, i + 300), p_approved_by: `client confirmation (copy v${copy.version})` });
+    if (error) return { refreshed, edited: plan.edited, unfilled: plan.unfilled, note: `The waiting contacts' emails weren't all updated (${refreshed} of ${plan.rows.length}): ${error.message}. Check again to finish.` };
+    refreshed += typeof data === "number" ? data : 0;
+  }
+  return { refreshed, edited: plan.edited, unfilled: plan.unfilled, note: null };
+}
+
+/**
+ * A check, stored as the client's latest known state. `refresh` (the admin's own check, not the
+ * daily one): when Instantly is identical to the published copy, the waiting contacts are brought
+ * to that copy too (they can be behind after an import: Instantly already had the text, so no push ran).
+ */
+export async function checkCopySync(
+  supabase: ServiceClient,
+  clientId: string,
+  actor: string | null,
+  options: { refresh?: boolean } = {},
+): Promise<Result<{ state: CopySyncState; note: string | null; contacts: ContactRefresh | null }>> {
   const state = await readCopySync(supabase, clientId);
   if (!state.ok) return state;
-  const note = await log(supabase, clientId, "check", actor, state.value, { state: state.value });
-  return { ok: true, value: { state: state.value, note } };
+  const contacts = options.refresh && state.value.identical ? await refreshWaitingContacts(supabase, clientId, state.value) : null;
+  const note = await log(supabase, clientId, "check", actor, state.value, { state: state.value, ...(contacts ? { contacts } : {}) });
+  return { ok: true, value: { state: state.value, note: [note, contacts?.note].filter(Boolean).join(" ") || null, contacts } };
 }
 
 export type CopySyncRecord = { kind: "check" | "push"; at: string; actor: string | null; state: CopySyncState };
@@ -101,15 +144,10 @@ export async function lastCopySync(supabase: ServiceClient, clientId: string): P
   return { kind: data.kind === "push" ? "push" : "check", at: String(data.created_at), actor: data.actor ? String(data.actor) : null, state };
 }
 
-export type CopyPushOutcome = {
+export type CopyPushOutcome = ContactRefresh & {
   /** Instantly read back after the write. */
   state: CopySyncState;
   written: string[];
-  /** Contacts not yet in Instantly whose emails were written again from the new copy. */
-  refreshed: number;
-  /** Left as they were: edited after their approval, or a field has no value. */
-  edited: number;
-  unfilled: number;
   notes: string[];
 };
 
@@ -125,41 +163,38 @@ export async function pushCopyToInstantly(supabase: ServiceClient, clientId: str
   if (before.value.token !== token) return { ok: false, error: "The copy changed since this preview was made. Check again, then push." };
   if (!before.value.campaigns.some((c) => c.campaignId)) return { ok: false, error: "This client has no Instantly campaign yet. Campaigns are created with the current text on Go Live." };
   if (before.value.unread > 0) return { ok: false, error: "A campaign couldn't be read in Instantly, so what the push would replace isn't known. Check again." };
+  // What Instantly holds now is recorded BEFORE anything is written: without that record there is no push.
+  const started = await supabase
+    .from("copy_sync_log")
+    .insert({ client_id: clientId, kind: "push", actor, result: { pending: true, before: before.value }, copy_version: before.value.version, identical: null, differing: before.value.differing })
+    .select("id")
+    .single();
+  if (started.error || !started.data) {
+    return { ok: false, error: `Nothing was written: Instantly's current emails couldn't be recorded first (${started.error?.message ?? "no row"}). Is supabase/copy_sync.sql applied?` };
+  }
+  const finish = async (state: LogState, result: Record<string, unknown>) => {
+    const { error } = await supabase.from("copy_sync_log").update({ result: { before: before.value, ...result }, ...logValues(state) }).eq("id", started.data.id);
+    return error ? `The record of this push wasn't completed (${error.message}).` : null;
+  };
   const wrote = await writeGroupSequences(supabase, clientId);
   const notes: string[] = [];
   if (!wrote.ok) {
     // Some campaigns may already hold the new text: record what Instantly has now.
     const now = await readCopySync(supabase, clientId);
-    await log(supabase, clientId, "push", actor, now.ok ? now.value : null, { error: wrote.error, before: before.value, ...(now.ok ? { state: now.value } : {}) });
+    await finish(now.ok ? now.value : null, { error: wrote.error, ...(now.ok ? { state: now.value } : {}) });
     return wrote;
   }
   const after = await readCopySync(supabase, clientId);
   if (!after.ok) {
-    await log(supabase, clientId, "push", actor, null, { written: wrote.value.updated, before: before.value, error: `read back failed: ${after.error}` });
+    await finish(null, { written: wrote.value.updated, error: `read back failed: ${after.error}` });
     return { ok: false, error: `The text was written (${wrote.value.updated.map((b) => BUCKET_LABEL[b]).join(", ")}), but Instantly couldn't be read back: ${after.error} Check again.` };
   }
   // Contacts waiting to be added must match the copy their campaign now holds.
-  let refreshed = 0;
-  let edited = 0;
-  let unfilled = 0;
-  const [messages, groups] = await Promise.all([loadOutreachMessages(supabase, clientId), loadGroupCopy(supabase, clientId)]);
-  if (!messages.ok) notes.push(`The waiting contacts' emails weren't updated: ${messages.error}`);
-  else {
-    const plan = refreshPlan(messages.value, groups);
-    edited = plan.edited;
-    unfilled = plan.unfilled;
-    for (let i = 0; i < plan.rows.length; i += 300) {
-      const { data, error } = await supabase.rpc("outreach_refresh_emails", { p_client: clientId, p_rows: plan.rows.slice(i, i + 300) });
-      if (error) {
-        notes.push(`The waiting contacts' emails weren't all updated (${refreshed} of ${plan.rows.length}): ${error.message}. Push again to finish.`);
-        break;
-      }
-      refreshed += typeof data === "number" ? data : 0;
-    }
-  }
-  const saved = await log(supabase, clientId, "push", actor, after.value, { written: wrote.value.updated, refreshed, edited, unfilled, before: before.value, state: after.value });
+  const contacts: ContactRefresh = after.value.identical ? await refreshWaitingContacts(supabase, clientId, after.value) : { refreshed: 0, edited: 0, unfilled: 0, note: "Instantly doesn't hold the copy exactly yet, so the waiting contacts were left as they are." };
+  if (contacts.note) notes.push(contacts.note);
+  const saved = await finish(after.value, { written: wrote.value.updated, contacts, state: after.value });
   if (saved) notes.push(saved);
-  return { ok: true, value: { state: after.value, written: wrote.value.updated.map((b) => BUCKET_LABEL[b]), refreshed, edited, unfilled, notes } };
+  return { ok: true, value: { ...contacts, state: after.value, written: wrote.value.updated.map((b) => BUCKET_LABEL[b]), notes } };
 }
 
 /**

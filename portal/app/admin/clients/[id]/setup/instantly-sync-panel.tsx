@@ -56,6 +56,7 @@ export function InstantlySyncPanel({
     setState(r.state);
     setFresh(true);
     if (r.note) setMessage({ kind: "error", text: r.note });
+    else if (r.contacts && r.contacts.refreshed > 0) setMessage({ kind: "ok", text: `${r.contacts.refreshed} waiting ${r.contacts.refreshed === 1 ? "contact was" : "contacts were"} brought to this copy.` });
   }
 
   async function push() {
@@ -80,7 +81,7 @@ export function InstantlySyncPanel({
     const text = [
       `Written to Instantly: ${o.written.join(", ") || "nothing"}.`,
       o.state.identical ? "Read back: identical." : `Read back: ${syncHeadline(o.state)}.`,
-      `${o.refreshed} waiting ${o.refreshed === 1 ? "contact" : "contacts"} updated to the new copy${left ? `; ${left} left as they were (edited by hand, or a field has no value)` : ""}.`,
+      o.note ? "" : `${o.refreshed} waiting ${o.refreshed === 1 ? "contact" : "contacts"} updated to the new copy${left ? `; ${left} left as they were (edited by hand, or a field has no value)` : ""}.`,
       ...o.notes,
     ].join(" ");
     setMessage({ kind: o.state.identical && o.notes.length === 0 ? "ok" : "error", text });
@@ -122,7 +123,7 @@ export function InstantlySyncPanel({
       {version > 0 && status && status !== "confirmed" ? <p className="mt-xs text-body-sm text-warning">The client hasn&apos;t confirmed v{version} yet.</p> : null}
 
       <div className="mt-md flex flex-wrap gap-sm">
-        <button type="button" className={flowButton} disabled={busy !== null || version === 0} onClick={() => void check()}>
+        <button type="button" className={flowButton} disabled={busy !== null || version === 0} onClick={() => void check()} title="Reads Instantly and compares. Changes nothing in Instantly. When it is identical to a version the client confirmed, the contacts waiting to be added are brought to that version.">
           {busy === "check" ? "Reading Instantly…" : "Check Against Instantly"}
         </button>
         <button

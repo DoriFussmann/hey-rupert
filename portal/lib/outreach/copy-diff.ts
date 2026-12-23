@@ -4,7 +4,7 @@
 // look. Pure; read-only toward Instantly (nothing here writes anywhere).
 
 import { copyLinks, copyWords, type CopyStep } from "./readiness.ts";
-import { comparableEmailHtml } from "./email-html.ts";
+import { comparableEmailHtml, emailHtmlLoss } from "./email-html.ts";
 
 // ---------------------------------------------------------------------------
 // Reading an email body as text
@@ -82,7 +82,9 @@ export const isWarning = (l: CopyLabel) => !INFO_LABELS.includes(l);
 export type CopyFooter = { optOutLine: string; postalAddress: string };
 
 /** Whether two bodies are the same email, formatting and spacing included, whatever wrote the HTML. */
-export const sameEmailBody = (a: string, b: string) => comparableEmailHtml(a) === comparableEmailHtml(b);
+export const sameEmailBody = (a: string, b: string) =>
+  // A body with something the comparison can't see (an image, a heading, colours) is never called identical.
+  a === b || (emailHtmlLoss(a).length === 0 && emailHtmlLoss(b).length === 0 && comparableEmailHtml(a) === comparableEmailHtml(b));
 
 /** Words without the variables and without any web address (those are compared on their own). */
 const plainWords = (text: string) => copyWords(text.replace(/\{\{[^{}]*\}\}/g, " ").replace(/https?:\/\/[^\s<>"']+/gi, " ").replace(/\bhref\s*=\s*("[^"]*"|'[^']*')/gi, ""));
@@ -96,7 +98,8 @@ const without = (words: string, piece: string) => {
 /** One Instantly variant against Rupert's email. Most specific first; several can apply. */
 function classifyVariant(mine: CopyStep, theirs: CopyStep, footer: CopyFooter): CopyLabel[] {
   const labels: CopyLabel[] = [];
-  if (copyWords(mine.subject) !== copyWords(theirs.subject)) labels.push("Subject differs");
+  // Exactly: a missing space or a changed capital in a subject is a difference.
+  if (mine.subject.trim() !== theirs.subject.trim()) labels.push("Subject differs");
   let rw = plainWords(mine.body);
   let iw = plainWords(theirs.body);
   // The footer pieces Rupert writes: missing from Instantly's body is named, then left out of the text comparison.

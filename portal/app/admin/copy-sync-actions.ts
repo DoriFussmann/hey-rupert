@@ -4,7 +4,7 @@
 
 import { getAuthContext } from "@/lib/auth";
 import { isServiceRoleConfigured } from "@/lib/env";
-import { checkCopySync, importCopyFromInstantly, lastCopySync, pushCopyToInstantly, type CopyPushOutcome, type CopySyncRecord } from "@/lib/outreach/copy-sync-server";
+import { checkCopySync, importCopyFromInstantly, lastCopySync, pushCopyToInstantly, type ContactRefresh, type CopyPushOutcome, type CopySyncRecord } from "@/lib/outreach/copy-sync-server";
 import type { CopySyncState, ImportedCopy } from "@/lib/outreach/copy-sync";
 import { createServiceClient } from "@/lib/supabase/admin";
 
@@ -27,11 +27,11 @@ export async function lastCopySyncAction(clientId: string): Promise<Result<{ rec
   return { ok: true, record: await lastCopySync(access.supabase, clientId) };
 }
 
-/** Reads Instantly now and compares it with the published copy. Changes nothing in Instantly. */
-export async function checkCopySyncAction(clientId: string): Promise<Result<{ state: CopySyncState; note: string | null }>> {
+/** Reads Instantly now and compares it with the published copy. Changes nothing in Instantly. When identical, the waiting contacts are brought to that copy. */
+export async function checkCopySyncAction(clientId: string): Promise<Result<{ state: CopySyncState; note: string | null; contacts: ContactRefresh | null }>> {
   const access = await requireAdmin(clientId);
   if (!access.ok) return access;
-  const checked = await checkCopySync(access.supabase, clientId, access.actor);
+  const checked = await checkCopySync(access.supabase, clientId, access.actor, { refresh: true });
   return checked.ok ? { ok: true, ...checked.value } : checked;
 }
 

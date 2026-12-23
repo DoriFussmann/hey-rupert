@@ -18,11 +18,12 @@ create table if not exists public.copy_sync_log (
 create index if not exists copy_sync_log_client_idx on public.copy_sync_log (client_id, created_at desc);
 alter table public.copy_sync_log enable row level security;
 
--- 2) outreach_refresh_emails: after a push, the contacts not yet in Instantly get their emails
---    written again from the new copy, many rows a call. Only rows of the client that were never
---    pushed are touched; an approved row keeps its approval with the new text's hash.
+-- 2) outreach_refresh_emails: once Instantly holds the copy the client confirmed, the contacts not
+--    yet in Instantly get their emails written again from it, many rows a call. Only rows of the
+--    client that were never pushed are touched; an approved row keeps its approval with the new
+--    text's hash, and one approved by the client's confirmation names the version it now carries.
 --    p_rows: [{ "id": uuid, "emails": [...], "approved_hash": text }]
-create or replace function public.outreach_refresh_emails(p_client uuid, p_rows jsonb)
+create or replace function public.outreach_refresh_emails(p_client uuid, p_rows jsonb, p_approved_by text)
 returns integer
 language sql
 security invoker
@@ -34,16 +35,17 @@ as $$
   ), u as (
     update public.outreach_messages m
        set emails = r.emails,
-           approved_hash = case when m.status = 'approved' then r.approved_hash else m.approved_hash end
+           approved_hash = case when m.status = 'approved' then r.approved_hash else m.approved_hash end,
+           approved_by = case when m.status = 'approved' and m.approved_by like 'client confirmation (copy v%' then p_approved_by else m.approved_by end
       from r
      where m.id = r.id and m.client_id = p_client and m.pushed_at is null
     returning 1
   )
   select count(*)::integer from u;
 $$;
-revoke all on function public.outreach_refresh_emails(uuid, jsonb) from public, anon, authenticated;
-grant execute on function public.outreach_refresh_emails(uuid, jsonb) to service_role;
+revoke all on function public.outreach_refresh_emails(uuid, jsonb, text) from public, anon, authenticated;
+grant execute on function public.outreach_refresh_emails(uuid, jsonb, text) to service_role;
 
 -- Rollback:
--- drop function if exists public.outreach_refresh_emails(uuid, jsonb);
+-- drop function if exists public.outreach_refresh_emails(uuid, jsonb, text);
 -- drop table if exists public.copy_sync_log;
