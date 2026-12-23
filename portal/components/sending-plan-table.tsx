@@ -12,11 +12,16 @@ const STATUS: Record<PlanWeek["status"], string> = {
   planned: "Planned",
 };
 
-export function SendingPlanTable({ weeks, note }: { weeks: PlanWeek[]; note?: string }) {
+export function SendingPlanTable({ weeks, note, pause }: { weeks: PlanWeek[]; note?: string; /** Shown while the campaign is paused (planPauseNote). */ pause?: string | null }) {
   if (weeks.length === 0) return null;
   return (
     <div>
       {note ? <p className="max-w-prose text-body-sm text-secondary">{note}</p> : null}
+      {pause ? (
+        <p className="mt-sm max-w-prose rounded-card border px-md py-sm text-body-sm" style={{ backgroundColor: "#e6edf5", borderColor: "#b9cbde", color: "#1f3856" }}>
+          {pause}
+        </p>
+      ) : null}
       <div className="mt-sm overflow-x-auto">
         <table className="w-full min-w-[640px] border-collapse text-body-sm">
           <thead>

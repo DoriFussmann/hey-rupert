@@ -306,3 +306,49 @@ test("speed: a long plan with holds stays one pass (no walk per day)", () => {
   const per = (performance.now() - t0) / 20;
   assert.ok(per < 50, `sendingPlan with holds took ${per.toFixed(1)} ms`);
 });
+
+// A break (CEO, 2026-12-22): paused with a return day in the note ("Back Jan 4, 2027"). No day before
+// the return day is a Send Day, so no forecast shows sending during the break.
+const breakHolds = (now: number, backDay: string | null = "2027-01-04") =>
+  sendDayHolds({ now, settings: HELD, pausedAt: "2026-12-18T23:56:00Z", backDay, sentAt: sentEvery("2026-12-02", "2026-12-18"), complete: true });
+
+test("a break: no Send Day from today until the return day, then Send Days as usual", () => {
+  const holds = breakHolds(noon("2026-12-22"));
+  assert.equal(holds.pausedUntil, "2027-01-04");
+  assert.equal(holds.pausedFrom, "2026-12-18");
+  assert.equal(isSendDay("2026-12-18", holds), true, "the last day before the break sent");
+  for (const d of ["2026-12-21", "2026-12-22", "2026-12-23", "2026-12-28", "2026-12-31", "2027-01-01"]) assert.equal(isSendDay(d, holds), false, d);
+  assert.equal(isSendDay("2027-01-04", holds), true);
+  assert.equal(sendingDayFrom("2026-12-22", holds), "2027-01-04");
+  // 13 Send Days from Dec 2 to Dec 18: the 14th is the day back.
+  assert.equal(sendingDayNumber("2026-12-02", "2026-12-18", holds), 13);
+  assert.equal(nthSendingDay("2026-12-02", 14, holds), "2027-01-04");
+});
+
+test("a break: without a return day, or once it is reached, days are forecast as before", () => {
+  const noDate = breakHolds(noon("2026-12-22"), null);
+  assert.equal(noDate.pausedUntil, null);
+  assert.equal(isSendDay("2026-12-22", noDate), false, "today is held by the pause");
+  assert.equal(isSendDay("2026-12-23", noDate), true, "no date: forecast as a Send Day");
+  const reached = breakHolds(noon("2027-01-04"));
+  assert.equal(reached.pausedUntil, null, "the return day has come: the pause is an ordinary one (still held today until resumed)");
+  assert.equal(isSendDay("2027-01-05", reached), true);
+  const running = sendDayHolds({ now: noon("2026-12-22"), settings: HELD, backDay: "2027-01-04", sentAt: sentEvery("2026-12-02", "2026-12-21"), complete: true });
+  assert.equal(running.pausedUntil, null, "not paused: a return day means nothing");
+  assert.equal(isSendDay("2026-12-23", running), true);
+});
+
+test("a break: the sending plan has no week inside it and picks up on the return day", () => {
+  const holds = breakHolds(noon("2026-12-22"));
+  const plan = sendingPlan({ total: 400, settings: { ...HELD, full_pace_from: "2026-12-16" }, launchDay: "2026-12-02", today: "2026-12-22", followups: 2, holds });
+  const inBreak = (d: string) => d > "2026-12-18" && d < "2027-01-04";
+  for (const w of plan) assert.ok(!inBreak(w.start) && !inBreak(w.end), `week ${w.week} ${w.start} to ${w.end}`);
+  // Dec 2 to 18 is 13 Send Days: week 3 has 3 before the break and 2 after it.
+  assert.equal(plan[2].start, "2026-12-16");
+  assert.equal(plan[2].end, "2027-01-05");
+  assert.equal(plan[2].status, "current");
+  assert.equal(plan[3].start, "2027-01-06");
+  // Without the return day the same plan runs straight through the holidays (the bug).
+  const before = sendingPlan({ total: 400, settings: { ...HELD, full_pace_from: "2026-12-16" }, launchDay: "2026-12-02", today: "2026-12-22", followups: 2, holds: breakHolds(noon("2026-12-22"), null) });
+  assert.ok(before.some((w) => inBreak(w.end)));
+});

@@ -188,7 +188,7 @@ export default async function LiveCampaignPage({
         <DaySummaryCard summary={summary} dayLabel={day.label} live={day.to === data.today && sendingNow} isToday={day.to === data.today} />
       ) : null}
       {next ? (
-        <UpcomingDaysTable days={next.days} today={localDate(Date.now(), next.timezone)} paused={next.paused} />
+        <UpcomingDaysTable days={next.days} today={localDate(Date.now(), next.timezone)} paused={next.paused} backDay={next.backDay} />
       ) : null}
       {stopState?.running ? (
         <div className="mt-lg">

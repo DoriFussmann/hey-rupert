@@ -439,8 +439,11 @@ export const isPaceDay = (day: string) => !isWeekendDay(day) && !federalHolidayO
  *   with nothing sent (a pause, a stop, a technical failure) adds a day at 15 rather than ending the
  *   Soft Launch early.
  * - Today before the window closes, and future days: a day the client means to send, and today not
- *   held by a pause or stop now (or a holiday pause made for today). A pause can't be known for days
- *   after today: they are forecast as Send Days, and each is held as it arrives while the pause lasts.
+ *   held by a pause or stop now (or a holiday pause made for today). A pause with no return date
+ *   can't be known for days after today: they are forecast as Send Days, and each is held as it
+ *   arrives while the pause lasts. A pause WITH a return date (a break: "Back Jan 4" in the stop or
+ *   plan note, CEO 2026-12-22) holds every day before that date (`pausedUntil`), so no forecast
+ *   shows sending during the break.
  */
 export type SendDayHolds = {
   /** Today in the campaign's time zone. */
@@ -449,6 +452,12 @@ export type SendDayHolds = {
   windowClosed: boolean;
   /** Why today sends nothing (the campaign is paused or stopped, or holiday-paused for today), or null. */
   heldToday: string | null;
+  /** Paused now with a known return day: no day before it is a Send Day. Null or absent: not paused, or no date known. */
+  pausedUntil?: string | null;
+  /** The return day read from the notes while paused, reached or not (pausedUntil is set only while it is still ahead). */
+  pausedBack?: string | null;
+  /** The day the current pause began (campaign time zone), when paused. For follow-ups the pause has kept waiting. */
+  pausedFrom?: string | null;
   /** The client's honoured Weekly Readiness day choices (true sends, a holiday too; false is off). */
   choices: ReadonlyMap<string, boolean>;
   /** Days (campaign time zone) with at least one email sent. Null: unreadable, so no past day counts (never shorter at 15). */
@@ -466,6 +475,8 @@ export function sendDayHolds(input: {
   now: number;
   settings: Pick<LiveSettings, "timezone" | "to">;
   pausedAt?: string | null;
+  /** The day a paused campaign is due back (evening-email.ts returnDate, exact days only). Ignored when not paused or already reached. */
+  backDay?: string | null;
   holidayPausedAt?: string | null;
   choices?: ReadonlyMap<string, boolean> | null;
   sentAt: readonly string[] | null;
@@ -490,6 +501,9 @@ export function sendDayHolds(input: {
     today,
     windowClosed: clockIn(input.now, tz) >= input.settings.to,
     heldToday,
+    pausedUntil: input.pausedAt && input.backDay && input.backDay > today ? input.backDay : null,
+    pausedBack: input.pausedAt && input.backDay ? input.backDay : null,
+    pausedFrom: input.pausedAt ? localDate(input.pausedAt, tz) : null,
     choices: input.choices ?? new Map(),
     sent,
     sentThrough,
@@ -517,7 +531,29 @@ export function isSendDay(day: string, holds?: SendDayHolds | null): boolean {
     if (holds.sentThrough && day <= holds.sentThrough) return holds.sent.has(day);
     return true;
   }
+  if (heldByBreak(day, holds)) return false;
   return !(day === holds.today && holds.heldToday);
+}
+
+/** "Mon, Jan 4": a day as the break notes say it. */
+export const breakDayText = (day: string) =>
+  new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`));
+
+/**
+ * The line over a sending plan while the campaign is paused. A break with a return day: the plan's
+ * days start again from it. A pause with no day known: the plan can only assume the next weekday.
+ * Null: not paused.
+ */
+export function planPauseNote(holds?: SendDayHolds | null): string | null {
+  if (!holds?.pausedFrom) return null;
+  if (holds.pausedUntil) return `On a break: no emails go out until ${breakDayText(holds.pausedUntil)}. The plan picks up from that day, follow-ups first.`;
+  if (holds.pausedBack) return `Paused: sending was due to start again ${breakDayText(holds.pausedBack)} and picks up once the campaign is resumed. The weeks below assume the next weekday.`;
+  return "Paused, with no return day set: the weeks below assume sending starts again on the next weekday.";
+}
+
+/** Whether `day` (today or later) falls inside the current pause's known break: paused now, due back on a later day. */
+export function heldByBreak(day: string, holds?: SendDayHolds | null): boolean {
+  return Boolean(holds?.pausedUntil && day >= holds.today && day < holds.pausedUntil);
 }
 
 /**

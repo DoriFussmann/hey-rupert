@@ -71,6 +71,7 @@ import {
   pushChunking,
   SAME_DAY_SWAP_OVER_CAP,
   sameDaySwapOpen,
+  planPauseNote,
   sendingPlan,
   type LiveSettings,
   type SendDayHolds,
@@ -355,6 +356,8 @@ export type LiveState = {
   requested: { at: string; by: string | null } | null;
   /** Week by week: projected before launch, with the current week once live. */
   plan: PlanWeek[];
+  /** The line over the plan while the campaign is paused (live.ts planPauseNote). */
+  planPause?: string | null;
   /** The Launch Confirmation the client confirmed when approving the launch. */
   confirmation: { at: string; version: number | null; text: string } | null;
   /** The client's postal address, for the foot of the first email. */
@@ -442,6 +445,7 @@ export async function loadLiveState(
     followups: perContact - 1,
     holds,
   });
+  const planPause = planPauseNote(holds);
   const stepRead = await loadSetupStep(supabase, clientId, "go_live");
   const stepRow = stepRead.ok ? stepRead.row : null;
   const step =
@@ -510,6 +514,7 @@ export async function loadLiveState(
       },
       requested: r.launch_requested_at ? { at: r.launch_requested_at, by: r.launch_requested_by } : null,
       plan,
+      planPause,
       confirmation: confirmed.confirmation,
       postalAddress: confirmed.postalAddress,
     },
@@ -1843,7 +1848,7 @@ export async function loadUpcoming(
   clientId: string,
   /** The client's contact rows when the caller has just read them (one read for a whole page). */
   preloaded?: OutreachMessageView[],
-): Promise<Result<{ days: UpcomingDay[]; paused: boolean; timezone: string; left: number } | null>> {
+): Promise<Result<{ days: UpcomingDay[]; paused: boolean; /** Paused for a break, due back this day. */ backDay: string | null; timezone: string; left: number } | null>> {
   const [row, messages] = await Promise.all([
     loadLiveRow(supabase, clientId),
     preloaded ? Promise.resolve({ ok: true as const, value: preloaded }) : loadOutreachMessages(supabase, clientId),
@@ -1869,5 +1874,5 @@ export async function loadUpcoming(
     holds,
   });
   const left = messages.value.filter((m) => m.slot === "active" && !m.pushed_at && isApproved(m) && !m.fund_stopped_at).length;
-  return { ok: true, value: { days, paused: Boolean(r.paused_at), timezone: tz, left } };
+  return { ok: true, value: { days, paused: Boolean(r.paused_at), backDay: holds?.pausedUntil ?? null, timezone: tz, left } };
 }
