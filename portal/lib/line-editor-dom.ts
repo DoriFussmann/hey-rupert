@@ -192,3 +192,31 @@ export function paintFields(root: HTMLElement, allowed: readonly string[] | null
   }
   painted.set(root, ranges);
 }
+
+/**
+ * The same colours for an editor with formatting (lists, bold, links inside its lines): every text
+ * node is read by itself. A field typed across two text nodes is not coloured until they are one.
+ */
+export function paintFieldsDeep(root: HTMLElement, allowed: readonly string[] | null) {
+  const known = highlightOf(KNOWN);
+  const unknown = highlightOf(UNKNOWN);
+  if (!known || !unknown) return;
+  for (const range of painted.get(root) ?? []) {
+    known.delete(range);
+    unknown.delete(range);
+  }
+  painted.delete(root);
+  if (!allowed) return;
+  const ranges: Range[] = [];
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    for (const span of fieldSpans(node.textContent ?? "", allowed)) {
+      const range = document.createRange();
+      range.setStart(node, span.start);
+      range.setEnd(node, span.end);
+      (span.known ? known : unknown).add(range);
+      ranges.push(range);
+    }
+  }
+  painted.set(root, ranges);
+}

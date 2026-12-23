@@ -25,7 +25,7 @@ import {
 import { advanceStage } from "@/lib/kickoff";
 import { ensureContactGroups, loadCampaignState, loadGroupCopy, rebuildAfterCopyConfirmed } from "@/lib/outreach/campaign-server";
 import { groupCampaignName, groupEmails, groupLeadFor, groupSequenceSteps, matchesGroup } from "@/lib/outreach/group-campaign";
-import { asSourceBucket, BUCKET_LABEL, SOURCE_BUCKETS, type SourceBucket, type SourceGroupCopy } from "@/lib/outreach/source-copy";
+import { asSourceBucket, BUCKET_LABEL, footerSwitches, SOURCE_BUCKETS, type SourceBucket, type SourceGroupCopy } from "@/lib/outreach/source-copy";
 import { offDayFor } from "@/lib/outreach/holidays";
 import { loadDayChoices, loadSendDays } from "@/lib/outreach/sending-days-server";
 import { appPasswordFailure, checkAppPasswordForm, type AppPasswordInput, sameInbox } from "@/lib/outreach/inbox-connect";
@@ -198,7 +198,7 @@ async function forEachCampaign(ids: string[], call: (id: string) => Promise<{ ok
   return failed ? { ok: false, error: failed } : { ok: true };
 }
 
-async function loadLiveRow(supabase: ServiceClient, clientId: string): Promise<Result<LiveRow>> {
+export async function loadLiveRow(supabase: ServiceClient, clientId: string): Promise<Result<LiveRow>> {
   const { data, error } = await supabase.from("outreach_campaigns").select("*").eq("client_id", clientId).maybeSingle();
   if (error) return { ok: false, error: tableError(error.message, error.code) };
   const row = (data ?? {}) as Record<string, unknown>;
@@ -823,6 +823,22 @@ export async function saveLiveSettings(supabase: ServiceClient, clientId: string
 // ---------------------------------------------------------------------------
 // Pushing to Instantly
 
+/** The opt-out line and the postal address themselves, whatever the copy's footer switches say. */
+export async function footerTexts(supabase: ServiceClient, clientId: string): Promise<[string, string]> {
+  return Promise.all([optOutLine(supabase, clientId), postalAddressOf(supabase, clientId)]);
+}
+
+/**
+ * What goes under every campaign email: the opt-out line and the client's postal address. Copy by
+ * source can switch either off (its `footer`): that piece is then empty and nothing is added.
+ */
+export async function footerPieces(supabase: ServiceClient, clientId: string): Promise<[string, string]> {
+  const [optOut, postalAddress, grouped] = await Promise.all([optOutLine(supabase, clientId), postalAddressOf(supabase, clientId), loadSetupSteps(supabase, [clientId])]);
+  const copy = asEmailCopy((grouped.get(clientId) ?? []).find((item) => item.step === "email_copy")?.published);
+  const on = footerSwitches(copy.copy_version === 3 ? copy.by_source : null);
+  return [on.optOut ? optOut : "", on.address ? postalAddress : ""];
+}
+
 async function optOutLine(supabase: ServiceClient, clientId: string) {
   const grouped = await loadSetupSteps(supabase, [clientId]);
   const row = (grouped.get(clientId) ?? []).find((item) => item.step === "email_copy");
@@ -995,7 +1011,7 @@ async function pushBatchDetailed(
   if (routed.length === 0) return held.length ? fail(`Nothing added. Held back: ${held.slice(0, 5).join("; ")}.`) : { ok: true, pushed: 0 };
   // The weekly push's planned day per contact, in the order they were picked.
   const plannedDay = new Map(options.explicit ? routed.map((r, i) => [r.message.id, options.explicit!.days[i] ?? options.explicit!.days[options.explicit!.days.length - 1] ?? null] as const) : []);
-  const [optOut, postalAddress] = await Promise.all([optOutLine(supabase, clientId), postalAddressOf(supabase, clientId)]);
+  const [optOut, postalAddress] = await footerPieces(supabase, clientId);
   const ctx = {
     row: row.value,
     optOut,
@@ -1094,10 +1110,11 @@ async function campaignLeadEmails(campaignId: string): Promise<Result<Map<string
 
 /**
  * Creates the Instantly campaign of every copy group that doesn't have one yet, with the group's
- * real text and no leads, so the emails can be read in Instantly before anyone is added, and writes
- * the group's current text into the campaigns that already exist. A new campaign starts only if
- * the client is live and running (an empty running campaign sends nothing); otherwise it waits,
- * like the others, for Activate or Resume.
+ * real text and no leads, so the emails can be read in Instantly before anyone is added. A campaign
+ * that already exists is left as it is: its text is written only by the confirmed Push to Instantly
+ * (copy-sync-server.ts pushCopyToInstantly; CEO, 2026-12-22). A new campaign starts only if the
+ * client is live and running (an empty running campaign sends nothing); otherwise it waits, like
+ * the others, for Activate or Resume.
  */
 export async function ensureAllGroupCampaigns(supabase: ServiceClient, clientId: string): Promise<Result<{ created: string[]; updated: string[] }>> {
   if (!isInstantlyConfigured() || !process.env.INSTANTLY_WEBHOOK_SECRET) {
@@ -1117,13 +1134,12 @@ export async function ensureAllGroupCampaigns(supabase: ServiceClient, clientId:
     return Boolean(group && groupEmails(group).length > 0);
   });
   const missing = withCopy.filter((bucket) => !row.value.group_campaigns[bucket]);
-  const existing = withCopy.filter((bucket) => row.value.group_campaigns[bucket]);
-  if (withCopy.length === 0) return { ok: true, value: { created: [], updated: [] } };
-  if (missing.length > 0 && Object.keys(row.value.group_campaigns).length === 0) {
+  if (missing.length === 0) return { ok: true, value: { created: [], updated: [] } };
+  if (Object.keys(row.value.group_campaigns).length === 0) {
     const reachable = await checkWebhookReachable();
     if (!reachable.ok) return reachable;
   }
-  const [optOut, postalAddress] = await Promise.all([optOutLine(supabase, clientId), postalAddressOf(supabase, clientId)]);
+  const [optOut, postalAddress] = await footerPieces(supabase, clientId);
   const ctx = {
     row: row.value,
     optOut,
@@ -1135,31 +1151,56 @@ export async function ensureAllGroupCampaigns(supabase: ServiceClient, clientId:
     holds: await loadSendDays(supabase, clientId, row.value),
   };
   const created: string[] = [];
-  const updated: string[] = [];
-  const done = () => [created.length ? `created: ${created.join(", ")}` : "", updated.length ? `updated: ${updated.join(", ")}` : ""].filter(Boolean).join("; ");
-  for (const bucket of existing) {
-    // The same sequence a new campaign gets (campaignBody), written over the campaign's steps.
-    const body = campaignBody("", row.value.inbox_email, row.value.settings, {
-      testMode,
-      redirected: ctx.redirected,
-      steps: ctx.steps,
-      sequence: (delays, delayUnit) => groupSequenceSteps(groups.get(bucket)!, { optOutLine: optOut, postalAddress, delays, delayUnit }),
-    });
-    const result = await updateCampaign(row.value.group_campaigns[bucket]!.id, { sequences: body.sequences });
-    if (!result.ok) return { ok: false, error: `${BUCKET_LABEL[bucket]}: text not updated in Instantly: ${result.error}${done() ? ` (${done()})` : ""}` };
-    updated.push(BUCKET_LABEL[bucket]);
-  }
   for (const bucket of missing) {
     const made = await ensureGroupCampaign(supabase, clientId, bucket, { ...ctx, group: groups.get(bucket)! });
-    if (!made.ok) return { ok: false, error: `${made.error}${done() ? ` (${done()})` : ""}` };
+    if (!made.ok) return { ok: false, error: `${made.error}${created.length ? ` (created: ${created.join(", ")})` : ""}` };
     created.push(BUCKET_LABEL[bucket]);
   }
-  return { ok: true, value: { created, updated } };
+  return { ok: true, value: { created, updated: [] } };
+}
+
+/**
+ * Writes each copy group's sequence (the published copy, exactly as expectedGroupSequences gives
+ * it) over the steps of its existing Instantly campaign. The ONLY place a campaign's text is
+ * changed after it was created, and only called by the confirmed Push to Instantly
+ * (copy-sync-server.ts). Stops at the first campaign Instantly refuses and says which were written.
+ */
+export async function writeGroupSequences(supabase: ServiceClient, clientId: string): Promise<Result<{ updated: SourceBucket[] }>> {
+  if (!isInstantlyConfigured()) return { ok: false, error: "Sending isn't set up yet (INSTANTLY_API_KEY)." };
+  const [row, messages, testMode, groups] = await Promise.all([
+    loadLiveRow(supabase, clientId),
+    loadOutreachMessages(supabase, clientId),
+    isTestPilot(supabase, clientId),
+    loadGroupCopy(supabase, clientId),
+  ]);
+  if (!row.ok) return row;
+  if (!messages.ok) return messages;
+  const [optOut, postalAddress] = await footerPieces(supabase, clientId);
+  const updated: SourceBucket[] = [];
+  for (const bucket of SOURCE_BUCKETS) {
+    const group = groups.get(bucket);
+    const campaign = row.value.group_campaigns[bucket];
+    if (!group || groupEmails(group).length === 0 || !campaign) continue;
+    // The same sequence a new campaign gets (campaignBody), written over the campaign's steps.
+    const body = campaignBody("", row.value.inbox_email ?? "", row.value.settings, {
+      testMode,
+      redirected: Boolean(row.value.settings.redirect_to_test_inbox),
+      steps: emailsPerContact(messages.value),
+      sequence: (delays, delayUnit) => groupSequenceSteps(group, { optOutLine: optOut, postalAddress, delays, delayUnit }),
+    });
+    const result = await updateCampaign(campaign.id, { sequences: body.sequences });
+    if (!result.ok) {
+      const done = updated.length ? ` Already written: ${updated.map((b) => BUCKET_LABEL[b]).join(", ")}.` : "";
+      return { ok: false, error: `${BUCKET_LABEL[bucket]}: Instantly did not take the text: ${result.error}${done}` };
+    }
+    updated.push(bucket);
+  }
+  return { ok: true, value: { updated } };
 }
 
 /**
  * Read-only, for Weekly Readiness: each copy group's sequence exactly as Rupert writes it to its
- * Instantly campaign (the same campaignBody and groupSequenceSteps as ensureAllGroupCampaigns,
+ * Instantly campaign (the same campaignBody and groupSequenceSteps as writeGroupSequences,
  * footer included), with the campaign it belongs to. Changes nothing, here or in Instantly.
  */
 export async function expectedGroupSequences(
@@ -1174,7 +1215,7 @@ export async function expectedGroupSequences(
   ]);
   if (!row.ok) return row;
   if (!messages.ok) return messages;
-  const [optOut, postalAddress] = await Promise.all([optOutLine(supabase, clientId), postalAddressOf(supabase, clientId)]);
+  const [optOut, postalAddress] = await footerPieces(supabase, clientId);
   const out: { bucket: SourceBucket; label: string; campaignId: string | null; steps: { subject: string; body: string }[]; footer: { optOutLine: string; postalAddress: string } }[] = [];
   for (const bucket of SOURCE_BUCKETS) {
     const group = groups.get(bucket);
@@ -1815,7 +1856,7 @@ export async function sendTest(supabase: ServiceClient, clientId: string, to: st
   const bucket = asSourceBucket(pick.bucket);
   const group = bucket ? groups.get(bucket) : undefined;
   if (!bucket || !group) return { ok: false, error: "The test needs the copy groups: rebuild the campaign first." };
-  const [optOut, postalAddress] = await Promise.all([optOutLine(supabase, clientId), postalAddressOf(supabase, clientId)]);
+  const [optOut, postalAddress] = await footerPieces(supabase, clientId);
   const name = `${groupCampaignName(await companyName(supabase, clientId), bucket, true)} · ${new Date().toISOString().slice(0, 16)}`;
   const created = await createCampaign(
     campaignBody(name, row.value.inbox_email, row.value.settings, {

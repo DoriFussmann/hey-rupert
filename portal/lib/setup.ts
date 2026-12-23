@@ -506,7 +506,12 @@ export function asInvestorSummaries(value: unknown): InvestorSummaries | undefin
   return { matching: raw.matching, landscape: ok(raw.landscape) ? raw.landscape : null, peers: ok(raw.peers) ? raw.peers : null };
 }
 
-export type CopyEmail = { subject: string; body: string };
+/**
+ * `html`: the body as Instantly's editor keeps it (lib/outreach/email-html.ts, canonical form), for
+ * copy written in the formatted editor. `body` is then its plain text, kept for the checks, the
+ * per-contact emails and every page that shows text. Absent: plain-text copy, as before.
+ */
+export type CopyEmail = { subject: string; body: string; html?: string };
 
 /**
  * Three emails per tier: the first email and two follow-ups. `tiers` has a

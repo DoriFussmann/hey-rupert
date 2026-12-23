@@ -18,9 +18,11 @@ import {
   BUCKET_LABEL,
   HOOK_FIELD,
   SOURCE_SEQUENCE_LABELS,
+  shownOptOutLine,
   sourceGroupKey,
   type SourceCopy,
 } from "@/lib/outreach/source-copy";
+import { EmailHtmlView } from "@/components/email-html-view";
 
 const tabClass = (active: boolean) =>
   `rounded-md px-md py-sm text-body-sm transition-colors duration-hover ${
@@ -325,10 +327,15 @@ export function SourceCopyReview({
                   <span className="text-muted">Subject: </span>
                   {email.subject.trim() ? <WithFields text={email.subject} /> : position > 0 ? "(same thread)" : "—"}
                 </p>
-                <div className="mt-sm whitespace-pre-wrap rounded-md bg-background px-md py-md font-sans text-body-sm text-body">
-                  <WithFields text={email.body} />
-                  {position === 0 && copy.opt_out_line ? `\n\n${copy.opt_out_line}` : ""}
-                </div>
+                {email.html ? (
+                  // Formatted copy: as the investor's mail client shows it.
+                  <EmailHtmlView html={email.html} footer={shownOptOutLine(copy)} className="mt-sm rounded-md bg-background px-md py-md" />
+                ) : (
+                  <div className="mt-sm whitespace-pre-wrap rounded-md bg-background px-md py-md font-sans text-body-sm text-body">
+                    <WithFields text={email.body} />
+                    {position === 0 && shownOptOutLine(copy) ? `\n\n${shownOptOutLine(copy)}` : ""}
+                  </div>
+                )}
                 {round
                   ? pointList(
                       position,

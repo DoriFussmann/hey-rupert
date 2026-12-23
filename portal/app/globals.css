@@ -183,6 +183,45 @@
   color: #c0392b;
 }
 
+/* An email body as a mail client shows Instantly's HTML (lib/outreach/email-html.ts): the editor,
+   the previews and the client's page all use this, so what is seen here is what is sent. The
+   browser's own list and link styles, which the reset above takes away, are put back. */
+.email-html {
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  color: #222222;
+  overflow-wrap: break-word;
+}
+.email-html ul,
+.email-html ol {
+  margin: 1em 0;
+  padding-left: 40px;
+}
+.email-html ul {
+  list-style: disc;
+}
+.email-html ol {
+  list-style: decimal;
+}
+.email-html a {
+  color: #1155cc;
+  text-decoration: underline;
+}
+.email-html b,
+.email-html strong {
+  font-weight: 700;
+}
+.email-html mark {
+  border-radius: 2px;
+  background-color: #e6edf5;
+  color: #1f3856;
+}
+.email-html mark[data-missing] {
+  background-color: transparent;
+  color: #b45309;
+}
+
 /* Launch approved (go-live-view.tsx, launch-done-row.tsx). The step cards
    morph into the three tiles through a view transition; these add the rest:
    checks drawing in one after another, a light sweep, a soft glow, and the

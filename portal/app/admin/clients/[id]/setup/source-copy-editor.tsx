@@ -2,7 +2,9 @@
 import { askConfirm } from "@/components/confirm-dialog";
 
 import { Fragment, useRef, useState } from "react";
-import { EmailBodyField } from "@/components/email-body-field";
+import { RichEmailField } from "@/components/rich-email-field";
+import { EmailHtmlView } from "@/components/email-html-view";
+import { emailHtmlToText, textLinesHtml } from "@/lib/outreach/email-html";
 import { ChevronDown } from "@/components/chevron";
 import type { CompanyInfo } from "@/lib/outreach/company-info";
 import { inputClass } from "@/app/admin/clients/[id]/setup/shared";
@@ -21,7 +23,9 @@ import {
   SOURCE_FIELD_LABEL,
   SOURCE_MAX_WORDS,
   SOURCE_SEQUENCE_LABELS,
+  footerSwitches,
   groupStatus,
+  shownOptOutLine,
   sourceEmailIssues,
   sourceGroupKey,
   sourceValues,
@@ -214,7 +218,7 @@ function GroupPreview({
       </div>
       <ol className="mt-sm space-y-md">
         {group.emails.map((email, position) => {
-          const out = previewFilled(email, values, position === 0 ? optOutLine : "");
+          const out = previewFilled(email, values, email.html ? "" : position === 0 ? optOutLine : "");
           const subject = out.subject.map((segment) => segment.text).join("").trim();
           return (
             <li key={position} className="rounded-md border border-border bg-surface px-md py-md">
@@ -223,9 +227,14 @@ function GroupPreview({
                 <span className="text-muted">Subject: </span>
                 {subject ? <Segments segments={out.subject} /> : position > 0 ? "(same thread)" : "—"}
               </p>
-              <div className="mt-sm whitespace-pre-wrap text-body-sm text-body">
-                {email.body.trim() ? <Segments segments={out.body} /> : <span className="text-muted">Not written yet.</span>}
-              </div>
+              {email.html ? (
+                // Formatted copy: exactly the HTML the push writes to Instantly, the fields filled in.
+                <EmailHtmlView html={email.html} values={values} missing={(field) => `[no ${field.replace(/_/g, " ")} on file]`} footer={optOutLine} className="mt-sm" />
+              ) : (
+                <div className="mt-sm whitespace-pre-wrap text-body-sm text-body">
+                  {email.body.trim() ? <Segments segments={out.body} /> : <span className="text-muted">Not written yet.</span>}
+                </div>
+              )}
             </li>
           );
         })}
@@ -244,7 +253,7 @@ function EmailEditor({
   email: CopyEmail;
   position: number;
   bucket: SourceBucket;
-  onChange: (field: "subject" | "body", value: string) => void;
+  onChange: (field: "subject" | "html", value: string) => void;
 }) {
   const subjectRef = useRef<HTMLInputElement>(null);
   const insertBody = useRef<((piece: string) => void) | null>(null);
@@ -309,10 +318,11 @@ function EmailEditor({
           aria-label={`${label} subject`}
         />
       ) : null}
-      <EmailBodyField
+      <RichEmailField
         className={inputClass}
-        value={email.body}
-        onChange={(value) => onChange("body", value)}
+        // Copy written before the formatted editor opens as its lines; it is stored as HTML from the first edit.
+        value={email.html ?? textLinesHtml(email.body)}
+        onChange={(value) => onChange("html", value)}
         placeholder="Body"
         label={`${label} body`}
         fields={fields}
@@ -359,13 +369,21 @@ export function SourceCopyEditor({
   const group = copy.groups[index];
   const key = group ? sourceGroupKey(group.bucket) : "";
 
-  function updateEmail(position: number, field: "subject" | "body", value: string) {
+  function updateEmail(position: number, field: "subject" | "html", value: string) {
+    // The body's text always follows from its HTML (the checks, the word count and each contact's emails read the text).
+    const edit = (email: CopyEmail): CopyEmail =>
+      field === "subject" ? { ...email, subject: value } : value ? { subject: email.subject, body: emailHtmlToText(value), html: value } : { subject: email.subject, body: "" };
     onChange({
       ...copy,
-      groups: copy.groups.map((item, i) =>
-        i === index ? { ...item, emails: item.emails.map((email, p) => (p === position ? { ...email, [field]: value } : email)) } : item,
-      ),
+      groups: copy.groups.map((item, i) => (i === index ? { ...item, emails: item.emails.map((email, p) => (p === position ? edit(email) : email)) } : item)),
     });
+  }
+
+  const footer = footerSwitches(copy);
+  function setFooter(next: { optOut: boolean; address: boolean }) {
+    const { footer: _old, ...rest } = copy;
+    void _old;
+    onChange(next.optOut && next.address ? rest : { ...rest, footer: { opt_out: next.optOut, address: next.address } });
   }
 
   async function copyFrom(source: SourceGroupCopy) {
@@ -454,7 +472,7 @@ export function SourceCopyEditor({
               <GroupPreview
                 key={group.bucket}
                 group={group}
-                optOutLine={copy.opt_out_line}
+                optOutLine={shownOptOutLine(copy)}
                 samples={workspace?.samples[group.bucket] ?? []}
               />
             ) : (
@@ -473,15 +491,26 @@ export function SourceCopyEditor({
           </div>
         ) : null}
 
-        <label className="mt-xl block border-t border-border pt-lg text-body-sm text-secondary">
-          Opt-out line (every email)
+        <div className="mt-xl border-t border-border pt-lg text-body-sm text-secondary">
+          <p className="text-heading">Added under every email</p>
+          <p className="mt-xs text-muted">With both off, an email goes out exactly as written above: nothing is added.</p>
+          <label className="mt-sm flex items-start gap-sm">
+            <input type="checkbox" className="mt-[3px]" checked={footer.optOut} onChange={(event) => setFooter({ ...footer, optOut: event.target.checked })} />
+            <span>The opt-out line</span>
+          </label>
           <input
             className={`${inputClass} mt-sm`}
             maxLength={300}
             value={copy.opt_out_line}
+            disabled={!footer.optOut}
+            aria-label="Opt-out line"
             onChange={(event) => onChange({ ...copy, opt_out_line: event.target.value })}
           />
-        </label>
+          <label className="mt-sm flex items-start gap-sm">
+            <input type="checkbox" className="mt-[3px]" checked={footer.address} onChange={(event) => setFooter({ ...footer, address: event.target.checked })} />
+            <span>The client&apos;s postal address (from the client&apos;s record)</span>
+          </label>
+        </div>
       </FlowPanel>
       <Narrative narrative={narrative} />
       {company.oneLiner || company.sections.length > 0 ? (

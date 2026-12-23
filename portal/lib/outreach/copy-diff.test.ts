@@ -38,7 +38,7 @@ test("missing address: Instantly's email 1 ends at the opt-out line (the product
   assert.deepEqual(labelsOf(both)[0], ["Missing address", "Missing footer line"]);
 });
 
-test("formatting differs (information): real list vs typed bullets; a different number of blank lines", () => {
+test("formatting differs (a difference since 2026-12-22): real list vs typed bullets; a different number of blank lines; bold", () => {
   const i = asInstantly();
   const list = i[0].variants[0].body.replace("<div>• $600K ARR</div><div>• 3x year on year</div>", "<ul><li>$600K ARR</li><li>3x year on year</li></ul>");
   assert.notEqual(list, i[0].variants[0].body, "fixture: the bullets were replaced");
@@ -71,16 +71,16 @@ test("missing in / extra in Instantly; every variant compared", () => {
 
 const email = (n: number, labels: EmailCompare["labels"]): EmailCompare => ({ n, labels, rupert: null, instantly: null });
 
-test("panel summary and client state: watch for any issue, ok for matches or formatting only", () => {
+test("panel summary and client state: watch for any difference, formatting included; ok only when identical", () => {
   const dex = [email(1, ["Missing address"]), email(2, ["Matches"]), email(1, ["Missing address"]), email(2, ["Matches"])];
   assert.equal(copySummary(dex), "2 emails differ: Missing address (2)");
   assert.equal(copyClientState(dex), "watch");
   assert.equal(copySummary([email(1, ["Matches"]), email(2, ["Matches"])]), "Matches");
   const fmt = [email(1, ["Formatting differs"]), email(2, ["Formatting differs"]), email(3, ["Formatting differs"])];
-  assert.equal(copySummary(fmt), "Formatting differs only (3)");
-  assert.equal(copyClientState(fmt), "ok");
+  assert.equal(copySummary(fmt), "3 emails differ: Formatting differs (3)");
+  assert.equal(copyClientState(fmt), "watch");
   assert.equal(copySummary([email(1, ["Subject differs", "Text differs"])]), "1 email differs: Subject differs (1), Text differs (1)");
-  // The step's cell: formatting alone stays ok, with a note; an issue is a watch naming it. Never red.
+  // The step's cell (unchanged): a result stored before formatting counted keeps its note; an issue is a watch naming it. Never red.
   const confirmed = { state: "ok" as const, value: "v3", detail: "Copy v3, confirmed by the client." };
   const ok = copyStepCell({ confirmed, campaigns: [{ label: "Market Fit", words: { state: "match", formatting: 2 } }] });
   assert.equal(ok.state, "ok");

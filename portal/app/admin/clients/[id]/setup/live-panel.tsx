@@ -580,23 +580,24 @@ export function LivePanel({ clientId }: { clientId: string }) {
                   ) : null}
                 </>
               )}
-              {state.inbox && state.groupCampaigns.length > 0 && state.instantlyReady ? (
+              {state.inbox && state.groupCampaigns.some((g) => !g.id) && state.instantlyReady ? (
                 <button
                   type="button"
                   className={`${secondaryButton} w-full`}
                   disabled={busy}
-                  title="Creates any missing campaign and writes the current copy into every group campaign. Adds no leads and sends nothing."
+                  title="Creates the campaigns that are missing, with the current copy. Adds no leads and sends nothing. A campaign that already exists is not changed: its text is written from Email Copy, Push to Instantly."
                   onClick={async () => {
-                    const missing = state.groupCampaigns.some((g) => !g.id);
-                    if (!(await askConfirm(`${missing ? "Create the missing Instantly campaigns and write" : "Write"} this client's current copy into every group campaign in Instantly? No leads are added and nothing is sent.`))) return;
+                    if (!(await askConfirm("Create the missing Instantly campaigns with this client's current copy? No leads are added and nothing is sent. Campaigns that already exist are not changed."))) return;
                     void run(() => createGroupCampaignsAction(clientId), (r) => {
-                      const { created = [], updated = [] } = r as { created?: string[]; updated?: string[] };
-                      return [created.length ? `Created: ${created.join(", ")}.` : "", updated.length ? `Text updated: ${updated.join(", ")}.` : ""].filter(Boolean).join(" ") + " No leads added.";
+                      const { created = [] } = r as { created?: string[] };
+                      return `${created.length ? `Created: ${created.join(", ")}.` : "Nothing was missing."} No leads added.`;
                     });
                   }}
                 >
-                  {state.groupCampaigns.some((g) => !g.id) ? "Create Campaigns in Instantly" : "Update Text in Instantly"}
+                  Create Campaigns in Instantly
                 </button>
+              ) : state.inbox && state.groupCampaigns.length > 0 && state.instantlyReady ? (
+                <p className="text-body-sm text-muted">The emails&apos; text is written to Instantly from Email Copy, Push to Instantly.</p>
               ) : null}
             </FlowPanel>
 
