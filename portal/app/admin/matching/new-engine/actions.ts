@@ -8,6 +8,7 @@ import {
   buildRun,
   confirmComparables,
   confirmDeals,
+  loadRun,
   proposeComparables,
   researchDeals,
   saveProfile,
@@ -52,7 +53,7 @@ export async function startRunAction(clientId: string): Promise<Out> {
   const a = await admin();
   if (!a.ok) return a;
   const r = await startRun(a.supabase, clientId, a.actor);
-  return r.ok ? done("Run started. Complete and confirm Step 1.") : r;
+  return r.ok ? done("Run started. Check the profile in Step 1.") : r;
 }
 
 export async function saveProfileAction(runId: string, json: string, confirm: boolean): Promise<Out> {
@@ -65,14 +66,18 @@ export async function saveProfileAction(runId: string, json: string, confirm: bo
     return { ok: false, error: "The profile is not valid JSON." };
   }
   const r = await saveProfile(a.supabase, runId, profile, a.actor, confirm);
-  return r.ok ? done(confirm ? "Step 1 confirmed." : "Profile saved.") : r;
+  return r.ok ? done(confirm ? "Profile confirmed." : "Profile saved as a draft. Step 1 is not confirmed yet.") : r;
 }
 
 export async function proposeComparablesAction(runId: string): Promise<Out> {
   const a = await admin();
   if (!a.ok) return a;
+  // A new proposal reopens Step 2; once Step 3's rounds are in the Funds Database the comparables are fixed for this run.
+  const run = await loadRun(a.supabase, runId);
+  if (!run.ok) return run;
+  if (run.value.steps["3"]?.status === "confirmed") return { ok: false, error: "Step 3 is confirmed, so this run's comparables are fixed. Start over to search again." };
   const r = await proposeComparables(a.supabase, runId, a.actor);
-  return r.ok ? done(`${r.value.length} comparables proposed. Review the tiers, then confirm.`) : r;
+  return r.ok ? done(`${r.value.length} comparables proposed. Review them, then confirm.`) : r;
 }
 
 export async function confirmComparablesAction(runId: string, json: string): Promise<Out> {
@@ -85,7 +90,7 @@ export async function confirmComparablesAction(runId: string, json: string): Pro
     return { ok: false, error: "The comparables are not valid JSON." };
   }
   const r = await confirmComparables(a.supabase, runId, list, a.actor);
-  return r.ok ? done(`Step 2 confirmed: ${r.value.inDatabase} in the database, ${r.value.new} new.`) : r;
+  return r.ok ? done(`Comparables confirmed: ${r.value.inDatabase} already in the database, ${r.value.new} new.`) : r;
 }
 
 export async function researchDealsAction(runId: string, limit: number): Promise<Out & { left?: number }> {
@@ -111,12 +116,30 @@ export async function confirmDealsAction(runId: string, json: string): Promise<O
     return { ok: false, error: "The deals are not valid JSON." };
   }
   const r = await confirmDeals(a.supabase, runId, deals, a.actor);
-  return r.ok ? done(`Step 3 confirmed: ${r.value.batches} deals staged${r.value.version ? `, published as v${r.value.version}` : ""}.${r.value.notes.length ? ` Notes: ${r.value.notes.slice(0, 5).join("; ")}` : ""}`) : r;
+  if (!r.ok) return r;
+  const notes = r.value.notes.length ? ` Notes: ${r.value.notes.slice(0, 5).join("; ")}${r.value.notes.length > 5 ? ` (and ${r.value.notes.length - 5} more)` : ""}` : "";
+  // Rounds were sent and none was added: the step stays open.
+  if (r.value.batches === 0 && deals.length > 0) {
+    revalidatePath(PATH);
+    return { ok: false, error: `None of the ${deals.length} rounds could be added, so Step 3 is still open. Fix or untick them, then confirm again.${notes}` };
+  }
+  // Rounds were staged but the publish did not go through: the step stays open, and confirming again retries it.
+  if (r.value.batches > 0 && !r.value.version) {
+    revalidatePath(PATH);
+    return { ok: false, error: `${r.value.batches} rounds were staged but not published, so Step 3 is still open. Press Confirm Rounds again to retry.${notes}` };
+  }
+  return done(r.value.batches ? `Rounds confirmed: ${r.value.batches} added to the Funds Database, published as v${r.value.version}.${notes}` : `Rounds confirmed: nothing new to add to the Funds Database.${notes}`);
 }
 
 export async function buildAction(runId: string): Promise<Out> {
   const a = await admin();
   if (!a.ok) return a;
+  // The list is built from the confirmed comparables' rounds: before Step 3 it would be empty or partial.
+  const run = await loadRun(a.supabase, runId);
+  if (!run.ok) return run;
+  for (const step of ["1", "2", "3"] as const) {
+    if (run.value.steps[step]?.status !== "confirmed") return { ok: false, error: `Confirm Step ${step} first.` };
+  }
   const r = await buildRun(a.supabase, runId, a.actor);
   return r.ok ? done(`List built: ${r.value.counts.onList} funds, ${r.value.counts.removedConflicts} removed for conflicts, ${r.value.plan.months.length} months planned.`) : r;
 }

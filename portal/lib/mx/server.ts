@@ -320,6 +320,7 @@ export async function researchDeals(
       if (tech.rounds.length) {
         researched.add(c.companyId);
         for (const round of tech.rounds) proposed.push({ companyKey: c.companyId, company: c.name, domain: meta?.domain ?? null, tier: c.tier, vertical: meta?.vertical ?? null, round });
+        await saveSteps(supabase, runId, { ...run.value.steps, "3": { status: "open", proposed, usd: spent, researched: Array.from(researched), boards } });
       }
       continue;
     }
@@ -403,7 +404,9 @@ export async function confirmDeals(supabase: ServiceClient, runId: string, deals
     const id = found.find((f) => !f.staged)?.id;
     if (id) await supabase.from("mx_comparables").update({ company_id: id }).eq("run_id", runId).eq("company_id", c.companyId);
   }
-  const confirmed = version !== null || batchIds.length === 0;
+  // Rounds were sent but none could be added (each one refused): the step stays open, so they can be fixed and confirmed again.
+  const noneAdded = deals.length > 0 && batchIds.length === 0;
+  const confirmed = !noneAdded && (version !== null || batchIds.length === 0);
   await save(confirmed ? { status: "confirmed", confirmedBy: actor, confirmedAt: new Date().toISOString(), publishedVersion: version } : { status: "open" });
   await log(supabase, runId, 3, confirmed ? "confirm" : "confirm_incomplete", { deals: deals.length, batches: batchIds.length, notes: notes.length }, actor, { notes, version });
   return { ok: true, value: { batches: batchIds.length, version, notes } };
