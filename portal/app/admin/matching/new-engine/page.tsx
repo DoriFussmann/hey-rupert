@@ -5,26 +5,32 @@ import { isServiceRoleConfigured } from "@/lib/env";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { engineFor, latestRun, type RunRow } from "@/lib/mx/server";
 import { missingRequired } from "@/lib/mx/profile";
-import { BuildButton, ChoiceButton, ComparablesStep, DealsStep, EngineControls, ProfileStep, SourcesControls } from "./controls";
+import { flow, type FlowStep } from "@/lib/mx/flow";
+import { BuildButton, ChoiceButton, ComparablesJson, EngineControls, FindComparables, ProfileJson, RunClientPicker, SourcesControls, StartRunButton } from "./controls";
 import { techeuState } from "@/lib/mx/sources/techeu-server";
 import { loadTaxonomy } from "@/lib/taxonomy/server";
 import { sectorLists } from "@/lib/fdb/matching";
 import { supabaseRpc } from "@/lib/fdb/server";
-import { ComparablesMap, ComparablesTable, DealsReview, ProfileForm } from "./review";
+import { ComparablesMap, ComparablesTable, DealsReview, ProfileForm, RoundsStep } from "./review";
 import type { ProposedComparable } from "@/lib/mx/research";
 import type { ProposedDeal } from "@/lib/mx/server";
 
 // The new matching engine, internal screens (Build Brief, section 4). Admin
 // only. Nothing here is shown to clients or sent: a client sees this engine's
 // list only once its flag is "new" (Phase 6, CEO yes).
+//
+// The screen is a guided flow of four steps (lib/mx/flow.ts): one is "now",
+// the ones before it are done and folded to a summary, the ones after it are
+// locked until it is confirmed.
 export const dynamic = "force-dynamic";
 // Steps 2 and 3 call the AI with web search.
 export const maxDuration = 300;
 
 type Params = Record<string, string | string[] | undefined>;
 const card = "rounded-card border border-border bg-surface p-lg";
-const th = "px-sm py-xs text-left text-caption uppercase tracking-wide text-secondary";
+const th = "px-sm py-xs text-left text-label uppercase text-secondary";
 const td = "px-sm py-xs align-top text-body-sm";
+const TIERS = ["Direct", "Adjacent", "Analog", "Up/downstream"];
 
 type CandidateRow = {
   firm_id: string;
@@ -43,16 +49,67 @@ type CandidateRow = {
   contact_status: string | null;
 };
 
-function StepHead({ n, title, state }: { n: string; title: string; state?: { status: string; confirmedBy?: string; confirmedAt?: string } }) {
+const when = (iso?: string | null) =>
+  iso ? new Date(iso).toLocaleString("en-US", { timeZone: "America/Los_Angeles", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
+
+/**
+ * A short signature of a value, for React keys: a form that starts from saved
+ * data is remounted whenever that data changes (another client, a new search,
+ * a save from the JSON editor), so it never shows or sends an earlier copy.
+ */
+function sig(value: unknown): string {
+  const text = JSON.stringify(value) ?? "";
+  let h = 0;
+  for (let i = 0; i < text.length; i += 1) h = (Math.imul(h, 31) + text.charCodeAt(i)) | 0;
+  return `${text.length}:${h}`;
+}
+
+const STATE_LABEL: Record<FlowStep["state"], string> = { done: "Done", now: "Do this now", locked: "Locked" };
+
+/** The four steps across the top: where the run is, at a glance. Each box jumps to its step. */
+function Progress({ steps }: { steps: FlowStep[] }) {
   return (
-    <div className="mb-md flex items-baseline justify-between">
-      <h2 className="text-h3 text-heading">Step {n} · {title}</h2>
-      <span className="text-body-sm text-secondary">
-        {state?.status === "confirmed" ? `Confirmed by ${state.confirmedBy} · ${state.confirmedAt?.slice(0, 16).replace("T", " ")}` : state ? "Open" : "Not started"}
-      </span>
-    </div>
+    <ol className="grid gap-sm sm:grid-cols-2 lg:grid-cols-4">
+      {steps.map((s) => (
+        <li key={s.id}>
+          <a
+            href={`#step-${s.id}`}
+            aria-current={s.state === "now" ? "step" : undefined}
+            className={`block h-full rounded-card border p-md ${s.state === "now" ? "border-primary bg-primary-tint" : "border-border bg-surface"} ${s.state === "locked" ? "opacity-60" : ""}`}
+          >
+            <span className={`text-label uppercase ${s.state === "done" ? "text-success" : s.state === "now" ? "text-primary" : "text-secondary"}`}>
+              Step {s.id} · {STATE_LABEL[s.state]}
+            </span>
+            <span className="mt-xs block text-body text-heading">{s.title}</span>
+            <span className="mt-xs block text-body-sm text-muted">{s.summary}</span>
+          </a>
+        </li>
+      ))}
+    </ol>
   );
 }
+
+/** One step's card: its number, what it is for, its state, and its content (none while locked). */
+function StepCard({ step, note, children }: { step: FlowStep; note?: string; children?: React.ReactNode }) {
+  return (
+    <section id={`step-${step.id}`} className={`${card} scroll-mt-lg ${step.state === "now" ? "border-primary" : ""} ${step.state === "locked" ? "opacity-70" : ""}`}>
+      <div className="flex flex-wrap items-baseline justify-between gap-sm">
+        <h2 className="text-h3 text-heading">Step {step.id} · {step.title}</h2>
+        <span className={`text-body-sm ${step.state === "done" ? "text-success" : step.state === "now" ? "text-primary" : "text-secondary"}`}>
+          {STATE_LABEL[step.state]}{note ? ` · ${note}` : ""}
+        </span>
+      </div>
+      <p className="mt-xs text-body-sm text-secondary">{step.purpose}</p>
+      {step.state === "locked" ? (
+        <p className="mt-md text-body-sm text-secondary">Opens when Step {step.id - 1} is confirmed.</p>
+      ) : (
+        <div className="mt-md">{children}</div>
+      )}
+    </section>
+  );
+}
+
+const fold = "cursor-pointer text-body-sm text-secondary underline";
 
 export default async function NewEnginePage({ searchParams }: { searchParams: Params }) {
   await requireAdmin();
@@ -60,7 +117,8 @@ export default async function NewEnginePage({ searchParams }: { searchParams: Pa
   const supabase = createServiceClient();
   const clientId = typeof searchParams.client === "string" ? searchParams.client : null;
   const { data: clients } = await supabase.from("clients").select("id, company_name").order("company_name");
-  const list = (clients ?? []) as { id: string; company_name: string | null }[];
+  const list = ((clients ?? []) as { id: string; company_name: string | null }[]).map((c) => ({ id: c.id, name: c.company_name ?? c.id }));
+  const clientName = list.find((c) => c.id === clientId)?.name ?? "this client";
 
   const tState = await techeuState(supabase).catch(() => null);
   const techeu = !tState
@@ -80,6 +138,9 @@ export default async function NewEnginePage({ searchParams }: { searchParams: Pa
   const candidates: CandidateRow[] = [];
   let months: { month: number; first: number; follow: number; w1: number; w2: number; w3: number }[] = [];
   const names = new Map<string, string>();
+  const contacts = new Map<string, string>();
+  let comparableIds: string[] = [];
+  let step3Notes: string[] = [];
   if (run) {
     for (let from = 0; ; from += 1000) {
       const { data } = await supabase.from("mx_candidates").select("*").eq("run_id", run.id).order("firm_id").range(from, from + 999);
@@ -91,6 +152,15 @@ export default async function NewEnginePage({ searchParams }: { searchParams: Pa
     for (let i = 0; i < ids.length; i += 500) {
       const { data: firms } = await supabase.from("fdb_firms").select("firm_id, firm_name").in("firm_id", ids.slice(i, i + 500));
       for (const f of (firms ?? []) as { firm_id: string; firm_name: string }[]) names.set(f.firm_id, f.firm_name);
+    }
+    // The chosen contact's name and title, in place of its ContactID.
+    const contactIds = candidates.map((c) => c.contact_id).filter((v): v is string => Boolean(v));
+    for (let i = 0; i < contactIds.length; i += 500) {
+      const { data: people } = await supabase.from("fdb_contacts").select("contact_id, first_name, last_name, title").in("contact_id", contactIds.slice(i, i + 500));
+      for (const p of (people ?? []) as { contact_id: string; first_name: string | null; last_name: string | null; title: string | null }[]) {
+        const name = [p.first_name, p.last_name].filter(Boolean).join(" ").trim();
+        if (name) contacts.set(p.contact_id, p.title ? `${name}, ${p.title}` : name);
+      }
     }
     const plan: { month: number; kind: string; wave: number }[] = [];
     for (let from = 0; ; from += 1000) {
@@ -110,9 +180,19 @@ export default async function NewEnginePage({ searchParams }: { searchParams: Pa
       byMonth.set(p.month, m);
     }
     months = Array.from(byMonth.values()).sort((a, b) => a.month - b.month);
+    const { data: compRows } = await supabase.from("mx_comparables").select("company_id").eq("run_id", run.id).eq("removed", false);
+    comparableIds = ((compRows ?? []) as { company_id: string }[]).map((c) => c.company_id);
+    // What Add a Deal said when Step 3 was confirmed (rounds skipped, firms linked): kept in the log, shown with the step.
+    if (run.steps["3"]?.status === "confirmed") {
+      const { data: logRow } = await supabase.from("mx_log").select("detail").eq("run_id", run.id).eq("step", 3).eq("action", "confirm").order("at", { ascending: false }).limit(1).maybeSingle<{ detail: { notes?: unknown } | null }>();
+      const raw = logRow?.detail?.notes;
+      if (Array.isArray(raw)) step3Notes = raw.filter((n): n is string => typeof n === "string");
+    }
   }
   const comps: ProposedComparable[] = run && Array.isArray(run.steps["2"]?.proposed) ? (run.steps["2"]!.proposed as ProposedComparable[]) : [];
-  const deals: ProposedDeal[] = run && Array.isArray(run.steps["3"]?.proposed) ? (run.steps["3"]!.proposed as ProposedDeal[]) : [];
+  const allDeals: ProposedDeal[] = run && Array.isArray(run.steps["3"]?.proposed) ? (run.steps["3"]!.proposed as ProposedDeal[]) : [];
+  // While Step 3 is open, only rounds of the comparables as they stand now: a company dropped in Step 2 after its research takes its rounds with it.
+  const deals = run?.steps["3"]?.status === "confirmed" ? allDeals : allDeals.filter((d) => comparableIds.includes(d.companyKey));
   const opts = run ? await reviewOptions(supabase) : null;
   const onList = candidates.filter((c) => c.rank);
   // Removed for a conflict = passed the filters and exclusions (bring back would put it on the list).
@@ -120,136 +200,325 @@ export default async function NewEnginePage({ searchParams }: { searchParams: Pa
   const filtered = candidates.filter((c) => !c.rank && !c.removed_by_client && !removed.includes(c));
   const byClient = candidates.filter((c) => c.removed_by_client);
 
+  const s1 = run?.steps["1"];
+  const s2 = run?.steps["2"];
+  const s3 = run?.steps["3"];
+  const researchedSet = new Set(s3?.researched ?? []);
+  // Once Step 3 is confirmed the comparables' "new:" keys have been replaced, so nothing is left by definition.
+  const left = s3?.status === "confirmed" ? 0 : comparableIds.filter((id) => !researchedSet.has(id)).length;
+  const missing = run ? missingRequired(run.profile) : [];
+  const f = run
+    ? flow({ steps: run.steps, missing, proposed: comps.length, comparables: comparableIds.length, left, rounds: deals.length, built: candidates.length > 0, onList: onList.length })
+    : null;
+  const step = (id: 1 | 2 | 3 | 4) => f!.steps[id - 1];
+  const spent = (s2?.usd ?? 0) + (s3?.usd ?? 0);
+  const p = run?.profile;
+  const tierCounts = [1, 2, 3, 4].map((t) => comps.filter((c) => c.tier === t).length);
+  const noContact = onList.filter((c) => c.contact_status === "no_contact").length;
+  const flagText = (c: CandidateRow) =>
+    [
+      c.conflict?.kind === "follower" ? "invested in a competitor (not as lead)" : c.conflict?.kind === "removed" ? "led / board at a competitor" : null,
+      ...c.flags.map((x) => (x === "mandate_mismatch" ? "mandate: check" : x.startsWith("unknown_") ? `${x.slice(8)} unknown` : x)),
+    ]
+      .filter(Boolean)
+      .join(", ");
+
   return (
     <div className="space-y-lg">
-      <PageHeader title="New Matching Engine" description="Internal screens for the rebuilt matching (shadow mode). Clients don't see this, and nothing here is sent." />
+      <PageHeader title="New Matching Engine" description="Builds a client's fund list in four steps. Internal only: the client doesn't see it and nothing is sent." />
+
       <div className={card}>
-        <form className="flex flex-wrap items-center gap-sm">
-          <select name="client" defaultValue={clientId ?? ""} className="rounded-md border border-border px-sm py-xs text-body-sm">
-            <option value="">Choose a client…</option>
-            {list.map((c) => (
-              <option key={c.id} value={c.id}>{c.company_name ?? c.id}</option>
-            ))}
-          </select>
-          <button className="rounded-md border border-border px-md py-xs text-body-sm">Open</button>
-          <Link href="/admin/matching" className="text-body-sm text-secondary underline">Current matching</Link>
-        </form>
-        {clientId && <div className="mt-md"><EngineControls clientId={clientId} engine={engine} /></div>}
-        <div className="mt-md"><SourcesControls techeu={techeu} /></div>
-        {error && <p className="mt-sm text-body-sm text-red-700">{error}</p>}
+        <div className="flex flex-wrap items-center justify-between gap-md">
+          <RunClientPicker clients={list} selectedId={clientId} />
+          <Link href={clientId ? `/admin/matching?client=${clientId}` : "/admin/matching"} className="text-body-sm text-secondary underline">Legacy matching</Link>
+        </div>
+        {error && <p className="mt-sm text-body-sm text-error">{error}</p>}
+        {!clientId && <p className="mt-md text-body-sm text-secondary">Choose a client to start a run or carry on with one.</p>}
+        {clientId && !run && !error && (
+          <div className="mt-md">
+            <p className="text-body-sm text-heading">No run yet for {clientName}.</p>
+            <p className="mt-xs max-w-prose text-body-sm text-secondary">
+              A run copies the client&apos;s current profile, then goes through four steps: confirm the profile, pick comparable companies, find who funded them, build the list. Steps 2 and 3 use AI research (a few dollars a run).
+            </p>
+            <div className="mt-md"><StartRunButton key={clientId} clientId={clientId} clientName={clientName} hasRun={false} /></div>
+          </div>
+        )}
+        {clientId && run && (
+          <div className="mt-md flex flex-wrap items-start justify-between gap-md">
+            <p className="text-body-sm text-secondary">
+              Run started {when(run.created_at)} PT · Funds Database v{run.fdb_version ?? "?"} · AI research so far ${spent.toFixed(2)}
+            </p>
+            <StartRunButton key={clientId} clientId={clientId} clientName={clientName} hasRun />
+          </div>
+        )}
+        <details className="mt-md">
+          <summary className={fold}>Settings and data sources</summary>
+          <div className="mt-sm space-y-md">
+            {clientId && <EngineControls key={clientId} clientId={clientId} engine={engine} />}
+            <SourcesControls techeu={techeu} />
+          </div>
+        </details>
       </div>
 
-      {run && (
-        <>
-          <div className={card}>
-            <StepHead n="1" title="Profile" state={run.steps["1"]} />
-            {missingRequired(run.profile).length > 0 && <p className="mb-sm text-body-sm text-red-700">Missing: {missingRequired(run.profile).join(", ")}</p>}
-            {opts ? (
-              <ProfileForm runId={run.id} initial={run.profile} confirmed={run.steps["1"]?.status === "confirmed"} {...opts} />
-            ) : (
-              <p className="text-body-sm text-red-700">The taxonomy lists could not be read; use the JSON below.</p>
-            )}
-            <details className="mt-md"><summary className="cursor-pointer text-body-sm text-secondary">Advanced: edit as JSON</summary>
-              <ProfileStep runId={run.id} json={JSON.stringify(run.profile, null, 2)} />
-            </details>
+      {run && f && p && (
+        // Keyed by the run: nothing typed for one client or run survives into another.
+        <div key={run.id} className="space-y-lg">
+          <Progress steps={f.steps} />
+
+          <div className="rounded-card border border-primary bg-primary-tint p-md" role="status">
+            <span className="text-label uppercase text-primary">{f.current ? `Do this next · Step ${f.current}` : "All four steps done"}</span>
+            <p className="mt-xs text-body text-heading">{f.next}</p>
+            {f.current && <a href={`#step-${f.current}`} className="mt-xs inline-block text-body-sm text-primary underline">Go to Step {f.current}</a>}
           </div>
 
-          <div className={card}>
-            <StepHead n="2" title="Comparables" state={run.steps["2"]} />
-            {comps.length > 0 && (
+          {/* Step 1 */}
+          <StepCard step={step(1)} note={s1?.status === "confirmed" ? `${s1.confirmedBy ?? ""} · ${when(s1.confirmedAt)}` : undefined}>
+            {(() => {
+              const body = (
+                <>
+                  {missing.length > 0 && <p className="mb-sm text-body-sm text-error">Missing: {missing.join(", ")}</p>}
+                  {opts ? (
+                    <ProfileForm key={sig(p)} runId={run.id} initial={p} confirmed={s1?.status === "confirmed"} {...opts} />
+                  ) : (
+                    <p className="text-body-sm text-error">The taxonomy lists could not be read; use the JSON below.</p>
+                  )}
+                  <details className="mt-md">
+                    <summary className={fold}>Advanced: edit as JSON</summary>
+                    <div className="mt-sm"><ProfileJson key={sig(p)} runId={run.id} json={JSON.stringify(p, null, 2)} /></div>
+                  </details>
+                </>
+              );
+              if (step(1).state !== "done") return body;
+              return (
+                <>
+                  <p className="text-body-sm text-heading">
+                    {[p.sector?.label, p.vertical?.label, p.stage?.label, p.markets.map((m) => m.label).join(", "), p.roundSize.text || "no round size", p.financing === "debt" ? "Debt" : "Equity"].filter(Boolean).join(" · ")}
+                  </p>
+                  <p className="mt-xs max-w-prose text-body-sm text-secondary">{p.description}</p>
+                  <p className="mt-xs text-body-sm text-muted">
+                    {p.competitors.length} competitors named · {p.namedFunds.length} funds named · {p.exclusions.existingInvestors.length + p.exclusions.noGo.length + p.exclusions.alreadyPitched.length} exclusions · {(p.mandates ?? []).length} Mandate Match boxes
+                  </p>
+                  <details className="mt-md">
+                    <summary className={fold}>Show or change the profile</summary>
+                    <div className="mt-md">{body}</div>
+                  </details>
+                </>
+              );
+            })()}
+          </StepCard>
+
+          {/* Step 2 */}
+          <StepCard step={step(2)} note={s2?.status === "confirmed" ? `${s2.confirmedBy ?? ""} · ${when(s2.confirmedAt)}` : undefined}>
+            {(() => {
+              if (comps.length === 0) return <FindComparables runId={run.id} hasProposal={false} />;
+              const fixed = s3?.status === "confirmed";
+              const body = (
+                <>
+                  <ComparablesTable key={sig(comps)} runId={run.id} initial={comps} verticals={opts?.verticals ?? []} confirmed={s2?.status === "confirmed"} fixed={fixed} />
+                  <details className="mt-lg">
+                    <summary className={fold}>Show as a map</summary>
+                    <div className="mt-md"><ComparablesMap client={p.company?.name ?? "Client"} comparables={comps} deals={deals} /></div>
+                  </details>
+                  {!fixed && (
+                    <details className="mt-md">
+                      <summary className={fold}>Not the right companies? Search again, or edit as JSON</summary>
+                      <div className="mt-sm space-y-md">
+                        <p className="text-body-sm text-secondary">A better search usually starts in Step 1: add one or two competitors, the niche and the buyer, then search again.</p>
+                        <FindComparables runId={run.id} hasProposal />
+                        <ComparablesJson key={sig(comps)} runId={run.id} json={JSON.stringify(comps, null, 2)} />
+                      </div>
+                    </details>
+                  )}
+                </>
+              );
+              if (step(2).state !== "done") return body;
+              return (
+                <>
+                  <p className="text-body-sm text-heading">{comps.length} comparables: {tierCounts.map((n, i) => `${TIERS[i]} ${n}`).join(" · ")}</p>
+                  <p className="mt-xs max-w-prose text-body-sm text-secondary">
+                    {comps.filter((c) => c.tier === 1).map((c) => c.name).slice(0, 8).join(", ")}
+                    {tierCounts[0] > 8 ? "…" : ""}
+                  </p>
+                  <details className="mt-md">
+                    <summary className={fold}>{fixed ? "Show the comparables" : "Show or change the comparables"}</summary>
+                    <div className="mt-md">{body}</div>
+                  </details>
+                </>
+              );
+            })()}
+          </StepCard>
+
+          {/* Step 3 */}
+          <StepCard step={step(3)} note={s3?.status === "confirmed" ? `${s3.confirmedBy ?? ""} · ${when(s3.confirmedAt)}` : undefined}>
+            {(() => {
+              const boards = s3?.boards ?? [];
+              const boardList = boards.length > 0 && (
+                <details className="mt-md">
+                  <summary className={fold}>Board seats at direct competitors, from public filings ({boards.filter((b) => b.seats.length).length} found in {boards.length} checked)</summary>
+                  <ul className="mt-sm space-y-xs text-body-sm">
+                    {boards.map((b) => (
+                      <li key={b.companyKey}>
+                        <span className="font-medium text-heading">{b.company}</span>:{" "}
+                        {b.note ?? (b.seats.length ? b.seats.map((seat) => `${seat.firmName} (${seat.person}, filed ${seat.filed})`).join("; ") : b.filing ? "no fund partner among its directors" : "no filing found")}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              );
+              if (step(3).state === "done") {
+                return (
+                  <>
+                    <p className="text-body-sm text-heading">
+                      {(s3?.batchIds ?? []).length} rounds added to the Funds Database{s3?.publishedVersion ? ` · published as v${s3.publishedVersion}` : ""}
+                    </p>
+                    {step3Notes.length > 0 && (
+                      <details className="mt-md">
+                        <summary className={fold}>What happened to each round ({step3Notes.length} notes)</summary>
+                        <ul className="mt-sm list-disc space-y-xs pl-lg text-body-sm text-secondary">
+                          {step3Notes.map((n, i) => <li key={i}>{n}</li>)}
+                        </ul>
+                      </details>
+                    )}
+                    {deals.length > 0 && (
+                      <details className="mt-md">
+                        <summary className={fold}>Show the rounds</summary>
+                        <div className="mt-md"><DealsReview key={sig(deals)} runId={run.id} initial={deals} confirmed left={0} /></div>
+                      </details>
+                    )}
+                    {boardList}
+                  </>
+                );
+              }
+              return (
+                <>
+                  <RoundsStep runId={run.id} total={comparableIds.length} left={left} deals={deals} />
+                  {boardList}
+                </>
+              );
+            })()}
+          </StepCard>
+
+          {/* Step 4 */}
+          <StepCard step={step(4)}>
+            <BuildButton runId={run.id} built={candidates.length > 0} />
+            {candidates.length > 0 && (
               <>
-                <ComparablesTable key={JSON.stringify(comps).length} runId={run.id} initial={comps} verticals={opts?.verticals ?? []} confirmed={run.steps["2"]?.status === "confirmed"} />
-                <h3 className="mt-lg text-body font-semibold text-heading">Map</h3>
-                <ComparablesMap client={run.profile.company?.name ?? "Client"} comparables={comps} deals={deals} />
-              </>
-            )}
-            <details className="mt-md" open={comps.length === 0}><summary className="cursor-pointer text-body-sm text-secondary">{comps.length ? "Propose again, or edit as JSON" : "Propose"}</summary>
-              <ComparablesStep runId={run.id} json={JSON.stringify(run.steps["2"]?.proposed ?? [], null, 2)} hasProposal={Array.isArray(run.steps["2"]?.proposed)} />
-            </details>
-          </div>
-
-          <div className={card}>
-            <StepHead n="3" title="The comparables' deals" state={run.steps["3"]} />
-            <DealsStep runId={run.id} json={JSON.stringify(run.steps["3"]?.proposed ?? [], null, 2)} hasProposal={Array.isArray(run.steps["3"]?.proposed)} />
-            {deals.length > 0 && <div className="mt-md"><DealsReview key={deals.length} runId={run.id} initial={deals} confirmed={run.steps["3"]?.status === "confirmed"} /></div>}
-            {(run.steps["3"]?.boards ?? []).length > 0 && (
-              <div className="mt-md">
-                <h3 className="text-body font-semibold text-heading">Board Seats at Direct Competitors (SEC Form D, UK Companies House)</h3>
-                <ul className="mt-xs space-y-xs text-body-sm">
-                  {(run.steps["3"]?.boards ?? []).map((b) => (
-                    <li key={b.companyKey}>
-                      <b>{b.company}</b>:{" "}
-                      {b.note ?? (b.seats.length ? b.seats.map((seat) => `${seat.firmName} (${seat.person}, filed ${seat.filed})`).join("; ") : b.filing ? "no fund partner among its directors" : "no filing found")}
-                    </li>
+                <div className="mt-lg grid gap-sm sm:grid-cols-3 lg:grid-cols-6">
+                  {(
+                    [
+                      ["On the list", onList.length],
+                      ["Wave 1", onList.filter((c) => c.wave === 1).length],
+                      ["Wave 2", onList.filter((c) => c.wave === 2).length],
+                      ["Wave 3", onList.filter((c) => c.wave !== 1 && c.wave !== 2).length],
+                      ["No contact yet", noContact],
+                      ["Left out", removed.length + filtered.length + byClient.length],
+                    ] as [string, number][]
+                  ).map(([label, n]) => (
+                    <div key={label} className="rounded-md border border-border p-sm">
+                      <div className="text-h3 text-heading">{n}</div>
+                      <div className="text-label uppercase text-secondary">{label}</div>
+                    </div>
                   ))}
-                </ul>
-              </div>
-            )}
-          </div>
-
-          <div className={card}>
-            <StepHead n="4–9" title="List, conflicts, siblings, co-investors, waves, plan" />
-            <BuildButton runId={run.id} />
-            {onList.length > 0 && (
-              <>
-                <p className="mt-md text-body-sm text-secondary">
-                  {onList.length} on the list · {onList.filter((c) => c.reasons.some((r) => r.startsWith("Mandate Match"))).length} by Mandate Match · {removed.length} removed for conflicts · {filtered.length} filtered out · {byClient.length} removed by the client · {onList.filter((c) => c.contact_status === "no_contact").length} with no contact
+                </div>
+                <p className="mt-sm max-w-prose text-body-sm text-secondary">
+                  Wave 1 is the strongest fifth of the list (plus any fund the client named), Wave 2 the next 30%, Wave 3 the rest. This is where the new engine stops for now: the list is not handed to copywriting or outreach, and the client can&apos;t see it.
                 </p>
-                <h3 className="mt-lg text-body font-semibold text-heading">The Plan, by Month</h3>
-                <table className="mt-sm w-full">
-                  <thead><tr><th className={th}>Month</th><th className={th}>First Emails</th><th className={th}>Follow-Ups</th><th className={th}>Wave 1</th><th className={th}>Second Wave</th><th className={th}>Third Wave</th></tr></thead>
-                  <tbody>
-                    {months.map((m) => (
-                      <tr key={m.month} className="border-t border-border"><td className={td}>{m.month}</td><td className={td}>{m.first}</td><td className={td}>{m.follow}</td><td className={td}>{m.w1}</td><td className={td}>{m.w2}</td><td className={td}>{m.w3}</td></tr>
-                    ))}
-                  </tbody>
-                </table>
-                <h3 className="mt-lg text-body font-semibold text-heading">The List</h3>
-                <table className="mt-sm w-full">
-                  <thead><tr><th className={th}>#</th><th className={th}>Fund</th><th className={th}>Score</th><th className={th}>Wave</th><th className={th}>Why</th><th className={th}>Flags</th><th className={th}>Contact</th><th className={th} /></tr></thead>
-                  <tbody>
-                    {onList.map((c) => (
-                      <tr key={c.firm_id} className="border-t border-border">
-                        <td className={td}>{c.rank}</td>
-                        <td className={td}>
-                          <Link className="underline" href={`/admin/fund-database/db/firm/${c.firm_id}`}>{names.get(c.firm_id) ?? c.firm_id}</Link>
-                          {c.client_named && <span className="ml-xs text-caption text-secondary">named by client</span>}
-                        </td>
-                        <td className={td}>{c.shown_score}</td>
-                        <td className={td}>{c.wave === 1 ? "1" : c.wave === 2 ? "Second" : "Third"}</td>
-                        <td className={td}>{c.reasons.join(" · ")}</td>
-                        <td className={td}>{[c.conflict?.kind === "follower" ? "follower" : c.conflict?.kind === "removed" ? "led / board at a competitor" : null, ...c.flags.map((f) => (f === "mandate_mismatch" ? "mandate: check" : f.replace("unknown_", "? ")))].filter(Boolean).join(", ")}</td>
-                        <td className={td}>{c.contact_status === "no_contact" ? "no contact" : c.contact_id}</td>
-                        <td className={td}>
-                          {c.brought_back ? <ChoiceButton runId={run!.id} firmId={c.firm_id} choice="undo_bring_back" label="undo bring back" /> : <ChoiceButton runId={run!.id} firmId={c.firm_id} choice="remove" label="remove" />}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                <h3 className="mt-lg text-body font-semibold text-heading">Removed for Conflicts</h3>
-                <table className="mt-sm w-full">
-                  <tbody>
-                    {removed.map((c) => (
-                      <tr key={c.firm_id} className="border-t border-border">
-                        <td className={td}>{names.get(c.firm_id) ?? c.firm_id}</td>
-                        <td className={td}>{c.reasons[0]}</td>
-                        <td className={td}><ChoiceButton runId={run!.id} firmId={c.firm_id} choice="bring_back" label="bring back" /></td>
-                      </tr>
-                    ))}
-                    {byClient.map((c) => (
-                      <tr key={c.firm_id} className="border-t border-border">
-                        <td className={td}>{names.get(c.firm_id) ?? c.firm_id}</td>
-                        <td className={td}>Removed by the client</td>
-                        <td className={td}><ChoiceButton runId={run!.id} firmId={c.firm_id} choice="undo_remove" label="put back" /></td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                {onList.length === 0 && (
+                  <p className="mt-sm text-body-sm text-error">
+                    No fund made the list. Usual causes: the comparables have no rounds with investors in the Funds Database, or the stage, market or round-size filters removed them all. See what was left out below, then widen the profile or the comparables.
+                  </p>
+                )}
+
+                {onList.length > 0 && (
+                  <>
+                    <h3 className="mt-lg text-body font-medium text-heading">The List</h3>
+                    <div className="overflow-x-auto">
+                      <table className="mt-sm w-full">
+                        <thead><tr><th className={th}>#</th><th className={th}>Fund</th><th className={th}>Score</th><th className={th}>Wave</th><th className={th}>Why It&apos;s Here</th><th className={th}>Check</th><th className={th}>Contact</th><th className={th} /></tr></thead>
+                        <tbody>
+                          {onList.map((c) => (
+                            <tr key={c.firm_id} className="border-t border-border">
+                              <td className={td}>{c.rank}</td>
+                              <td className={td}>
+                                <Link className="underline" href={`/admin/fund-database/db/firm/${c.firm_id}`}>{names.get(c.firm_id) ?? c.firm_id}</Link>
+                                {c.client_named && <span className="ml-xs text-body-sm text-muted">named by client</span>}
+                                {c.brought_back && <span className="ml-xs text-body-sm text-muted">brought back</span>}
+                              </td>
+                              <td className={td}>{c.shown_score}</td>
+                              <td className={td}>{c.wave === 1 ? "1" : c.wave === 2 ? "2" : "3"}</td>
+                              <td className={td}>{c.reasons.join(" · ")}</td>
+                              <td className={td}>{flagText(c)}</td>
+                              <td className={td}>{c.contact_status === "no_contact" ? <span className="text-warning">no contact</span> : (c.contact_id && contacts.get(c.contact_id)) ?? c.contact_id}</td>
+                              <td className={td}>
+                                {c.brought_back ? <ChoiceButton runId={run!.id} firmId={c.firm_id} choice="undo_bring_back" label="undo bring back" /> : <ChoiceButton runId={run!.id} firmId={c.firm_id} choice="remove" label="remove" />}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                )}
+
+                {months.length > 0 && (
+                  <details className="mt-lg">
+                    <summary className={fold}>The sending plan, by month ({months.length} {months.length === 1 ? "month" : "months"})</summary>
+                    <table className="mt-sm w-full">
+                      <thead><tr><th className={th}>Month</th><th className={th}>First Emails</th><th className={th}>Follow-Ups</th><th className={th}>Wave 1</th><th className={th}>Wave 2</th><th className={th}>Wave 3</th></tr></thead>
+                      <tbody>
+                        {months.map((m) => (
+                          <tr key={m.month} className="border-t border-border"><td className={td}>{m.month}</td><td className={td}>{m.first}</td><td className={td}>{m.follow}</td><td className={td}>{m.w1}</td><td className={td}>{m.w2}</td><td className={td}>{m.w3}</td></tr>
+                        ))}
+                      </tbody>
+                    </table>
+                    <p className="mt-xs text-body-sm text-muted">A plan only (weekdays, starting the next working day). Nothing is scheduled.</p>
+                  </details>
+                )}
+
+                {(removed.length > 0 || byClient.length > 0) && (
+                  <details className="mt-md" open={removed.length + byClient.length <= 10}>
+                    <summary className={fold}>Removed: conflicts ({removed.length}) and by hand ({byClient.length})</summary>
+                    <table className="mt-sm w-full">
+                      <tbody>
+                        {removed.map((c) => (
+                          <tr key={c.firm_id} className="border-t border-border">
+                            <td className={td}><Link className="underline" href={`/admin/fund-database/db/firm/${c.firm_id}`}>{names.get(c.firm_id) ?? c.firm_id}</Link></td>
+                            <td className={td}>{c.reasons[0] ?? "Led a round or sits on the board at a direct competitor"}</td>
+                            <td className={td}><ChoiceButton runId={run!.id} firmId={c.firm_id} choice="bring_back" label="bring back" /></td>
+                          </tr>
+                        ))}
+                        {byClient.map((c) => (
+                          <tr key={c.firm_id} className="border-t border-border">
+                            <td className={td}><Link className="underline" href={`/admin/fund-database/db/firm/${c.firm_id}`}>{names.get(c.firm_id) ?? c.firm_id}</Link></td>
+                            <td className={td}>Removed by hand</td>
+                            <td className={td}><ChoiceButton runId={run!.id} firmId={c.firm_id} choice="undo_remove" label="put back" /></td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </details>
+                )}
+
+                {filtered.length > 0 && (
+                  <details className="mt-md">
+                    <summary className={fold}>Filtered out ({filtered.length}): found, but failed a filter or an exclusion</summary>
+                    <table className="mt-sm w-full">
+                      <thead><tr><th className={th}>Fund</th><th className={th}>Left Out By</th></tr></thead>
+                      <tbody>
+                        {filtered.map((c) => (
+                          <tr key={c.firm_id} className="border-t border-border">
+                            <td className={td}><Link className="underline" href={`/admin/fund-database/db/firm/${c.firm_id}`}>{names.get(c.firm_id) ?? c.firm_id}</Link></td>
+                            <td className={td}>{c.excluded_by ?? c.reasons[0] ?? "not ranked"}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </details>
+                )}
               </>
             )}
-          </div>
-        </>
+          </StepCard>
+        </div>
       )}
     </div>
   );

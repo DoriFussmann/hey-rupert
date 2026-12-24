@@ -746,3 +746,10 @@ The entry above was a misread. CEO: remove the filter; "action is the proof". A 
 - **Ideas still waiting for a CEO go:** stop or resume a campaign from the Calendar with the return day as a field (package 4); the return-day nudge email; the client's own month on Live Campaign.
 - **Review (Opus) before merge:** found that a field typed for one client could be left in another client's boxes (the form is now keyed by month, client and read), a cap ignored when a campaign is restarted after the guard's run (the restart sets the limit first), follow-ups held by a cap forgotten the next day (they wait now), past caps not read, and an unreadable cap taken for "none". All fixed in the second commit; the rest are STATUS.md's known gaps.
 
+
+## 2026-12-24 — New engine screen: a guided flow of four steps
+- **Why:** the CEO ran Pikiner and could not tell whether it worked or what to press. It had worked: Step 2 was waiting for a confirm.
+- **Decision:** the screen shows four steps (the engine's 4–9 as one "List and Plan"), one main button each, later steps locked until the one before is confirmed, a "Do this next" line from `lib/mx/flow.ts`.
+- **Gates added:** Build needs steps 1–3 confirmed (it used to build an empty list); Find Again is refused once Step 3 is confirmed; Start Over and Confirm Rounds ask first; Step 3 stays open when none of the rounds sent could be added (it used to lock with nothing written).
+- **Removed:** the JSON editor for Step 3 (it could confirm a partial list with no question asked).
+- **Rejected:** a separate wizard page per step (more navigation, same information); disabling Confirm Rounds until every company is researched (one company that always fails would block the run, so it asks instead).

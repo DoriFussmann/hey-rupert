@@ -1,36 +1,23 @@
 "use client";
 /* eslint-disable @next/next/no-img-element -- small favicons from Google, not worth next/image config */
 
-import { useMemo, useState, useTransition } from "react";
+import { useMemo, useState } from "react";
+import { askConfirm } from "@/components/confirm-dialog";
 import { MANDATES, MANDATE_LABELS } from "@/lib/fdb/mandates";
 import type { RunProfile } from "@/lib/mx/profile";
 import type { ProposedComparable } from "@/lib/mx/research";
 import type { ProposedDeal } from "@/lib/mx/server";
 import { confirmComparablesAction, confirmDealsAction, saveProfileAction } from "./actions";
+import { btn, primary, ResearchRounds, useAction as useRun } from "./controls";
 
 // The new engine's review screens (steps 1–3): forms and tables in place of
 // raw JSON. What they send is the same shape the actions take.
 
 type Opt = { id: string; label: string; group?: string };
-type Out = { ok: true; message: string } | { ok: false; error: string };
 
-const btn = "rounded-md border border-border bg-surface px-md py-sm text-body-sm text-heading hover:bg-surface-muted disabled:opacity-50";
-const primary = "rounded-md bg-primary px-md py-sm text-body-sm text-surface disabled:opacity-50";
 const field = "w-full rounded-md border border-border bg-surface px-sm py-xs text-body-sm";
-const lab = "text-caption uppercase tracking-wide text-secondary";
+const lab = "text-label uppercase text-secondary";
 const TIERS: Record<number, string> = { 1: "Direct", 2: "Adjacent", 3: "Analog", 4: "Up/downstream" };
-
-function useRun() {
-  const [pending, start] = useTransition();
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const run = (fn: () => Promise<Out>) =>
-    start(async () => {
-      const r = await fn();
-      setMsg(r.ok ? { ok: true, text: r.message } : { ok: false, text: r.error });
-    });
-  const note = msg ? <p className={`mt-sm text-body-sm ${msg.ok ? "text-secondary" : "text-red-700"}`}>{msg.text}</p> : null;
-  return { pending, run, note };
-}
 
 const lines = (s: string) => s.split("\n").map((x) => x.trim()).filter(Boolean);
 
@@ -143,7 +130,7 @@ export function ProfileForm({
         <label className="block">
           <span className={lab}>Round size (blank = no cheque filter)</span>
           <input className={field} value={p.roundSize.text} onChange={(e) => set("roundSize", { text: e.target.value, gbp: p.roundSize.gbp })} />
-          <span className="text-caption text-secondary">Read as GBP when saved</span>
+          <span className="text-body-sm text-muted">Read as GBP when saved</span>
         </label>
         <label className="block">
           <span className={lab}>Needs a lead?</span>
@@ -180,9 +167,12 @@ export function ProfileForm({
           <textarea className={field} rows={6} value={p.exclusions.alreadyPitched.join("\n")} onChange={(e) => set("exclusions", { ...p.exclusions, alreadyPitched: lines(e.target.value) })} />
         </div>
       </details>
-      <div className="flex gap-sm">
-        <button className={btn} disabled={a.pending} onClick={() => save(false)}>Save</button>
-        <button className={primary} disabled={a.pending} onClick={() => save(true)}>{confirmed ? "Save and Keep Confirmed" : "Confirm Step 1"}</button>
+      <div className="flex flex-wrap items-center gap-sm">
+        {!confirmed && <button className={btn} disabled={a.pending} onClick={() => save(false)}>Save Draft</button>}
+        <button className={primary} disabled={a.pending} onClick={() => save(true)}>{a.pending ? "Saving…" : confirmed ? "Save Changes" : "Confirm Profile"}</button>
+        <span className="text-body-sm text-muted">
+          {confirmed ? "The profile stays confirmed. Rebuild the list in Step 4 for a change to show there." : "* required. Confirming opens Step 2."}
+        </span>
       </div>
       {a.note}
     </div>
@@ -207,7 +197,7 @@ function MandateBoxes({ ticked, suggestions, onChange }: { ticked: string[]; sug
             <input type="checkbox" className="mt-[3px]" checked={has(m.label)} onChange={(e) => toggle(m.label, e.target.checked)} />
             <span>
               {m.label}
-              {why(m.label) ? <span className="block text-caption text-secondary">Suggested: {why(m.label)}</span> : null}
+              {why(m.label) ? <span className="block text-body-sm text-muted">Suggested: {why(m.label)}</span> : null}
             </span>
           </label>
         ))}
@@ -231,7 +221,20 @@ function MandateBoxes({ ticked, suggestions, onChange }: { ticked: string[]; sug
 // ---------------------------------------------------------------------------
 // Step 2
 
-export function ComparablesTable({ runId, initial, verticals, confirmed }: { runId: string; initial: ProposedComparable[]; verticals: Opt[]; confirmed: boolean }) {
+export function ComparablesTable({
+  runId,
+  initial,
+  verticals,
+  confirmed,
+  fixed,
+}: {
+  runId: string;
+  initial: ProposedComparable[];
+  verticals: Opt[];
+  confirmed: boolean;
+  /** Step 3 is confirmed: the comparables can no longer change in this run. */
+  fixed: boolean;
+}) {
   const [rows, setRows] = useState(initial.map((c, i) => ({ ...c, key: `${i}`, keep: true })));
   const a = useRun();
   const upd = (key: string, patch: Partial<ProposedComparable & { keep: boolean }>) => setRows((r) => r.map((x) => (x.key === key ? { ...x, ...patch } : x)));
@@ -245,16 +248,20 @@ export function ComparablesTable({ runId, initial, verticals, confirmed }: { run
       ),
     );
   const missingVertical = kept.filter((r) => !r.vertical).length;
+  const unnamed = kept.filter((r) => !r.name.trim()).length;
   return (
     <div className="space-y-sm">
       <p className="text-body-sm text-secondary">
-        Keeping {kept.length}: {counts.map((n, i) => `${TIERS[i + 1]} ${n}`).join(" · ")}
-        {missingVertical ? ` · ${missingVertical} without a vertical (a new company needs one)` : ""}
+        Untick a company to leave it out. Tier says how close it is to the client: Direct = same product and buyer; Adjacent = same product or same buyer; Analog = same model in another market; Up/downstream = supplier or channel.
+      </p>
+      <p className="text-body-sm text-heading">
+        Keeping {kept.length} of {rows.length}: {counts.map((n, i) => `${TIERS[i + 1]} ${n}`).join(" · ")}
+        {missingVertical ? ` · ${missingVertical} without a vertical (a company new to the database needs one before Step 3 can add it)` : ""}
       </p>
       <div className="overflow-x-auto">
         <table className="w-full">
           <thead>
-            <tr className="text-left text-caption uppercase text-secondary">
+            <tr className="text-left text-label uppercase text-secondary">
               <th className="px-xs py-xs">Keep</th><th className="px-xs">Company</th><th className="px-xs">Tier</th><th className="px-xs">Vertical</th><th className="px-xs">Status</th><th className="px-xs">Why</th><th className="px-xs">From</th>
             </tr>
           </thead>
@@ -267,7 +274,7 @@ export function ComparablesTable({ runId, initial, verticals, confirmed }: { run
                     {r.domain && <img alt="" src={`https://www.google.com/s2/favicons?domain=${r.domain}&sz=32`} className="h-4 w-4" />}
                     <input className="w-40 rounded border border-border px-xs" value={r.name} onChange={(e) => upd(r.key, { name: e.target.value })} />
                   </div>
-                  <input className="mt-xs w-40 rounded border border-border px-xs text-caption" placeholder="website" value={r.domain ?? ""} onChange={(e) => upd(r.key, { domain: e.target.value || null })} />
+                  <input className="mt-xs w-40 rounded border border-border px-xs text-[12px]" placeholder="website" value={r.domain ?? ""} onChange={(e) => upd(r.key, { domain: e.target.value || null })} />
                 </td>
                 <td className="px-xs py-xs">
                   <select className="rounded border border-border" value={r.tier} onChange={(e) => upd(r.key, { tier: Number(e.target.value) as 1 | 2 | 3 | 4 })}>
@@ -285,16 +292,21 @@ export function ComparablesTable({ runId, initial, verticals, confirmed }: { run
                     <option value="active">Active</option><option value="acquired">Acquired</option><option value="shut_down">Shut down</option>
                   </select>
                 </td>
-                <td className="px-xs py-xs"><textarea className="w-72 rounded border border-border px-xs" rows={2} value={r.why} onChange={(e) => upd(r.key, { why: e.target.value })} /></td>
+                <td className="px-xs py-xs"><textarea className="w-80 rounded border border-border px-xs" rows={3} value={r.why} onChange={(e) => upd(r.key, { why: e.target.value })} /></td>
                 <td className="px-xs py-xs text-secondary">{r.source}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      <div className="flex gap-sm">
-        <button className={btn} onClick={() => setRows((r) => [...r, { name: "", domain: null, tier: 1, why: "", status: "active", source: "research", vertical: null, key: `n${r.length}`, keep: true }])}>Add a Company</button>
-        <button className={primary} disabled={a.pending || confirmed} onClick={confirm}>{confirmed ? "Step 2 Confirmed" : "Confirm Step 2"}</button>
+      {/* Stays in view while the table scrolls: the button that moves the run on is never below the fold. */}
+      <div className="sticky bottom-0 z-10 -mx-sm flex flex-wrap gap-sm border-t border-border bg-surface px-sm py-sm">
+        <button className={btn} disabled={fixed} onClick={() => setRows((r) => [...r, { name: "", domain: null, tier: 1, why: "", status: "active", source: "research", vertical: null, key: `n${r.length}`, keep: true }])}>Add a Company</button>
+        <button className={primary} disabled={a.pending || fixed || kept.length === 0 || unnamed > 0} onClick={confirm}>
+          {a.pending ? "Confirming… checking each company against the database" : fixed ? "Comparables Fixed for This Run" : confirmed ? `Save Changes (${kept.length} Comparables)` : `Confirm ${kept.length} Comparables`}
+        </button>
+        {unnamed > 0 && <span className="self-center text-body-sm text-error">Name the added company, or untick it.</span>}
+        {fixed && <span className="self-center text-body-sm text-muted">Step 3 is confirmed. Start over to change them.</span>}
       </div>
       {a.note}
     </div>
@@ -304,7 +316,21 @@ export function ComparablesTable({ runId, initial, verticals, confirmed }: { run
 // ---------------------------------------------------------------------------
 // Step 3
 
-export function DealsReview({ runId, initial, confirmed }: { runId: string; initial: ProposedDeal[]; confirmed: boolean }) {
+export function DealsReview({
+  runId,
+  initial,
+  confirmed,
+  left,
+  busy = false,
+}: {
+  runId: string;
+  initial: ProposedDeal[];
+  confirmed: boolean;
+  /** Comparables not researched yet. Confirming with some left skips them for this run. */
+  left: number;
+  /** Research is running: nothing can be confirmed until it stops (its rounds are still arriving). */
+  busy?: boolean;
+}) {
   const [keep, setKeep] = useState<boolean[]>(initial.map(() => true));
   const [deals, setDeals] = useState(initial);
   const a = useRun();
@@ -318,11 +344,24 @@ export function DealsReview({ runId, initial, confirmed }: { runId: string; init
   const toggleBoard = (i: number, j: number) =>
     setDeals((ds) => ds.map((d, k) => (k !== i ? d : { ...d, round: { ...d.round, investors: d.round.investors.map((inv, n) => (n === j ? { ...inv, boardSeat: !inv.boardSeat } : inv)) } })));
   const kept = deals.filter((_, i) => keep[i]);
+  const confirm = async () => {
+    const skipped = left > 0 ? `\n\n${left} ${left === 1 ? "company has" : "companies have"} not been researched. Confirming now leaves ${left === 1 ? "it" : "them"} out of this run.` : "";
+    const what = kept.length
+      ? `Add ${kept.length} ${kept.length === 1 ? "round" : "rounds"} to the Funds Database and publish a new version?\n\nThis can't be undone from this page, and Step 3 can't be changed afterwards.`
+      : "Confirm Step 3 with no rounds to add?\n\nNothing is written to the Funds Database. Step 3 can't be changed afterwards.";
+    if (!(await askConfirm(`${what}${skipped}`, { confirmLabel: kept.length ? "Add and Publish" : "Confirm" }))) return;
+    a.run(() => confirmDealsAction(runId, JSON.stringify(kept)));
+  };
   return (
     <div className="space-y-md">
-      <p className="text-body-sm text-secondary">
-        {kept.length} of {deals.length} rounds kept, across {byCompany.length} companies. Click an investor&apos;s L or B to mark a lead or a board seat.
-      </p>
+      {deals.length > 0 && (
+        <p className="text-body-sm text-secondary">
+          {kept.length} of {deals.length} rounds kept, across {byCompany.length} companies. Untick a round that looks wrong. On each investor, L marks the round&apos;s lead and B a board seat (dark = yes): a fund that led or sits on the board of a direct competitor is removed from the list as a conflict.
+        </p>
+      )}
+      {deals.length === 0 && !confirmed && left === 0 && (
+        <p className="text-body-sm text-secondary">The research found no new rounds for these companies. Confirm to carry on: the list is then built from the rounds already in the Funds Database.</p>
+      )}
       {byCompany.map(([company, idx]) => (
         <div key={company} className="rounded-md border border-border p-sm">
           <div className="text-body-sm font-semibold text-heading">
@@ -342,10 +381,10 @@ export function DealsReview({ runId, initial, confirmed }: { runId: string; init
                       <span className="text-secondary"> · {d.round.source}</span>
                       <span className="mt-xs flex flex-wrap gap-xs">
                         {d.round.investors.map((inv, j) => (
-                          <span key={j} className="rounded-full border border-border px-sm text-caption">
+                          <span key={j} className="rounded-full border border-border px-sm text-[12px]">
                             {inv.name}
-                            <button className={`ml-xs ${inv.lead ? "font-bold text-heading" : "text-secondary"}`} onClick={(e) => { e.preventDefault(); toggleLead(i, j); }}>L</button>
-                            <button className={`ml-xs ${inv.boardSeat ? "font-bold text-heading" : "text-secondary"}`} onClick={(e) => { e.preventDefault(); toggleBoard(i, j); }}>B</button>
+                            <button title={inv.lead ? "Lead: click to unmark" : "Mark as the lead"} aria-pressed={inv.lead} className={`ml-xs ${inv.lead ? "rounded bg-primary px-[3px] text-surface" : "text-secondary"}`} onClick={(e) => { e.preventDefault(); toggleLead(i, j); }}>L</button>
+                            <button title={inv.boardSeat ? "Board seat: click to unmark" : "Mark a board seat"} aria-pressed={inv.boardSeat} className={`ml-xs ${inv.boardSeat ? "rounded bg-primary px-[3px] text-surface" : "text-secondary"}`} onClick={(e) => { e.preventDefault(); toggleBoard(i, j); }}>B</button>
                           </span>
                         ))}
                       </span>
@@ -357,13 +396,38 @@ export function DealsReview({ runId, initial, confirmed }: { runId: string; init
           </ul>
         </div>
       ))}
-      <button className={primary} disabled={a.pending || confirmed || kept.length === 0} onClick={() => a.run(() => confirmDealsAction(runId, JSON.stringify(kept)))}>
-        {confirmed ? "Step 3 Confirmed" : `Confirm ${kept.length} Rounds and Publish`}
-      </button>
+      {!confirmed && (
+        <button className={left > 0 ? btn : primary} disabled={a.pending || busy} onClick={confirm}>
+          {a.pending ? "Adding to the Funds Database… up to a few minutes, keep this page open" : kept.length ? `Confirm ${kept.length} ${kept.length === 1 ? "Round" : "Rounds"}` : "Confirm: No Rounds to Add"}
+        </button>
+      )}
       {a.note}
     </div>
   );
 }
+
+/**
+ * Step 3 while it is open: the research button and the rounds found so far.
+ * One component, so the review knows when research is running: confirming
+ * then would send a list that is still growing.
+ */
+export function RoundsStep({ runId, total, left, deals }: { runId: string; total: number; left: number; deals: ProposedDeal[] }) {
+  const [running, setRunning] = useState(false);
+  return (
+    <>
+      <ResearchRounds runId={runId} total={total} left={left} onRunning={setRunning} />
+      {(deals.length > 0 || left === 0) && (
+        <div className="mt-lg">
+          {running && <p className="mb-sm text-body-sm text-muted">Rounds appear here as they are found. Review and confirm once the research stops; edits made now are not kept.</p>}
+          <DealsReview key={dealsKey(deals)} runId={runId} initial={deals} confirmed={false} left={left} busy={running} />
+        </div>
+      )}
+    </>
+  );
+}
+
+/** Changes whenever the proposed rounds do, so the review never shows an earlier list. */
+const dealsKey = (deals: ProposedDeal[]) => `${deals.length}:${deals.map((d) => `${d.companyKey}${d.round.date}${d.round.investors.length}`).join("|").length}`;
 
 // ---------------------------------------------------------------------------
 // The comparables map: the client in the middle, a ring per tier, logos; hover for rounds and investors.
@@ -392,7 +456,7 @@ export function ComparablesMap({ client, comparables, deals }: { client: string;
             </g>
           ))}
         </svg>
-        <div className="absolute flex h-16 w-16 items-center justify-center rounded-full bg-primary text-center text-caption text-surface" style={{ left: c - 32, top: c - 32 }}>{client}</div>
+        <div className="absolute flex h-16 w-16 items-center justify-center rounded-full bg-primary text-center text-[11px] leading-tight text-surface" style={{ left: c - 32, top: c - 32 }}>{client}</div>
         {placed.map((p) => (
           <button
             key={`${p.tier}-${p.name}`}
@@ -402,7 +466,7 @@ export function ComparablesMap({ client, comparables, deals }: { client: string;
             onMouseEnter={() => setHover(p.name)}
             onFocus={() => setHover(p.name)}
           >
-            {p.domain ? <img alt={p.name} src={`https://www.google.com/s2/favicons?domain=${p.domain}&sz=64`} className="h-5 w-5" /> : <span className="text-caption">{p.name.slice(0, 2)}</span>}
+            {p.domain ? <img alt={p.name} src={`https://www.google.com/s2/favicons?domain=${p.domain}&sz=64`} className="h-5 w-5" /> : <span className="text-[11px]">{p.name.slice(0, 2)}</span>}
           </button>
         ))}
       </div>
