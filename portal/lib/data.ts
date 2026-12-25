@@ -12,6 +12,7 @@ import {
   placeholderScopeOfWork,
 } from "@/lib/placeholders";
 import { viewerHasAccess } from "@/lib/match-only";
+import { packageOf } from "@/lib/package";
 import { DEFAULT_SERVICE_ORDER } from "@/lib/service-order";
 import type { IntakeInterview } from "@/lib/intake";
 import { asIntakeInterview } from "@/lib/intake-server";
@@ -169,6 +170,7 @@ function asClient(row: Record<string, unknown>): Client {
     emails_paused: row.emails_paused === true,
     is_test_pilot: row.is_test_pilot === true,
     is_match_only: row.is_match_only === true,
+    package: packageOf(row),
     is_match_sandbox: row.is_match_sandbox === true,
     live_at: row.live_at != null ? String(row.live_at) : null,
     last_activity_at: String(row.last_activity_at ?? createdAt),

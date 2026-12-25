@@ -3,7 +3,9 @@ import { askConfirm } from "@/components/confirm-dialog";
 
 import { useState } from "react";
 import { createStripeInvoiceAction, listStripePricesAction } from "@/app/admin/actions";
+import { feeCents } from "@/lib/service-order";
 import type { InvoicePrice } from "@/lib/stripe";
+import { suggestedPrice } from "@/lib/stripe-match";
 
 const linkButton = "text-body-sm normal-case tracking-normal text-primary hover:text-primary-hover disabled:opacity-40";
 const smallButton =
@@ -12,12 +14,6 @@ const smallButton =
 function money(price: InvoicePrice) {
   const amount = new Intl.NumberFormat("en-US", { style: "currency", currency: price.currency.toUpperCase() }).format(price.amount / 100);
   return price.interval ? `${amount} / ${price.interval}` : amount;
-}
-
-/** The price to suggest first: the product whose name fits the invoice. */
-function suggested(prices: InvoicePrice[], kind: "setup_fee" | "monthly") {
-  const fits = kind === "monthly" ? /month|retainer|management|subscription/i : /setup|onboard/i;
-  return (prices.find((p) => fits.test(p.product)) ?? prices[0])?.priceId ?? "";
 }
 
 /**
@@ -38,6 +34,8 @@ export function StripeInvoicePicker({
 }) {
   const [prices, setPrices] = useState<InvoicePrice[] | null>(null);
   const [priceId, setPriceId] = useState("");
+  /** The monthly fee this client pays; null for the Setup Fee. */
+  const [fee, setFee] = useState<string | null>(null);
   const [busy, setBusy] = useState<"load" | "create" | null>(null);
   const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
 
@@ -45,13 +43,14 @@ export function StripeInvoicePicker({
     setBusy("load");
     setMessage(null);
     try {
-      const result = await listStripePricesAction();
+      const result = await listStripePricesAction(clientId, kind);
       if (!result.ok) {
         setMessage({ kind: "error", text: result.error });
         return;
       }
       setPrices(result.prices);
-      setPriceId(suggested(result.prices, kind));
+      setFee(result.fee);
+      setPriceId(suggestedPrice(result.prices, kind, feeCents(result.fee))?.priceId ?? "");
     } catch (err) {
       setMessage({ kind: "error", text: err instanceof Error ? err.message : "Couldn't load the Stripe products." });
     } finally {
@@ -81,6 +80,9 @@ export function StripeInvoicePicker({
     }
   }
 
+  const picked = prices?.find((p) => p.priceId === priceId);
+  const offFee = Boolean(fee && picked && picked.amount !== feeCents(fee));
+
   return (
     <span className="mt-xs block normal-case tracking-normal">
       {prices ? (
@@ -104,6 +106,7 @@ export function StripeInvoicePicker({
           <button type="button" className={linkButton} disabled={busy !== null} onClick={() => setPrices(null)}>
             Cancel
           </button>
+          {offFee ? <span className="block w-full text-body-sm text-warning">This client&apos;s monthly fee is {fee}.</span> : null}
         </span>
       ) : (
         <button type="button" className={linkButton} disabled={disabled || busy !== null} onClick={() => void open()}>

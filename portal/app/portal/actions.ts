@@ -9,6 +9,14 @@ import {
   type PortalAccess,
 } from "@/lib/portal-access";
 import {
+  PACKAGE_MIGRATION_MISSING,
+  PACKAGE_REQUIRED,
+  isClientPackage,
+  orderToSign,
+  sowOffersPackage,
+  type ClientPackage,
+} from "@/lib/package";
+import {
   isKickoffReady,
   mergeServiceOrder,
   validateServiceOrderFields,
@@ -19,6 +27,9 @@ import {
 export type ActionResult = { ok: true } | { ok: false; error: string };
 
 export type SignDocumentInput = ServiceOrderFields & { consent: boolean };
+
+/** `package` is the client's choice, asked for only while Signal+ is offered (lib/package.ts). */
+export type SignServiceOrderInput = SignDocumentInput & { package?: ClientPackage };
 
 export type SignDocumentResult =
   | { ok: true }
@@ -31,7 +42,7 @@ function revalidateOnboarding(clientId: string) {
   revalidatePath(`/admin/clients/${clientId}`);
 }
 
-export async function confirmStatementOfWork(): Promise<ActionResult> {
+export async function confirmStatementOfWork(choice?: ClientPackage): Promise<ActionResult> {
   const access = await requirePortalService();
   if (!access.ok) return access;
 
@@ -39,7 +50,8 @@ export async function confirmStatementOfWork(): Promise<ActionResult> {
 
   const { data: existing, error: loadError } = await supabase
     .from("clients")
-    .select("id, sow_confirmed_at")
+    // Every column: package may not be in the database yet.
+    .select("*")
     .eq("id", user.id)
     .maybeSingle();
 
@@ -47,9 +59,13 @@ export async function confirmStatementOfWork(): Promise<ActionResult> {
   if (!existing) return { ok: false, error: "Client record not found." };
   if (existing.sow_confirmed_at) return { ok: true };
 
+  const asked = sowOffersPackage(existing.statement_of_work_content);
+  if (asked && !isClientPackage(choice)) return { ok: false, error: PACKAGE_REQUIRED };
+  if (asked && !("package" in existing)) return { ok: false, error: packageNotReady() };
+
   const { error: updateError } = await supabase
     .from("clients")
-    .update({ sow_confirmed_at: new Date().toISOString() })
+    .update({ sow_confirmed_at: new Date().toISOString(), ...(asked ? { package: choice } : {}) })
     .eq("id", user.id);
 
   if (updateError) return { ok: false, error: updateError.message };
@@ -59,6 +75,12 @@ export async function confirmStatementOfWork(): Promise<ActionResult> {
   revalidateOnboarding(user.id);
   revalidatePath("/portal/statement-of-work");
   return { ok: true };
+}
+
+/** The client is asked to try again; the log says which SQL file is missing. */
+function packageNotReady() {
+  console.error(PACKAGE_MIGRATION_MISSING);
+  return "Your package can't be saved right now. Please try again later or email Rupert.";
 }
 
 function requestOrigin() {
@@ -95,7 +117,8 @@ function validateSignatureInput(
 /**
  * Signs the client's active (unarchived) copy of a document. The signed copy
  * is rebuilt here from the stored content, never taken from the browser, so
- * it is exactly the text that was issued.
+ * it is exactly the text that was issued. The one exception is the monthly fee
+ * of the package the client chose, which `prepare` sets for the Service Order.
  * `signedAt` is set only on the call that performed the signature.
  */
 async function signActiveDocument(
@@ -104,6 +127,7 @@ async function signActiveDocument(
   docType: string | null,
   label: string,
   fields: ServiceOrderFields,
+  prepare?: (issued: string) => { ok: true; content: string } | { ok: false; error: string },
 ): Promise<
   { ok: true; signedAt: string | null } | { ok: false; error: string }
 > {
@@ -122,6 +146,10 @@ async function signActiveDocument(
   }
   if (send.signed_at) return { ok: true, signedAt: null };
 
+  const issued = String(send.content);
+  const prepared = prepare ? prepare(issued) : { ok: true as const, content: issued };
+  if (!prepared.ok) return prepared;
+
   const signedAt = new Date().toISOString();
   const { ip, userAgent } = requestOrigin();
 
@@ -133,7 +161,7 @@ async function signActiveDocument(
       signer_name: fields.signer_name,
       signer_email: fields.signer_email,
       signer_title: fields.signer_title,
-      signed_content: mergeServiceOrder(String(send.content), fields),
+      signed_content: mergeServiceOrder(prepared.content, fields),
       signed_ip: ip,
       signed_user_agent: userAgent,
     })
@@ -149,7 +177,7 @@ async function signActiveDocument(
 }
 
 export async function signServiceOrder(
-  input: SignDocumentInput,
+  input: SignServiceOrderInput,
 ): Promise<SignDocumentResult> {
   const access = await requirePortalService();
   if (!access.ok) return access;
@@ -161,7 +189,8 @@ export async function signServiceOrder(
 
   const { data: client, error: clientError } = await supabase
     .from("clients")
-    .select("id, sow_confirmed_at, service_order_agreed_at")
+    // Every column: package may not be in the database yet.
+    .select("*")
     .eq("id", user.id)
     .maybeSingle();
 
@@ -175,19 +204,27 @@ export async function signServiceOrder(
   }
   if (client.service_order_agreed_at) return { ok: true };
 
+  let chosen: ClientPackage | null = null;
   const signed = await signActiveDocument(
     access,
     "service_order_sends",
     null,
     "Service Order",
     validated.fields,
+    (issued) => {
+      const order = orderToSign(issued, input.package);
+      // Checked before signing: a signed document can't be undone if the save below fails.
+      if (order.ok && order.package && !("package" in client)) return { ok: false, error: packageNotReady() };
+      if (order.ok) chosen = order.package;
+      return order;
+    },
   );
   if (!signed.ok) return signed;
   if (!signed.signedAt) return { ok: true };
 
   const { error: clientUpdateError } = await supabase
     .from("clients")
-    .update({ service_order_agreed_at: signed.signedAt })
+    .update({ service_order_agreed_at: signed.signedAt, ...(chosen ? { package: chosen } : {}) })
     .eq("id", user.id);
 
   if (clientUpdateError) {

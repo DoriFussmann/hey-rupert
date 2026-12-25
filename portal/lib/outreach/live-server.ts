@@ -79,7 +79,8 @@ import {
   type PlanWeek,
 } from "@/lib/outreach/live";
 import { PORTAL_URL } from "@/lib/portal-url";
-import { isStripeInvoiceLink, monthlyFeeOf, STRIPE_INVOICE_LINK_ERROR } from "@/lib/service-order";
+import { agreedMonthlyFee } from "@/lib/package";
+import { isStripeInvoiceLink, STRIPE_INVOICE_LINK_ERROR } from "@/lib/service-order";
 import {
   DEFAULT_LAUNCH_CONFIRMATION,
   cleanPostalAddress,
@@ -1312,10 +1313,11 @@ export async function loadLaunchConfirmation(
 ): Promise<Result<LaunchConfirmation>> {
   const [templates, client, order] = await Promise.all([
     supabase.from("form_templates").select("slug, content, active_version").in("slug", [LAUNCH_CONFIRMATION_SLUG, SERVICE_ORDER_SLUG]),
-    supabase.from("clients").select("company_name, postal_address, service_order_content").eq("id", clientId).maybeSingle(),
+    // Every column: package may not be in the database yet.
+    supabase.from("clients").select("*").eq("id", clientId).maybeSingle(),
     supabase
       .from("service_order_sends")
-      .select("content, signed_at, template_version")
+      .select("content, signed_content, signed_at, template_version")
       .eq("client_id", clientId)
       .is("archived_at", null)
       .maybeSingle(),
@@ -1328,7 +1330,6 @@ export async function loadLaunchConfirmation(
   const bySlug = new Map((templates.data ?? []).map((row) => [String(row.slug), row]));
   const template = bySlug.get(LAUNCH_CONFIRMATION_SLUG);
   const activeOrder = bySlug.get(SERVICE_ORDER_SLUG)?.active_version;
-  const orderContent = String(order.data?.content ?? client.data.service_order_content ?? "");
   const signedVersion = order.data?.template_version != null ? Number(order.data.template_version) : null;
   // A client whose signed Service Order is an earlier version moves to the one in use.
   const earlier =
@@ -1341,7 +1342,11 @@ export async function loadLaunchConfirmation(
     funds: state.counts.funds,
     contacts,
     inbox: state.inbox?.email ?? "",
-    monthlyFee: monthlyFeeOf(orderContent) ?? "$1,000",
+    monthlyFee: agreedMonthlyFee({
+      signed: order.data?.signed_content,
+      issued: order.data?.content ?? client.data.service_order_content,
+      client: client.data,
+    }),
     // The whole approved list, not a test run's contact limit.
     planMonths: planMonthsOf(
       sendingPlan({

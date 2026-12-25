@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { matchCampaignInvoice, matchSetupFee, readPaidInvoice, type CampaignInvoiceRow, type SetupFeeRow } from "./stripe-match.ts";
+import { matchCampaignInvoice, matchSetupFee, readPaidInvoice, suggestedPrice, type CampaignInvoiceRow, type SetupFeeRow } from "./stripe-match.ts";
 
 const SAVED = "https://invoice.stripe.com/i/acct_1QaHrfDSvhWDJJPI/live_YWNjdF8xUWFIcmZEU3ZoV0RKSlBJLF9WZ1VIV3RlZnEzZHdPWVM5VFo3aGZHOEEwaUYxd001LDE4NjAyMDIzMw0200JfCrnwrF?s=db";
 // The same invoice, as the invoice.paid event links it: a different token.
@@ -58,4 +58,21 @@ test("Setup Fee without metadata: by link, else by the payer's email (unpaid onl
   const byEmail = readPaidInvoice(event({ customer_email: "team@heyrupert.com", hosted_invoice_url: "https://invoice.stripe.com/i/acct_x/live_new" }))!;
   assert.equal(matchSetupFee(clients, byEmail)?.id, "brindlewood");
   assert.equal(matchSetupFee([{ ...clients[0], payment_received_at: "x" }], byEmail), null);
+});
+
+test("the picker suggests the price of the client's own fee", () => {
+  const price = (priceId: string, product: string, amount: number, currency = "usd") => ({ priceId, product, amount, currency });
+  const prices = [
+    price("setup", "Setup Fee", 25_000),
+    price("month", "Monthly Campaign Fee", 100_000),
+    price("plus_eur", "Monthly EUR", 125_000, "eur"),
+    price("plus", "Signal+", 125_000),
+  ];
+  assert.equal(suggestedPrice(prices, "monthly", 100_000)?.priceId, "month");
+  assert.equal(suggestedPrice(prices, "monthly", 125_000)?.priceId, "plus");
+  // No price at that fee, or no fee given: by the product's name, as before.
+  assert.equal(suggestedPrice(prices, "monthly", 60_000)?.priceId, "month");
+  assert.equal(suggestedPrice(prices, "monthly", null)?.priceId, "month");
+  assert.equal(suggestedPrice(prices, "setup_fee", null)?.priceId, "setup");
+  assert.equal(suggestedPrice([], "monthly", 100_000), null);
 });

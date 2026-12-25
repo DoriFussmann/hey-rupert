@@ -10,12 +10,15 @@ export function StatementOfWorkPanel({
   acknowledgedAt,
   readOnly = false,
   intro,
+  choosePackage = false,
 }: {
   content: string;
   acknowledgedAt?: string | null;
   readOnly?: boolean;
   /** Shown above the Statement of Work (the See How It Works card). None by default. */
   intro?: React.ReactNode;
+  /** The client chooses Signal+ or Signal to confirm. */
+  choosePackage?: boolean;
 }) {
   const frameRef = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState<number | null>(null);
@@ -83,6 +86,7 @@ export function StatementOfWorkPanel({
           <AcknowledgeButton
             acknowledgedAt={acknowledgedAt}
             readOnly={readOnly}
+            choosePackage={choosePackage}
           />
         </div>
       ) : null}
