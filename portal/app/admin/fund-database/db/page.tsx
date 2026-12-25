@@ -8,6 +8,8 @@ import { loadStaging } from "@/lib/fdb/staging-server";
 import { FDB_SQL_NOTE, errorText } from "@/lib/fdb/server";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { AddPanel } from "@/app/admin/fund-database/db/add-panel";
+import { CarryPanel } from "@/app/admin/fund-database/db/carry-panel";
+import { loadCarryClients, loadCarryItems } from "@/lib/fdb/carry-server";
 import { PublishPanel, ReviewPanel, VersionsPanel } from "@/app/admin/fund-database/db/staging-panels";
 import {
   CompanyLink,
@@ -326,6 +328,19 @@ export default async function FundsDatabasePage({ searchParams }: { searchParams
         );
       } else if (tab === "add") {
         body = <AddPanel kind={one(searchParams, "kind")} lists={await formLists(supabase)} />;
+      } else if (tab === "carry") {
+        const clients = await loadCarryClients(supabase);
+        if (!clients.ok) body = <p className="text-body-sm text-error">{clients.error}</p>;
+        else {
+          const picked = clients.value.find((client) => client.clientId === one(searchParams, "client")) ?? clients.value[0] ?? null;
+          const items = picked ? await loadCarryItems(supabase, picked.clientId) : null;
+          body =
+            items && !items.ok ? (
+              <p className="text-body-sm text-error">{items.error}</p>
+            ) : (
+              <CarryPanel clients={clients.value} picked={picked?.clientId ?? null} items={items?.ok ? items.value : []} />
+            );
+        }
       } else if (tab === "staged") {
         body = <PublishPanel batches={staging.batches} latest={staging.versions[0]?.version ?? null} publishing={staging.publishing?.version ?? null} />;
       } else if (tab === "review") {

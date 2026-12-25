@@ -25,6 +25,7 @@ export const TABS = [
   ["companies", "Companies"],
   ["needs", "Needs Contacts"],
   ["add", "Add"],
+  ["carry", "From Matching"],
   ["staged", "Staged & Publish"],
   ["review", "Review"],
   ["versions", "Versions"],

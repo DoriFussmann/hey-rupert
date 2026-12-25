@@ -84,6 +84,11 @@ export async function addFirm(
     clientRef?: string | null;
     /** Its people (brief 4.6: at least one, aiming for two). None: the firm shows in the Needs Contacts queue. */
     contacts?: Record<string, string | null | undefined>[];
+    /**
+     * Keep this FirmID instead of taking the next F number: only for a fund live
+     * matching already knows under it ("RUP-…"), so both sides keep one ID.
+     */
+    firmId?: string | null;
   },
 ): Promise<FlowResult & { notes?: string[] }> {
   const mandate = checkMandateFields(input.fields);
@@ -103,7 +108,13 @@ export async function addFirm(
   if (strong.length || (found.length && !input.confirmNew)) {
     return { ok: false, error: strong.length ? "This firm is already in the database: update it instead." : "A firm with this name exists. Check it is a different fund, then confirm.", found };
   }
-  const id = String(await rpc("fdb_next_id", { p_series: "F" }));
+  const kept = clean(input.firmId);
+  if (kept) {
+    if (!/^RUP-[A-Z0-9]{4,20}$/.test(kept)) return { ok: false, error: "Only a live-matching FirmID (RUP-…) can be kept." };
+    const taken = (await findFirm(rpc, { firmId: kept })).filter((entry) => entry.matchedBy === "FirmID");
+    if (taken.length) return { ok: false, error: `FirmID ${kept} is already in the database.`, found: taken };
+  }
+  const id = kept ?? String(await rpc("fdb_next_id", { p_series: "F" }));
   const values: Record<string, string | null> = { ...valuesOf(FIRM_EDITABLE, fields), firm_id: id, source: clean(input.source) };
   const domain = clean(fields.Website) ? domainOf(String(fields.Website)) : "";
   if (domain) values.website_domain = domain;
