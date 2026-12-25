@@ -73,7 +73,10 @@ export function StatementOfWorkPanel({
         tabIndex={0}
         role="region"
         aria-label="Statement of Work"
-        className="sow-compact min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-card border border-border bg-surface px-lg py-lg lg:px-xl"
+        className={`sow-compact flex-1 overflow-y-auto overscroll-contain rounded-card border border-border bg-surface px-lg py-lg lg:px-xl ${
+          // The package options take room: on a short screen the page scrolls and the text stays readable.
+          choosePackage ? "min-h-[14rem]" : "min-h-0"
+        }`}
       >
         <MarkdownBody
           content={content}
