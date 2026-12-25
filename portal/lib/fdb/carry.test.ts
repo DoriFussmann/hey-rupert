@@ -83,7 +83,10 @@ test("a date is taken only from a note that is just a date, and never a future o
   assert.equal(read("Series A (co-led with Mayfield, 2023)")[0][3], "2023");
   assert.equal(read("Seed (Octopus, 2024)")[0][3], "2024");
   assert.equal(read("Seed (company founded 2019)")[0][3], null);
-  assert.equal(read("Series C (2021, 2023)")[0][3], null);
+  // Two dates in one piece may be two rounds: the piece is not read at all.
+  assert.deepEqual(read("Series C (2021, 2023)")[0].slice(0, 1), [null]);
+  assert.equal(dealsFrom([row({ round: "Seed (Mar 2021, 2024)" }), row({ firmId: "F2", investorName: "Two", round: "Seed (2022)" })], "client", TODAY).deals.length, 1);
+  assert.deepEqual(dealsFrom([row({ round: "Seed (Mar 2021, 2024)" }), row({ firmId: "F2", investorName: "Two", round: "Seed (2022)" })], "client", TODAY).deals[0].investors.map((investor) => investor.firmId), ["F2"]);
 });
 
 const row = (patch: Partial<LegacyInvestment>): LegacyInvestment => ({
@@ -187,6 +190,8 @@ test("a lookup is used only when it searched the web and found this very round",
   assert.equal(judgeDealLookup(seriesA, { ...answer, amount: "8400000", currency: "EUR" }, fx, TODAY).ok, true);
   assert.equal(judgeDealLookup(seriesA, { ...answer, amount: "9000000", currency: "JPY" }, fx, TODAY).ok, false);
   assert.equal(judgeDealLookup(seriesA, { ...answer, date: null }, fx, TODAY).ok, false);
+  // An amount in a currency the database has no rate for is not taken (the date is).
+  assert.deepEqual(judgeDealLookup(seed, { searched: true, roundType: "Seed", date: "2024-02", amount: "3000000", currency: "XYZ" }, fx, TODAY), { ok: true, date: "2024-02", amount: null, currency: null });
   // An amount too small to be a round is not taken, and "$5 Seed" is not read at all.
   assert.deepEqual(judgeDealLookup(seed, { searched: true, roundType: "Seed", date: "2024-02", amount: "17", currency: "USD" }, fx, TODAY), { ok: true, date: "2024-02", amount: null, currency: null });
   assert.deepEqual(read("$5 Seed").map((m) => m[0]), [null]);

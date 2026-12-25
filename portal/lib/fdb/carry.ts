@@ -213,8 +213,9 @@ export function parseRoundText(raw: string, today?: string): RoundMention[] {
     const rest = (money ? bare.slice(money[0].length) : bare).trim();
     // "$5 Seed": an amount too small to be a round is a text this reader doesn't understand.
     const tiny = !!amount && Number(amount) < MIN_ROUND;
-    const type = tiny || /[$€£]\s?\d/.test(rest) ? null : roundTypeOf(rest);
     const dates = Array.from(new Set(parts.map((part) => dateHint(part, today)).filter((date): date is string => !!date)));
+    // Two dates in one piece ("Seed (2021, 2024)") may be two rounds: not read.
+    const type = tiny || dates.length > 1 || /[$€£]\s?\d/.test(rest) ? null : roundTypeOf(rest);
     return {
       type,
       amount: type ? amount : null,
@@ -429,8 +430,8 @@ export function judgeDealLookup(
   }
   const accepted = dateAccepted(record, answer.date, today);
   if (!accepted.ok) return { ok: false, why: accepted.why ?? "no date found" };
-  // A round on record with no amount takes the one found, when it is a plausible round size in a known currency.
-  const adopt = !record.amount && !!theirs && Number(theirs) >= MIN_ROUND && !!currency && /^[A-Z]{3}$/.test(currency);
+  // A round on record with no amount takes the one found, when it is a plausible round size in a currency the database has a rate for.
+  const adopt = !record.amount && !!theirs && Number(theirs) >= MIN_ROUND && !!currency && currency in fx;
   return { ok: true, date: String(answer.date), amount: adopt ? theirs : null, currency: adopt ? currency : null };
 }
 
