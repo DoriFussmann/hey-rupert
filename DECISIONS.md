@@ -779,3 +779,12 @@ The entry above was a misread. CEO: remove the filter; "action is the proof". A 
 - **Decision (CEO):** restore the 13 articles from the Oct 25 consolidation that had Bing AI citations or that Google still shows, at their original URLs and text, and freeze structural changes to the public site until 2027-01-08.
 - **Why:** measured loss of AI citations after Oct 25 and Nov 3; a full rewind was rejected because Google impressions are up 84% on the current site.
 - **Not decided:** prices on the pricing page; reverting the Nov 3 rewrite of `biggest-venture-capital-firms`.
+
+## 2026-12-25 · Signal and Signal+: LinkedIn outreach as a paid add-on
+- **Decision (CEO):** the email package is named Signal ($1,000 a month); Signal+ adds LinkedIn outreach from the client's own LinkedIn account ($1,250 a month, same $250 Setup Fee). The client picks the package on the Statement of Work and again on the Service Order; the monthly invoice follows it. The three live clients get Signal+ at no added cost for as long as they keep paying $1,000, after agreeing to a LinkedIn Addendum and connecting their account; for them LinkedIn applies only to investors not yet emailed.
+- **Decision (CEO):** accept that LinkedIn does not permit automation and may restrict a client's account; plain disclosure and the client's acknowledgment are the protection. A restricted account does not change the package or the fee. Provider: Unipile (trial started 2026-12-25).
+- **Reverses for outreach:** the earlier "no LinkedIn" positions (newsletter scan, call prep) stay as they are for those features.
+- **Flow agreed:** LinkedIn profile and fund check before a contact is sent; already connected to the client = hold email and LinkedIn and flag; email first; connection request 48 hours later with no reply (or on a bounce); one message and one follow-up on acceptance; withdraw after 10 days and try the next person, up to 3 per fund; a reply on either channel stops both. The client approves the people and the LinkedIn text.
+- **Decided (Claude):** the choice is a required pick between two options, not a pre-ticked box (the CEO suggested pre-ticked; open); client-facing choice ships switched off until the agreement wording is published; a negotiated fee wins over the package and such a client is not asked.
+- **Rejected:** finding LinkedIn profiles by web or Google search (0 confirmed of 49 and 0 of 4 in tests; a paid search API would return the same); HeyReach and Linked API as provider.
+
