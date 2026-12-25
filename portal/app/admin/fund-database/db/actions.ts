@@ -395,6 +395,34 @@ export async function importStage(input: {
   return { ok: true, results };
 }
 
+/**
+ * Looks up the required fields an imported firm is missing (the same AI web
+ * lookup as Fill With AI). Only the missing fields are returned, and only when
+ * the web was really searched: an answer from the model's memory is a guess,
+ * not a finding (required is required: found, or the record stays out).
+ * Nothing is staged.
+ */
+export async function importFindMissing(input: { record: Record<string, string>; missing: string[] }): Promise<Result<{ values: Record<string, string>; source: string }>> {
+  const access = await admin();
+  if (!access.ok) return access;
+  const record: Record<string, string> = {};
+  for (const [key, value] of Object.entries(input?.record ?? {})) if (typeof value === "string" && value.trim()) record[key] = value.trim().slice(0, 2000);
+  if (!record["Firm Name"] && !record.Website) return { ok: false, error: "The record has no name or website to look up." };
+  const wanted = new Set((input?.missing ?? []).flatMap((field) => (field === "Industry or Vertical" ? ["Industry (self-declared)", "Vertical (self-declared)"] : [String(field)])));
+  if (!wanted.size) return { ok: true, values: {}, source: "" };
+  try {
+    const prompt = await loadFormPrompt(access.supabase, "fund_db_enrich", access.email);
+    if (!prompt.ok) return prompt;
+    const result = await suggestFirm(prompt.value, await valueLists(access.rpc), record);
+    if (!result.ok) return { ok: false, error: result.error };
+    if (!result.searched) return { ok: false, error: "The lookup didn't search the web, so nothing was taken." };
+    const values = Object.fromEntries(Object.entries(result.values).filter(([header, value]) => wanted.has(header) && !record[header] && value));
+    return { ok: true, values, source: result.source };
+  } catch (err) {
+    return { ok: false, error: errorText(err) };
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Fill With AI inside the Add forms: suggestions only, nothing is staged.
 
