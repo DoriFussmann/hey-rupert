@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { importPieces, importReadPiece, importRecheck, importStage } from "@/app/admin/fund-database/db/actions";
+import { importFindMissing, importPieces, importReadPiece, importRecheck, importStage } from "@/app/admin/fund-database/db/actions";
 import { FirmPicker } from "@/app/admin/fund-database/db/pickers";
 import { buttonClass, card, inputClass, primaryClass, td, th } from "@/app/admin/fund-database/db/ui";
 import { recordLabel, type DealRecord, type ImportCheck, type ImportKind, type ImportRecord, type ImportStatus } from "@/lib/fdb/import";
@@ -12,7 +12,8 @@ import { recordLabel, type DealRecord, type ImportCheck, type ImportKind, type I
 // unticks rows, then the ticked ones are staged through the normal flows.
 
 // source: the Source the AI read for this record (a Source column, "Source: …"); empty = the box's.
-type Row = { record: ImportRecord; source: string; check: ImportCheck; ticked: boolean; result?: { ok: boolean; message: string } };
+// found: what Find Missing Fields looked up for this record (shown, and added to its Source when staged).
+type Row = { record: ImportRecord; source: string; check: ImportCheck; ticked: boolean; result?: { ok: boolean; message: string }; found?: { text: string; source: string; ok: boolean } };
 
 /** Takes the AI's Source out of the record (it is not a field of the record). */
 function split(record: ImportRecord): { record: ImportRecord; source: string } {
@@ -61,6 +62,7 @@ export function ImportBox({ kind }: { kind: ImportKind }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
+  const stop = useRef(false);
   // Names of firms picked by hand, by FirmID, for display.
   const [names, setNames] = useState<Record<string, string>>({});
 
@@ -139,6 +141,51 @@ export function ImportBox({ kind }: { kind: ImportKind }) {
     setRows((list) => list.map((row, index) => ({ ...row, check: result.checks[index], ticked: row.ticked || result.checks[index].status === "new" })));
   }
 
+  /**
+   * Looks up the required fields that firms are missing, three at a time, and
+   * checks each again. A record still incomplete afterwards stays out.
+   */
+  async function findMissing() {
+    setError(null);
+    stop.current = false;
+    const todo = rows.map((row, index) => ({ row, index })).filter(({ row }) => row.check.status === "missing" && !row.found);
+    const next: Row[] = [...rows];
+    for (let start = 0; start < todo.length && !stop.current; start += 3) {
+      const group = todo.slice(start, start + 3);
+      setBusy(`Looking up missing fields on the web: ${start} of ${todo.length} done (each takes up to two minutes)…`);
+      try {
+        const answers = await Promise.all(group.map(({ row }) => importFindMissing({ record: row.record as Record<string, string>, missing: row.check.missing })));
+        const changed: number[] = [];
+        group.forEach(({ index }, position) => {
+          const answer = answers[position];
+          if (!answer.ok) {
+            next[index] = { ...next[index], found: { text: `Lookup failed: ${answer.error}`, source: "", ok: false } };
+            return;
+          }
+          const got = Object.entries(answer.values);
+          next[index] = {
+            ...next[index],
+            record: { ...(next[index].record as Record<string, string>), ...answer.values } as ImportRecord,
+            found: got.length ? { text: `Found: ${got.map(([header, value]) => `${header}: ${value}`).join(" · ")}`, source: `AI · ${answer.source}`, ok: true } : { text: "Looked up: nothing found for the missing fields.", source: "", ok: false },
+          };
+          if (got.length) changed.push(index);
+        });
+        if (changed.length) {
+          const checked = await importRecheck({ kind, records: changed.map((index) => next[index].record) });
+          if (checked.ok) changed.forEach((index, position) => {
+            const check = checked.checks[position];
+            next[index] = { ...next[index], check, ticked: check.status === "new" || check.status === "update" };
+          });
+        }
+        setRows([...next]);
+      } catch {
+        setError("A lookup round didn't finish (the request was cut off). What was found so far is kept: press the button again to carry on.");
+        break;
+      }
+    }
+    setBusy(null);
+  }
+
   async function stage() {
     setError(null);
     const chosen = rows.map((row, index) => ({ row, index })).filter(({ row }) => row.ticked && stageable(row) && !row.result?.ok);
@@ -149,7 +196,13 @@ export function ImportBox({ kind }: { kind: ImportKind }) {
       const result = await importStage({
         kind,
         source,
-        rows: group.map(({ row }) => ({ record: row.record, source: row.source || null, differentFund: row.check.status === "name match", firmId: row.check.firmId ?? null })),
+        // A record with looked-up fields says so in its Source.
+        rows: group.map(({ row }) => ({
+          record: row.record,
+          source: row.found?.ok ? `${row.source || source.trim()}; ${row.found.source}`.slice(0, 200) : row.source || null,
+          differentFund: row.check.status === "name match",
+          firmId: row.check.firmId ?? null,
+        })),
       });
       if (!result.ok) {
         setError(result.error);
@@ -305,6 +358,7 @@ export function ImportBox({ kind }: { kind: ImportKind }) {
                         </span>
                       ))}
                       {row.source ? <span className="block text-label text-muted">Source: {row.source}</span> : null}
+                      {row.found ? <span className={`block text-label ${row.found.ok ? "text-success" : "text-warning"}`}>{row.found.text}{row.found.ok ? ` (${row.found.source})` : ""}</span> : null}
                       {row.result ? <span className={`block text-label ${row.result.ok ? "text-success" : "text-error"}`}>{row.result.message}</span> : null}
                     </td>
                     <td className={td}>
@@ -358,8 +412,24 @@ export function ImportBox({ kind }: { kind: ImportKind }) {
                 Check Again
               </button>
             ) : null}
+            {kind === "firm" && rows.some((row) => row.check.status === "missing" && !row.found) ? (
+              <button type="button" className={buttonClass} disabled={!!busy} onClick={() => void findMissing()}>
+                Find Missing Fields With AI ({rows.filter((row) => row.check.status === "missing" && !row.found).length})
+              </button>
+            ) : null}
+            {busy && /Looking up/.test(busy) ? (
+              <button type="button" className="text-label text-secondary underline" onClick={() => { stop.current = true; }}>
+                stop after this round
+              </button>
+            ) : null}
             {needSource ? <span className="text-label text-muted">Fill in Source to stage: the input didn&apos;t say where it came from.</span> : null}
           </div>
+          {kind === "firm" && rows.some((row) => row.check.status === "missing") ? (
+            <p className="mt-xs text-label text-muted">
+              Find Missing Fields looks up only the required fields a firm is missing, on the web, one lookup per firm. A firm still missing one afterwards
+              stays out (required is required); you can also type a value in its box and press Check Again.
+            </p>
+          ) : null}
           <p className="mt-xs text-label text-muted">
             Staged records go into the database at the next Publish. Records found in the database only fill their empty fields; different values go to Review.
           </p>
