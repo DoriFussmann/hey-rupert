@@ -753,3 +753,12 @@ The entry above was a misread. CEO: remove the filter; "action is the proof". A 
 - **Gates added:** Build needs steps 1–3 confirmed (it used to build an empty list); Find Again is refused once Step 3 is confirmed; Start Over and Confirm Rounds ask first; Step 3 stays open when none of the rounds sent could be added (it used to lock with nothing written).
 - **Removed:** the JSON editor for Step 3 (it could confirm a partial list with no question asked).
 - **Rejected:** a separate wizard page per step (more navigation, same information); disabling Confirm Rounds until every company is researched (one company that always fails would block the run, so it asks instead).
+
+## 2026-12-24 — What live matching finds goes into the Funds Database (From Matching)
+- **Why:** the CEO ran Pikiner on live (legacy) matching and asked that what it learned not be lost: the new Funds Database has other columns and structure, and nothing carried live matching's records into it after the v13 load.
+- **Decision:** a one-way carry-over through the database's own flows (Add a Firm, Add a Contact, Add a Deal): staged, then published by a person. Never a direct insert.
+- **CEO rule (24 Dec), replacing Claude's first plan:** nothing incomplete goes in. A fund needs every required field; a round needs its date. The missing value is found first; if it can't be found, the record stays out. (Claude had proposed bringing incomplete funds in marked "needs completing" and rounds in undated; the CEO said no.)
+- **CEO (24 Dec):** keep the live-matching FirmID (`RUP-…`) as the fund's ID in the database, so both sides join. New funds added in the portal still get `F` numbers.
+- **Decided (Claude):** the lookup uses the existing AI prompts (`fund_db_enrich`, `fdb_deal_research`), no new prompt; a looked-up date is taken only when the round found is the same type and size and fits the year on record; a lead flag on a row naming several rounds is not counted for any of them; an investor held back stays in its round by name; Check runs by itself at Finalize, looking up and sending are a person's click; staging only, Publish stays a person's.
+- **Alternatives rejected:** inserting straight into `fdb_*` (skips find-before-create, the change log and Review); writing the looked-up values back into `added_funds` (would change what live matching reads mid-client); auto-publishing at Finalize (rows can't be deleted once published); a default of Equity for financing (a default is not a found value).
+
