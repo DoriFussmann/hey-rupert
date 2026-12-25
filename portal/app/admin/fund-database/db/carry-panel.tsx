@@ -87,6 +87,26 @@ export function CarryPanel({ clients, picked, items }: { clients: CarryClient[];
     router.refresh();
   }
 
+  // Send starts from a fresh Check, so what is sent is what live matching holds now.
+  async function sendAll() {
+    if (!client) return;
+    setError(null);
+    setBusy("Reading what matching found for this client…");
+    try {
+      const checked = await carryCheck(client.clientId);
+      if (!checked.ok) {
+        setError(checked.error);
+        setBusy(null);
+        return;
+      }
+    } catch {
+      setError("The check before sending didn't finish (the request was cut off). Nothing was sent.");
+      setBusy(null);
+      return;
+    }
+    await loop(carrySend, (done, left) => `Staging: ${done} done${done ? `, ${left} to go` : ""}…`);
+  }
+
   const total = client ? counts(client) : null;
   const sorted = [...items].sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status) || (a.kind === b.kind ? a.label.localeCompare(b.label) : a.kind === "firm" ? -1 : 1));
   return (
@@ -134,7 +154,7 @@ export function CarryPanel({ clients, picked, items }: { clients: CarryClient[];
               type="button"
               className={total.ready && !total.needs ? primaryClass : buttonClass}
               disabled={!!busy || !total.ready}
-              onClick={() => void loop(carrySend, (done, left) => `Staging: ${done} done${done ? `, ${left} to go` : ""}…`)}
+              onClick={() => void sendAll()}
             >
               Send Complete to the Funds Database ({total.ready})
             </button>

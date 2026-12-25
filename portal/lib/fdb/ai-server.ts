@@ -263,8 +263,8 @@ export async function suggestFirm(prompt: ActivePrompt, lists: ValueLists, field
     if (header.startsWith("Cheque") && !/^\d+$/.test(value.replace(/[,\s]/g, ""))) continue;
     values[header] = header.startsWith("Cheque") ? value.replace(/[,\s]/g, "") : value;
   }
-  // `searched`: the web was really searched (false = the values are the model's memory only).
-  return { ok: true as const, values, source: answer.searched ? answer.answer.source : "no web search", searched: answer.searched === true };
+  // `searched`: at least one web search really ran (false = the values are the model's memory only).
+  return { ok: true as const, values, source: answer.searched ? answer.answer.source : "no web search", searched: answer.searched === true && answer.webSearches > 0 };
 }
 
 export async function suggestContact(prompt: ActivePrompt, lists: ValueLists, input: { firm: Record<string, string>; name: string; email: string | null }) {

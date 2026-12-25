@@ -150,6 +150,8 @@ export type RoundMention = {
 
 const CURRENCY: Record<string, string> = { $: "USD", "€": "EUR", "£": "GBP" };
 const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+/** Below this a figure isn't a funding round's size: it is a misread, never stored. */
+const MIN_ROUND = 10_000;
 const SCALE: Record<string, string> = { k: "k", thousand: "k", m: "m", mn: "m", mm: "m", million: "m", b: "bn", bn: "bn", billion: "bn" };
 
 /**
@@ -209,7 +211,9 @@ export function parseRoundText(raw: string, today?: string): RoundMention[] {
     const amount = money ? readAmount(`${money[2]}${money[3] ? SCALE[money[3].toLowerCase()] : ""}`) : null;
     // What is left after the amount must be the round type and nothing else; a second amount anywhere means two rounds.
     const rest = (money ? bare.slice(money[0].length) : bare).trim();
-    const type = /[$€£]\s?\d/.test(rest) ? null : roundTypeOf(rest);
+    // "$5 Seed": an amount too small to be a round is a text this reader doesn't understand.
+    const tiny = !!amount && Number(amount) < MIN_ROUND;
+    const type = tiny || /[$€£]\s?\d/.test(rest) ? null : roundTypeOf(rest);
     const dates = Array.from(new Set(parts.map((part) => dateHint(part, today)).filter((date): date is string => !!date)));
     return {
       type,
@@ -317,11 +321,16 @@ export function dealsFrom(rows: LegacyInvestment[], clientId: string, today?: st
       }
       for (const group of groups) {
         const notes: string[] = [];
-        // The date the text gives: the most exact one, when every mention agrees with it.
+        // The date the text gives: the most exact one, when every mention agrees with it. Mentions that
+        // disagree may be two rounds of one type (live matching doesn't tell them apart): a person decides.
         const hints = Array.from(new Set(group.mentions.map((mention) => mention.date).filter((date): date is string => !!date))).sort((a, b) => b.length - a.length);
-        let date: string | null = null;
-        if (hints.length && hints.every((hint) => hints[0].startsWith(hint))) date = hints[0];
-        else if (hints.length) notes.push(`The recorded text gives different dates (${hints.sort().join(", ")}): the date is looked up.`);
+        if (hints.length && !hints.every((hint) => hints[0].startsWith(hint))) {
+          for (const mention of group.mentions) {
+            unread.push({ investor: mention.row.investorName, company: entry.name, round: mention.text, why: `${entry.name}'s ${type} mentions give different dates (${[...hints].sort().join(", ")}): check whether it is one round or several` });
+          }
+          continue;
+        }
+        const date: string | null = hints[0] ?? null;
         const investors = new Map<string, DealInvestorRecord>();
         const named = new Set<string>();
         for (const mention of group.mentions) {
@@ -366,10 +375,14 @@ export function dealsFrom(rows: LegacyInvestment[], clientId: string, today?: st
 
 export type DealFound = { date?: string; amount?: string; currency?: string; vertical?: string; source?: string };
 
-/** The date a round goes in with: the looked-up one when it is at least as exact as the recorded text's, else the text's. */
-export function dealDate(record: DealRecord, found?: DealFound | null): string | null {
-  const looked = found?.date && readDate(found.date).date ? found.date : null;
-  return precisionRank(looked) >= precisionRank(record.date) && looked ? looked : record.date ?? looked;
+/**
+ * The date a round goes in with: the looked-up one when it still fits the
+ * record (checked again every time, since the record can change after the
+ * lookup) and is at least as exact as the recorded text's, else the text's.
+ */
+export function dealDate(record: DealRecord, found?: DealFound | null, today?: string): string | null {
+  const looked = found?.date && dateAccepted(record, found.date, today).ok ? found.date : null;
+  return looked && precisionRank(looked) >= precisionRank(record.date) ? looked : record.date ?? looked;
 }
 
 /**
@@ -416,7 +429,9 @@ export function judgeDealLookup(
   }
   const accepted = dateAccepted(record, answer.date, today);
   if (!accepted.ok) return { ok: false, why: accepted.why ?? "no date found" };
-  return { ok: true, date: String(answer.date), amount: !record.amount && theirs && currency ? theirs : null, currency: !record.amount && theirs && currency ? currency : null };
+  // A round on record with no amount takes the one found, when it is a plausible round size in a known currency.
+  const adopt = !record.amount && !!theirs && Number(theirs) >= MIN_ROUND && !!currency && /^[A-Z]{3}$/.test(currency);
+  return { ok: true, date: String(answer.date), amount: adopt ? theirs : null, currency: adopt ? currency : null };
 }
 
 /**

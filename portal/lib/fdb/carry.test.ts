@@ -139,11 +139,14 @@ test("two rounds of one type are kept apart only when each amount has its own ye
   assert.equal(unclear.unread.length, 2);
 });
 
-test("mentions of one round that give different dates are not dated from the text", () => {
-  const { deals } = dealsFrom([row({ firmId: "F1", round: "$5M Seed (Mar 2024)" }), row({ firmId: "F2", investorName: "Two", round: "$5M Seed (Nov 2024)" }), row({ firmId: "F3", investorName: "Three", round: "$5M Seed (2024)" })], "client", TODAY);
-  assert.equal(deals.length, 1);
-  assert.equal(deals[0].date, null);
-  assert.ok(deals[0].notes.some((note) => /different dates/.test(note)));
+test("mentions of one round type that give different dates are held: it may be two rounds", () => {
+  const { deals, unread } = dealsFrom([row({ firmId: "F1", round: "$5M Seed (Mar 2024)" }), row({ firmId: "F2", investorName: "Two", round: "$5M Seed (Nov 2024)" }), row({ firmId: "F3", investorName: "Three", round: "$5M Seed (2024)" })], "client", TODAY);
+  assert.equal(deals.length, 0);
+  assert.equal(unread.length, 3);
+  // Two rounds of one type that only their year tells apart are not merged, and their co-investors are not mixed.
+  const strategic = dealsFrom([row({ firmId: "F1", round: "Strategic round (2021)", coInvestors: ["X"] }), row({ firmId: "F2", investorName: "Two", round: "Strategic round (2024)", coInvestors: ["Y"] })], "client", TODAY);
+  assert.equal(strategic.deals.length, 0);
+  assert.equal(dealsFrom([row({ firmId: "F1", round: "$2M Seed (2021)" }), row({ firmId: "F2", investorName: "Two", round: "Seed (2024)" })], "client", TODAY).deals.length, 0);
   const agreed = dealsFrom([row({ firmId: "F1", round: "$5M Seed (Mar 2024)" }), row({ firmId: "F3", investorName: "Three", round: "$5M Seed (2024)" })], "client", TODAY);
   assert.equal(agreed.deals[0].date, "2024-03");
 });
@@ -154,8 +157,11 @@ test("a round goes in only with a date: from the text, or a looked-up one that f
   assert.deepEqual(dealGaps(seed, { companyKnown: true, vertical: null }), []);
   assert.deepEqual(dealGaps(seriesA, { companyKnown: false, vertical: null }), ["Date", "Company Vertical"]);
   assert.deepEqual(dealGaps(seriesA, { companyKnown: false, vertical: "Developer Tools" }, { date: "2025-06-03" }), []);
-  assert.equal(dealDate(seed, { date: "2025-03-14" }), "2025-03-14");
-  assert.equal(dealDate(seed, null), "2025");
+  assert.equal(dealDate(seed, { date: "2025-03-14" }, TODAY), "2025-03-14");
+  assert.equal(dealDate(seed, null, TODAY), "2025");
+  // A date looked up earlier that no longer fits the record is dropped, not sent.
+  assert.equal(dealDate(seed, { date: "2023-05-01" }, TODAY), "2025");
+  assert.equal(dealDate(seriesA, { date: "2031-01-01" }, TODAY), null);
   assert.equal(dateAccepted(seed, "2025-03-14", TODAY).ok, true);
   // The year on record is kept: a date a year away is refused, not swapped in.
   assert.equal(dateAccepted(seed, "2024-11-05", TODAY).ok, false);
@@ -181,6 +187,9 @@ test("a lookup is used only when it searched the web and found this very round",
   assert.equal(judgeDealLookup(seriesA, { ...answer, amount: "8400000", currency: "EUR" }, fx, TODAY).ok, true);
   assert.equal(judgeDealLookup(seriesA, { ...answer, amount: "9000000", currency: "JPY" }, fx, TODAY).ok, false);
   assert.equal(judgeDealLookup(seriesA, { ...answer, date: null }, fx, TODAY).ok, false);
+  // An amount too small to be a round is not taken, and "$5 Seed" is not read at all.
+  assert.deepEqual(judgeDealLookup(seed, { searched: true, roundType: "Seed", date: "2024-02", amount: "17", currency: "USD" }, fx, TODAY), { ok: true, date: "2024-02", amount: null, currency: null });
+  assert.deepEqual(read("$5 Seed").map((m) => m[0]), [null]);
   // A round on record with no amount takes the amount found with its date.
   assert.deepEqual(judgeDealLookup(seed, { searched: true, roundType: "Seed round", date: "2024-02", amount: "3000000", currency: "USD" }, fx, TODAY), { ok: true, date: "2024-02", amount: "3000000", currency: "USD" });
 });
