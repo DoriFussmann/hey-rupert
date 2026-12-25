@@ -37,8 +37,11 @@ import { loadTaxonomy } from "@/lib/taxonomy/server";
 type Result<T> = { ok: true; value: T } | { ok: false; error: string };
 
 export const CARRY_MIGRATION = "The carry-over table is missing. Run portal/supabase/fdb_carry.sql in the Supabase SQL editor.";
-/** Runs finalized before this were loaded into the Funds Database with v13. */
-export const CARRY_SINCE = "2026-12-18T00:00:00Z";
+/**
+ * Runs finalized before this were loaded into the Funds Database with v13 (the
+ * load ran 18 Dec 2026, 16:17 to 16:20 UTC; Lucyd, finalized that morning, is in it).
+ */
+export const CARRY_SINCE = "2026-12-18T17:00:00Z";
 
 export type FirmFound = { values?: Record<string, string>; source?: string; researched?: boolean };
 /** `companyId` is what Check saw (to know whether a vertical is needed); Send looks the company up again. */
