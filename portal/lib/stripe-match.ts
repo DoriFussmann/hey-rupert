@@ -104,3 +104,17 @@ function byPayer<T extends { email: string | null }>(waiting: T[], invoice: Paid
   const same = waiting.filter((row) => (row.email ?? "").trim().toLowerCase() === payer);
   return same.length === 1 ? same[0] : null;
 }
+
+/** A catalog price, as the invoice picker sees it. */
+type CatalogPrice = { priceId: string; product: string; amount: number; currency: string };
+
+/**
+ * The price to suggest first for an invoice: the one of the fee the client
+ * pays (`feeCents`, in US dollars), when there is one; else the product whose
+ * name fits the invoice.
+ */
+export function suggestedPrice<T extends CatalogPrice>(prices: T[], kind: "setup_fee" | "monthly", feeCents: number | null): T | null {
+  const named = (price: T) => (kind === "monthly" ? /month|retainer|management|subscription/i : /setup|onboard/i).test(price.product);
+  const atFee = feeCents === null ? [] : prices.filter((price) => price.amount === feeCents && price.currency.toLowerCase() === "usd");
+  return atFee.find(named) ?? atFee[0] ?? prices.find(named) ?? prices[0] ?? null;
+}

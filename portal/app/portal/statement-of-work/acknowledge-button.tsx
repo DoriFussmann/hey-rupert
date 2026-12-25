@@ -3,18 +3,25 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { confirmStatementOfWork } from "@/app/portal/actions";
+import { PackageChoice } from "@/components/package-choice";
 import { formatDate } from "@/lib/format";
+import type { ClientPackage } from "@/lib/package";
 
 export function AcknowledgeButton({
   acknowledgedAt,
   readOnly = false,
+  choosePackage = false,
 }: {
   acknowledgedAt: string | null;
   readOnly?: boolean;
+  /** The client must choose Signal+ or Signal before confirming. */
+  choosePackage?: boolean;
 }) {
   const router = useRouter();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [chosen, setChosen] = useState<ClientPackage | null>(null);
+  const mustChoose = choosePackage && chosen === null;
 
   if (acknowledgedAt) {
     return (
@@ -25,12 +32,12 @@ export function AcknowledgeButton({
   }
 
   async function onClick() {
-    if (readOnly) return;
+    if (readOnly || mustChoose) return;
     setPending(true);
     setError(null);
 
     try {
-      const result = await confirmStatementOfWork();
+      const result = await confirmStatementOfWork(chosen ?? undefined);
       if (!result?.ok) {
         setError(result?.error ?? "Unable to submit.");
         setPending(false);
@@ -47,10 +54,15 @@ export function AcknowledgeButton({
 
   return (
     <div>
+      {choosePackage ? (
+        <div className="mb-md">
+          <PackageChoice value={chosen} onChange={setChosen} disabled={pending || readOnly} />
+        </div>
+      ) : null}
       <button
         type="button"
         onClick={onClick}
-        disabled={pending || readOnly}
+        disabled={pending || readOnly || mustChoose}
         className="rounded-md bg-primary px-md py-sm text-body-sm text-white transition-colors duration-hover hover:bg-primary-hover disabled:opacity-40"
       >
         {pending ? "Submitting…" : "I Confirm the Statement of Work"}

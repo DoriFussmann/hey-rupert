@@ -85,6 +85,15 @@ import {
   matchOnlyNames,
   matchOnlyNotes,
 } from "@/lib/match-only";
+import {
+  PACKAGE_MIGRATION_MISSING,
+  isClientPackage,
+  isPackageColumnError,
+  agreedMonthlyFee,
+  packageOf,
+  templateForPackage,
+  type ClientPackage,
+} from "@/lib/package";
 
 const RAISE_STAGES = new Set<string>(["Pre-seed", "Seed", "Series A"]);
 
@@ -102,6 +111,8 @@ export type CreateClientInput = {
    * of Work, no link and no email, and is never linked to its prospect.
    */
   is_match_only?: boolean;
+  /** Signal when left out. Ignored for a Matching Only client. */
+  package?: ClientPackage;
   /** Push the Forms SoW template into the portal right after the client is created. */
   push_statement_of_work?: boolean;
   raise_amount: string;
@@ -384,6 +395,8 @@ export async function createClientRecord(
     stage: matchOnly ? "setup" : "sow",
     ...(testPilot ? { is_test_pilot: true, emails_paused: true } : {}),
     ...(matchOnly ? { is_match_only: true } : {}),
+    // Signal is the column's default: left out, so this works before client_package.sql is run.
+    ...(!matchOnly && input.package === "signal_plus" ? { package: "signal_plus" } : {}),
   });
 
   if (insertError) {
@@ -396,7 +409,9 @@ export async function createClientRecord(
         ? MATCH_ONLY_MIGRATION_MISSING
         : isTestPilotColumnError(insertError.message)
           ? TEST_PILOT_MIGRATION_MISSING
-          : insertError.message,
+          : isPackageColumnError(insertError.message)
+            ? PACKAGE_MIGRATION_MISSING
+            : insertError.message,
     };
   }
 
@@ -624,6 +639,22 @@ export async function updateClientStage(
   revalidatePath("/portal", "layout");
   revalidatePath("/portal/setup");
   revalidatePath("/portal/live-campaign");
+  return { ok: true };
+}
+
+/** Changes the client's package. A Service Order already sent or signed keeps its fee. */
+export async function updateClientPackage(clientId: string, next: ClientPackage): Promise<ActionResult> {
+  const access = await requireAdminService();
+  if (!access.ok) return access;
+  if (!isClientPackage(next)) return { ok: false, error: "Invalid package." };
+
+  const { error } = await access.supabase.from("clients").update({ package: next }).eq("id", clientId);
+  if (error) {
+    return { ok: false, error: isPackageColumnError(error.message) ? PACKAGE_MIGRATION_MISSING : error.message };
+  }
+
+  revalidateClientPaths(clientId);
+  revalidatePath("/portal", "layout");
   return { ok: true };
 }
 
@@ -1289,18 +1320,20 @@ export async function generateServiceOrder(
 
   // A client-specific Service Order (custom pricing) wins over the Forms
   // template. Archiving clears it, so the next generate uses the template.
-  const { data: client } = await access.supabase
+  // Every column: package may not be in the database yet.
+  const { data: client, error } = await access.supabase
     .from("clients")
-    .select("service_order_content")
+    .select("*")
     .eq("id", clientId)
     .maybeSingle();
+  if (error) return { ok: false, error: error.message };
   const custom = String(client?.service_order_content ?? "").trim();
   if (custom) return { ok: true, content: custom, source: "client" };
 
   const template = await getFormTemplate(SERVICE_ORDER_SLUG);
   return {
     ok: true,
-    content: template.content.trim() || DEFAULT_SERVICE_ORDER,
+    content: templateForPackage(template.content.trim() || DEFAULT_SERVICE_ORDER, packageOf(client)),
     source: "template",
   };
 }
@@ -1310,6 +1343,7 @@ export type ServiceOrderPreview = {
   monthlyFee: string | null;
   sowSetupFee: string | null;
   sowMonthlyFee: string | null;
+  package: ClientPackage;
   invoice:
     | { ok: true; amount: string; status: string; customerEmail: string | null; number: string | null }
     | { ok: false; reason: string };
@@ -1329,7 +1363,8 @@ export async function previewServiceOrderSend(
 
   const { data: client, error } = await access.supabase
     .from("clients")
-    .select("statement_of_work_content, is_test_pilot")
+    // Every column: package may not be in the database yet.
+    .select("*")
     .eq("id", clientId)
     .maybeSingle();
   if (error) return { ok: false, error: error.message };
@@ -1376,6 +1411,7 @@ export async function previewServiceOrderSend(
       monthlyFee: monthlyFeeOf(content),
       sowSetupFee: setupFeeOf(sowContent),
       sowMonthlyFee: monthlyFeeOf(sowContent),
+      package: packageOf(client),
       invoice,
       email,
     },
@@ -1820,15 +1856,40 @@ export async function sendSetupEmail(
   return sent.ok ? { ok: true, to } : { ok: false, error: sent.reason };
 }
 
-/** The Stripe catalog's prices, for the Create invoice picker. */
-export async function listStripePricesAction(): Promise<{ ok: true; prices: InvoicePrice[] } | { ok: false; error: string }> {
+/**
+ * The Stripe catalog's prices, for the Create invoice picker. For a monthly
+ * invoice, also the monthly fee this client pays.
+ */
+export async function listStripePricesAction(
+  clientId: string,
+  kind: "setup_fee" | "monthly",
+): Promise<{ ok: true; prices: InvoicePrice[]; fee: string | null } | { ok: false; error: string }> {
   const access = await requireAdminService();
   if (!access.ok) return access;
   if (!isStripeConfigured()) return { ok: false, error: "Stripe isn't connected (STRIPE_SECRET_KEY is not set in Vercel)." };
   const prices = await listInvoicePrices();
   if (!prices.ok) return prices;
   if (prices.value.length === 0) return { ok: false, error: "No active products with a fixed price in Stripe. Add one under Product catalog." };
-  return { ok: true, prices: prices.value };
+  if (kind !== "monthly") return { ok: true, prices: prices.value, fee: null };
+
+  const [client, order] = await Promise.all([
+    // Every column: package may not be in the database yet.
+    access.supabase.from("clients").select("*").eq("id", String(clientId)).maybeSingle(),
+    access.supabase
+      .from("service_order_sends")
+      .select("content, signed_content")
+      .eq("client_id", String(clientId))
+      .is("archived_at", null)
+      .maybeSingle(),
+  ]);
+  if (client.error) return { ok: false, error: client.error.message };
+  if (order.error) return { ok: false, error: order.error.message };
+  const fee = agreedMonthlyFee({
+    signed: order.data?.signed_content,
+    issued: order.data?.content ?? client.data?.service_order_content,
+    client: client.data,
+  });
+  return { ok: true, prices: prices.value, fee };
 }
 
 /** Creates and finalizes a Stripe invoice for the client from a catalog price; returns its link. */

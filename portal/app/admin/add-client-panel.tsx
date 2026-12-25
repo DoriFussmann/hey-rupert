@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClientRecord } from "@/app/admin/actions";
 import { Select } from "@/components/select";
+import { PACKAGE_LABELS, PACKAGE_MONTHLY_FEE, isClientPackage, type ClientPackage } from "@/lib/package";
 import {
   SetupLinkResult,
   type SetupLinkDetails,
@@ -114,6 +115,7 @@ export function AddClientButton({
   const [form, setForm] = useState(emptyForm);
   const [matchOnly, setMatchOnly] = useState(false);
   const [pushSow, setPushSow] = useState(true);
+  const [plan, setPlan] = useState<ClientPackage>("signal");
   const [created, setCreated] = useState<Created | null>(null);
   const [emailDraft, setEmailDraft] = useState("");
   const [team, setTeam] = useState<TeamRow[]>([]);
@@ -160,6 +162,7 @@ export function AddClientButton({
     setForm({ ...emptyForm, ...initial });
     setMatchOnly(false);
     setPushSow(true);
+    setPlan("signal");
     setCreated(null);
     setEmailDraft("");
     setTeam([]);
@@ -186,6 +189,7 @@ export function AddClientButton({
         ...form,
         is_test_pilot: false,
         is_match_only: matchOnly,
+        package: matchOnly ? "signal" : plan,
         push_statement_of_work: pushSow && !matchOnly,
         team: matchOnly ? [] : team,
       });
@@ -602,6 +606,24 @@ export function AddClientButton({
                       placeholder="US + Europe"
                     />
                   </label>
+                  {matchOnly ? null : (
+                    <label className={labelClass}>
+                      Package
+                      <Select
+                        name="package"
+                        value={plan}
+                        onChange={(event) => {
+                          if (isClientPackage(event.target.value)) setPlan(event.target.value);
+                        }}
+                      >
+                        {(["signal", "signal_plus"] as const).map((value) => (
+                          <option key={value} value={value}>
+                            {PACKAGE_LABELS[value]} · {PACKAGE_MONTHLY_FEE[value].label} a month
+                          </option>
+                        ))}
+                      </Select>
+                    </label>
+                  )}
                   <label className={`${labelClass} sm:col-span-2`}>
                     Admin notes
                     <textarea

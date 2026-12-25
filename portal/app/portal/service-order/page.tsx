@@ -4,6 +4,7 @@ import { BackLink } from "@/components/back-link";
 import { ServiceOrderPanel } from "@/app/portal/service-order/service-order-panel";
 import { getActiveServiceOrder, getPortalShell } from "@/lib/data";
 import { isSupabaseConfigured } from "@/lib/env";
+import { orderOffersPackage, packageOf } from "@/lib/package";
 import { redirectMatchOnly } from "@/lib/match-only-portal";
 
 export default async function ServiceOrderPage() {
@@ -44,6 +45,9 @@ export default async function ServiceOrderPage() {
             signer_title: "",
           }}
           readOnly={viewAs}
+          currentPackage={
+            !client.service_order_agreed_at && orderOffersPackage(content) ? packageOf(client) : null
+          }
         />
       ) : (
         <section className="max-w-prose rounded-card border border-border bg-surface p-lg">

@@ -26,6 +26,7 @@ import {
   isStripeInvoiceLink,
   mergeServiceOrder,
 } from "@/lib/service-order";
+import { PACKAGE_LABELS, expectedMonthlyFee, monthlyFeeProblem } from "@/lib/package";
 import type { ServiceOrderSend } from "@/lib/types";
 import { StripeInvoicePicker } from "@/app/admin/stripe-invoice-picker";
 
@@ -752,6 +753,16 @@ export function GenerateServiceOrder({
   );
 }
 
+/** The monthly fee against the client's package (or their own fee in the Statement of Work). */
+function monthlyProblem(preview: ServiceOrderPreview, customTerms: boolean) {
+  return monthlyFeeProblem({
+    orderFee: preview.monthlyFee,
+    sowFee: preview.sowMonthlyFee,
+    package: preview.package,
+    customTerms,
+  });
+}
+
 function previewMismatches(
   preview: ServiceOrderPreview,
   testPilot: boolean,
@@ -759,13 +770,11 @@ function previewMismatches(
 ) {
   const out: string[] = [];
   if (!preview.setupFee) out.push("The Service Order doesn't state a Setup Fee.");
-  if (!preview.monthlyFee) out.push("The Service Order doesn't state a Monthly Campaign Fee.");
   if (!customTerms && preview.sowSetupFee && preview.setupFee && preview.sowSetupFee !== preview.setupFee) {
     out.push(`Setup Fee is ${preview.setupFee} here but ${preview.sowSetupFee} in the Statement of Work.`);
   }
-  if (!customTerms && preview.sowMonthlyFee && preview.monthlyFee && preview.sowMonthlyFee !== preview.monthlyFee) {
-    out.push(`Monthly fee is ${preview.monthlyFee} here but ${preview.sowMonthlyFee} in the Statement of Work.`);
-  }
+  const monthly = monthlyProblem(preview, customTerms);
+  if (monthly) out.push(monthly);
   if (!testPilot && preview.invoice.ok) {
     if (feeCents(preview.invoice.amount) !== feeCents(preview.setupFee)) {
       out.push(`The Stripe invoice is for ${preview.invoice.amount}, not ${preview.setupFee ?? "the Setup Fee"}.`);
@@ -850,8 +859,11 @@ function ReviewPanel({
   const ok = (good: boolean) => (good ? "text-success" : "text-error");
   const setupMatchesSow =
     customTerms || !preview.sowSetupFee || preview.sowSetupFee === preview.setupFee;
-  const monthlyMatchesSow =
-    customTerms || !preview.sowMonthlyFee || preview.sowMonthlyFee === preview.monthlyFee;
+  // The package's fee replaced the one in the Statement of Work, as it should.
+  const monthlyFromPackage =
+    !customTerms &&
+    preview.monthlyFee !== preview.sowMonthlyFee &&
+    preview.monthlyFee === expectedMonthlyFee(preview.sowMonthlyFee, preview.package);
   const sowNote = (fee: string | null, sowFee: string | null) =>
     !sowFee
       ? ""
@@ -876,9 +888,11 @@ function ReviewPanel({
         </div>
         <div className={row}>
           <span className="text-muted">Monthly Campaign Fee</span>
-          <span className={ok(Boolean(preview.monthlyFee) && monthlyMatchesSow)}>
+          <span className={ok(!monthlyProblem(preview, customTerms))}>
             {preview.monthlyFee ?? "not stated"}
-            {sowNote(preview.monthlyFee, preview.sowMonthlyFee)}
+            {monthlyFromPackage
+              ? ` · ${PACKAGE_LABELS[preview.package]} package; SOW said ${preview.sowMonthlyFee}`
+              : sowNote(preview.monthlyFee, preview.sowMonthlyFee)}
           </span>
         </div>
         {!testPilot ? (

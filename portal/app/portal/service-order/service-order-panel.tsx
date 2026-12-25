@@ -1,8 +1,11 @@
 "use client";
 
+import { useState } from "react";
 import { signServiceOrder } from "@/app/portal/actions";
+import { PackageChoice } from "@/components/package-choice";
 import { SignableDocument } from "@/components/signable-document";
 import { formatDate } from "@/lib/format";
+import { withPackageFee, type ClientPackage } from "@/lib/package";
 import { setupFeeLabel, type ServiceOrderFields } from "@/lib/service-order";
 import type { ServiceOrderSignature } from "@/lib/types";
 
@@ -48,6 +51,7 @@ export function ServiceOrderPanel({
   paidAt,
   defaults,
   readOnly,
+  currentPackage,
 }: {
   content: string;
   signedContent: string | null;
@@ -58,7 +62,11 @@ export function ServiceOrderPanel({
   paidAt: string | null;
   defaults: ServiceOrderFields;
   readOnly: boolean;
+  /** The client's package, when they choose it here; null when there is nothing to choose. */
+  currentPackage: ClientPackage | null;
 }) {
+  const [picked, setPicked] = useState<ClientPackage | null>(null);
+  const chosen = currentPackage && (picked ?? currentPackage);
   const signed = Boolean(signedAt);
   const paid = Boolean(paidAt);
   const setupFee = setupFeeLabel(signedContent || content);
@@ -151,16 +159,22 @@ export function ServiceOrderPanel({
         </p>
       ) : null}
 
+      {chosen ? (
+        <div className="mb-lg">
+          <PackageChoice value={chosen} onChange={setPicked} disabled={readOnly} />
+        </div>
+      ) : null}
+
       <SignableDocument
         title="Service Order"
-        content={content}
+        content={chosen ? withPackageFee(content, chosen) : content}
         signedContent={signedContent}
         issuedAt={issuedAt}
         signedAt={signedAt}
         signature={signature}
         defaults={defaults}
         readOnly={readOnly}
-        sign={signServiceOrder}
+        sign={(input) => signServiceOrder(chosen ? { ...input, package: chosen } : input)}
       />
     </>
   );

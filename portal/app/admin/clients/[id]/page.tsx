@@ -7,6 +7,7 @@ import { getIntakeSettings } from "@/app/admin/actions";
 import { ClientForm } from "@/app/admin/clients/[id]/client-form";
 import { ClientActions } from "@/app/admin/clients/[id]/client-actions";
 import { ResetPasswordSection } from "@/app/admin/clients/[id]/reset-password";
+import { ClientPackageSelect } from "@/app/admin/clients/[id]/package-select";
 import { ClientStageSelect } from "@/app/admin/clients/[id]/stage-select";
 import { GenerateStatementOfWork } from "@/app/admin/clients/[id]/generate-sow";
 import { GenerateServiceOrder } from "@/app/admin/clients/[id]/generate-service-order";
@@ -45,6 +46,7 @@ import { loadEmailSettings } from "@/lib/email-settings";
 import { adminFirstName } from "@/lib/investor-list-email";
 import { DEFAULT_SIGNATURE } from "@/lib/email-templates";
 import { isServiceRoleConfigured } from "@/lib/env";
+import { packageOf } from "@/lib/package";
 import { isClaudeConfigured } from "@/lib/anthropic";
 import { loadProfileState } from "@/lib/match/profile-server";
 import { matchPath, type MatchProfileState } from "@/lib/match/shared";
@@ -609,6 +611,8 @@ export default async function ClientDetailPage({
                 }}
               />
             </ModalButton>
+            {/* Keyed: a package the client chose since shows after a refresh. */}
+            <ClientPackageSelect key={packageOf(client)} clientId={client.id} current={packageOf(client)} />
             <ClientStageSelect clientId={client.id} stage={client.stage} />
           </div>
         }
