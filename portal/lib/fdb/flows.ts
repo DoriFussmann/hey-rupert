@@ -110,7 +110,7 @@ export async function addFirm(
   }
   const kept = clean(input.firmId);
   if (kept) {
-    if (!/^RUP-[A-Z0-9]{4,20}$/.test(kept)) return { ok: false, error: "Only a live-matching FirmID (RUP-…) can be kept." };
+    if (!/^RUP-[0-9A-F]{8}$/.test(kept)) return { ok: false, error: "Only a live-matching FirmID (RUP-…) can be kept." };
     const taken = (await findFirm(rpc, { firmId: kept })).filter((entry) => entry.matchedBy === "FirmID");
     if (taken.length) return { ok: false, error: `FirmID ${kept} is already in the database.`, found: taken };
   }

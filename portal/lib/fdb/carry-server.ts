@@ -3,13 +3,12 @@ import "server-only";
 import { suggestDeal, suggestFirm, valueLists } from "@/lib/fdb/ai-server";
 import {
   CARRY_SOURCE,
-  dateAccepted,
   dealDate,
   dealGaps,
   dealsFrom,
   firmGaps,
   firmRecord,
-  roundTypeOf,
+  judgeDealLookup,
   shortUrl,
   withFound,
   type CarryKind,
@@ -42,8 +41,10 @@ export const CARRY_MIGRATION = "The carry-over table is missing. Run portal/supa
 export const CARRY_SINCE = "2026-12-18T00:00:00Z";
 
 export type FirmFound = { values?: Record<string, string>; source?: string; researched?: boolean };
+/** `companyId` is what Check saw (to know whether a vertical is needed); Send looks the company up again. */
 type DealState = DealRecord & { companyId: string | null; vertical: string | null; description: string | null };
-type DealFoundState = DealFound & { researched?: boolean };
+/** `sent`: the FirmIDs staged with the round so far (an investor added later is sent then). */
+type DealFoundState = DealFound & { researched?: boolean; sent?: string[] };
 
 export type CarryItem = {
   id: string;
@@ -72,6 +73,7 @@ type Row = {
   status: CarryStatus;
   note: string | null;
   batch_ids: string[] | null;
+  updated_at?: string;
 };
 
 const fromRow = (row: Row): CarryItem => ({
@@ -94,6 +96,26 @@ function tableError(message: string, code?: string) {
 
 const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
 const keyOf = (value: string) => value.toLowerCase().replace(/\s+/g, " ").trim();
+
+/** JSON with object keys in order, so a record read back from the database compares equal to the one built again. */
+function stable(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
+  if (value && typeof value === "object") {
+    return `{${Object.keys(value as object).sort().filter((key) => (value as Record<string, unknown>)[key] !== undefined).map((key) => `${JSON.stringify(key)}:${stable((value as Record<string, unknown>)[key])}`).join(",")}}`;
+  }
+  return JSON.stringify(value ?? null);
+}
+
+/** Every row of a query, a thousand at a time (the API returns at most a page per call). */
+async function allRows<T>(page: (from: number, to: number) => PromiseLike<{ data: unknown[] | null; error: { message: string; code?: string } | null }>): Promise<{ ok: true; rows: T[] } | { ok: false; error: string; code?: string }> {
+  const rows: T[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await page(from, from + 999);
+    if (error) return { ok: false, error: error.message, code: error.code };
+    rows.push(...((data ?? []) as T[]));
+    if ((data ?? []).length < 1000) return { ok: true, rows };
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Spelling live matching's labels the way the Funds Database's columns hold them.
@@ -151,43 +173,57 @@ function dealStanding(record: DealState, found: DealFoundState, held?: string | 
 
 export type CarrySummary = { firms: Record<CarryStatus, number>; deals: Record<CarryStatus, number>; unread: number; contacts: number; contactsLeftOut: number };
 
-const emptyCounts = (): Record<CarryStatus, number> => ({ ready: 0, needs: 0, held: 0, staged: 0, in_db: 0 });
+const emptyCounts = (): Record<CarryStatus, number> => ({ ready: 0, needs: 0, held: 0, sending: 0, staged: 0, in_db: 0 });
+
+/** A Send that claimed an item and never finished (the request died) frees it after this long. */
+const SENDING_STALE_MS = 10 * 60 * 1000;
 
 /**
  * Reads the client's approved added investors and recorded investments, and
  * files each as ready, needing a lookup, held, staged or already in the
- * database. Lookups already made are kept. Writes only to fdb_carry.
+ * database. Lookups already made are kept. Writes only to fdb_carry: a new
+ * item is inserted; an existing one is updated only if nothing else changed
+ * it since it was read here (a Find or Send running at the same time wins).
  */
 export async function prepareCarry(supabase: ServiceClient, clientId: string, actor: string | null): Promise<Result<CarrySummary>> {
   const rpc = supabaseRpc(supabase);
   try {
-    const [funds, investments, landscapes, existing, taxonomy, lists, sectors] = await Promise.all([
-      supabase.from("added_funds").select("*").eq("found_for_client", clientId).eq("status", "approved").range(0, 4999),
-      supabase.from("fund_investments").select("*").eq("found_for_client", clientId).range(0, 9999),
+    const [funds, investments, landscapes, existing, stagedFirms, taxonomy, lists, sectors] = await Promise.all([
+      allRows<Record<string, unknown>>((from, to) => supabase.from("added_funds").select("*").eq("found_for_client", clientId).eq("status", "approved").order("id").range(from, to)),
+      allRows<Record<string, unknown>>((from, to) => supabase.from("fund_investments").select("*").eq("found_for_client", clientId).order("id").range(from, to)),
       supabase.from("competitor_landscapes").select("competitors").eq("client_id", clientId).is("cleared_at", null),
-      supabase.from("fdb_carry").select("*").eq("client_id", clientId).range(0, 9999),
+      allRows<Row>((from, to) => supabase.from("fdb_carry").select("*").eq("client_id", clientId).order("id").range(from, to)),
+      allRows<{ values: Record<string, string | null> }>((from, to) => supabase.from("fdb_staged").select("values").eq("status", "staged").eq("tab", "fdb_firms").eq("action", "insert").order("id").range(from, to)),
       loadTaxonomy(supabase),
       valueLists(rpc),
       sectorLists(rpc),
     ]);
-    if (existing.error) return { ok: false, error: tableError(existing.error.message, existing.error.code) };
-    if (funds.error) return { ok: false, error: funds.error.message };
-    if (investments.error) return { ok: false, error: investments.error.message };
+    if (!existing.ok) return { ok: false, error: tableError(existing.error, existing.code) };
+    if (!funds.ok) return funds;
+    if (!investments.ok) return investments;
+    if (!stagedFirms.ok) return stagedFirms;
     if (!taxonomy.ok) return { ok: false, error: taxonomy.error };
-    const before = new Map(((existing.data ?? []) as Row[]).map((row) => [`${row.kind}|${row.source_key}`, row]));
+    const before = new Map(existing.rows.map((row) => [`${row.kind}|${row.source_key}`, row]));
     const spell = spellFn(rawForFn(taxonomy.value), lists);
+    const stagedIds = new Set(stagedFirms.rows.map((row) => String(row.values?.firm_id ?? "")));
 
-    // Batches of items sent earlier: a discarded one frees its item to be sent again.
-    const sentIds = Array.from(new Set(Array.from(before.values()).flatMap((row) => row.batch_ids ?? [])));
+    // Batches of items sent earlier: published = in the database; all discarded = free to be sent again.
+    const sentIds = Array.from(new Set(existing.rows.flatMap((row) => row.batch_ids ?? [])));
     const batchStatus = new Map<string, string>();
     for (let start = 0; start < sentIds.length; start += 200) {
-      const { data } = await supabase.from("fdb_batches").select("id, status").in("id", sentIds.slice(start, start + 200));
+      const { data, error } = await supabase.from("fdb_batches").select("id, status").in("id", sentIds.slice(start, start + 200));
+      if (error) return { ok: false, error: error.message };
       for (const batch of data ?? []) batchStatus.set(String(batch.id), String(batch.status));
     }
-    const stillSent = (row: Row | undefined) => !!row && row.status === "staged" && (row.batch_ids ?? []).some((id) => batchStatus.get(id) !== "discarded");
+    const sentState = (row: Row | undefined): "none" | "staged" | "published" => {
+      const states = (row?.batch_ids ?? []).map((id) => batchStatus.get(id));
+      if (states.includes("published")) return "published";
+      return states.includes("staged") ? "staged" : "none";
+    };
+    const claimed = (row: Row | undefined) => !!row && row.status === "sending" && Date.now() - new Date(row.updated_at ?? 0).getTime() < SENDING_STALE_MS;
 
     // Investors.
-    const legacy: LegacyFund[] = ((funds.data ?? []) as Record<string, unknown>[]).map((row) => ({
+    const legacy: LegacyFund[] = funds.rows.map((row) => ({
       id: String(row.id),
       firmId: String(row.firm_id ?? ""),
       name: String(row.name ?? ""),
@@ -207,7 +243,19 @@ export async function prepareCarry(supabase: ServiceClient, clientId: string, ac
       notes: (row.notes as string) ?? null,
     }));
     const records = legacy.filter((fund) => fund.firmId && fund.name).map((fund) => ({ fund, record: firmRecord(fund, spell, ownSite) }));
-    const firmIds = records.map((entry) => entry.record.firmId);
+
+    // Investments: only of investors the database may hold. An added investor (RUP-) that isn't approved
+    // (pending, rejected, or removed) carries nothing, whichever client it was added for.
+    const rupIds = Array.from(new Set(investments.rows.map((row) => String(row.firm_id ?? "")).filter((id) => id.startsWith("RUP-"))));
+    const approved = new Set<string>();
+    for (let start = 0; start < rupIds.length; start += 200) {
+      const { data, error } = await supabase.from("added_funds").select("firm_id, status").in("firm_id", rupIds.slice(start, start + 200));
+      if (error) return { ok: false, error: error.message };
+      for (const fund of data ?? []) if (fund.status === "approved") approved.add(String(fund.firm_id));
+    }
+
+    // Which FirmIDs the database knows (published), and which websites.
+    const firmIds = Array.from(new Set([...records.map((entry) => entry.record.firmId), ...investments.rows.map((row) => String(row.firm_id ?? ""))].filter(Boolean)));
     const domains = Array.from(new Set(records.map((entry) => domainOf(entry.record.fields.Website ?? "")).filter(Boolean)));
     const inDb = new Set<string>();
     const byDomain = new Map<string, { id: string; name: string }>();
@@ -221,28 +269,29 @@ export async function prepareCarry(supabase: ServiceClient, clientId: string, ac
       if (error) return { ok: false, error: error.message };
       for (const firm of data ?? []) byDomain.set(String(firm.website_domain).toLowerCase(), { id: String(firm.firm_id), name: String(firm.firm_name) });
     }
-    const stagedFirms = await supabase.from("fdb_staged").select("values").eq("status", "staged").eq("tab", "fdb_firms").eq("action", "insert").range(0, 4999);
-    const stagedIds = new Set(((stagedFirms.data ?? []) as { values: Record<string, string | null> }[]).map((row) => String(row.values?.firm_id ?? "")));
 
-    const rows: Record<string, unknown>[] = [];
+    type Filed = { kind: CarryKind; source_key: string; label: string; record: unknown; found: unknown; missing: string[]; status: CarryStatus; note: string | null };
+    const filed = new Map<string, Filed>();
+    const file = (row: Filed) => filed.set(`${row.kind}|${row.source_key}`, row);
     const summary: CarrySummary = { firms: emptyCounts(), deals: emptyCounts(), unread: 0, contacts: 0, contactsLeftOut: 0 };
-    const now = new Date().toISOString();
+    const refusal = (prior: Row | undefined, record: unknown) => (prior?.status === "held" && prior.note && /^Refused: /.test(prior.note) && stable(prior.record) === stable(record) ? prior.note : null);
+
     for (const { fund, record } of records) {
       const prior = before.get(`firm|${fund.id}`);
       const found = (prior?.found ?? {}) as FirmFound;
-      const hit = byDomain.get(domainOf(record.fields.Website ?? ""));
-      const clash = hit && hit.id !== record.firmId ? `Same website as ${hit.name} (${hit.id}), already in the Funds Database: check by hand whether it is the same investor.` : null;
-      const standing = firmStanding(record, found, { inDb: inDb.has(record.firmId), staged: stagedIds.has(record.firmId) || stillSent(prior), clash });
-      // A held item a person's send refused keeps its reason until the record changes.
-      const keep = prior?.status === "held" && prior.note && standing.status === "ready" && JSON.stringify(prior.record) === JSON.stringify(record) && /^Refused: /.test(prior.note);
-      const status = keep ? "held" : standing.status;
-      summary.firms[status] += 1;
+      const label = `${record.fields["Firm Name"]} (${record.firmId})`;
       summary.contacts += record.contacts.length;
       summary.contactsLeftOut += record.contactsLeftOut.length;
-      rows.push({
-        client_id: clientId, kind: "firm", source_key: fund.id, label: `${record.fields["Firm Name"]} (${record.firmId})`, record, found,
-        missing: standing.missing, status, note: keep ? prior!.note : standing.note, batch_ids: prior?.batch_ids ?? [], created_by: actor, updated_at: now,
-      });
+      if (claimed(prior)) {
+        file({ kind: "firm", source_key: fund.id, label, record: prior!.record, found, missing: prior!.missing ?? [], status: "sending", note: prior!.note });
+        continue;
+      }
+      const hit = byDomain.get(domainOf(record.fields.Website ?? ""));
+      const clash = hit && hit.id !== record.firmId ? `Same website as ${hit.name} (${hit.id}), already in the Funds Database: check by hand whether it is the same investor.` : null;
+      const standing = firmStanding(record, found, { inDb: inDb.has(record.firmId), staged: stagedIds.has(record.firmId) || sentState(prior) === "staged", clash });
+      // A refusal at Send stays until the record changes: sending it again would only be refused again.
+      const refused = standing.status === "ready" ? refusal(prior, record) : null;
+      file({ kind: "firm", source_key: fund.id, label, record, found, missing: standing.missing, status: refused ? "held" : standing.status, note: refused ?? standing.note });
     }
 
     // Rounds.
@@ -250,8 +299,9 @@ export async function prepareCarry(supabase: ServiceClient, clientId: string, ac
     for (const land of (landscapes.data ?? []) as { competitors: { name?: string; oneLiner?: string }[] | null }[]) {
       for (const competitor of land.competitors ?? []) if (text(competitor.name) && text(competitor.oneLiner)) oneLiners.set(keyOf(text(competitor.name)), text(competitor.oneLiner).slice(0, 600));
     }
+    const usable = investments.rows.filter((row) => !String(row.firm_id ?? "").startsWith("RUP-") || approved.has(String(row.firm_id)));
     const { deals, unread } = dealsFrom(
-      ((investments.data ?? []) as Record<string, unknown>[]).map(
+      usable.map(
         (row): LegacyInvestment => ({
           firmId: String(row.firm_id ?? ""),
           investorName: String(row.investor_name ?? ""),
@@ -267,47 +317,89 @@ export async function prepareCarry(supabase: ServiceClient, clientId: string, ac
       ),
       clientId,
     );
+    for (const row of investments.rows.filter((entry) => !usable.includes(entry))) {
+      unread.push({ investor: String(row.investor_name ?? ""), company: String(row.company ?? ""), round: String(row.round ?? ""), why: "The investor isn't approved in live matching, so its investments aren't carried" });
+    }
     summary.unread = unread.length;
-    const companies = new Map<string, string | null>();
+    const companies = new Map<string, { id: string | null; clash: string | null }>();
     for (const deal of deals) {
-      const companyKey = keyOf(deal.company);
-      if (!companies.has(companyKey)) {
-        const hits = (await rpc("fdb_find_company", { p_domain: deal.website ? domainOf(deal.website) || null : null, p_name: deal.company })) as { id: string; staged: boolean }[];
-        companies.set(companyKey, hits[0]?.id ?? null);
-      }
+      const companyKey = `${keyOf(deal.company)}|${deal.website ? domainOf(deal.website) : ""}`;
+      if (!companies.has(companyKey)) companies.set(companyKey, await companyMatch(rpc, deal.company, deal.website));
       const prior = before.get(`deal|${deal.key}`);
       const found = (prior?.found ?? {}) as DealFoundState;
-      const record: DealState = { ...deal, companyId: companies.get(companyKey) ?? null, vertical: verticalOf(deal.sectors, sectors), description: oneLiners.get(companyKey) ?? null };
-      const sent = stillSent(prior);
-      const refused = prior?.status === "held" && prior.note && /^Refused: /.test(prior.note) && JSON.stringify(prior.record) === JSON.stringify(record) ? prior.note : null;
-      const standing = sent ? { status: "staged" as const, missing: [], note: prior!.note } : dealStanding(record, found, refused);
-      summary.deals[standing.status] += 1;
-      rows.push({
-        client_id: clientId, kind: "deal", source_key: deal.key, label: dealLabel(record, found), record, found,
-        missing: standing.missing, status: standing.status, note: standing.note, batch_ids: prior?.batch_ids ?? [], created_by: actor, updated_at: now,
-      });
+      const record: DealState = { ...deal, companyId: companies.get(companyKey)?.id ?? null, vertical: verticalOf(deal.sectors, sectors), description: oneLiners.get(keyOf(deal.company)) ?? null };
+      const label = dealLabel(record, found);
+      if (claimed(prior)) {
+        file({ kind: "deal", source_key: deal.key, label, record: prior!.record, found, missing: prior!.missing ?? [], status: "sending", note: prior!.note });
+        continue;
+      }
+      const sent = sentState(prior);
+      if (sent !== "none") {
+        // Sent already. An investor that has reached the database since (it was held, or a later run found it) is still to add.
+        const had = new Set(found.sent ?? []);
+        const toAdd = record.investors.filter((investor) => investor.firmId && !had.has(investor.firmId) && (inDb.has(investor.firmId) || stagedIds.has(investor.firmId)));
+        if (toAdd.length) file({ kind: "deal", source_key: deal.key, label, record, found, missing: [], status: "ready", note: `Sent before; ${toAdd.length} more investor(s) to add to the round: ${toAdd.map((investor) => investor.name).join(", ")}.` });
+        else file({ kind: "deal", source_key: deal.key, label, record, found, missing: [], status: sent === "published" ? "in_db" : "staged", note: sent === "published" ? "Published." : prior!.note });
+        continue;
+      }
+      const standing = dealStanding(record, found, refusal(prior, record) ?? companies.get(companyKey)?.clash ?? null);
+      file({ kind: "deal", source_key: deal.key, label, record, found, missing: standing.missing, status: standing.status, note: standing.note });
     }
     // Investment rows that couldn't be read as a round: held and listed, never guessed.
     for (const row of unread) {
-      summary.deals.held += 1;
-      rows.push({
-        client_id: clientId, kind: "deal", source_key: [clientId, "unread", keyOf(row.company), keyOf(row.investor), keyOf(row.round)].join("|"),
+      file({
+        kind: "deal", source_key: [clientId, "unread", keyOf(row.company), keyOf(row.investor), keyOf(row.round)].join("|"),
         label: `${row.company}: ${row.investor}${row.round ? `, “${row.round}”` : ""}`, record: { unread: row }, found: {}, missing: [], status: "held", note: `${row.why}.`,
-        batch_ids: [], created_by: actor, updated_at: now,
       });
     }
-    for (let start = 0; start < rows.length; start += 100) {
-      const { error } = await supabase.from("fdb_carry").upsert(rows.slice(start, start + 100), { onConflict: "kind,source_key" });
+
+    const now = new Date().toISOString();
+    const fresh: Record<string, unknown>[] = [];
+    for (const row of Array.from(filed.values())) {
+      (row.kind === "firm" ? summary.firms : summary.deals)[row.status] += 1;
+      const prior = before.get(`${row.kind}|${row.source_key}`);
+      if (!prior) {
+        fresh.push({ client_id: clientId, kind: row.kind, source_key: row.source_key, label: row.label, record: row.record, found: row.found, missing: row.missing, status: row.status, note: row.note, created_by: actor, updated_at: now });
+        continue;
+      }
+      const same = prior.status === row.status && prior.label === row.label && (prior.note ?? null) === (row.note ?? null) && stable(prior.record) === stable(row.record) && stable(prior.missing ?? []) === stable(row.missing);
+      if (same) continue;
+      // Only what Check decides is written (never `found` or `batch_ids`), and only if the row is as it was read.
+      const update = supabase.from("fdb_carry").update({ label: row.label, record: row.record, missing: row.missing, status: row.status, note: row.note, updated_at: now }).eq("id", prior.id).eq("status", prior.status);
+      const { error } = await (prior.updated_at ? update.eq("updated_at", prior.updated_at) : update);
+      if (error) return { ok: false, error: tableError(error.message, error.code) };
+    }
+    for (let start = 0; start < fresh.length; start += 100) {
+      const { error } = await supabase.from("fdb_carry").upsert(fresh.slice(start, start + 100), { onConflict: "kind,source_key", ignoreDuplicates: true });
       if (error) return { ok: false, error: tableError(error.message, error.code) };
     }
     // Items whose legacy record is gone (a fund un-approved, a round re-recorded) and that were never sent.
-    const live = new Set(rows.map((row) => `${row.kind}|${row.source_key}`));
-    const gone = Array.from(before.values()).filter((row) => !live.has(`${row.kind}|${row.source_key}`) && row.status !== "staged").map((row) => row.id);
-    if (gone.length) await supabase.from("fdb_carry").delete().in("id", gone);
+    const gone = existing.rows.filter((row) => !filed.has(`${row.kind}|${row.source_key}`) && !(row.batch_ids ?? []).length && row.status !== "sending").map((row) => row.id);
+    for (let start = 0; start < gone.length; start += 100) await supabase.from("fdb_carry").delete().in("id", gone.slice(start, start + 100)).neq("status", "sending").neq("status", "staged");
     return { ok: true, value: summary };
   } catch (err) {
     return { ok: false, error: errorText(err) };
   }
+}
+
+type CompanyHit = { id: string; name: string; domain: string | null; staged: boolean; matchedBy: string };
+
+/**
+ * The company a round belongs to, looked up now: by website first, else by
+ * name. A name match whose website differs from the one on record is not
+ * taken: `clash` says so, for a person to decide.
+ */
+async function companyMatch(rpc: Rpc, name: string, website: string | null): Promise<{ id: string | null; clash: string | null }> {
+  const domain = website ? domainOf(website) || null : null;
+  const hits = ((await rpc("fdb_find_company", { p_domain: domain, p_name: name })) as CompanyHit[]).sort((a, b) => Number(a.staged) - Number(b.staged) || a.id.localeCompare(b.id));
+  const byDomain = hits.find((hit) => hit.matchedBy === "Website Domain");
+  if (byDomain) return { id: byDomain.id, clash: null };
+  const byName = hits[0];
+  if (!byName) return { id: null, clash: null };
+  if (domain && byName.domain && byName.domain.toLowerCase() !== domain) {
+    return { id: null, clash: `A company named ${byName.name} (${byName.id}) is in the Funds Database with another website (${byName.domain}, ours ${domain}): check by hand whether it is the same company.` };
+  }
+  return { id: byName.id, clash: null };
 }
 
 /** Up to three verticals from the database's list that live matching's sector labels name. */
@@ -403,6 +495,7 @@ export async function findMissing(supabase: ServiceClient, clientId: string, act
       needFirm ? valueLists(rpc) : null,
       needDeal ? sectorLists(rpc) : null,
     ]);
+    const fx = needDeal ? ((await rpc("fdb_fx", {})) as Record<string, number>) : {};
     if (firmPrompt && !firmPrompt.ok) return firmPrompt;
     if (dealPrompt && !dealPrompt.ok) return dealPrompt;
     const verticals = sectors ? sectors.verticals.filter((vertical) => vertical.status === "active").map((vertical) => vertical.label) : [];
@@ -414,6 +507,8 @@ export async function findMissing(supabase: ServiceClient, clientId: string, act
             const prior = item.found as FirmFound;
             const answer = await suggestFirm(firmPrompt!.value, lists!, withFound(record.fields, prior.values));
             if (!answer.ok) return await lookupFailed(supabase, item, answer.error);
+            // Values from the model's memory are a guess, not a finding: nothing is taken.
+            if (!answer.searched) return await lookupFailed(supabase, item, "The lookup didn't search the web, so nothing was taken.");
             const found: FirmFound = { values: { ...(prior.values ?? {}), ...answer.values }, source: `AI · ${answer.source}`.slice(0, 200), researched: true };
             const standing = firmStanding(record, found, { inDb: false, staged: false, clash: null });
             await save(supabase, item.id, { found, missing: standing.missing, status: standing.status, note: standing.note, researched_at: new Date().toISOString() });
@@ -433,23 +528,21 @@ export async function findMissing(supabase: ServiceClient, clientId: string, act
           };
           const answer = await suggestDeal(dealPrompt!.value, hints, verticals);
           if (!answer.ok) return await lookupFailed(supabase, item, answer.error);
+          if (!answer.searched) return await lookupFailed(supabase, item, "The lookup didn't search the web, so nothing was taken.");
           const found: DealFoundState = { ...prior, source: `AI · ${answer.source}`.slice(0, 200), researched: true };
-          // The round found must be this round: same type, and the same size when both give one.
-          const type = answer.values["Round Type"] ? roundTypeOf(answer.values["Round Type"]) : null;
-          const sameType = !type || type === record.roundType;
-          const theirs = answer.values.Amount && answer.values.Currency ? { amount: Number(answer.values.Amount), currency: answer.values.Currency } : null;
-          const sameSize = !theirs || !record.amount || theirs.currency !== record.currency || Math.abs(theirs.amount - Number(record.amount)) <= 0.25 * Number(record.amount);
+          const verdict = judgeDealLookup(
+            record,
+            { searched: answer.searched, roundType: answer.values["Round Type"], date: answer.values.Date, amount: answer.values.Amount, currency: answer.values.Currency },
+            fx,
+          );
           let held: string | null = null;
-          if (!sameType) held = `The lookup found a ${answer.values["Round Type"]} round, not this ${record.roundType}: date not taken (${found.source}).`;
-          else if (!sameSize) held = `The lookup found a round of ${theirs!.currency} ${theirs!.amount.toLocaleString("en-GB")}, not this one: date not taken (${found.source}).`;
-          else {
-            const accepted = dateAccepted(record, answer.values.Date);
-            if (accepted.ok) found.date = answer.values.Date;
-            else if (answer.values.Date) held = `Date not taken: ${accepted.why} (${found.source}).`;
-            if (!record.amount && theirs && accepted.ok) Object.assign(found, { amount: String(Math.round(theirs.amount)), currency: theirs.currency });
+          if (verdict.ok) {
+            found.date = verdict.date;
+            if (verdict.amount && verdict.currency) Object.assign(found, { amount: verdict.amount, currency: verdict.currency });
             if (!record.companyId && !record.vertical && answer.values["Company Vertical"]) found.vertical = answer.values["Company Vertical"];
-          }
-          const standing = dealStanding(record, found, dealGaps(record, { companyKnown: !!record.companyId, vertical: record.vertical }, found).length ? held : null);
+          } else held = `Not taken: ${verdict.why} (${found.source}).`;
+          const gaps = dealGaps(record, { companyKnown: !!record.companyId, vertical: record.vertical }, found);
+          const standing = dealStanding(record, found, gaps.length ? held : null);
           await save(supabase, item.id, { found, missing: standing.missing, status: standing.status, note: standing.note, label: dealLabel(record, found), researched_at: new Date().toISOString() });
           return { id: item.id, label: dealLabel(record, found), status: standing.status, note: standing.note ?? "" };
         } catch (err) {
@@ -470,23 +563,38 @@ async function firmKnown(rpc: Rpc, firmId: string): Promise<boolean> {
   return (await findFirm(rpc, { firmId })).some((entry) => entry.matchedBy === "FirmID");
 }
 
+/** Takes an item for this Send: false when another Send (another tab, another person) got it first. */
+async function claim(supabase: ServiceClient, id: string): Promise<boolean> {
+  const { data, error } = await supabase.from("fdb_carry").update({ status: "sending", updated_at: new Date().toISOString() }).eq("id", id).eq("status", "ready").select("id");
+  if (error) throw new Error(tableError(error.message, error.code));
+  return (data ?? []).length === 1;
+}
+
 /**
  * Stages up to `limit` ready items: investors first (Add a Firm, keeping the
  * live-matching FirmID, with their contacts), then rounds (Add a Deal). Each
- * flow finds before it creates. A refusal holds the item with the reason.
- * Nothing is published here.
+ * flow finds before it creates. A round waits while any of its investors is
+ * still being looked up or sent, and goes without an investor that is held
+ * (it is added to the round when it reaches the database). A refusal holds the
+ * item with the reason. Nothing is published here.
  */
-export async function sendReady(supabase: ServiceClient, clientId: string, actor: string, limit = 6): Promise<Result<{ outcomes: CarryOutcome[]; left: number }>> {
+export async function sendReady(supabase: ServiceClient, clientId: string, actor: string, limit = 6): Promise<Result<{ outcomes: CarryOutcome[]; left: number; waiting: number }>> {
   const rpc = supabaseRpc(supabase);
   try {
-    const { data, error } = await supabase.from("fdb_carry").select("*").eq("client_id", clientId).eq("status", "ready").order("kind", { ascending: false }).order("label").range(0, 999);
-    if (error) return { ok: false, error: tableError(error.message, error.code) };
-    const ready = ((data ?? []) as Row[]).map(fromRow);
-    // Rounds wait until no investor is still ready to go, so their investors link by FirmID.
+    const loaded = await allRows<Row>((from, to) => supabase.from("fdb_carry").select("*").eq("client_id", clientId).order("kind", { ascending: false }).order("label").order("id").range(from, to));
+    if (!loaded.ok) return { ok: false, error: tableError(loaded.error, loaded.code) };
+    const items = loaded.rows.map(fromRow);
+    const ready = items.filter((item) => item.status === "ready");
+    // Investors of this client still on their way: a round naming one of them waits.
+    const pending = new Set(items.filter((item) => item.kind === "firm" && ["needs", "ready", "sending"].includes(item.status)).map((item) => (item.record as FirmRecord).firmId));
     const firmsFirst = ready.filter((item) => item.kind === "firm");
-    const batch = (firmsFirst.length ? firmsFirst : ready).slice(0, limit);
+    const dealsFree = ready.filter((item) => item.kind === "deal" && !(item.record as DealState).investors.some((investor) => investor.firmId && pending.has(investor.firmId)));
+    const queue = firmsFirst.length ? firmsFirst : dealsFree;
+    const waiting = ready.length - firmsFirst.length - dealsFree.length;
+    const batch = queue.slice(0, limit);
     const outcomes: CarryOutcome[] = [];
     for (const item of batch) {
+      if (!(await claim(supabase, item.id))) continue;
       const stagedAt = new Date().toISOString();
       try {
         if (item.kind === "firm") {
@@ -515,30 +623,40 @@ export async function sendReady(supabase: ServiceClient, clientId: string, actor
         const record = item.record as DealState;
         const found = item.found as DealFoundState;
         const date = dealDate(record, found);
-        const gaps = dealGaps(record, { companyKnown: !!record.companyId, vertical: record.vertical }, found);
-        if (!date || gaps.length) {
-          await save(supabase, item.id, { status: "held", missing: gaps, note: `Not found: ${gaps.join(", ") || "Date"}.` });
-          outcomes.push({ id: item.id, label: item.label, status: "held", note: `Missing ${gaps.join(", ") || "Date"}` });
+        // The company is looked up now, not taken from Check: it may have been staged, discarded or renamed since.
+        const company = await companyMatch(rpc, record.company, record.website);
+        const vertical = record.vertical ?? found.vertical ?? null;
+        const gaps = dealGaps(record, { companyKnown: !!company.id, vertical: record.vertical }, found);
+        if (company.clash || !date || gaps.length) {
+          const note = company.clash ?? `Not found: ${gaps.join(", ") || "Date"}.`;
+          await save(supabase, item.id, { status: "held", missing: gaps, note });
+          outcomes.push({ id: item.id, label: item.label, status: "held", note });
           continue;
         }
         const notes: string[] = [...record.notes];
         const investors = [] as { name: string; firmId: string | null; lead: boolean }[];
-        for (const investor of record.investors) {
-          if (investor.firmId && !(await firmKnown(rpc, investor.firmId))) {
-            // An investor held back (or not carried yet): in the round by name, to link once it is in.
-            notes.push(`${investor.name} (${investor.firmId}) isn't in the Funds Database yet: kept by name; link it once the investor is added.`);
-            investors.push({ ...investor, firmId: null });
-          } else investors.push(investor);
+        // Sent before: only the investors not staged with it then go now.
+        const had = new Set(found.sent ?? []);
+        for (const investor of record.investors.filter((entry) => (had.size ? !!entry.firmId && !had.has(entry.firmId) : true))) {
+          // An investor the database doesn't hold (held back, or not approved yet) stays out of the round:
+          // by name it could be tied to another firm of the same name. Check adds it once it is in.
+          if (investor.firmId && !(await firmKnown(rpc, investor.firmId))) notes.push(`${investor.name} (${investor.firmId}) isn't in the Funds Database, so it is left out of the round for now.`);
+          else investors.push(investor);
+        }
+        if (!investors.some((investor) => investor.firmId)) {
+          const note = "None of this round's investors is in the Funds Database yet: it goes in once one is.";
+          await save(supabase, item.id, { status: "held", note });
+          outcomes.push({ id: item.id, label: item.label, status: "held", note });
+          continue;
         }
         const amount = record.amount ?? found.amount ?? null;
         const currency = record.amount ? record.currency : (found.currency ?? null);
-        const vertical = record.vertical ?? found.vertical ?? null;
         const fields: Record<string, string> = {};
         if (vertical) fields.Vertical = vertical;
         if (record.description) fields.Description = record.description;
         const where = [record.sources[0] ? shortUrl(record.sources[0]) : null, found.source && found.date ? `date: ${found.source}` : null].filter(Boolean).join("; ");
         const result = await addDeal(rpc, actor, {
-          company: { name: record.company, website: record.website, companyId: record.companyId, fields: Object.keys(fields).length ? fields : undefined },
+          company: { name: record.company, website: record.website, companyId: company.id, fields: Object.keys(fields).length ? fields : undefined },
           round: { type: record.roundType, date, amount, currency: amount ? currency : null },
           investors,
           source: `${CARRY_SOURCE}${where ? ` · ${where}` : ""}`.slice(0, 200),
@@ -550,16 +668,19 @@ export async function sendReady(supabase: ServiceClient, clientId: string, actor
           outcomes.push({ id: item.id, label: item.label, status: "held", note });
           continue;
         }
+        const sent = Array.from(new Set([...(found.sent ?? []), ...investors.map((investor) => investor.firmId).filter((id): id is string => !!id)]));
         const note = ["Staged.", ...notes, ...(result.notes ?? [])].join(" ").slice(0, 2000);
-        await save(supabase, item.id, { status: "staged", missing: [], note, batch_ids: [...item.batchIds, result.batchId], staged_at: stagedAt });
+        await save(supabase, item.id, { status: "staged", missing: [], note, found: { ...found, sent }, batch_ids: [...item.batchIds, result.batchId], staged_at: stagedAt });
         outcomes.push({ id: item.id, label: item.label, status: "staged", note });
       } catch (err) {
-        outcomes.push({ id: item.id, label: item.label, status: "ready", note: `Not sent: ${errorText(err).slice(0, 160)}` });
-        // The same failure would repeat: stop this round and report it.
-        return { ok: true, value: { outcomes, left: 0 } };
+        // Whether anything was staged is unknown: the item is held for a person, not sent again by itself.
+        const note = `The send stopped with an error (${errorText(err).slice(0, 160)}). Check puts it back in the queue; sending it again is safe (what is already staged is found, not added twice).`;
+        await save(supabase, item.id, { status: "held", note }).catch(() => null);
+        outcomes.push({ id: item.id, label: item.label, status: "held", note });
+        return { ok: true, value: { outcomes, left: 0, waiting } };
       }
     }
-    return { ok: true, value: { outcomes, left: ready.length - batch.length } };
+    return { ok: true, value: { outcomes, left: queue.length - batch.length + (firmsFirst.length ? dealsFree.length : 0), waiting } };
   } catch (err) {
     return { ok: false, error: errorText(err) };
   }

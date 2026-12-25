@@ -12,12 +12,12 @@ import { buttonClass, card, primaryClass, td, th } from "@/app/admin/fund-databa
 // it recorded, on their way into the Funds Database. Nothing incomplete goes
 // in: missing fields are looked up first, and what can't be found is held.
 
-const STATUS_LABEL: Record<CarryStatus, string> = { ready: "Complete", needs: "Missing Fields", held: "Held", staged: "Sent", in_db: "In the Database" };
-const ORDER: CarryStatus[] = ["held", "needs", "ready", "staged", "in_db"];
+const STATUS_LABEL: Record<CarryStatus, string> = { ready: "Complete", needs: "Missing Fields", held: "Held", sending: "Sending", staged: "Sent", in_db: "In the Database" };
+const ORDER: CarryStatus[] = ["held", "needs", "ready", "sending", "staged", "in_db"];
 
 function counts(client: CarryClient) {
   const sum = (status: CarryStatus) => client.firms[status] + client.deals[status];
-  return { ready: sum("ready"), needs: sum("needs"), held: sum("held"), staged: sum("staged"), inDb: sum("in_db") };
+  return { ready: sum("ready"), needs: sum("needs"), held: sum("held"), staged: sum("staged") + sum("sending"), inDb: sum("in_db") };
 }
 
 export function CarryPanel({ clients, picked, items }: { clients: CarryClient[]; picked: string | null; items: CarryItem[] }) {
@@ -25,6 +25,7 @@ export function CarryPanel({ clients, picked, items }: { clients: CarryClient[];
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [outcomes, setOutcomes] = useState<CarryOutcome[]>([]);
+  const [waiting, setWaiting] = useState(0);
   const stop = useRef(false);
   const client = clients.find((entry) => entry.clientId === picked) ?? null;
 
@@ -41,30 +42,46 @@ export function CarryPanel({ clients, picked, items }: { clients: CarryClient[];
     if (!client) return;
     setError(null);
     setOutcomes([]);
+    setWaiting(0);
     setBusy("Reading what matching found for this client…");
-    const result = await carryCheck(client.clientId);
+    try {
+      const result = await carryCheck(client.clientId);
+      if (!result.ok) setError(result.error);
+    } catch {
+      setError("The check didn't finish (the request was cut off). Press Check again.");
+    }
     setBusy(null);
-    if (!result.ok) setError(result.error);
     router.refresh();
   }
 
-  async function loop(step: typeof carryFind, label: (done: number, left: number) => string) {
+  async function loop(step: (clientId: string) => Promise<{ ok: true; outcomes: CarryOutcome[]; left: number; waiting?: number } | { ok: false; error: string }>, label: (done: number, left: number) => string) {
     if (!client) return;
     setError(null);
     setOutcomes([]);
+    setWaiting(0);
     stop.current = false;
     const all: CarryOutcome[] = [];
+    const seen = new Set<string>();
     let left = 1;
-    while (left > 0 && !stop.current) {
+    // A round that brings nothing new ends the run: no item is looked up or sent twice in one go.
+    for (let round = 0; left > 0 && !stop.current && round < 200; round += 1) {
       setBusy(label(all.length, left));
-      const result = await step(client.clientId);
-      if (!result.ok) {
-        setError(result.error);
+      try {
+        const result = await step(client.clientId);
+        if (!result.ok) {
+          setError(result.error);
+          break;
+        }
+        const news = result.outcomes.filter((outcome) => !seen.has(outcome.id));
+        for (const outcome of result.outcomes) seen.add(outcome.id);
+        all.push(...result.outcomes);
+        setOutcomes([...all]);
+        setWaiting(result.waiting ?? 0);
+        left = news.length ? result.left : 0;
+      } catch {
+        setError("This round didn't finish (the request was cut off). What was done is kept: press Check, then carry on.");
         break;
       }
-      all.push(...result.outcomes);
-      setOutcomes([...all]);
-      left = result.outcomes.length ? result.left : 0;
     }
     setBusy(null);
     router.refresh();
@@ -133,10 +150,15 @@ export function CarryPanel({ clients, picked, items }: { clients: CarryClient[];
             ) : null}
           </div>
           <p className="mt-sm text-label text-muted">
-            Find Missing Fields uses the same AI web lookup as Fill With AI, one per item. Investors are sent before rounds, so each round links to its
-            investors.
+            Find Missing Fields uses the same AI web lookup as Fill With AI, one per item; a lookup that didn&apos;t search the web is not used. Investors are
+            sent before rounds, and a round waits for its investors. An investor that is held is left out of its rounds until it is in the database.
           </p>
           {busy ? <p className="mt-sm text-body-sm text-secondary">{busy}</p> : null}
+          {waiting && !busy ? (
+            <p className="mt-sm text-body-sm text-secondary">
+              {waiting} round{waiting === 1 ? " waits" : "s wait"} for an investor that still has missing fields: run Find Missing Fields, send the investors, then send again.
+            </p>
+          ) : null}
           {error ? <p className="mt-sm text-body-sm text-error">{error}</p> : null}
           {outcomes.length ? (
             <ul className="mt-md space-y-xs text-body-sm text-secondary">

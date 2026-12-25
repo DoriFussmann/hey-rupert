@@ -24,8 +24,8 @@ create table if not exists public.fdb_carry (
   missing text[] not null default '{}',
   -- ready: complete. needs: something missing, not looked up yet. held: can't
   -- go in (still missing, or needs a person). staged: sent to fdb staging.
-  -- in_db: already in the Funds Database.
-  status text not null check (status in ('ready', 'needs', 'held', 'staged', 'in_db')),
+  -- in_db: already in the Funds Database. sending: claimed by a running Send.
+  status text not null check (status in ('ready', 'needs', 'held', 'sending', 'staged', 'in_db')),
   note text,
   batch_ids uuid[] not null default '{}',
   researched_at timestamptz,

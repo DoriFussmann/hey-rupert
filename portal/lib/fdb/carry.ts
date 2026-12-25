@@ -11,9 +11,10 @@ export type CarryKind = "firm" | "deal";
 /**
  * ready: complete, can be sent. needs: something is missing and hasn't been
  * looked up yet. held: looked up (or checked) and still can't go in. staged:
- * sent to the Funds Database's staging. in_db: already there.
+ * sent to the Funds Database's staging. in_db: already there (published).
+ * sending: claimed by a Send that is running.
  */
-export type CarryStatus = "ready" | "needs" | "held" | "staged" | "in_db";
+export type CarryStatus = "ready" | "needs" | "held" | "sending" | "staged" | "in_db";
 
 export const CARRY_SOURCE = "Rupert (client matching)";
 
@@ -148,50 +149,74 @@ export type RoundMention = {
 };
 
 const CURRENCY: Record<string, string> = { $: "USD", "€": "EUR", "£": "GBP" };
-const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+const SCALE: Record<string, string> = { k: "k", thousand: "k", m: "m", mn: "m", mm: "m", million: "m", b: "bn", bn: "bn", billion: "bn" };
 
-/** The round type a piece of text names, in the database's spelling. */
+/**
+ * The round type a text names, in the database's spelling; null unless the
+ * whole text is one round type ("Series A", "seed round", "Pre-Series A").
+ * Anything more ("Seed / Series A", "Series A and B") names no single round.
+ */
 export function roundTypeOf(raw: string): string | null {
-  const value = raw.toLowerCase();
-  const series = value.match(/\b(pre-?\s?)?series\s+([a-k])\b(\s+extension)?/);
+  const value = raw.toLowerCase().replace(/\s+/g, " ").trim().replace(/ round$/, "");
+  const series = value.match(/^(pre-? ?)?series ([a-k])( extension)?$/);
   if (series) return `${series[1] ? "Pre-" : ""}Series ${series[2].toUpperCase()}${series[3] ? " extension" : ""}`;
-  if (/\bpre-?\s?seed\b/.test(value)) return "Pre-Seed";
-  if (/\bseed\s?\+/.test(value)) return "Seed+";
-  if (/\bseed\b/.test(value)) return /\bseed\s+extension\b/.test(value) ? "Seed extension" : "Seed";
-  if (/\bearly round\b/.test(value)) return "Early round";
-  if (/\bgrowth round\b/.test(value)) return "Growth round";
-  if (/\bstrategic round\b/.test(value)) return "Strategic round";
-  if (/\bdebt\b/.test(value)) return "Debt round";
+  if (/^pre-? ?seed$/.test(value)) return "Pre-Seed";
+  if (/^seed ?\+$/.test(value)) return "Seed+";
+  if (value === "seed extension") return "Seed extension";
+  if (value === "seed") return "Seed";
+  if (value === "early") return "Early round";
+  if (value === "growth") return "Growth round";
+  if (value === "strategic") return "Strategic round";
+  if (value === "debt") return "Debt round";
   return null;
 }
 
-/** "Oct 2025" → "2025-10"; "2023" → "2023"; anything else → null. Years 1990 to next year only. */
-export function dateHint(raw: string, thisYear = new Date().getUTCFullYear()): string | null {
-  const year = raw.match(/\b(19[9]\d|20\d{2})\b/);
-  if (!year || Number(year[1]) > thisYear + 1) return null;
-  const before = raw.slice(0, year.index).toLowerCase().match(/([a-z]{3,9})\.?,?\s*$/);
-  const month = before ? MONTHS.indexOf(before[1].slice(0, 3)) : -1;
-  return month >= 0 ? `${year[1]}-${String(month + 1).padStart(2, "0")}` : year[1];
+/**
+ * A date a note states and nothing else: "2023" → "2023", "Oct 2025" or
+ * "October 2025" → "2025-10". Any other wording ("founded 2019", "expected
+ * 2027", "2021-2023", a name before the year) is not a date. Never in the future.
+ */
+export function dateHint(raw: string, today = new Date().toISOString().slice(0, 10)): string | null {
+  const value = raw.toLowerCase().replace(/\s+/g, " ").trim();
+  const match = value.match(/^(?:([a-z]{3,9})\.? )?((?:199|20\d)\d)$/);
+  if (!match) return null;
+  let date = match[2];
+  if (match[1]) {
+    const month = MONTHS.findIndex((name) => name === match[1] || name.slice(0, 3) === match[1] || (name === "september" && match[1] === "sept"));
+    if (month < 0) return null;
+    date = `${match[2]}-${String(month + 1).padStart(2, "0")}`;
+  }
+  return date > today.slice(0, date.length) ? null : date;
 }
 
-/** The rounds one investor's text names. */
-export function parseRoundText(raw: string, thisYear?: number): RoundMention[] {
+/**
+ * The rounds one investor's text names. A piece is read only when it is an
+ * optional amount and exactly one round type, with notes in brackets; a piece
+ * saying anything else comes back with type null (it is held, never guessed).
+ * A lead counts only from a note that says just "lead" or "co-lead"; a date
+ * only from a note (or a comma-separated part of one) that is just a date.
+ */
+export function parseRoundText(raw: string, today?: string): RoundMention[] {
   const pieces = text(raw)
-    .split(/;|\s+and\s+(?=(?:[$€£]\s?\d|pre-?\s?seed|seed|series|early|growth))/i)
+    .split(/;|\s+and\s+(?=(?:[$€£]\s?\d|pre-?\s?seed|seed|series\s+[a-k]\b|early|growth))/i)
     .map((piece) => piece.replace(/^\s*also\s+/i, "").trim())
     .filter(Boolean);
   return pieces.map((piece) => {
-    const notes = Array.from(piece.matchAll(/\(([^)]*)\)/g)).map((match) => match[1]);
+    const parts = Array.from(piece.matchAll(/\(([^)]*)\)/g)).flatMap((match) => match[1].split(",").map((part) => part.trim()).filter(Boolean));
     const bare = piece.replace(/\([^)]*\)/g, " ").replace(/\s+/g, " ").trim();
-    const money = bare.match(/^([$€£])\s?(\d+(?:\.\d+)?)\s?(k|m|bn|b)?\b/i);
-    const amount = money ? readAmount(`${money[2]}${money[3] ?? ""}`) : null;
-    const date = notes.map((note) => dateHint(note, thisYear)).find(Boolean) ?? null;
+    const money = bare.match(/^([$€£]) ?(\d+(?:\.\d+)?) ?(k|thousand|mn|mm|million|m|bn|billion|b)?(?= |$)/i);
+    const amount = money ? readAmount(`${money[2]}${money[3] ? SCALE[money[3].toLowerCase()] : ""}`) : null;
+    // What is left after the amount must be the round type and nothing else; a second amount anywhere means two rounds.
+    const rest = (money ? bare.slice(money[0].length) : bare).trim();
+    const type = /[$€£]\s?\d/.test(rest) ? null : roundTypeOf(rest);
+    const dates = Array.from(new Set(parts.map((part) => dateHint(part, today)).filter((date): date is string => !!date)));
     return {
-      type: roundTypeOf(bare),
-      amount,
-      currency: amount && money ? CURRENCY[money[1]] : null,
-      date,
-      lead: notes.some((note) => /\b(co-?)?lead\b/i.test(note)),
+      type,
+      amount: type ? amount : null,
+      currency: type && amount && money ? CURRENCY[money[1]] : null,
+      date: dates.length === 1 ? dates[0] : null,
+      lead: parts.some((part) => /^(co-?)?(lead|led)$/i.test(part)),
       text: piece,
     };
   });
@@ -240,14 +265,14 @@ const precisionRank = (date: string | null) => (!date ? 0 : date.length >= 10 ? 
  * marks it or the row names a single round. Rows whose text names no round
  * type are returned in `unread` (never guessed).
  */
-export function dealsFrom(rows: LegacyInvestment[], clientId: string, thisYear?: number): { deals: DealRecord[]; unread: UnreadInvestment[] } {
+export function dealsFrom(rows: LegacyInvestment[], clientId: string, today?: string): { deals: DealRecord[]; unread: UnreadInvestment[] } {
   type Mention = RoundMention & { row: LegacyInvestment; single: boolean };
   const byCompany = new Map<string, { name: string; website: string | null; sectors: string[]; mentions: Mention[] }>();
   const unread: UnreadInvestment[] = [];
   for (const row of rows) {
     const company = text(row.company);
     if (!company || !text(row.firmId)) continue;
-    const mentions = parseRoundText(row.round ?? "", thisYear);
+    const mentions = parseRoundText(row.round ?? "", today);
     if (!mentions.length) {
       unread.push({ investor: row.investorName, company, round: "", why: "No round recorded" });
       continue;
@@ -257,7 +282,7 @@ export function dealsFrom(rows: LegacyInvestment[], clientId: string, thisYear?:
     entry.website = entry.website ?? (text(row.companyWebsite) || null);
     for (const sector of row.companySectors ?? []) if (text(sector) && !entry.sectors.includes(text(sector))) entry.sectors.push(text(sector));
     for (const mention of mentions) {
-      if (!mention.type) unread.push({ investor: row.investorName, company, round: mention.text, why: "The round's type couldn't be read" });
+      if (!mention.type) unread.push({ investor: row.investorName, company, round: mention.text, why: "The text doesn't read as one round (an amount and a round type)" });
       else entry.mentions.push({ ...mention, row, single: mentions.length === 1 });
     }
     byCompany.set(key, entry);
@@ -268,24 +293,35 @@ export function dealsFrom(rows: LegacyInvestment[], clientId: string, thisYear?:
     const byType = new Map<string, Mention[]>();
     for (const mention of entry.mentions) byType.set(mention.type!, [...(byType.get(mention.type!) ?? []), mention]);
     for (const [type, mentions] of Array.from(byType.entries())) {
-      const amounts = Array.from(new Set(mentions.filter((mention) => mention.amount).map((mention) => `${mention.currency}|${mention.amount}`)));
-      // One amount (or none): one round. Several: one round per amount; a mention with no amount can't be placed.
-      const groups: { amount: string | null; currency: string | null; mentions: Mention[] }[] =
-        amounts.length <= 1
-          ? [{ amount: amounts[0]?.split("|")[1] ?? null, currency: amounts[0]?.split("|")[0] ?? null, mentions }]
-          : amounts.map((pair) => ({ amount: pair.split("|")[1], currency: pair.split("|")[0], mentions: mentions.filter((mention) => `${mention.currency}|${mention.amount}` === pair) }));
-      if (amounts.length > 1) {
+      const amountKey = (mention: Mention) => `${mention.currency}|${mention.amount}`;
+      const amounts = Array.from(new Set(mentions.filter((mention) => mention.amount).map(amountKey)));
+      let groups: { amount: string | null; currency: string | null; mentions: Mention[] }[];
+      if (amounts.length <= 1) {
+        groups = [{ amount: amounts[0]?.split("|")[1] ?? null, currency: amounts[0]?.split("|")[0] ?? null, mentions }];
+      } else {
+        // Several amounts for one round type: two rounds, or one round reported two ways. They are told
+        // apart only when every amount carries its own year; otherwise a person decides.
+        const yearsOf = (pair: string) => new Set(mentions.filter((mention) => amountKey(mention) === pair && mention.date).map((mention) => mention.date!.slice(0, 4)));
+        const years = amounts.map((pair) => yearsOf(pair));
+        const apart = years.every((set) => set.size === 1) && new Set(years.map((set) => Array.from(set)[0])).size === amounts.length;
+        if (!apart) {
+          for (const mention of mentions) {
+            unread.push({ investor: mention.row.investorName, company: entry.name, round: mention.text, why: `${entry.name} has ${amounts.length} different ${type} amounts on record and they can't be told apart: check whether it is one round or several` });
+          }
+          continue;
+        }
+        groups = amounts.map((pair) => ({ amount: pair.split("|")[1], currency: pair.split("|")[0], mentions: mentions.filter((mention) => amountKey(mention) === pair) }));
         for (const mention of mentions.filter((item) => !item.amount)) {
           unread.push({ investor: mention.row.investorName, company: entry.name, round: mention.text, why: `${entry.name} has ${amounts.length} ${type} rounds and this one gives no amount` });
         }
       }
       for (const group of groups) {
         const notes: string[] = [];
-        const hints = Array.from(new Set(group.mentions.map((mention) => mention.date).filter((date): date is string => !!date)));
-        const years = new Set(hints.map((hint) => hint.slice(0, 4)));
+        // The date the text gives: the most exact one, when every mention agrees with it.
+        const hints = Array.from(new Set(group.mentions.map((mention) => mention.date).filter((date): date is string => !!date))).sort((a, b) => b.length - a.length);
         let date: string | null = null;
-        if (years.size === 1) date = hints.sort((a, b) => precisionRank(b) - precisionRank(a))[0];
-        else if (years.size > 1) notes.push(`The recorded text gives different years (${Array.from(years).sort().join(", ")}): the date is looked up.`);
+        if (hints.length && hints.every((hint) => hints[0].startsWith(hint))) date = hints[0];
+        else if (hints.length) notes.push(`The recorded text gives different dates (${hints.sort().join(", ")}): the date is looked up.`);
         const investors = new Map<string, DealInvestorRecord>();
         const named = new Set<string>();
         for (const mention of group.mentions) {
@@ -297,12 +333,15 @@ export function dealsFrom(rows: LegacyInvestment[], clientId: string, thisYear?:
             notes.push(`${mention.row.investorName}: marked lead on a row naming several rounds; not counted as this round's lead.`);
           }
         }
-        // Others the research found in the same round: by name, only from rows naming this round alone.
+        // Others the research found in the same round, by name. Live matching lists them per round TYPE, so
+        // they are taken only when the company has one round of this type, from rows naming this round alone.
         const others = new Map<string, DealInvestorRecord>();
-        for (const mention of group.mentions.filter((item) => item.single)) {
-          for (const name of mention.row.coInvestors ?? []) {
-            const clean = text(name);
-            if (clean && !named.has(keyOf(clean)) && !others.has(keyOf(clean))) others.set(keyOf(clean), { name: clean, firmId: null, lead: false });
+        if (groups.length === 1) {
+          for (const mention of group.mentions.filter((item) => item.single)) {
+            for (const name of mention.row.coInvestors ?? []) {
+              const clean = text(name);
+              if (clean && !named.has(keyOf(clean)) && !others.has(keyOf(clean))) others.set(keyOf(clean), { name: clean, firmId: null, lead: false });
+            }
           }
         }
         deals.push({
@@ -335,17 +374,49 @@ export function dealDate(record: DealRecord, found?: DealFound | null): string |
 
 /**
  * Whether a looked-up date can be trusted for this round: a real date, not in
- * the future, and in the year the recorded text gives (±1) when it gives one.
+ * the future, and inside what the recorded text says when it gives a date (the
+ * same year; the same month when the text names one).
  */
 export function dateAccepted(record: DealRecord, date: string | null | undefined, today = new Date().toISOString().slice(0, 10)): { ok: boolean; why?: string } {
   const read = readDate(date);
   if (!read.date) return { ok: false, why: "no date found" };
   if (read.date > today) return { ok: false, why: `the date found (${date}) is in the future` };
   if (Number(read.date.slice(0, 4)) < 1990) return { ok: false, why: `the date found (${date}) is too old to be right` };
-  if (record.date && Math.abs(Number(read.date.slice(0, 4)) - Number(record.date.slice(0, 4))) > 1) {
-    return { ok: false, why: `the date found (${date}) doesn't fit the year recorded (${record.date.slice(0, 4)})` };
+  if (record.date && !read.date.startsWith(record.date.slice(0, Math.min(record.date.length, String(date).length)))) {
+    return { ok: false, why: `the date found (${date}) doesn't fit the date recorded (${record.date})` };
   }
   return { ok: true };
+}
+
+export type DealLookup = { searched: boolean; roundType?: string | null; date?: string | null; amount?: string | null; currency?: string | null; vertical?: string | null };
+
+/**
+ * What may be taken from a lookup of a round. Nothing unless the web was
+ * searched and the round found is plainly this one: it states the same round
+ * type, and the same size when both give one (within a quarter, compared in
+ * GBP at the database's rates when the currencies differ; no rate, no match).
+ */
+export function judgeDealLookup(
+  record: DealRecord,
+  answer: DealLookup,
+  fx: Record<string, number>,
+  today?: string,
+): { ok: true; date: string; amount: string | null; currency: string | null } | { ok: false; why: string } {
+  if (!answer.searched) return { ok: false, why: "the lookup didn't search the web" };
+  const type = answer.roundType ? roundTypeOf(answer.roundType) : null;
+  if (!type) return { ok: false, why: answer.roundType ? `the round found is a “${answer.roundType}”, which can't be matched to this ${record.roundType}` : "the lookup didn't say which round it found" };
+  if (type !== record.roundType) return { ok: false, why: `the lookup found a ${type} round, not this ${record.roundType}` };
+  const theirs = readAmount(answer.amount);
+  const currency = text(answer.currency).toUpperCase() || null;
+  if (record.amount && theirs) {
+    const mine = record.currency === currency ? Number(record.amount) : record.currency && fx[record.currency] ? Number(record.amount) * fx[record.currency] : null;
+    const found = record.currency === currency ? Number(theirs) : currency && fx[currency] ? Number(theirs) * fx[currency] : null;
+    if (mine === null || found === null) return { ok: false, why: `the round found is in ${currency ?? "an unnamed currency"} and can't be compared with the ${record.currency} on record` };
+    if (Math.abs(found - mine) > 0.25 * mine) return { ok: false, why: `the round found is ${currency} ${Number(theirs).toLocaleString("en-GB")}, not the ${record.currency} ${Number(record.amount).toLocaleString("en-GB")} on record` };
+  }
+  const accepted = dateAccepted(record, answer.date, today);
+  if (!accepted.ok) return { ok: false, why: accepted.why ?? "no date found" };
+  return { ok: true, date: String(answer.date), amount: !record.amount && theirs && currency ? theirs : null, currency: !record.amount && theirs && currency ? currency : null };
 }
 
 /**

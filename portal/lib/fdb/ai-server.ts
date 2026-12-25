@@ -251,7 +251,7 @@ export async function suggestFirm(prompt: ActivePrompt, lists: ValueLists, field
   const wanted = FORM_FIRM_FIELDS.filter((header) => !fields[header]?.trim());
   const known: Record<string, string> = {};
   for (const [header, value] of Object.entries(fields)) if (value?.trim()) known[v11(header)] = value.trim();
-  if (!wanted.length) return { ok: true as const, values: {}, source: "Nothing to fill." };
+  if (!wanted.length) return { ok: true as const, values: {}, source: "Nothing to fill.", searched: false };
   const answer = await enrichFirm(prompt, { firm: known, fields: wanted.map(v11), people: [] }, lists);
   if (!answer.ok) return { ok: false as const, error: answer.error };
   const values: Record<string, string> = {};
@@ -263,7 +263,8 @@ export async function suggestFirm(prompt: ActivePrompt, lists: ValueLists, field
     if (header.startsWith("Cheque") && !/^\d+$/.test(value.replace(/[,\s]/g, ""))) continue;
     values[header] = header.startsWith("Cheque") ? value.replace(/[,\s]/g, "") : value;
   }
-  return { ok: true as const, values, source: answer.searched ? answer.answer.source : "no web search" };
+  // `searched`: the web was really searched (false = the values are the model's memory only).
+  return { ok: true as const, values, source: answer.searched ? answer.answer.source : "no web search", searched: answer.searched === true };
 }
 
 export async function suggestContact(prompt: ActivePrompt, lists: ValueLists, input: { firm: Record<string, string>; name: string; email: string | null }) {
@@ -346,7 +347,9 @@ export async function suggestDeal(prompt: ActivePrompt, hints: Record<string, st
       .slice(0, 30)
       .map((investor) => ({ name: String(investor.name).trim().slice(0, 200), lead: investor.lead === true, boardSeat: investor.board_seat === true }));
   }
-  return { ok: true as const, values, source: text("source") || (result.serverToolsSkipped ? "no web search" : "web") };
+  // `searched`: at least one web search really ran (false = the values are the model's memory only).
+  const searched = !result.serverToolsSkipped && result.usage.webSearches > 0;
+  return { ok: true as const, values, source: text("source") || (result.serverToolsSkipped ? "no web search" : "web"), searched };
 }
 
 export async function loadFormPrompt(supabase: ServiceClient, key: "fund_db_enrich" | "fdb_deal_research", actor: string) {

@@ -64,7 +64,9 @@ export async function searchNameOnly(query: string): Promise<Result<{ rows: { id
 }
 
 export async function stageAddFirm(input: { fields: Record<string, string>; source: string; confirmNew?: boolean; link?: number[]; contacts?: Record<string, string>[] }) {
-  return flow((access) => addFirm(access.rpc, access.email, input));
+  // Only the listed fields are passed on: a FirmID can't be chosen from the form (addFirm's `firmId` is for the carry-over from live matching).
+  const { fields, source, confirmNew, link, contacts } = input;
+  return flow((access) => addFirm(access.rpc, access.email, { fields, source, confirmNew, link, contacts }));
 }
 
 export async function stageUpdateFirm(input: { firmId: string; fields: Record<string, string>; source: string; asEdit: boolean; note?: string }) {
@@ -573,7 +575,7 @@ export async function carryFind(clientId: string): Promise<Result<{ outcomes: Ca
 }
 
 /** One round of staging (six complete items). Call again while `left` is above zero. */
-export async function carrySend(clientId: string): Promise<Result<{ outcomes: CarryOutcome[]; left: number }>> {
+export async function carrySend(clientId: string): Promise<Result<{ outcomes: CarryOutcome[]; left: number; waiting: number }>> {
   const access = await admin();
   if (!access.ok) return access;
   const refused = await carryClient(access, clientId);

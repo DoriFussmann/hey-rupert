@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { dateAccepted, dateHint, dealDate, dealGaps, dealsFrom, firmGaps, firmRecord, parseRoundText, roundTypeOf, withFound, type LegacyFund, type LegacyInvestment } from "./carry.ts";
+import { dateAccepted, dateHint, dealDate, dealGaps, dealsFrom, firmGaps, firmRecord, judgeDealLookup, parseRoundText, roundTypeOf, withFound, type LegacyFund, type LegacyInvestment } from "./carry.ts";
+
+const TODAY = "2026-12-24";
 
 const fund = (patch: Partial<LegacyFund> = {}): LegacyFund => ({
   id: "a1", firmId: "RUP-5AC57BBC", name: "Athletic Ventures", kind: "fund", website: "https://www.athletic.vc/", description: "A fund.", hqCity: "Sydney",
@@ -43,24 +45,45 @@ test("an angel is an Individual Angel and needs no website", () => {
   assert.deepEqual(firmGaps(record), []);
 });
 
-test("round text: type, amount, date and lead are read; nothing is guessed", () => {
-  assert.deepEqual(parseRoundText("$17M Series A (lead); also Series B", 2026).map((m) => [m.type, m.currency, m.amount, m.lead]), [
-    ["Series A", "USD", "17000000", true],
-    ["Series B", null, null, false],
-  ]);
-  assert.deepEqual(parseRoundText("$5M Seed (2025) and $41M Series A", 2026).map((m) => [m.type, m.amount, m.date]), [
-    ["Seed", "5000000", "2025"],
-    ["Series A", "41000000", null],
-  ]);
-  assert.deepEqual(parseRoundText("Pre-seed (Dec 2024, ~€820k)", 2026).map((m) => [m.type, m.amount, m.date]), [["Pre-Seed", null, "2024-12"]]);
-  assert.equal(parseRoundText("€14M Series A (Oct 2025)", 2026)[0].currency, "EUR");
-  assert.equal(roundTypeOf("$23M Series A extension"), "Series A extension");
-  assert.equal(roundTypeOf("$15M Pre-Series A"), "Pre-Series A");
-  assert.equal(roundTypeOf("$6.5M Seed+"), "Seed+");
-  assert.equal(roundTypeOf("some funding"), null);
-  assert.equal(dateHint("Feb 2023", 2026), "2023-02");
-  assert.equal(dateHint("2031", 2026), null);
-  assert.equal(dateHint("Angel", 2026), null);
+const read = (value: string) => parseRoundText(value, TODAY).map((m) => [m.type, m.currency, m.amount, m.date, m.lead]);
+
+test("round text: type, amount, date and lead are read", () => {
+  assert.deepEqual(read("$17M Series A (lead); also Series B"), [["Series A", "USD", "17000000", null, true], ["Series B", null, null, null, false]]);
+  assert.deepEqual(read("$5M Seed (2025) and $41M Series A"), [["Seed", "USD", "5000000", "2025", false], ["Series A", "USD", "41000000", null, false]]);
+  assert.deepEqual(read("Pre-seed (Dec 2024, ~€820k)"), [["Pre-Seed", null, null, "2024-12", false]]);
+  assert.deepEqual(read("€14M Series A (Oct 2025)"), [["Series A", "EUR", "14000000", "2025-10", false]]);
+  assert.deepEqual(read("€5M Seed (co-lead); also Series A and Series B").map((m) => m[0]), ["Seed", "Series A", "Series B"]);
+  assert.deepEqual(read("$5 million Seed"), [["Seed", "USD", "5000000", null, false]]);
+  assert.deepEqual(read("$5M seed round"), [["Seed", "USD", "5000000", null, false]]);
+  assert.equal(roundTypeOf("Series A extension"), "Series A extension");
+  assert.equal(roundTypeOf("Pre-Series A"), "Pre-Series A");
+  assert.equal(roundTypeOf("Seed+"), "Seed+");
+  assert.equal(roundTypeOf("early round"), "Early round");
+});
+
+test("round text that says more than one round, or anything else, is not read (never guessed)", () => {
+  for (const value of ["$2M Seed, $10M Series A", "Seed / Series A", "Seed through Series B", "$50M Series A and B", "Seed (lead), Series A (follow-on)", "US$17M Series A", "some funding", "Angel round"]) {
+    assert.deepEqual(read(value).map((m) => m[0]), [null], value);
+  }
+  assert.equal(roundTypeOf("Series A and B"), null);
+});
+
+test("a lead is counted only from a note that says just lead or co-lead", () => {
+  assert.equal(read("Series A (co-lead)")[0][4], true);
+  assert.equal(read("Series A (led)")[0][4], true);
+  for (const value of ["Series A (non-lead)", "Series A (not lead)", "Series A (lead: Sequoia)", "Series A (co-led with Mayfield, 2023)"]) assert.equal(read(value)[0][4], false, value);
+});
+
+test("a date is taken only from a note that is just a date, and never a future one", () => {
+  assert.equal(dateHint("Feb 2023", TODAY), "2023-02");
+  assert.equal(dateHint("October 2025", TODAY), "2025-10");
+  assert.equal(dateHint("2020", TODAY), "2020");
+  for (const value of ["2031", "Jan 2027", "Angel", "Marathon 2022", "May field 2023", "company founded 2019", "expected 2027", "2021-2023", "as of June 2025"]) assert.equal(dateHint(value, TODAY), null, value);
+  // A name before the year is not a month; the year, a part of its own, still counts.
+  assert.equal(read("Series A (co-led with Mayfield, 2023)")[0][3], "2023");
+  assert.equal(read("Seed (Octopus, 2024)")[0][3], "2024");
+  assert.equal(read("Seed (company founded 2019)")[0][3], null);
+  assert.equal(read("Series C (2021, 2023)")[0][3], null);
 });
 
 const row = (patch: Partial<LegacyInvestment>): LegacyInvestment => ({
@@ -78,7 +101,7 @@ test("investment rows become one deal per company, round and amount, with every 
       row({ firmId: "F5", investorName: "Five", round: "a round" }),
     ],
     "client",
-    2026,
+    TODAY,
   );
   assert.equal(deals.length, 2);
   const seed = deals.find((deal) => deal.roundType === "Seed")!;
@@ -98,27 +121,66 @@ test("investment rows become one deal per company, round and amount, with every 
   assert.deepEqual(unread.map((entry) => entry.investor), ["Five"]);
 });
 
-test("two rounds of one type are kept apart by amount; a mention with no amount isn't placed", () => {
+test("two rounds of one type are kept apart only when each amount has its own year; co-investors are not guessed between them", () => {
   const { deals, unread } = dealsFrom(
-    [row({ firmId: "F1", round: "$2M Seed (2020)" }), row({ firmId: "F2", investorName: "Two", round: "$6M Seed (2023)" }), row({ firmId: "F3", investorName: "Three", round: "Seed" })],
+    [
+      row({ firmId: "F1", round: "$2M Seed (2020)", coInvestors: ["Two", "Outside Angel"] }),
+      row({ firmId: "F2", investorName: "Two", round: "$6M Seed (2023)", coInvestors: ["One"] }),
+      row({ firmId: "F3", investorName: "Three", round: "Seed" }),
+    ],
     "client",
-    2026,
+    TODAY,
   );
-  assert.deepEqual(deals.map((deal) => [deal.amount, deal.date, deal.investors.length]), [["2000000", "2020", 1], ["6000000", "2023", 1]]);
+  assert.deepEqual(deals.map((deal) => [deal.amount, deal.date, deal.investors.map((investor) => investor.name)]), [["2000000", "2020", ["One"]], ["6000000", "2023", ["Two"]]]);
   assert.equal(unread.length, 1);
+  // Different amounts with no year to tell them apart: one round reported two ways, or two rounds. Held, all of it.
+  const unclear = dealsFrom([row({ firmId: "F1", round: "$17M Series A" }), row({ firmId: "F2", investorName: "Two", round: "$17.5M Series A" })], "client", TODAY);
+  assert.equal(unclear.deals.length, 0);
+  assert.equal(unclear.unread.length, 2);
 });
 
-test("a round goes in only with a date: from the text, or a looked-up one that fits", () => {
-  const { deals } = dealsFrom([row({ round: "$5M Seed (2025)" }), row({ company: "Beta", companyKey: "beta", round: "$9M Series A" })], "client", 2026);
+test("mentions of one round that give different dates are not dated from the text", () => {
+  const { deals } = dealsFrom([row({ firmId: "F1", round: "$5M Seed (Mar 2024)" }), row({ firmId: "F2", investorName: "Two", round: "$5M Seed (Nov 2024)" }), row({ firmId: "F3", investorName: "Three", round: "$5M Seed (2024)" })], "client", TODAY);
+  assert.equal(deals.length, 1);
+  assert.equal(deals[0].date, null);
+  assert.ok(deals[0].notes.some((note) => /different dates/.test(note)));
+  const agreed = dealsFrom([row({ firmId: "F1", round: "$5M Seed (Mar 2024)" }), row({ firmId: "F3", investorName: "Three", round: "$5M Seed (2024)" })], "client", TODAY);
+  assert.equal(agreed.deals[0].date, "2024-03");
+});
+
+test("a round goes in only with a date: from the text, or a looked-up one that fits it", () => {
+  const { deals } = dealsFrom([row({ round: "$5M Seed (2025)" }), row({ company: "Beta", companyKey: "beta", round: "$9M Series A" })], "client", TODAY);
   const [seed, seriesA] = deals;
   assert.deepEqual(dealGaps(seed, { companyKnown: true, vertical: null }), []);
   assert.deepEqual(dealGaps(seriesA, { companyKnown: false, vertical: null }), ["Date", "Company Vertical"]);
   assert.deepEqual(dealGaps(seriesA, { companyKnown: false, vertical: "Developer Tools" }, { date: "2025-06-03" }), []);
-  // The looked-up date wins when it is more exact; a year that doesn't fit the text is refused.
   assert.equal(dealDate(seed, { date: "2025-03-14" }), "2025-03-14");
   assert.equal(dealDate(seed, null), "2025");
-  assert.equal(dateAccepted(seed, "2025-03-14", "2026-12-24").ok, true);
-  assert.equal(dateAccepted(seed, "2022-01-01", "2026-12-24").ok, false);
-  assert.equal(dateAccepted(seriesA, "2027-01-01", "2026-12-24").ok, false);
-  assert.equal(dateAccepted(seriesA, "sometime", "2026-12-24").ok, false);
+  assert.equal(dateAccepted(seed, "2025-03-14", TODAY).ok, true);
+  // The year on record is kept: a date a year away is refused, not swapped in.
+  assert.equal(dateAccepted(seed, "2024-11-05", TODAY).ok, false);
+  assert.equal(dateAccepted(seed, "2026-01-10", TODAY).ok, false);
+  assert.equal(dateAccepted(seriesA, "2027-01-01", TODAY).ok, false);
+  assert.equal(dateAccepted(seriesA, "sometime", TODAY).ok, false);
+});
+
+test("a lookup is used only when it searched the web and found this very round", () => {
+  const { deals } = dealsFrom([row({ company: "Beta", companyKey: "beta", round: "$9M Series A" }), row({ company: "Gamma", companyKey: "gamma", round: "Seed" })], "client", TODAY);
+  const [seriesA, seed] = deals;
+  const fx = { USD: 0.79, EUR: 0.85, GBP: 1 };
+  const answer = { searched: true, roundType: "Series A", date: "2025-06-03", amount: "9000000", currency: "USD" };
+  assert.deepEqual(judgeDealLookup(seriesA, answer, fx, TODAY), { ok: true, date: "2025-06-03", amount: null, currency: null });
+  // From the model's memory: nothing is taken.
+  assert.equal(judgeDealLookup(seriesA, { ...answer, searched: false }, fx, TODAY).ok, false);
+  // No round type stated, one that can't be read, or another round: not this round.
+  assert.equal(judgeDealLookup(seriesA, { ...answer, roundType: null }, fx, TODAY).ok, false);
+  assert.equal(judgeDealLookup(seriesA, { ...answer, roundType: "Venture round" }, fx, TODAY).ok, false);
+  assert.equal(judgeDealLookup(seriesA, { ...answer, roundType: "Series B" }, fx, TODAY).ok, false);
+  // Another size: not this round. Another currency is compared at the database's rates; no rate, no match.
+  assert.equal(judgeDealLookup(seriesA, { ...answer, amount: "40000000" }, fx, TODAY).ok, false);
+  assert.equal(judgeDealLookup(seriesA, { ...answer, amount: "8400000", currency: "EUR" }, fx, TODAY).ok, true);
+  assert.equal(judgeDealLookup(seriesA, { ...answer, amount: "9000000", currency: "JPY" }, fx, TODAY).ok, false);
+  assert.equal(judgeDealLookup(seriesA, { ...answer, date: null }, fx, TODAY).ok, false);
+  // A round on record with no amount takes the amount found with its date.
+  assert.deepEqual(judgeDealLookup(seed, { searched: true, roundType: "Seed round", date: "2024-02", amount: "3000000", currency: "USD" }, fx, TODAY), { ok: true, date: "2024-02", amount: "3000000", currency: "USD" });
 });
