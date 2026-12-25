@@ -770,3 +770,8 @@ The entry above was a misread. CEO: remove the filter; "action is the proof". A 
 - **A stated assumption for one data set is allowed when the CEO sets it** (it is not a silent default): it is written in the record's Source or Notes so it can be told apart from a researched value. First use: the ACA angel-group directory (24 Dec), see STATUS.
 - **Fix the same day:** From Matching listed Lucyd (finalized 18 Dec 04:55 UTC, before the v13 load at 16:17 UTC, so already in the database). `CARRY_SINCE` moved to 17:00 UTC.
 
+## 2026-12-24 — A round can't hold one investor twice (bug found at the first From Matching publish)
+- **What happened:** publishing Pikiner's 206 batches as v13.11 stopped at the integrity check "Duplicate RoundID + FirmID (or name)": CodeWords' Seed round (R01700) got Illusian twice, once linked (RUP-EE5F5740) and once by name alone. Live matching listed Illusian both as an investor and, under another investor's row, as a co-investor; Add a Deal doesn't link a name to a firm that is only staged, so it kept both.
+- **Fix:** `addDeal` now keeps one row per investor by FirmID and by name: a name-only row that matches a linked investor of the same call is dropped (noted).
+- **Data:** the one duplicate row (round investor id 4037) has to be removed for v13.11 to finish; a delete in production, so it waits for the CEO's yes.
+

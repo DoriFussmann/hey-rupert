@@ -439,9 +439,20 @@ export async function addDeal(rpc: Rpc, by: string, input: DealInput): Promise<F
       if (!firm) return { ok: false, error: `Firm ${firmId} is not in the database.` };
       firmName = firm.name;
     }
-    const key = firmId ?? `name:${firmName.toLowerCase()}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
+    // One row per investor: by FirmID, and by name too, so an investor given once by its FirmID and once
+    // by name alone (a staged firm isn't linked by name) doesn't enter the round twice. The linked row wins.
+    const nameKey = `name:${firmName.toLowerCase()}`;
+    if (seen.has(firmId ?? nameKey)) continue;
+    if (!firmId && seen.has(nameKey)) continue;
+    if (firmId && seen.has(nameKey)) {
+      const twin = rows.findIndex((row) => row.tab === "fdb_round_investors" && !row.values.firm_id && String(row.values.firm_name ?? "").toLowerCase() === firmName.toLowerCase());
+      if (twin >= 0) {
+        rows.splice(twin, 1);
+        notes.push(`${firmName}: also given by name alone; kept once, linked to ${firmId}.`);
+      }
+    }
+    if (firmId) seen.add(firmId);
+    seen.add(nameKey);
     rows.push({
       tab: "fdb_round_investors",
       action: "insert",
