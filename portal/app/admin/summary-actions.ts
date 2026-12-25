@@ -1,5 +1,6 @@
 "use server";
 
+import { waitUntil } from "@vercel/functions";
 import { revalidatePath } from "next/cache";
 import { getAuthContext } from "@/lib/auth";
 import { isServiceRoleConfigured } from "@/lib/env";
@@ -8,6 +9,7 @@ import { partnerDedicated, readBoxes, type PartnerDedicatedFund, type RosterFirm
 import { loadDedicated } from "@/lib/match/dedicated-server";
 import { publishPushedSummaries } from "@/lib/match/portal-list-server";
 import { FINALIZED_WITH_PLAN, hasPlanStep } from "@/lib/match/summary/partner";
+import { prepareCarry } from "@/lib/fdb/carry-server";
 import { SUMMARY_MIGRATION, currentFinalization, finalizeMatching, pushAllToClient, reopenMatching, type Finalization } from "@/lib/match/summary/server";
 
 type Result<T> = ({ ok: true } & T) | { ok: false; error: string };
@@ -47,6 +49,9 @@ export async function finalizeTheMatching(clientId: string): Promise<Result<{ fi
   try {
     const done = await finalizeMatching(a.supabase, a.clientId, a.email);
     if (!done.ok) return done;
+    // What this matching found is filed for the Funds Database (its From Matching tab), after the reply.
+    // It is only filed: looking up missing fields and sending stay with a person there.
+    waitUntil(prepareCarry(a.supabase, a.clientId, a.email).catch(() => null));
     return await state(a.supabase, a.clientId);
   } catch (err) {
     return fail(err, "The matching was not finalized.");

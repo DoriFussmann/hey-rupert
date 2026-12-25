@@ -13,6 +13,7 @@ import { readBook, writeBook } from "@/lib/fdb/workbook";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { createNode } from "@/lib/taxonomy/server";
 import type { VerticalProposal } from "@/lib/fdb/read-server";
+import { CARRY_SINCE, findMissing, prepareCarry, sendReady, type CarryOutcome, type CarrySummary } from "@/lib/fdb/carry-server";
 import { fillCompany, fillFirm, loadFillPrompt, loadFormPrompt, suggestContact, suggestDeal, suggestFirm, valueLists, type DealSuggestion, type FillOutcome } from "@/lib/fdb/ai-server";
 
 // Add, edit, merge, link, review and publish for the Funds Database tables.
@@ -63,7 +64,9 @@ export async function searchNameOnly(query: string): Promise<Result<{ rows: { id
 }
 
 export async function stageAddFirm(input: { fields: Record<string, string>; source: string; confirmNew?: boolean; link?: number[]; contacts?: Record<string, string>[] }) {
-  return flow((access) => addFirm(access.rpc, access.email, input));
+  // Only the listed fields are passed on: a FirmID can't be chosen from the form (addFirm's `firmId` is for the carry-over from live matching).
+  const { fields, source, confirmNew, link, contacts } = input;
+  return flow((access) => addFirm(access.rpc, access.email, { fields, source, confirmNew, link, contacts }));
 }
 
 export async function stageUpdateFirm(input: { firmId: string; fields: Record<string, string>; source: string; asEdit: boolean; note?: string }) {
@@ -533,4 +536,52 @@ export async function rejectVertical(input: { id: number; into: string }): Promi
   } catch (err) {
     return { ok: false, error: errorText(err) };
   }
+}
+
+// ---------------------------------------------------------------------------
+// From Matching: what live matching learned for a client (investors it added,
+// rounds it recorded), carried into the Funds Database. Check and Find write
+// only to fdb_carry; Send stages through Add a Firm and Add a Deal.
+
+/** The client must have a matching finalized since the v13 load: earlier runs are already in the database. */
+async function carryClient(access: Extract<Awaited<ReturnType<typeof admin>>, { ok: true }>, clientId: string): Promise<string | null> {
+  if (!/^[0-9a-f-]{36}$/i.test(String(clientId ?? ""))) return "Unknown client.";
+  const { data, error } = await access.supabase.from("match_finalizations").select("id").eq("client_id", clientId).is("cleared_at", null).gte("finalized_at", CARRY_SINCE).limit(1);
+  if (error) return error.message;
+  return data?.length ? null : "This client's matching isn't finalized (or was finalized before the v13 load, which already holds it).";
+}
+
+export async function carryCheck(clientId: string): Promise<Result<{ summary: CarrySummary }>> {
+  const access = await admin();
+  if (!access.ok) return access;
+  const refused = await carryClient(access, clientId);
+  if (refused) return { ok: false, error: refused };
+  const result = await prepareCarry(access.supabase, clientId, access.email);
+  if (!result.ok) return result;
+  revalidatePath(PATH);
+  return { ok: true, summary: result.value };
+}
+
+/** One round of lookups (three items, in parallel). Call again while `left` is above zero. */
+export async function carryFind(clientId: string): Promise<Result<{ outcomes: CarryOutcome[]; left: number }>> {
+  const access = await admin();
+  if (!access.ok) return access;
+  const refused = await carryClient(access, clientId);
+  if (refused) return { ok: false, error: refused };
+  const result = await findMissing(access.supabase, clientId, access.email);
+  if (!result.ok) return result;
+  revalidatePath(PATH);
+  return { ok: true, ...result.value };
+}
+
+/** One round of staging (six complete items). Call again while `left` is above zero. */
+export async function carrySend(clientId: string): Promise<Result<{ outcomes: CarryOutcome[]; left: number; waiting: number }>> {
+  const access = await admin();
+  if (!access.ok) return access;
+  const refused = await carryClient(access, clientId);
+  if (refused) return { ok: false, error: refused };
+  const result = await sendReady(access.supabase, clientId, access.email);
+  if (!result.ok) return result;
+  revalidatePath(PATH);
+  return { ok: true, ...result.value };
 }

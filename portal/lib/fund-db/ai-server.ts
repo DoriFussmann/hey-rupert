@@ -152,7 +152,7 @@ export async function enrichFirm(
   prompt: ActivePrompt,
   ask: FirmAsk,
   lists: ValueLists,
-): Promise<{ ok: true; answer: FirmAnswer; searched: boolean } | { ok: false; error: string }> {
+): Promise<{ ok: true; answer: FirmAnswer; searched: boolean; webSearches: number } | { ok: false; error: string }> {
   const properties: Record<string, unknown> = {
     source: { type: "string", description: "The page the values came from, e.g. acme.vc/about. Short." },
   };
@@ -223,7 +223,8 @@ export async function enrichFirm(
   // A firm page URL that is not LinkedIn's is not kept as one.
   if (values.LinkedIn && !/^https?:\/\/([a-z]+\.)?linkedin\.com\/(company|school|showcase)\//i.test(values.LinkedIn)) delete values.LinkedIn;
   const source = typeof result.input.source === "string" ? result.input.source.trim().slice(0, 200) : "";
-  return { ok: true, answer: { values, titles, linkedins, source: source || "AI" }, searched: !result.serverToolsSkipped };
+  // `webSearches`: how many searches really ran (0 = the answer is the model's memory, even when the tool was offered).
+  return { ok: true, answer: { values, titles, linkedins, source: source || "AI" }, searched: !result.serverToolsSkipped, webSearches: result.usage.webSearches };
 }
 
 /** A LinkedIn person profile address. */
