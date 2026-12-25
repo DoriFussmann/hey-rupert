@@ -4,6 +4,7 @@ import {
   PACKAGE_MONTHLY_FEE,
   PACKAGE_OPTIONS,
   SIGNAL_PLUS_ENABLED,
+  TWO_FEES,
   agreedMonthlyFee,
   expectedMonthlyFee,
   isPackageColumnError,
@@ -12,6 +13,7 @@ import {
   orderToSign,
   packageOf,
   sowOffersPackage,
+  templateForPackage,
   withPackageFee,
 } from "./package.ts";
 import { DEFAULT_SERVICE_ORDER, feeCents, monthlyFeeOf, setServiceOrderFees, setupFeeOf } from "./service-order.ts";
@@ -91,7 +93,7 @@ test("the monthly fee: signed, then issued, then the package's", () => {
 
 test("the Service Order's fee is checked against the package, or the client's own fee", () => {
   assert.equal(expectedMonthlyFee("$1,000", "signal_plus"), "$1,250");
-  assert.equal(expectedMonthlyFee("$1,250", "signal"), "$1,000");
+  assert.equal(expectedMonthlyFee("$1,250", "signal"), "$1,250");
   assert.equal(expectedMonthlyFee("$600", "signal_plus"), "$600");
   assert.equal(expectedMonthlyFee(null, "signal"), null);
 
@@ -108,7 +110,9 @@ test("the Service Order's fee is checked against the package, or the client's ow
   assert.equal(check("$1,250", "$1,250", "signal_plus"), null);
   assert.match(check("$1,000", "$1,000", "signal_plus") ?? "", /\$1,250 for Signal\+/);
   assert.equal(check("$1,250", "$1,000", "signal"), "Monthly fee is $1,250 here but $1,000 in the Statement of Work.");
-  assert.match(check("$1,250", "$1,250", "signal") ?? "", /\$1,000 for Signal,/);
+  assert.equal(check("$1,250", "$1,250", "signal"), null);
+  assert.equal(check("$1,000", "$1,250", "signal"), "Monthly fee is $1,000 here but $1,250 in the Statement of Work.");
+  assert.notEqual(check("$1000", "$1,000", "signal"), null);
 });
 
 test("a custom fee equal to the other package's is flagged only when signing would change it", () => {
@@ -116,4 +120,34 @@ test("a custom fee equal to the other package's is flagged only when signing wou
   assert.equal(monthlyFeeProblem(input, false), null);
   assert.match(monthlyFeeProblem(input, true) ?? "", /becomes \$1,250/);
   assert.equal(monthlyFeeProblem({ ...input, orderFee: "$600" }, true), null);
+});
+
+test("a template's own fee is left as written; only a package's fee follows the client", () => {
+  const at = (monthly: string) => setServiceOrderFees(DEFAULT_SERVICE_ORDER, { monthly }).content;
+  for (const pkg of ["signal", "signal_plus"] as const) {
+    assert.equal(templateForPackage(at("$1,200"), pkg), at("$1,200"));
+    assert.equal(templateForPackage("No fee stated", pkg), "No fee stated");
+  }
+  assert.equal(templateForPackage(DEFAULT_SERVICE_ORDER, "signal"), DEFAULT_SERVICE_ORDER);
+  assert.equal(templateForPackage(DEFAULT_SERVICE_ORDER, "signal_plus"), at("$1,250"));
+  assert.equal(templateForPackage(at("$1,250"), "signal"), DEFAULT_SERVICE_ORDER);
+});
+
+test("a signed order never states two monthly fees", () => {
+  const clause = (amount: string) => `- **Monthly Campaign Fee:** $1,000 per Service Month\n\n5.2 The Monthly Campaign Fee is ${amount} per Service Month.`;
+  const refused = { ok: false, error: TWO_FEES };
+  for (const amount of ["$1,000", "$1000", "$1,000.00", "US$1,000", "USD 1,000", "1,000 dollars"]) {
+    const issued = clause(amount);
+    assert.equal(orderOffersPackage(issued, true), false, amount);
+    assert.deepEqual(orderToSign(issued, "signal_plus", true), refused, amount);
+    // As issued it states one fee: it can still be signed, unchanged.
+    assert.deepEqual(orderToSign(issued, undefined, true), { ok: true, content: issued, package: null });
+    // Generated for Signal+, it states both: never signed, with or without a choice.
+    const mixed = withPackageFee(issued, "signal_plus");
+    assert.equal(orderOffersPackage(mixed, true), false);
+    assert.deepEqual(orderToSign(mixed, undefined, true), refused);
+    assert.deepEqual(orderToSign(mixed, "signal_plus", true), refused);
+  }
+  // Other amounts and plain numbers are not a fee.
+  for (const amount of ["$1,000,000", "$1,000.50", "for 1,000 funds"]) assert.equal(orderOffersPackage(clause(amount), true), true, amount);
 });

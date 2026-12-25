@@ -38,6 +38,9 @@ export const PACKAGE_OPTIONS: { value: ClientPackage; text: string; note: string
 
 export const PACKAGE_REQUIRED = "Choose your package first.";
 
+export const TWO_FEES =
+  "This Service Order can't be signed as it is: it would state two different monthly fees. Please contact Rupert, who will send you a corrected one.";
+
 export const PACKAGE_MIGRATION_MISSING =
   "The package column is missing. Run portal/supabase/client_package.sql in the Supabase SQL editor, then try again.";
 
@@ -66,6 +69,23 @@ export function withPackageFee(content: string, chosen: ClientPackage) {
   return setServiceOrderFees(content, { monthly: PACKAGE_MONTHLY_FEE[chosen].label }).content;
 }
 
+/**
+ * The Forms template's text for a client on this package. A template that
+ * states any fee other than a package's is left exactly as written.
+ */
+export function templateForPackage(template: string, chosen: ClientPackage) {
+  return packageWithFee(monthlyFeeOf(template)) ? withPackageFee(template, chosen) : template;
+}
+
+/** Whether this package's fee is stated anywhere, in any wording ("$1,000", "$1000.00", "1,000 USD"). */
+function statesFeeOf(content: string, which: ClientPackage) {
+  const number = String.raw`\d[\d,]*(?:\.\d+)?`;
+  const amounts = content.match(new RegExp(String.raw`(?:\$|USD)\s*${number}|${number}\s*(?:USD|(?:US )?dollars)`, "gi")) ?? [];
+  return amounts.some((amount) => feeCents(amount.replace(/[^\d.]/g, "")) === PACKAGE_MONTHLY_FEE[which].cents);
+}
+
+const otherPackage = (chosen: ClientPackage): ClientPackage => (chosen === "signal" ? "signal_plus" : "signal");
+
 // ---------------------------------------------------------------------------
 // The client's choice
 
@@ -80,25 +100,34 @@ export function sowOffersPackage(content: string | null | undefined, enabled = S
 
 /**
  * Whether the Service Order asks for the package. Only when it states a
- * package's fee: a fee set for this client stays as it was issued.
+ * package's fee (a fee set for this client stays as it was issued), and either
+ * choice gives a text with one monthly fee.
  */
 export function orderOffersPackage(content: string | null | undefined, enabled = SIGNAL_PLUS_ENABLED) {
-  return enabled && packageWithFee(monthlyFeeOf(content)) !== null;
+  if (!enabled || !content || !packageWithFee(monthlyFeeOf(content))) return false;
+  return PACKAGE_OPTIONS.every(({ value }) => !statesFeeOf(withPackageFee(content, value), otherPackage(value)));
 }
 
 /**
  * The Service Order text to sign, from the text that was issued and the
  * client's choice. `package` is null when there was nothing to choose, and the
- * text is then exactly what was issued.
+ * text is then exactly what was issued. Refused when the text would state both
+ * packages' fees.
  */
 export function orderToSign(
   issued: string,
   choice: unknown,
   enabled = SIGNAL_PLUS_ENABLED,
 ): { ok: true; content: string; package: ClientPackage | null } | { ok: false; error: string } {
-  if (!orderOffersPackage(issued, enabled)) return { ok: true, content: issued, package: null };
-  if (!isClientPackage(choice)) return { ok: false, error: PACKAGE_REQUIRED };
-  return { ok: true, content: withPackageFee(issued, choice), package: choice };
+  const issuedFor = packageWithFee(monthlyFeeOf(issued));
+  if (!enabled || !issuedFor) return { ok: true, content: issued, package: null };
+  if (!isClientPackage(choice)) {
+    if (orderOffersPackage(issued, enabled)) return { ok: false, error: PACKAGE_REQUIRED };
+    // Not offered: signed as issued, if that states one fee.
+    return statesFeeOf(issued, otherPackage(issuedFor)) ? { ok: false, error: TWO_FEES } : { ok: true, content: issued, package: null };
+  }
+  const content = withPackageFee(issued, choice);
+  return statesFeeOf(content, otherPackage(choice)) ? { ok: false, error: TWO_FEES } : { ok: true, content, package: choice };
 }
 
 // ---------------------------------------------------------------------------
@@ -118,12 +147,12 @@ export function agreedMonthlyFee(source: {
 
 /**
  * The monthly fee a Service Order should state after this Statement of Work:
- * the package's, unless the Statement of Work states a fee set for this
- * client. Null when the Statement of Work states none.
+ * the same one. For Signal+, a Statement of Work with a package's fee expects
+ * the Signal+ fee instead. Null when the Statement of Work states none.
  */
 export function expectedMonthlyFee(sowFee: string | null, chosen: ClientPackage) {
   if (!sowFee) return null;
-  return packageWithFee(sowFee) ? PACKAGE_MONTHLY_FEE[chosen].label : sowFee;
+  return chosen === "signal_plus" && packageWithFee(sowFee) ? PACKAGE_MONTHLY_FEE[chosen].label : sowFee;
 }
 
 /** What is wrong with the monthly fee of a Service Order about to be sent, or null. */
@@ -142,7 +171,7 @@ export function monthlyFeeProblem(
       : null;
   }
   const expected = expectedMonthlyFee(sowFee, input.package);
-  if (!expected || feeCents(expected) === feeCents(orderFee)) return null;
+  if (!expected || expected === orderFee) return null;
   return expected === sowFee
     ? `Monthly fee is ${orderFee} here but ${sowFee} in the Statement of Work.`
     : `Monthly fee is ${orderFee} here but ${expected} for ${label}, this client's package.`;

@@ -4,7 +4,10 @@
 -- change it on the client page. Every existing client is on Signal.
 -- Additive. Run once in the Supabase SQL editor before deploying. Safe to re-run.
 --
--- Rollback (every client then reads as Signal; signed Service Orders keep their fee):
+-- Rollback (every client then reads as Signal; signed Service Orders keep their fee).
+-- First deploy with SIGNAL_PLUS_ENABLED = false (lib/package.ts): while it is
+-- true, clients can't approve the Statement of Work or sign the Service Order
+-- when the package can't be saved.
 --   alter table public.clients drop constraint if exists clients_package_check;
 --   alter table public.clients drop column if exists package;
 

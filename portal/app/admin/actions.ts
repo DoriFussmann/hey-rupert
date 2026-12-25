@@ -91,7 +91,7 @@ import {
   isPackageColumnError,
   agreedMonthlyFee,
   packageOf,
-  withPackageFee,
+  templateForPackage,
   type ClientPackage,
 } from "@/lib/package";
 
@@ -1333,7 +1333,7 @@ export async function generateServiceOrder(
   const template = await getFormTemplate(SERVICE_ORDER_SLUG);
   return {
     ok: true,
-    content: withPackageFee(template.content.trim() || DEFAULT_SERVICE_ORDER, packageOf(client)),
+    content: templateForPackage(template.content.trim() || DEFAULT_SERVICE_ORDER, packageOf(client)),
     source: "template",
   };
 }
