@@ -775,3 +775,7 @@ The entry above was a misread. CEO: remove the filter; "action is the proof". A 
 - **Fix:** `addDeal` now keeps one row per investor by FirmID and by name: a name-only row that matches a linked investor of the same call is dropped (noted).
 - **Data:** the one duplicate row (round investor id 4037) has to be removed for v13.11 to finish; a delete in production, so it waits for the CEO's yes.
 
+## 2026-12-25 · 13 deleted articles restored; 14-day change freeze on the public site
+- **Decision (CEO):** restore the 13 articles from the Oct 25 consolidation that had Bing AI citations or that Google still shows, at their original URLs and text, and freeze structural changes to the public site until 2026-01-08.
+- **Why:** measured loss of AI citations after Oct 25 and Nov 3; a full rewind was rejected because Google impressions are up 84% on the current site.
+- **Not decided:** prices on the pricing page; reverting the Nov 3 rewrite of `biggest-venture-capital-firms`.
