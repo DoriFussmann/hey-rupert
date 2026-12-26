@@ -2,7 +2,7 @@ import Link from "next/link";
 import { ChevronDown } from "@/components/chevron";
 import { StagePill } from "@/components/stage-pill";
 import { NudgeButton } from "@/app/admin/clients/[id]/nudge-button";
-import { FollowUpCell, FollowUpEditor, SnoozeButton, type FollowUpView } from "@/app/admin/pipeline-follow-up";
+import { FollowUpCell, FollowUpEditor, type FollowUpView } from "@/app/admin/pipeline-follow-up";
 import { ChanceCell, type EstimateView } from "@/app/admin/pipeline-estimate";
 import { AddPotentialButton } from "@/app/admin/potential-add";
 import { panelTitle } from "@/app/admin/panel-title";
@@ -175,8 +175,8 @@ function buildRows(
 
 const th = "whitespace-nowrap px-lg py-sm font-medium";
 const td = "truncate px-lg py-sm";
-/** Name, Company, Stage, Last Interaction, Comment (what is left), Actions. The same in every table of the panel, so the columns line up. */
-const COLUMN_WIDTHS = ["16%", "16%", "21%", "12%", undefined, "208px"];
+/** Name, Company, Stage, Last Interaction, Follow Up, Comment (what is left), Actions. The same in every table of the panel, so the columns line up. */
+const COLUMN_WIDTHS = ["13%", "13%", "12%", "10%", "16%", undefined, "208px"];
 const openLink = "rounded-md border border-border bg-surface px-sm py-xs text-body-sm text-secondary no-underline transition-colors duration-hover hover:text-heading";
 
 function Columns() {
@@ -244,20 +244,6 @@ function Stands({ row }: { row: Row }) {
       {p.nextCall ? <span className="text-primary"> · Upcoming</span> : null}
       {!p.nextCall && (p.status === "no_show" || p.status === "cancelled") ? <span className="text-warning"> · {STATUS_LABEL[p.status]}</span> : null}
     </>
-  );
-}
-
-function NextStepCell({ row }: { row: Row }) {
-  return (
-    <td className="px-lg py-md text-body-sm">
-      {row.view.nextStep ? <p className="text-body">{row.view.nextStep}</p> : null}
-      {row.note ? (
-        <p className="line-clamp-2 whitespace-pre-line text-muted" title={row.note}>
-          {row.note}
-        </p>
-      ) : null}
-      {!row.view.nextStep && !row.note ? <span className="text-muted">–</span> : null}
-    </td>
   );
 }
 
@@ -343,8 +329,8 @@ function Details({ row }: { row: Row }) {
 function PersonRow({ row }: { row: Row }) {
   const stage = row.closed ?? TABLE_STAGE[row.stage];
   const bounced = row.welcome.some((line) => line.state === "bounced");
-  // What needs attention, most serious first; otherwise the day of a call still ahead.
-  const flag = row.closed ? null : bounced ? "Welcome email bounced" : row.state.kind === "due" ? "Due" : row.state.kind === "missing" ? "No next step" : null;
+  // The follow-up has its own column; here only a bounced welcome email, or the day of a call still ahead.
+  const flag = !row.closed && bounced ? "Welcome email bounced" : null;
   const extra = !row.closed && row.callAt ? shortDay.format(new Date(row.callAt)) : null;
   const cells = (
     <>
@@ -359,6 +345,7 @@ function PersonRow({ row }: { row: Row }) {
         {flag ? <span className={`ml-xs ${bounced ? "text-error" : "text-warning"}`}>· {flag}</span> : extra ? <span className="ml-xs text-muted">· {extra}</span> : null}
       </td>
       <td className={`${td} text-secondary`}>{row.lastOn ?? <span className="text-muted">–</span>}</td>
+      <td className={`${td} whitespace-nowrap`}>{row.closed ? <span className="text-muted">–</span> : <FollowUpCell view={row.view} />}</td>
       <td className={`${td} text-muted`} title={row.comment ?? undefined}>
         {row.comment ?? "–"}
       </td>
@@ -386,58 +373,6 @@ function PersonRow({ row }: { row: Row }) {
     >
       {cells}
     </ClientRow>
-  );
-}
-
-/** Due today or earlier, and anyone left without a next step: the list to work through. */
-function FollowUpToday({ rows, error }: { rows: Row[]; error?: string }) {
-  const due = byUrgency(rows.filter((row) => needsAttention(row.state)));
-  const late = due.filter((row) => row.state.kind === "due").length;
-  return (
-    <section className="rounded-card border border-border bg-surface">
-      <div className="flex flex-wrap items-baseline justify-between gap-sm border-b border-border px-lg py-sm">
-        <h2 className={panelTitle}>
-          Follow Up Today <span className="text-muted">({due.length})</span>
-          {late ? <span className="ml-sm text-body-sm text-warning">{late} Due</span> : null}
-        </h2>
-        <p className="text-body-sm text-muted">Due today or earlier, and anyone with no next step.</p>
-      </div>
-      {error ? <p className="border-b border-border px-lg py-md text-body-sm text-error">{error}</p> : null}
-      {due.length === 0 ? (
-        <p className="px-lg py-lg text-body-sm text-muted">Nothing to follow up today.</p>
-      ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[820px] text-left text-body-sm">
-            <tbody>
-              {due.map((row) => (
-                <tr key={row.key} className="border-b border-border last:border-b-0">
-                  <td className="px-lg py-md">
-                    <Link
-                      prefetch={false}
-                      href={row.client ? `/admin/clients/${row.client.id}` : `/admin/prospects/${row.prospect!.id}`}
-                      className="text-primary no-underline transition-colors duration-hover hover:text-primary-hover"
-                    >
-                      {row.name}
-                    </Link>
-                    {row.company ? <p className="text-body-sm text-muted">{row.company}</p> : null}
-                  </td>
-                  <td className="whitespace-nowrap px-lg py-md text-secondary">{STAGE_LABEL[row.stage]}</td>
-                  <NextStepCell row={row} />
-                  <td className="whitespace-nowrap px-lg py-md text-warning">{row.state.kind === "due" ? `Due · ${row.state.text}` : row.state.text}</td>
-                  <td className="px-lg py-md text-right">
-                    <span className="inline-flex flex-nowrap items-center gap-xs">
-                      {row.nudge ? <NudgeButton clientId={row.client!.id} /> : null}
-                      {row.state.kind === "due" ? <SnoozeButton person={row.view.person} /> : null}
-                      <FollowUpCell view={row.view} variant="button" />
-                    </span>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </section>
   );
 }
 
@@ -471,9 +406,9 @@ function Closed({ rows }: { rows: Row[] }) {
 }
 
 /**
- * The admin home's sales side: Follow Up Today, then Prospects, one table of
- * everyone we were in touch with who isn't a client yet, a line each, ordered
- * by stage. A row opens the person's details: notes, the next step, the
+ * The admin home's sales side: Prospects, one table of everyone we were in
+ * touch with who isn't a client yet, a line each: those to follow up with
+ * first, then the rest by stage. A row opens the person's details: notes, the next step, the
  * chance, and Edit, Archive, Delete or Nudge.
  */
 export function Pipeline({
@@ -503,21 +438,25 @@ export function Pipeline({
 }) {
   const today = dayIn(ADMIN_TIME_ZONE);
   const { open: rows, closed } = buildRows(prospects, clients, items, nudgeable, today, welcome, estimatesByPerson(estimates, estimateProspects));
-  const sorted = PIPELINE_STAGES.flatMap((stage) => ordered(stage, rows.filter((row) => row.stage === stage)));
+  // Who to follow up with comes first (overdue, then no next step), then everyone else by stage.
+  const due = byUrgency(rows.filter((row) => needsAttention(row.state)));
+  const rest = PIPELINE_STAGES.flatMap((stage) => ordered(stage, rows.filter((row) => row.stage === stage && !needsAttention(row.state))));
+  const sorted = [...due, ...rest];
 
   return (
     <>
-      <FollowUpToday rows={rows} error={itemsError} />
       <section className="rounded-card border border-border bg-surface">
         <div className="flex flex-wrap items-center justify-between gap-sm border-b border-border px-lg py-sm">
           <div className="flex flex-wrap items-baseline gap-x-md">
             <h2 className={panelTitle}>
               Prospects <span className="text-muted">({rows.length})</span>
+              {due.length ? <span className="ml-sm font-normal text-warning">{due.length} to follow up</span> : null}
             </h2>
-            <p className="text-body-sm text-muted">Everyone you were in touch with who isn&apos;t a client yet. Click a line for the details.</p>
+            <p className="text-body-sm text-muted">Everyone you were in touch with who isn&apos;t a client yet. Follow-ups due come first. Click a line for the details.</p>
           </div>
           <AddPotentialButton />
         </div>
+        {itemsError ? <p className="border-b border-border px-lg py-md text-body-sm text-error">{itemsError}</p> : null}
         {prospectError ? <p className="border-b border-border px-lg py-md text-body-sm text-error">{prospectError}</p> : null}
         {estimatesError ? <p className="border-b border-border px-lg py-md text-body-sm text-error">{estimatesError}</p> : null}
         {rows.length === 0 ? (
@@ -532,6 +471,7 @@ export function Pipeline({
                   <th className={th}>Company</th>
                   <th className={th}>Stage</th>
                   <th className={th}>Last Interaction</th>
+                  <th className={th}>Follow Up</th>
                   <th className={th}>Comment</th>
                   <th className={`${th} text-right`}>
                     <span className="sr-only">Actions</span>
