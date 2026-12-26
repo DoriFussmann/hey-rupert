@@ -74,7 +74,7 @@ export function AddPotentialButton() {
                 onClick={(e) => e.stopPropagation()}
               >
                 <h3 id={titleId} className="text-h4 text-heading">
-                  Add Person to the Sales Pipeline
+                  Add Person to Prospects
                 </h3>
                 <div className="mt-md grid gap-md sm:grid-cols-2">
                   <label className="block">

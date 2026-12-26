@@ -58,37 +58,32 @@ export default async function AdminClientsPage() {
     <>
       <PageHeader
         title="Clients & Prospects"
-        description="Who to follow up with today, everyone in the pipeline, and every engagement on the books."
+        description="Active clients first, then who to follow up with today, and every prospect."
         actions={<AddClientButton choices={prospectChoices(prospects.prospects, Date.now())} />}
       />
-      <Pipeline
-        prospects={prospects.prospects}
-        clients={clients}
-        items={pipeline.items}
-        nudgeable={nudgeable}
-        welcome={welcome}
-        prospectError={prospects.error}
-        itemsError={pipeline.error}
-        estimates={estimates.estimates}
-        estimateProspects={estimates.prospects}
-        estimatesError={estimates.error}
-      />
-      <EstimateScorecard
-        estimates={estimates.estimates}
-        estimateProspects={estimates.prospects}
-        prospects={prospects.prospects}
-        clients={clients}
-        items={pipeline.items}
-        error={estimates.error}
-      />
-      {clients.length === 0 ? (
-        <EmptyState
-          title="No Clients Yet"
-          description="New clients will appear here once they are added."
+      <ClientTable clients={clients} nudgeable={nudgeable} inPipeline={inPipeline}>
+        <Pipeline
+          prospects={prospects.prospects}
+          clients={clients}
+          items={pipeline.items}
+          nudgeable={nudgeable}
+          welcome={welcome}
+          prospectError={prospects.error}
+          itemsError={pipeline.error}
+          estimates={estimates.estimates}
+          estimateProspects={estimates.prospects}
+          estimatesError={estimates.error}
         />
-      ) : (
-        <ClientTable clients={clients} nudgeable={nudgeable} inPipeline={inPipeline} />
-      )}
+        <EstimateScorecard
+          estimates={estimates.estimates}
+          estimateProspects={estimates.prospects}
+          prospects={prospects.prospects}
+          clients={clients}
+          items={pipeline.items}
+          error={estimates.error}
+        />
+      </ClientTable>
+      {clients.length === 0 ? <EmptyState title="No Clients Yet" description="New clients will appear here once they are added." /> : null}
     </>
   );
 }

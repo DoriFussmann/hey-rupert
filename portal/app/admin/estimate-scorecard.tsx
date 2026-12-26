@@ -1,4 +1,5 @@
 import { ChevronDown } from "@/components/chevron";
+import { panelTitle } from "@/app/admin/panel-title";
 import { ScorecardBody } from "@/app/admin/pipeline-estimate";
 import type { PipelineItem } from "@/lib/pipeline/core";
 import { MIN_SCORED, peopleWithEstimates, scorecard, type ClientFacts, type Estimate, type PersonActivity, type ProspectFacts } from "@/lib/pipeline/estimate";
@@ -10,7 +11,7 @@ const clientName = (client: Client) =>
 
 /**
  * How Good Are My Estimates: the admin's conversion estimates against what
- * happened. Folded, closed by default, under the Sales Pipeline.
+ * happened. Folded, closed by default, under Prospects.
  */
 export function EstimateScorecard({
   estimates,
@@ -67,10 +68,10 @@ export function EstimateScorecard({
   const card = scorecard(peopleWithEstimates(estimates, prospectFacts, clientFacts, { now: new Date().toISOString(), activity }));
 
   return (
-    <details className="group/score mb-lg rounded-card border border-border bg-surface">
-      <summary className="flex cursor-pointer list-none items-center justify-between gap-sm px-lg py-md transition-colors duration-hover hover:bg-background">
-        <div>
-          <h2 className="text-h4">How Good Are My Estimates</h2>
+    <details className="group/score rounded-card border border-border bg-surface">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-sm px-lg py-sm transition-colors duration-hover hover:bg-background">
+        <div className="flex flex-wrap items-baseline gap-x-md">
+          <h2 className={panelTitle}>How Good Are My Estimates</h2>
           <p className="text-body-sm text-muted">
             {card.first.tooFew ? `${card.first.people} of ${MIN_SCORED} closed deals scored so far.` : `${card.first.people} closed deals scored.`} {card.coverage.withEstimate} of{" "}
             {card.coverage.open} in the pipeline have an estimate.

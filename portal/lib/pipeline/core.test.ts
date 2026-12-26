@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  lastInteraction,
   addDays,
   byUrgency,
   followUpChange,
@@ -142,4 +143,12 @@ test("groupByPerson keys prospects and clients apart", () => {
   const map = groupByPerson([item({ id: "a" }), item({ id: "b", prospectId: null, clientId: "c1" }), item({ id: "c" })]);
   assert.deepEqual(map.get("prospect:p1")?.map((i) => i.id), ["a", "c"]);
   assert.deepEqual(map.get("client:c1")?.map((i) => i.id), ["b"]);
+});
+
+test("lastInteraction: the latest moment that has happened; a call still ahead doesn't count", () => {
+  const now = Date.parse("2026-12-20T12:00:00Z");
+  assert.equal(lastInteraction(["2026-12-01T10:00:00Z", "2026-12-10T09:30:00Z", null, undefined, "", "not a date"], now), "2026-12-10T09:30:00.000Z");
+  assert.equal(lastInteraction(["2026-12-10T09:30:00Z", "2026-12-28T15:00:00Z"], now), "2026-12-10T09:30:00.000Z");
+  assert.equal(lastInteraction(["2026-12-28T15:00:00Z", null], now), null);
+  assert.equal(lastInteraction([], now), null);
 });

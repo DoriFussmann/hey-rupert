@@ -1,39 +1,24 @@
 import { PROMPT_GROUPS, PROMPT_LIST, promptPath } from "./prompt-list.ts";
 
-/** One link in the admin nav. `hash` links jump to a section of the page; `exact` links don't cover the pages below them. */
+/** One link in the Admin menu. `hash` links jump to a section of the page; `exact` links don't cover the pages below them. */
 export type AdminNavItem = { href: string; label: string; hash?: string; exact?: boolean };
 
 export type AdminNavGroup = { id: string; label: string; items: readonly AdminNavItem[] };
 
-/** The admin nav: a top bar of groups, each opening a menu of its pages. */
+/**
+ * The Admin menu's sub-menus, in the order they are listed. The top bar itself
+ * is five buttons: Clients, War Room, Desk, Notify & Nudge and Admin; every
+ * other page is under Admin, in one of these or in `adminNavLinks`.
+ */
 export const adminNavGroups: readonly AdminNavGroup[] = [
   {
-    id: "activity",
-    label: "Activity",
+    id: "legal",
+    label: "Legal",
     items: [
-      { href: "/admin/war-room", label: "War Room" },
-      { href: "/admin/notifications", label: "Notify & Nudge" },
-    ],
-  },
-  {
-    id: "matching",
-    label: "Matching",
-    items: [
-      { href: "/admin/matching", label: "Matching (Legacy)", exact: true },
-      { href: "/admin/matching/new-engine", label: "Matching (New Engine)" },
-      { href: "/admin/fund-database", label: "Fund Database" },
-      { href: "/admin/taxonomy", label: "Taxonomy" },
-    ],
-  },
-  {
-    id: "emails",
-    label: "Emails",
-    items: [
-      { href: "/admin/forms/emails", hash: "emails-client", label: "Client Emails" },
-      { href: "/admin/forms/emails", hash: "emails-admin", label: "Emails to Me" },
-      { href: "/admin/forms/emails", hash: "emails-reminder", label: "Reminders" },
-      { href: "/admin/forms/outreach-styles", label: "Investor Email Styles" },
-      { href: "/admin/nudge", label: "Nudge" },
+      { href: "/admin/forms/statement-of-work", label: "Statement of Work" },
+      { href: "/admin/forms/nda", label: "NDA" },
+      { href: "/admin/forms/service-order", label: "Service Order" },
+      { href: "/admin/forms/launch-confirmation", label: "Launch Confirmation" },
     ],
   },
   {
@@ -60,18 +45,47 @@ export const adminNavGroups: readonly AdminNavGroup[] = [
     ],
   },
   {
-    id: "admin",
-    label: "Admin",
+    id: "emails",
+    label: "Emails",
     items: [
-      { href: "/admin/forms/statement-of-work", label: "Statement of Work" },
-      { href: "/admin/forms/service-order", label: "Service Order" },
-      { href: "/admin/forms/nda", label: "NDA" },
-      { href: "/admin/forms/launch-confirmation", label: "Launch Confirmation" },
-      { href: "/admin/forms/materials", label: "Company Materials" },
-      { href: "/admin/call-guide", label: "Call Guide" },
+      { href: "/admin/forms/emails", hash: "emails-client", label: "Client Emails" },
+      { href: "/admin/forms/emails", hash: "emails-admin", label: "Emails to Me" },
+      { href: "/admin/forms/emails", hash: "emails-reminder", label: "Reminders" },
+      { href: "/admin/forms/outreach-styles", label: "Investor Email Styles" },
+      { href: "/admin/nudge", label: "Nudge" },
+    ],
+  },
+  {
+    id: "matching",
+    label: "Matching",
+    items: [
+      { href: "/admin/matching", label: "Matching (Legacy)", exact: true },
+      { href: "/admin/matching/new-engine", label: "Matching (New Engine)" },
+      { href: "/admin/fund-database", label: "Fund Database" },
+      { href: "/admin/taxonomy", label: "Taxonomy" },
     ],
   },
 ];
+
+/** Pages listed in the Admin menu itself, under the sub-menus. */
+export const adminNavLinks: readonly AdminNavItem[] = [
+  { href: "/admin/forms/materials", label: "Company Materials" },
+  { href: "/admin/call-guide", label: "Call Guide" },
+];
+
+/** The War Room and its tabs: its own link in the top bar. */
+export const WAR_ROOM_NAV_HREF = "/admin/war-room";
+
+export function isWarRoomPath(pathname: string) {
+  return navPathMatches(pathname, WAR_ROOM_NAV_HREF);
+}
+
+/** Notify & Nudge: its own link in the top bar, with the unread count. */
+export const NOTIFY_NAV_HREF = "/admin/notifications";
+
+export function isNotifyPath(pathname: string) {
+  return navPathMatches(pathname, NOTIFY_NAV_HREF);
+}
 
 /** Clients & Prospects: its own button in the top bar, not a menu. */
 export const CLIENTS_NAV_HREF = "/admin";
@@ -103,9 +117,14 @@ export function navItemActive(pathname: string, hash: string, item: AdminNavItem
   return item.hash === current;
 }
 
-/** The group holding the current page, or null. */
+/** The Admin sub-menu holding the current page, or null. */
 export function activeNavGroup(pathname: string) {
   return adminNavGroups.find((group) => group.items.some((item) => navPathMatches(pathname, item.href)))?.id ?? null;
+}
+
+/** Whether the current page is anywhere under the Admin menu. */
+export function isAdminMenuPath(pathname: string) {
+  return activeNavGroup(pathname) !== null || adminNavLinks.some((item) => navPathMatches(pathname, item.href));
 }
 
 /** A titled part of a group's menu. No label: the menu is one plain list. */
