@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   contactKey,
+  couldBeName,
   findOnPage,
   heldUrl,
   isFresh,
@@ -21,7 +22,10 @@ import {
   type Fetched,
   type LookupMessage,
 } from "./lookup.ts";
-import { parseHtml, textOf } from "./html-tree.ts";
+import { allNodes, parseHtml, textOf } from "./html-tree.ts";
+import { LOOKUP_USER_AGENT, fetchSitePage } from "./fetch-site.ts";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 
 const BASE = "https://www.fund.example/team";
 const find = (html: string, name: string, own = false) => findOnPage(readPage(html, BASE), name, own);
@@ -100,12 +104,12 @@ test("the link next to the right name among several people", () => {
   const html = `<main><div class="grid">${card("Ann Lee", "Partner", a("ann-x"))}${card("Jane Doe", "Managing Partner", a("jd83"))}${card("Bob Smith", "Analyst", a("bsmith9"))}</div></main>`;
   assert.deepEqual(find(html, "Jane Doe").urls, [li("jd83")]);
   assert.deepEqual(find(html, "Bob Smith").urls, [li("bsmith9")]);
-  assert.deepEqual(find(html, "Carl Jung"), { seen: false, urls: [], personPages: [] });
+  assert.deepEqual(find(html, "Carl Jung"), { seen: false, urls: [], byPlace: [], personPages: [] });
 });
 
 test("a card without a link never takes a neighbour's, whatever the slug", () => {
   const grid = (bob: string) => `<div class="grid">${card("Jane Doe", "Partner")}${bob}</div>`;
-  assert.deepEqual(find(grid(card("Bob Smith", "Partner", a("xk12"))), "Jane Doe"), { seen: true, urls: [], personPages: [] });
+  assert.deepEqual(find(grid(card("Bob Smith", "Partner", a("xk12"))), "Jane Doe"), { seen: true, urls: [], byPlace: [], personPages: [] });
   // The neighbour's name isn't recognised as one: the like card still gives it away.
   assert.deepEqual(find(grid(card("bob", "partner", a("xk12"))), "Jane Doe").urls, []);
   assert.deepEqual(find(`<ul><li>Jane Doe</li><li>B. Smith ${a("xk12")}</li></ul>`, "Jane Doe").urls, []);
@@ -114,14 +118,14 @@ test("a card without a link never takes a neighbour's, whatever the slug", () =>
 test("same last name, different person: no match", () => {
   const html = `<div class="grid">${card("John Doe", "Partner", a("jdoe"))}${card("Jane Doe", "Partner")}</div>`;
   assert.deepEqual(find(html, "Jane Doe").urls, []);
-  assert.deepEqual(find(`<div>${card("John Doe", "Partner", a("john-doe"))}</div>`, "Jane Doe"), { seen: false, urls: [], personPages: [] });
+  assert.deepEqual(find(`<div>${card("John Doe", "Partner", a("john-doe"))}</div>`, "Jane Doe"), { seen: false, urls: [], byPlace: [], personPages: [] });
   // Even on her own card, an address that spells somebody else is not taken.
   assert.deepEqual(find(card("Jane Doe", "Partner", a("robert-doe")), "Jane Doe").urls, []);
 });
 
 test("company pages are ignored, and a page's footer link is nobody's", () => {
   const html = `${card("Jane Doe", "Partner", '<a href="https://www.linkedin.com/company/fund">LinkedIn</a>')}`;
-  assert.deepEqual(find(html, "Jane Doe"), { seen: true, urls: [], personPages: [] });
+  assert.deepEqual(find(html, "Jane Doe"), { seen: true, urls: [], byPlace: [], personPages: [] });
   assert.deepEqual(find(`${card("Jane Doe", "Partner")}<footer>${a("xk12")}</footer>`, "Jane Doe").urls, []);
 });
 
@@ -220,7 +224,7 @@ test("the page limit: those left over wait for the next run, the first person ne
 });
 
 test("outcome: two different links for one name is no link", () => {
-  const e: Evidence = { siteRead: true, siteReason: "", urls: [{ url: li("a1"), page: "p" }, { url: li("b2"), page: "q" }], seenOn: "p", ownPageFailed: false, teamLinked: 1, teamRead: 1, teamWithPeople: 1, anyText: true, cutShort: false };
+  const e: Evidence = { siteRead: true, siteReason: "", urls: [{ url: li("a1"), page: "p" }, { url: li("b2"), page: "q" }], seenOn: "p", ownPageFailed: false, teamLinked: 1, teamRead: 1, teamWithPeople: 1, anyText: true, cutShort: false, refused: false, shared: false };
   assert.equal(outcomeOf(e).status, "on_site_no_link");
   assert.equal(outcomeOf({ ...e, urls: [e.urls[0], e.urls[0]] }).url, li("a1"));
 });
@@ -254,6 +258,8 @@ test("when a stored result still stands", () => {
   assert.equal(isFresh(row("found", 400), now), true);
   assert.equal(isFresh(row("pending_account_search", 400), now), true, "the account search's, not this job's");
   assert.equal(isFresh(row("on_site_no_link", 400, 1, "account_search"), now), true);
+  assert.equal(isFresh(row("rejected", 400), now), true, "an admin said it isn't them: never found again by itself");
+  assert.equal(isFresh({ ...row("on_site_no_link", 1, 0), checked_at: null }, now), false, "after Look again");
   assert.equal(isFresh(row("on_site_no_link", 10), now), true);
   assert.equal(isFresh(row("on_site_no_link", 31), now), false);
   assert.equal(isFresh(row("site_unreadable", 8), now), false);
@@ -274,4 +280,167 @@ test("a URL already held: same name at the fund, one address", () => {
   assert.equal(heldUrl(jane, [rec("John Doe", "jane@fund.example", li("jdoe"))]), null, "somebody else's record under her address");
   assert.equal(heldUrl(jane, [rec("Jane Doe", "", li("a1")), rec("Jane Doe", "", li("b2"))]), null);
   assert.equal(heldUrl(jane, [rec("Jane Doe", "", "https://www.linkedin.com/company/fund")]), null);
+});
+
+// ---------------------------------------------------------------------------
+// From the independent review of 0ce0b1f: every input that gave somebody else's profile
+
+const lookup = async (pages: Record<string, string>, names: string[], website = "https://fund.example/") => {
+  const s = site(pages);
+  const { outcomes } = await lookupSite({ website, people: names.map(person), fetchPage: s.fetchPage });
+  return { outcomes, asked: s.asked };
+};
+const x = (slug: string) => `<a href="https://linkedin.com/in/${slug}"></a>`;
+
+test("review 1: a site-wide personal link is nobody's, in a header, a footer class or a plain block", async () => {
+  const team = `${FILLER}<ul><li><a href="/team/jane-doe">Jane Doe</a></li></ul>`;
+  const bio = `<main><h1>Jane Doe</h1>${FILLER}</main>`;
+  for (const block of [
+    `<header>${x("gpfounder9")}</header>`,
+    `<div class="footer">Follow us ${x("gpfounder9")}</div>`,
+    `<div id="site-footer">${x("gpfounder9")}</div>`,
+    `<div role="contentinfo">${x("gpfounder9")}</div>`,
+    `<div class="SiteHeader_top">${x("gpfounder9")}</div>`,
+    // Nothing marks this one: it is given away by being on every page.
+    `<div class="social">${x("gpfounder9")}</div>`,
+  ]) {
+    for (const wrap of [(p: string) => block + p, (p: string) => p + block]) {
+      const { outcomes } = await lookup({ "/": wrap(HOME), "/team": wrap(team), "/team/jane-doe": wrap(bio) }, ["Jane Doe"]);
+      assert.equal(outcomes.get("Jane Doe")?.status, "on_site_no_link", wrap("…"));
+      assert.equal(outcomes.get("Jane Doe")?.url, null);
+    }
+  }
+  // Her own link on the page still counts.
+  const own = await lookup({ "/": HOME, "/team": team, "/team/jane-doe": `<header>${x("gpfounder9")}</header><h1>Jane Doe</h1><p>Partner</p>${FILLER}${x("jd83")}` }, ["Jane Doe"]);
+  assert.equal(own.outcomes.get("Jane Doe")?.url, li("jd83"));
+});
+
+test("review 1: one link that two people's pages show belongs to neither", async () => {
+  const bio = (name: string) => `<h1>${name}</h1>${FILLER}<div class="social">${x("gp9")}</div>`;
+  const { outcomes } = await lookup(
+    { "/": HOME, "/team": `${FILLER}<li><a href="/team/jane-doe">Jane Doe</a></li><li><a href="/team/carl-jung">Carl Jung</a></li>`, "/team/jane-doe": bio("Jane Doe"), "/team/carl-jung": bio("Carl Jung") },
+    ["Jane Doe", "Carl Jung"],
+  );
+  for (const n of ["Jane Doe", "Carl Jung"]) assert.equal(outcomes.get(n)?.status, "on_site_no_link", n);
+});
+
+test("review 2: a neighbour whose name is hard to recognise keeps their link", () => {
+  const names = ["Bob", "bob", "bob smith", "Bob Smith Partner", "B. Smith", "Adam West", "Austin Reed", "Paris Lee", "Jack London", "Kelly North", "Austin", "Paris"];
+  for (const n of names) {
+    assert.equal(couldBeName(n), true, n);
+    for (const html of [
+      `<div class="card c1"><h3>Jane Doe</h3></div><div class="card c2"><h3>${n}</h3>${x("xk12")}</div>`,
+      `<div class="c1"><h3>Jane Doe</h3></div><section class="c2"><p>${n}</p>${x("xk12")}</section>`,
+      `<h3>Jane Doe</h3><p>Partner</p><h3>${n}</h3><p>Partner</p>${x("aw77")}`,
+      `<h3>Jane Doe</h3><p>Partner</p>${x("aw77")}<h3>${n}</h3><p>Partner</p>`,
+      `<table><tr><td>Jane Doe</td></tr><tr><td>${n}</td><td>${x("xk12")}</td></tr></table>`,
+      `<h3>Jane Doe, ${n}</h3>${x("xk12")}`,
+    ])
+      assert.deepEqual(find(html, "Jane Doe").urls, [], html);
+    for (const html of [
+      `<h1>Jane Doe</h1>${FILLER}<h2>More people</h2><div><h3>${n}</h3>${x("xk12")}</div>`,
+      `<h1>Jane Doe</h1>${FILLER}<h2>More people</h2>${x("xk12")}<h3>${n}</h3>`,
+      `<h1>Jane Doe</h1>${FILLER}<div><p>${n}</p>${x("xk12")}</div>`,
+      `<h1>Jane Doe</h1>${FILLER}<div>${x("xk12")}<p>${n}</p></div>`,
+    ])
+      assert.deepEqual(find(html, "Jane Doe", true).urls, [], html);
+  }
+  for (const t of ["Managing Partner", "Partner, CFO", "New York", "Read more", "LinkedIn", "jane@fund.example", "+1 212 555 0100"]) assert.equal(couldBeName(t), false, t);
+});
+
+test("review 2: a neighbour shown only by a picture, and a quote beside the only team card", () => {
+  const jane = '<div class="card c1"><h3>Jane Doe</h3><p>Partner</p></div>';
+  for (const next of [
+    `<div class="card c2"><img src="b.jpg">${x("xk12")}</div>`,
+    `<div class="card c2">${x("xk12")}</div>`,
+    `<section><img src="b.jpg" alt="Bob">${x("xk12")}</section>`,
+    `<div class="testimonial"><p>They were in our corner from the first day.</p>${x("xk12")}</div>`,
+    `<blockquote><p>They were in our corner from the very first day, and it showed in every meeting.</p>${x("xk12")}</blockquote>`,
+    `<section><p>They were in our corner from the very first day, and it showed in every meeting.</p>${x("xk12")}</section>`,
+    `<section><p>They were in our corner.</p><cite>Adam West, CEO</cite>${x("aw77")}</section>`,
+  ])
+    assert.deepEqual(find(`<main>${jane}${next}</main>`, "Jane Doe").urls, [], next);
+});
+
+test("review 3: a different middle initial is a different person", () => {
+  assert.equal(slugSays(li("john-b-smith"), "John A. Smith"), "other");
+  assert.equal(slugSays(li("johnbsmith"), "John A. Smith"), "other");
+  assert.equal(slugSays(li("john-brian-smith-1a2b"), "John A. Smith"), "other");
+  assert.equal(slugSays(li("john-smith-b"), "John A. Smith"), "other");
+  assert.equal(slugSays(li("jbsmith"), "John A. Smith"), "other");
+  assert.equal(slugSays(li("john-a-smith"), "John A. Smith"), "names");
+  assert.equal(slugSays(li("john-smith"), "John A. Smith"), "names");
+  assert.equal(slugSays(li("john-b-smith"), "John Smith"), "names");
+  const two = `<div>${card("John A. Smith", "Partner")}${card("John B. Smith", "Partner", x("john-b-smith"))}</div>`;
+  assert.deepEqual(find(two, "John A. Smith").urls, []);
+  assert.deepEqual(find(two, "John B. Smith").urls, [li("john-b-smith")]);
+  assert.deepEqual(find(two, "John Smith").urls, [], "which of the two is not known");
+  assert.deepEqual(find(card("John Smith", "Partner", x("john-b-smith")), "John A. Smith").urls, []);
+  assert.deepEqual(find(card("John A. Smith", "Partner", x("john-b-smith")), "John Smith").urls, []);
+  assert.deepEqual(find(`<div>${card("John A. Smith", "Partner")}${card("John B. Smith", "Partner", '<a href="https://linkedin.com/in/xk12" aria-label="John B. Smith on LinkedIn"></a>')}</div>`, "John A. Smith").urls, []);
+});
+
+test("review 4: hostile pages of 2 MB are read in linear time", () => {
+  const fill = (piece: string) => piece.repeat(Math.ceil(2_000_000 / piece.length));
+  for (const piece of ["<script>", "<style><script><template>", "<SCRIPT ", '<a "', "<a ' \" >", "</a \" >", "<!-", "<", "<div>", "<li><a href='https://linkedin.com/in/x'>Jane Doe", "<h3>Jane Doe</h3>", "<p>Bob Smith</p><a href=/team/bob-smith>Bio</a>"]) {
+    const started = performance.now();
+    findOnPage(readPage(fill(piece), BASE), "Jane Doe", true);
+    const ms = performance.now() - started;
+    assert.ok(ms < 2000, `${piece}: ${Math.round(ms)} ms`);
+  }
+  const page = parseHtml(`<script>${"x".repeat(10)}<h3>Jane Doe</h3>`);
+  assert.ok(allNodes(page).some((n) => n.tag === "h3"), "an unclosed script doesn't hide the page");
+  assert.equal(textOf(parseHtml("İİİ<script>no</script><p>yes</p>")), "İİİ yes");
+});
+
+test("review 5: the same person at two clients gets the same answer, with one request", async () => {
+  const pages = { "/": HOME, "/team": `${FILLER}<li><a href="/team/jane-doe">Jane Doe</a></li>`, "/team/jane-doe": `<h1>Jane Doe</h1>${FILLER}${x("jd83")}` };
+  const s = site(pages);
+  const { outcomes } = await lookupSite({ website: "https://fund.example/", people: [{ key: "c1", name: "Jane Doe" }, { key: "c2", name: "Jane Doe" }], fetchPage: s.fetchPage });
+  assert.equal(outcomes.get("c1")?.url, li("jd83"));
+  assert.deepEqual(outcomes.get("c2"), outcomes.get("c1"));
+  assert.equal(s.asked.length, 3);
+});
+
+test("review 6 and 7: a redirect to LinkedIn is not followed, and the reader says who it is", async () => {
+  const hosts: string[] = [];
+  let agent = "";
+  const server = http.createServer((req, res) => {
+    hosts.push(String(req.headers.host));
+    agent = String(req.headers["user-agent"]);
+    if (req.url === "/away") res.writeHead(302, { location: `http://www.linkedin.com:${port}/company/fund` }).end();
+    else if (req.url === "/no") res.writeHead(403).end();
+    else res.writeHead(200, { "content-type": "text/html" }).end("<p>ok</p>");
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  const port = (server.address() as AddressInfo).port;
+  const hooks = { resolve: async () => ["127.0.0.1"], blocked: () => false };
+  try {
+    assert.equal((await fetchSitePage(`http://fund.example:${port}/`, hooks)).ok, true);
+    assert.equal(agent, LOOKUP_USER_AGENT);
+    assert.match(agent, /compatible; Rupert.*heyrupert\.com/);
+    assert.equal((await fetchSitePage(`http://fund.example:${port}/away`, hooks)).ok, false);
+    for (const host of ["linkedin.com", "uk.linkedin.com", "www.linkedin.com.", "lnkd.in"]) assert.equal((await fetchSitePage(`http://${host}:${port}/in/jane`, hooks)).ok, false, host);
+    assert.ok(hosts.every((h) => h.startsWith("fund.example")), hosts.join());
+    assert.deepEqual(await fetchSitePage(`http://fund.example:${port}/no`, hooks).then((r) => !r.ok && r.refused), true);
+  } finally {
+    server.close();
+  }
+});
+
+test("review 8: a refusal is final; www is tried only when the site doesn't answer", async () => {
+  const asked: string[] = [];
+  const run = async (answer: (url: string) => Fetched) => {
+    asked.length = 0;
+    const fetchPage = async (url: string) => (asked.push(url), answer(url));
+    return (await lookupSite({ website: "https://fund.example/", people: [person("Jane Doe")], fetchPage })).outcomes.get("Jane Doe")?.status;
+  };
+  const refusal: Fetched = { ok: false, reason: "no", refused: true };
+  assert.equal(await run(() => refusal), "site_unreadable");
+  assert.deepEqual(asked, ["https://fund.example/"]);
+  await run(() => ({ ok: false, reason: "The site could not be reached." }));
+  assert.deepEqual(asked, ["https://fund.example/", "https://www.fund.example/"]);
+  // Turned away at the team page: nothing more is asked, and it isn't "not on the team page".
+  assert.equal(await run((url) => (url.endsWith("/") ? { ok: true, html: `${HOME}<a href="/people">People</a>`, finalUrl: url } : refusal)), "site_unreadable");
+  assert.equal(asked.length, 2);
 });

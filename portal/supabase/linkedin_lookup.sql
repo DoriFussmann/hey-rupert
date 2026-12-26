@@ -1,6 +1,6 @@
 -- LinkedIn lookup (Signal+): the LinkedIn profile of each approved outreach contact, found on the
 -- fund's own website. Additive: one new table. Safe to run more than once.
--- Written only by the nightly job and the admin's "Run lookup now" (lib/linkedin/lookup-server.ts).
+-- Written only by the nightly job and the admin's LinkedIn lookup block (lib/linkedin/lookup-server.ts).
 -- Nothing is sent to anyone from here, and the Funds Database (fdb_*) is only read.
 -- Needs clients. Run once in the Supabase SQL editor before the first client is on Signal+.
 --
@@ -25,6 +25,7 @@ create table if not exists public.linkedin_lookups (
     'site_unreadable',         -- the site, its team page or their own page couldn't be read
     'no_website',              -- no website of the fund's own on record
     'pending_account_search',  -- for the later search through the client's own LinkedIn account
+    'rejected',                -- an admin said the profile found isn't theirs (kept in note); never retried by itself
     'error'
   )),
   source text check (source in ('held', 'fund_website', 'account_search')),

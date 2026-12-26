@@ -57,7 +57,10 @@ export function parseHtml(html: string): HtmlNode {
     const node = stack.pop()!;
     node.end = count - 1;
   };
-  const lower = html.toLowerCase();
+  // Letter by letter, so both texts keep the same length ("İ".toLowerCase() is longer).
+  const lower = html.replace(/[A-Z]+/g, (letters) => letters.toLowerCase());
+  /** Kinds of element with no closing tag further on: looked for once, not at every opening tag. */
+  const neverClosed = new Set<string>();
   let i = 0;
   const addText = (piece: string) => {
     const text = decodeEntities(piece).replace(/[\s\u00a0\u200b]+/g, " ").trim();
@@ -96,8 +99,11 @@ export function parseHtml(html: string): HtmlNode {
     }
     const raw = html.slice(lt, gt + 1);
     if (OPAQUE.has(tag)) {
-      const close = lower.indexOf(`</${tag}`, i);
-      if (close === -1) continue; // never closed: read on, rather than lose the page
+      const close = neverClosed.has(tag) ? -1 : lower.indexOf(`</${tag}`, i);
+      if (close === -1) {
+        neverClosed.add(tag); // read on, rather than lose the page
+        continue;
+      }
       const end = html.indexOf(">", close);
       i = end === -1 ? html.length : end + 1;
       continue;

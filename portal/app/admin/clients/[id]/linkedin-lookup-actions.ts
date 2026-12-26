@@ -3,19 +3,45 @@
 import { revalidatePath } from "next/cache";
 import { getAuthContext } from "@/lib/auth";
 import { isServiceRoleConfigured } from "@/lib/env";
-import { BUTTON_BUDGET_MS, runLinkedinLookup, type LookupRun } from "@/lib/linkedin/lookup-server";
+import { BUTTON_BUDGET_MS, rejectLookup, resetMisses, runLinkedinLookup, type LookupRun } from "@/lib/linkedin/lookup-server";
 import { createServiceClient } from "@/lib/supabase/admin";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+async function requireAdmin(...ids: string[]) {
+  const { user, role } = await getAuthContext();
+  if (!user || role !== "admin") return { ok: false as const, error: "You do not have permission to do that." };
+  if (!isServiceRoleConfigured()) return { ok: false as const, error: "Service role key is not configured." };
+  if (!ids.every((id) => UUID.test(String(id)))) return { ok: false as const, error: "Unknown record." };
+  return { ok: true as const, supabase: createServiceClient() };
+}
+
+/** "Not them": clears a profile that isn't the contact's. */
+export async function rejectLinkedinProfile(clientId: string, id: string, url: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const access = await requireAdmin(clientId, id);
+  if (!access.ok) return access;
+  const result = await rejectLookup(access.supabase, clientId, id, String(url));
+  if (!result.ok) return result;
+  revalidatePath(`/admin/clients/${clientId}`);
+  return { ok: true };
+}
+
+/** "Look again": the contacts not found are looked up again in the next run. */
+export async function lookAgain(clientId: string): Promise<{ ok: true; count: number } | { ok: false; error: string }> {
+  const access = await requireAdmin(clientId);
+  if (!access.ok) return access;
+  const result = await resetMisses(access.supabase, clientId);
+  if (!result.ok) return result;
+  revalidatePath(`/admin/clients/${clientId}`);
+  return { ok: true, count: result.value };
+}
+
 /** "Run lookup now": one run of the nightly LinkedIn lookup, for this client only. Admin only; sends nothing. */
 export async function runLinkedinLookupNow(clientId: string): Promise<{ ok: true; run: LookupRun } | { ok: false; error: string }> {
-  const { user, role } = await getAuthContext();
-  if (!user || role !== "admin") return { ok: false, error: "You do not have permission to do that." };
-  if (!isServiceRoleConfigured()) return { ok: false, error: "Service role key is not configured." };
-  if (!UUID.test(String(clientId))) return { ok: false, error: "Unknown client." };
+  const access = await requireAdmin(clientId);
+  if (!access.ok) return access;
   try {
-    const run = await runLinkedinLookup(createServiceClient(), { clientId, budgetMs: BUTTON_BUDGET_MS });
+    const run = await runLinkedinLookup(access.supabase, { clientId, budgetMs: BUTTON_BUDGET_MS });
     if (!run.clients && !run.errors.length) return { ok: false, error: "This client is not on Signal+." };
     if (run.errors.length && !run.checked) return { ok: false, error: run.errors[0] };
     revalidatePath(`/admin/clients/${clientId}`);

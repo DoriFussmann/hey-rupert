@@ -513,6 +513,10 @@ export function readCapped(stream: Readable, maxBytes: number): Promise<{ data: 
 export type FetchOptions = {
   maxBytes?: number;
   timeoutMs?: number;
+  /** Another job's own name for itself (default: the newsletter's). */
+  userAgent?: string;
+  /** Hosts this job must never request: checked on the first address and on every redirect. */
+  refuseHost?: (host: string) => boolean;
   /** For tests only: replace DNS and the address check. Never set in app code. */
   testHooks?: { resolve?: Resolve; blocked?: (ip: string) => boolean };
 };
@@ -528,7 +532,7 @@ export type FetchResult =
 
 type Response = { status: number; headers: http.IncomingHttpHeaders; stream: http.IncomingMessage };
 
-function request(url: URL, lookup: ReturnType<typeof guardedLookup>, signal: AbortSignal): Promise<Response> {
+function request(url: URL, lookup: ReturnType<typeof guardedLookup>, signal: AbortSignal, userAgent: string): Promise<Response> {
   return new Promise((resolve, reject) => {
     const lib = url.protocol === "https:" ? https : http;
     const req = lib.request(
@@ -539,7 +543,7 @@ function request(url: URL, lookup: ReturnType<typeof guardedLookup>, signal: Abo
         signal,
         agent: false,
         headers: {
-          "User-Agent": USER_AGENT,
+          "User-Agent": userAgent,
           Accept: "text/html,application/xhtml+xml,text/plain;q=0.9,application/rss+xml,application/atom+xml,application/xml;q=0.8",
           "Accept-Encoding": "gzip, deflate, br",
           "Accept-Language": "en",
@@ -612,7 +616,8 @@ export async function fetchPublic(raw: string, options: FetchOptions = {}): Prom
   }, options.timeoutMs ?? PAGE_TIMEOUT_MS);
   try {
     for (let hop = 0; ; hop += 1) {
-      const res = await request(at, lookup, controller.signal);
+      if (options.refuseHost?.(at.hostname)) return { ok: false, reason: "That address is not read by this job." };
+      const res = await request(at, lookup, controller.signal, options.userAgent ?? USER_AGENT);
       if (res.status >= 300 && res.status < 400) {
         res.stream.resume();
         res.stream.destroy();

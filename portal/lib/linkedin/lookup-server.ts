@@ -10,13 +10,15 @@ import {
   lookupQueue,
   lookupSite,
   nameParts,
+  normalizeProfileUrl,
   pageKey,
   siteStart,
   takeInTurn,
+  type Fetched,
   type Outcome,
   type StoredLookup,
 } from "@/lib/linkedin/lookup";
-import { LOOKUP_STATUSES, type LookupSource, type LookupStatus } from "@/lib/linkedin/lookup-status";
+import { LOOKUP_STATUSES, MISSES, type LookupSource, type LookupStatus } from "@/lib/linkedin/lookup-status";
 import type { createServiceClient } from "@/lib/supabase/admin";
 
 // LinkedIn lookup (rules in lookup.ts): for clients on Signal+, the LinkedIn profile of each
@@ -231,12 +233,23 @@ export async function runLinkedinLookup(supabase: ServiceClient, options: { clie
     sites.set(pageKey(website), entry);
   }
 
+  // A host that turns the reader away is left alone for the rest of the run, whichever fund asks.
+  const refusedHosts = new Map<string, Fetched>();
+  const hostOf = (url: string) => new URL(url).hostname.toLowerCase().replace(/^www\./, "");
+  const fetchPage = async (url: string): Promise<Fetched> => {
+    const before = refusedHosts.get(hostOf(url));
+    if (before) return before;
+    const got = await fetchSitePage(url);
+    if (!got.ok && got.refused) refusedHosts.set(hostOf(url), got);
+    return got;
+  };
+
   const queue = Array.from(sites.values());
   const work = async () => {
     for (let site = queue.shift(); site && !outOfTime(); site = queue.shift()) {
       run.sites += 1;
       try {
-        const { outcomes, pages } = await lookupSite({ website: site.website, people: site.targets.map((t) => ({ key: t.key, name: t.name })), fetchPage: fetchSitePage, outOfTime });
+        const { outcomes, pages } = await lookupSite({ website: site.website, people: site.targets.map((t) => ({ key: t.key, name: t.name })), fetchPage, outOfTime });
         run.pages += pages;
         for (const target of site.targets) {
           const outcome = outcomes.get(target.key);
@@ -254,19 +267,67 @@ export async function runLinkedinLookup(supabase: ServiceClient, options: { clie
   return run;
 }
 
-export type LookupSummary = { counts: { status: LookupStatus; count: number }[]; held: number; lastCheckedAt: string | null };
+export type FoundRow = { id: string; name: string; fund: string; url: string; held: boolean; page: string | null };
+export type LookupSummary = { counts: { status: LookupStatus; count: number }[]; held: number; misses: number; lastCheckedAt: string | null; found: FoundRow[] };
 
-/** What is stored for one client, by status, for the admin page. */
+/** What is stored for one client, for the admin page: how many by status, and every profile found. */
 export async function loadLookupSummary(supabase: ServiceClient, clientId: string): Promise<Result<LookupSummary>> {
-  const stored = await loadStored(supabase, clientId);
-  if (!stored.ok) return stored;
-  const rows = stored.value;
+  const rows: Record<string, string | null>[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabase
+      .from("linkedin_lookups")
+      .select("id, contact_name, fund_name, linkedin_url, status, source, source_page, checked_at")
+      .eq("client_id", clientId)
+      .order("fund_name")
+      .order("contact_name")
+      .order("id")
+      .range(from, from + 999);
+    if (error) return { ok: false, error: tableError(error.message, error.code) };
+    rows.push(...((data ?? []) as Record<string, string | null>[]));
+    if (!data || data.length < 1000) break;
+  }
+  const found: FoundRow[] = [];
+  for (const row of rows) {
+    // Only a profile address, and only a web page, ever become links.
+    const url = row.status === "found" ? normalizeProfileUrl(row.linkedin_url) : null;
+    if (url) found.push({ id: String(row.id), name: row.contact_name ?? "", fund: row.fund_name ?? "", url, held: row.source === "held", page: /^https?:\/\//i.test(row.source_page ?? "") ? row.source_page : null });
+  }
   return {
     ok: true,
     value: {
       counts: LOOKUP_STATUSES.map((status) => ({ status, count: rows.filter((r) => r.status === status).length })).filter((c) => c.count > 0),
-      held: rows.filter((r) => r.source === "held").length,
+      held: rows.filter((r) => r.source === "held" && r.status === "found").length,
+      misses: rows.filter((r) => MISSES.includes(r.status as LookupStatus)).length,
       lastCheckedAt: rows.reduce<string | null>((last, r) => (r.checked_at && (!last || Date.parse(r.checked_at) > Date.parse(last)) ? r.checked_at : last), null),
+      found,
     },
   };
+}
+
+/** An admin says a profile found isn't the contact's: the URL goes, the note keeps it, and no run looks again by itself. */
+export async function rejectLookup(supabase: ServiceClient, clientId: string, id: string, url: string): Promise<Result<null>> {
+  const { data, error } = await supabase
+    .from("linkedin_lookups")
+    .update({ status: "rejected", linkedin_url: null, note: `Not them: ${url}`.slice(0, 500), updated_at: new Date().toISOString() })
+    .eq("id", id)
+    .eq("client_id", clientId)
+    .eq("status", "found")
+    // The one the admin was looking at, not another found since.
+    .eq("linkedin_url", url)
+    .select("id");
+  if (error) return { ok: false, error: tableError(error.message, error.code) };
+  return data?.length ? { ok: true, value: null } : { ok: false, error: "This contact has changed since the page was opened. Refresh and try again." };
+}
+
+/** The misses start over: the next run looks them up again. Found and "Not them" contacts stay. */
+export async function resetMisses(supabase: ServiceClient, clientId: string): Promise<Result<number>> {
+  const { data, error } = await supabase
+    .from("linkedin_lookups")
+    .update({ attempts: 0, checked_at: null, updated_at: new Date().toISOString() })
+    .eq("client_id", clientId)
+    .in("status", MISSES)
+    // The account search's own results are not this job's to redo.
+    .or("source.is.null,source.neq.account_search")
+    .select("id");
+  return error ? { ok: false, error: tableError(error.message, error.code) } : { ok: true, value: data?.length ?? 0 };
 }

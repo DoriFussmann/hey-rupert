@@ -134,11 +134,39 @@ const NOT_NAMES = new Set(
     "new york san francisco los angeles palo alto menlo park london berlin paris boston chicago austin tel aviv hong kong singapore north south east west america united states kingdom europe"
   ).split(" "),
 );
+const PLACES = new Set("york san francisco los angeles palo alto menlo park london berlin paris boston chicago austin tel aviv hong kong singapore north south east west america united states kingdom europe".split(" "));
+/** Texts that are a place and nothing else. Not the ones that are also first names (Paris, Austin, London). */
+const PLACE_TEXTS = new Set(["new york", "new york city", "new york ny", "san francisco", "san francisco ca", "los angeles", "los angeles ca", "palo alto", "palo alto ca", "menlo park", "menlo park ca", "boston ma", "chicago il", "london uk", "berlin germany", "tel aviv", "hong kong", "singapore", "united states", "united kingdom", "europe", "north america"]);
+/** Words that name nobody: a title, a menu, a link's own words. No places: "Adam West" and "Jack London" are people. */
+const PLAIN_WORDS = new Set([
+  ...Array.from(NOT_NAMES).filter((w) => !PLACES.has(w)),
+  ..."co vp svp evp ceo cfo coo cto cio cmo gp lp md non of the and for at to a an by with from on it is linked linkedin link links icon logo page website site connect follow social visit opens open window tab photo photograph headshot portrait picture image avatar jpg jpeg png webp svg tel mobile fax me find tech ai saas hardware robotics energy infrastructure".split(" "),
+]);
+/** Headings that may stand between a person's name and their own links on their own page. */
+const OWN_HEADINGS = new Set("about me bio biography profile connect contact follow social linkedin find on with links".split(" "));
 
 /** The part of a piece of text that could be the name: "Jane Doe, CFA | Partner" → "Jane Doe". */
 const leading = (text: string) => text.split(/\s*[,|•·–—(/:]\s*|\s+-\s+/)[0].trim();
 
-/** Whether a short text reads like a person's name. Errs towards yes: it is used to rule links out. */
+const wordsOf = (text: string) => fold(text).replace(/\S+@\S+|https?:\S+/g, " ").replace(/'s\b/g, " ").split(NOT_LETTERS).filter(Boolean);
+
+/** A title, a place, a menu word or a contact detail: a text that surely names nobody. */
+function namesNobody(text: string): boolean {
+  const words = wordsOf(text);
+  return words.every((w) => w.length === 1 || PLAIN_WORDS.has(w)) || PLACE_TEXTS.has(words.join(" "));
+}
+
+/**
+ * Whether a short text could be somebody's name, for ruling a link out: "Bob", "bob smith", "Bob
+ * Smith Partner" and "Adam West" all count. Only words that surely name nobody don't.
+ */
+export function couldBeName(text: string): boolean {
+  return wordsOf(text).length <= PROSE_WORDS && !namesNobody(text);
+}
+/** A longer text is a sentence, not a name with a title. */
+const PROSE_WORDS = 9;
+
+/** Whether a short text surely reads like a person's name: tells a page with people on it from one without. */
 export function looksLikeName(text: string): boolean {
   const words = leading(text).split(/\s+/).filter(Boolean);
   if (words.length < 2 || words.length > 5 || /\d|@|&/.test(words.join(" "))) return false;
@@ -167,6 +195,7 @@ export function slugSays(url: string, name: string): "names" | "other" | "open" 
     // Read as it is.
   }
   if (!person || /^ACo/.test(slug)) return "open";
+  const otherMiddle = (middle: string) => Boolean(middle && person.initials.length && middle[0] !== person.initials[0]);
   const raw = fold(slug).split(NOT_LETTERS_OR_DIGITS).filter(Boolean);
   const words = raw
     .map((w, i) => (/\d/.test(w) ? (NUMBERED.test(w) && !(i === raw.length - 1 && raw.length > 2) ? w.replace(/\d+$/, "") : "") : w))
@@ -175,6 +204,11 @@ export function slugSays(url: string, name: string): "names" | "other" | "open" 
   const forms = [person.first, ...NICKNAMES.flatMap((g) => g).filter((n) => sameFirstName(n, person.first))];
   const whole = words.join("");
   if (forms.some((f) => whole === f + person.last || whole === person.last + f)) return "names";
+  // "john-b-smith", "johnbsmith" and "john-brian-smith" are not John A. Smith.
+  const middle = forms.map((f) => (whole.startsWith(f) && whole.indexOf(person.last, f.length) > f.length ? whole.slice(f.length, whole.indexOf(person.last, f.length)) : "")).sort((a, b) => a.length - b.length).find(Boolean) ?? "";
+  if (otherMiddle(middle)) return "other";
+  // The initial after the last name: "john-smith-b".
+  if (words.length > 1 && words[words.length - 1].length === 1 && words[words.length - 1] !== person.first[0] && otherMiddle(words[words.length - 1])) return "other";
   const isFirst = (w: string) => forms.includes(w);
   // The last name as whole words: "van-der-berg" and "smith-jones" too, never the end of a longer one ("mcdoe").
   const hasLast = words.some((_, i) => words.slice(i).some((__, n) => words.slice(i, i + n + 1).join("") === person.last));
@@ -200,34 +234,70 @@ export function slugSays(url: string, name: string): "names" | "other" | "open" 
 // One page
 
 const INLINE = new Set(["span", "b", "strong", "em", "i", "a", "font", "br", "small", "#text"]);
+const HEADINGS = new Set(["h1", "h2", "h3", "h4", "h5", "h6"]);
 const PICTURE_WORDS = /\b(head ?shot|photo(graph)?|portrait|picture|image|profile|avatar|of|icon|logo)\b/gi;
 const LINK_WORDS = /\b(linked ?in|profile|page|on|view|visit|see|connect|follow|with|icon|logo|link|to|opens?|in|a|new|tab|window|for)\b|['’]s\b/gi;
 
 type Mark = { node: HtmlNode; text: string };
+type Anchor = { node: HtmlNode; href: string; label: string; chrome: boolean };
 
 export type Page = {
   url: string;
   root: HtmlNode;
   title: string;
-  /** Every short text that reads like a person's name or could be one, in page order. */
+  /** Every short text that could be a full name, in page order. */
   marks: Mark[];
-  anchors: { node: HtmlNode; href: string; label: string; chrome: boolean }[];
+  /** Every text on the page, and what pictures and labels say, in page order. */
+  texts: Mark[];
+  pictures: HtmlNode[];
+  anchors: Anchor[];
+  /** The profile links among the anchors. */
+  profiles: (Anchor & { url: string; furniture: boolean })[];
   /** Length of the page's visible text. */
   length: number;
 };
 
-const couldName = (text: string) => Boolean(nameParts(leading(text))) || looksLikeName(text);
+const couldBeFullName = (text: string) => Boolean(nameParts(leading(text))) || looksLikeName(text);
 
 const inChrome = (node: HtmlNode) => {
   for (let at: HtmlNode | null = node; at; at = at.parent) if (at.tag === "nav" || at.tag === "footer") return true;
   return false;
 };
 
+/** "site-header", "footerWidget", "w-nav"; not "card-header" or "bio-footer", which are parts of a card. */
+const FURNITURE = /(^|[-_\s])(header|footer|nav|navbar|navigation|menu|topbar|masthead|banner|contentinfo|colophon|cookies?)([-_\s]|$)/;
+const PART_OF_A_CARD = /card|member|person|people|profile|bio|team|staff/;
+/** Somebody else's words, or somebody else. */
+const OTHER_PEOPLE = /testimonial|quote|related|colleague|similar|(^|[-_\s])more[-_](people|team|members)/;
+
+/** Whether a link stands in a part of the page that is not about the person: the site's own header, menu and footer, a quote, "related people". */
+function inFurniture(node: HtmlNode): boolean {
+  let inArticle = false;
+  for (let at: HtmlNode | null = node; at; at = at.parent) {
+    if (at.tag === "nav" || at.tag === "footer" || at.tag === "blockquote" || at.tag === "q") return true;
+    if (at.tag === "article" || at.tag === "li") inArticle = true;
+    // An article's own <header> holds its heading; any other is the site's.
+    if (at.tag === "header") {
+      let up = at.parent;
+      while (up && up.tag !== "article" && up.tag !== "li") up = up.parent;
+      if (!inArticle && !up) return true;
+    }
+    if (at.tag === "body" || at.tag === "html" || at.tag === "main" || at.tag === "#root" || at.tag === "#text") continue;
+    for (const raw of [...attr(at, "class").split(/\s+/), attr(at, "id"), attr(at, "role")]) {
+      const word = raw.replace(/([a-z])([A-Z])/g, "$1-$2").toLowerCase();
+      if (!word) continue;
+      if (OTHER_PEOPLE.test(word) || (FURNITURE.test(word) && !PART_OF_A_CARD.test(word))) return true;
+    }
+  }
+  return false;
+}
+
 /** Read a page once: its possible names and its links. */
 export function readPage(html: string, url: string): Page {
   const root = parseHtml(html);
   const nodes = allNodes(root);
   const marks: Mark[] = [];
+  const texts: Mark[] = [];
   let title = "";
   let length = 0;
   // A name in one piece of text or a picture's description...
@@ -236,10 +306,15 @@ export function readPage(html: string, url: string): Page {
     if (node.tag === "#text") {
       if (node.parent?.tag === "title") continue;
       length += node.text.length;
-      if (node.text.length <= 160 && couldName(node.text)) marks.push({ node, text: node.text });
-    } else if (node.tag === "img") {
-      const alt = attr(node, "alt").replace(PICTURE_WORDS, " ").trim();
-      if (alt.length <= 80 && couldName(alt)) marks.push({ node, text: alt });
+      texts.push({ node, text: node.text });
+      if (node.text.length <= 160 && couldBeFullName(node.text)) marks.push({ node, text: node.text });
+      continue;
+    }
+    const said = node.tag === "img" ? attr(node, "alt") : node.tag === "a" ? "" : attr(node, "aria-label");
+    if (said) texts.push({ node, text: said });
+    if (node.tag === "img") {
+      const alt = said.replace(PICTURE_WORDS, " ").trim();
+      if (alt.length <= 80 && couldBeFullName(alt)) marks.push({ node, text: alt });
     } else if (!INLINE.has(node.tag) || node.tag === "a" || node.tag === "span") {
       // ...or split over inline pieces: <h3><span>Jane</span> <span>Doe</span></h3>.
       if (node.children.length < 2 || node.children.length > 6 || node.end - node.start > 14) continue;
@@ -253,65 +328,134 @@ export function readPage(html: string, url: string): Page {
   }
   const anchors = nodes
     .filter((n) => n.tag === "a")
+    .slice(0, 3000)
     .map((node) => ({ node, href: attr(node, "href") }))
     .filter((a) => a.href)
-    .slice(0, 3000)
     .map(({ node, href }) => {
       const alts = allNodes(node).filter((n) => n.tag === "img").map((n) => attr(n, "alt"));
       const label = [textOf(node), attr(node, "aria-label"), attr(node, "title"), ...alts].filter(Boolean).join(" | ").slice(0, 400);
       return { node, href, label, chrome: inChrome(node) };
     });
-  return { url, root, title, marks, anchors, length };
+  const profiles = anchors
+    .map((a) => ({ ...a, url: normalizeProfileUrl(a.href) }))
+    .filter((a): a is Anchor & { url: string } => Boolean(a.url))
+    .slice(0, 600)
+    .map((a) => ({ ...a, furniture: inFurniture(a.node) }));
+  return { url, root, title, marks, texts, pictures: nodes.filter((n) => n.tag === "img"), anchors, profiles, length };
 }
 
-type Sighting = { page: Page; own: Mark[]; others: Mark[] };
+type Sighting = { page: Page; name: string; own: Mark[]; others: Mark[] };
 
 function sight(page: Page, name: string): Sighting {
   const own: Mark[] = [];
   const others: Mark[] = [];
   for (const mark of page.marks) {
     if (textNames(mark.text, name)) own.push(mark);
-    else if (looksLikeName(mark.text)) others.push(mark);
+    else if (couldBeName(mark.text)) others.push(mark);
   }
-  return { page, own, others };
+  return { page, name, own, others };
 }
 
-const within = (area: HtmlNode, marks: Mark[]) => marks.filter((m) => contains(area, m.node));
+/** The marks inside a node. Marks are in page order, so the first is found by halving. */
+function within(area: HtmlNode, marks: Mark[]): Mark[] {
+  let low = 0;
+  let high = marks.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (marks[mid].node.start < area.start) low = mid + 1;
+    else high = mid;
+  }
+  const out: Mark[] = [];
+  for (let i = low; i < marks.length && marks[i].node.start <= area.end; i += 1) out.push(marks[i]);
+  return out;
+}
 const childToward = (area: HtmlNode, node: HtmlNode) => area.children.find((c) => contains(c, node)) ?? null;
 const nearest = (marks: Mark[], node: HtmlNode) =>
   marks.reduce<Mark | null>((best, m) => (!best || Math.abs(m.node.start - node.start) < Math.abs(best.node.start - node.start) ? m : best), null);
+const headingOf = (node: HtmlNode) => {
+  for (let at: HtmlNode | null = node; at; at = at.parent) if (HEADINGS.has(at.tag)) return at;
+  return null;
+};
 
-/** Another person's name stands between these two places in the page. */
+/** Another person's name, written like theirs, stands between these two places in the page. */
 function someoneBetween(others: Mark[], a: HtmlNode, b: HtmlNode, like?: HtmlNode | null) {
   const from = Math.min(a.start, b.start);
   const to = Math.max(a.start, b.start);
   return others.some((m) => m.node.start > from && m.node.start < to && (!like || signature(m.node.parent ?? m.node) === signature(like)));
 }
 
-/** The smallest part of the page that holds this node and any person's name. */
-function cardOf(node: HtmlNode, seen: Sighting): { area: HtmlNode; own: Mark[]; others: Mark[] } | null {
+/** Whether a text near the link could be about somebody else. Anything short that isn't plainly a title, a place or the person's own name counts. */
+function mayNameAnother(mark: Mark, seen: Sighting): boolean {
+  const own = seen.own.find((m) => contains(m.node, mark.node));
+  const person = nameParts(seen.name)!;
+  const theirs = (w: string) => sameFirstName(w, person.first) || person.last.includes(w) || person.first.includes(w) || person.middle.includes(w);
+  if (own) {
+    // Their name; what follows it in the same text must be a title, not a second name.
+    const rest = own.node === mark.node ? mark.text : "";
+    return wordsOf(rest).some((w) => w.length > 1 && !PLAIN_WORDS.has(w) && !SUFFIXES.has(w) && !HONORIFICS.has(w) && !theirs(w)) && couldBeName(rest);
+  }
+  // A picture or a label may repeat only their first name ("Jane's photo").
+  if (mark.node.tag !== "#text" && wordsOf(mark.text).every((w) => w.length === 1 || PLAIN_WORDS.has(w) || theirs(w))) return false;
+  return couldBeName(mark.text);
+}
+
+/** The part of the page that holds both a link and the person's name, and the parts of it each stands in. */
+function sharedCard(node: HtmlNode, seen: Sighting) {
   for (let area: HtmlNode | null = node; area; area = area.parent) {
     const own = within(area, seen.own);
-    const others = within(area, seen.others);
-    if (own.length || others.length) return { area, own, others };
+    if (!own.length) continue;
+    // Bigger than any card: the page itself.
+    if (area.end - area.start > 4000) return null;
+    const name = nearest(own, node)!.node;
+    return { area, name, here: childToward(area, node), there: childToward(area, name) };
   }
   return null;
 }
+type Card = NonNullable<ReturnType<typeof sharedCard>>;
 
-/** Only this person's name in the smallest part of the page around the node, and that part is one card, not two. */
-function onTheirCard(node: HtmlNode, seen: Sighting, maxText: number): boolean {
-  const card = cardOf(node, seen);
-  if (!card || !card.own.length || card.others.length) return false;
-  if (textOf(card.area).length > maxText) return false;
-  const here = childToward(card.area, node);
-  const there = childToward(card.area, nearest(card.own, node)!.node);
-  // Name and link in two like parts (two cards of a grid), and the link's part has words of its own:
-  // it is somebody else's card whose name wasn't recognised.
-  if (here && there && here !== there && here.tag !== "#text" && signature(here) === signature(there)) {
-    const words = textOf(here).replace(LINK_WORDS, " ").replace(/\S+@\S+/g, " ").replace(NOT_LETTERS, "");
-    if (words.length > 1) return false;
-  }
-  return true;
+/** The link's part of the card is a card of its own (a neighbour's, perhaps without a readable name). */
+function isAnotherCard(card: Card, link: HtmlNode, seen: Sighting): boolean {
+  const { here, there } = card;
+  if (!here || !there || here === there || here === link) return false;
+  if (within(here, seen.page.texts).some((t) => mayNameAnother(t, seen))) return true;
+  // A picture beside the link, not in it: a portrait.
+  if (seen.page.pictures.some((p) => contains(here, p) && !contains(link, p))) return true;
+  if (here.tag !== there.tag) return false;
+  const classes = (n: HtmlNode) => attr(n, "class").split(/\s+/).filter(Boolean);
+  const cell = here.tag === "td" || here.tag === "span";
+  if (!cell && classes(here).some((c) => classes(there).includes(c))) return true;
+  return textOf(here).replace(LINK_WORDS, " ").replace(/\S+@\S+/g, " ").replace(NOT_LETTERS, "").length > 1;
+}
+
+const CARD_TEXT = 2500;
+const TIGHT_CARD_TEXT = 700;
+
+/**
+ * The link stands on this person's card and nobody else could be on it: every other short text there
+ * is a title, a place or a contact detail.
+ */
+function onTheirCard(link: HtmlNode, seen: Sighting, maxText: number): boolean {
+  const card = sharedCard(link, seen);
+  if (!card || isAnotherCard(card, link, seen)) return false;
+  const texts = within(card.area, seen.page.texts);
+  if (texts.reduce((sum, t) => sum + t.text.length, 0) > maxText || texts.some((t) => mayNameAnother(t, seen))) return false;
+  // Sentences in the link's part and not in the name's could be anybody's (a quote).
+  return card.here === card.there || maxText > TIGHT_CARD_TEXT || !card.here || within(card.here, texts).every((t) => wordsOf(t.text).length <= PROSE_WORDS);
+}
+
+/** On the person's own page: from their name to the link there is no other name and no new section, and none right after it. */
+function belowTheirName(link: HtmlNode, seen: Sighting): boolean {
+  const card = sharedCard(link, seen);
+  if (!card || isAnotherCard(card, link, seen)) return false;
+  const texts = within(card.area, seen.page.texts);
+  const [from, to] = [Math.min(card.name.start, link.start), Math.max(card.name.start, link.end)];
+  const after = texts.find((t) => t.node.start > link.end);
+  return !texts.some((t) => {
+    if (t.node.start < from || (t.node.start > to && t !== after)) return false;
+    if (mayNameAnother(t, seen)) return true;
+    const heading = t.node.start < to && headingOf(t.node);
+    return Boolean(heading) && !seen.own.some((m) => contains(heading as HtmlNode, m.node) || contains(m.node, t.node)) && !wordsOf(t.text).every((w) => OWN_HEADINGS.has(w));
+  });
 }
 
 export type PageFinding = {
@@ -319,66 +463,68 @@ export type PageFinding = {
   seen: boolean;
   /** Profile links the page puts next to their name. More than one: no way to tell. */
   urls: string[];
+  /** Those of `urls` that neither the address nor the link's label ties to the name: only their place does. */
+  byPlace: string[];
   /** Same-site pages that are this person's own, best first. */
   personPages: string[];
 };
 
-const CARD_TEXT = 2500;
-const TIGHT_CARD_TEXT = 700;
-
 /** What one page says about one person. `ownPage`: the page was reached from their name. */
 export function findOnPage(page: Page, name: string, ownPage = false): PageFinding {
-  if (!nameParts(name)) return { seen: false, urls: [], personPages: [] };
+  const person = nameParts(name);
+  if (!person) return { seen: false, urls: [], byPlace: [], personPages: [] };
   const seen = sight(page, name);
-  const urls = new Set<string>();
-  const links = page.anchors
-    .map((a) => ({ ...a, url: normalizeProfileUrl(a.href) }))
-    .filter((a): a is typeof a & { url: string } => Boolean(a.url))
-    .slice(0, 600);
+  const sure = new Set<string>();
+  const placed = new Set<string>();
+  const done = (): PageFinding => ({
+    seen: seen.own.length > 0,
+    urls: Array.from(new Set([...Array.from(sure), ...Array.from(placed)])),
+    byPlace: Array.from(placed).filter((url) => !sure.has(url)),
+    personPages: personPages(seen, name),
+  });
+  // "John A. Smith" and "John B. Smith" on one page, and we only know "John Smith": no way to tell.
+  if (seen.own.slice(0, 50).some((m) => !sameName(leading(m.text), leading(seen.own[0].text)) && nameParts(leading(m.text))?.initials.length)) return done();
 
-  for (const link of links) {
+  for (const link of page.profiles) {
     const says = slugSays(link.url, name);
     if (says === "other") continue;
-    // The link's own label names someone: that settles it, either way.
+    const wrapsName = within(link.node, seen.own).length > 0;
     const labels = link.label.split(" | ").map((l) => l.replace(LINK_WORDS, " ").replace(/\s+/g, " ").trim()).filter(Boolean);
+    // The link's own label names someone: that settles it, either way.
     if (labels.some((l) => textNames(l, name))) {
-      urls.add(link.url);
+      sure.add(link.url);
       continue;
     }
-    if (labels.some((l) => looksLikeName(l)) || !seen.own.length) continue;
+    const first = (l: string) => wordsOf(l).every((w) => sameFirstName(w, person.first) || PLAIN_WORDS.has(w));
+    if ((!wrapsName && labels.some((l) => couldBeName(l) && !first(l))) || !seen.own.length) continue;
+    const mark = nearest(seen.own, link.node)!;
+    // The page may know the middle initial we don't.
+    if (slugSays(link.url, leading(mark.text)) === "other") continue;
     if (says === "names") {
       // First and last name are in the address: enough in a flat list too, with nobody else in between.
-      const mark = nearest(seen.own, link.node)!;
-      if (!someoneBetween(seen.others, mark.node, link.node, mark.node.parent)) urls.add(link.url);
+      if (!someoneBetween(seen.others, mark.node, link.node, mark.node.parent)) sure.add(link.url);
       continue;
     }
-    if (link.chrome) continue;
-    const card = cardOf(link.node, seen);
-    if (!card || new Set(links.filter((l) => contains(card.area, l.node)).map((l) => l.url)).size > 1) continue;
-    const person = nameParts(name)!;
+    if (link.furniture) continue;
+    const card = sharedCard(link.node, seen);
+    if (!card || page.profiles.some((l) => l.url !== link.url && contains(card.area, l.node))) continue;
     const slug = fold(link.url);
     const related = (person.first.length > 2 && slug.includes(person.first)) || (person.last.length > 2 && slug.includes(person.last));
-    if (onTheirCard(link.node, seen, related ? CARD_TEXT : TIGHT_CARD_TEXT)) urls.add(link.url);
+    if (onTheirCard(link.node, seen, related ? CARD_TEXT : TIGHT_CARD_TEXT)) placed.add(link.url);
   }
 
-  // Their own page: its one profile link, unless it stands by somebody else's name.
-  const heading = seen.own.some((m) => {
-    for (let at: HtmlNode | null = m.node; at; at = at.parent) if (at.tag === "h1") return true;
-    return false;
-  });
-  const isOwn = heading || textNames(page.title, name) || (ownPage && seen.own.length > 0);
-  if (!urls.size && isOwn && seen.own.length) {
-    const main = links.filter((l) => !l.chrome);
-    const distinct = new Set(main.map((l) => l.url));
+  // Their own page: its one profile link, when it follows their name with nobody else in between.
+  const isOwn = seen.own.some((m) => headingOf(m.node)?.tag === "h1") || textNames(page.title, name) || ownPage;
+  if (!sure.size && !placed.size && isOwn && seen.own.length) {
+    const main = page.profiles.filter((l) => !l.furniture);
     const link = main[0];
-    if (distinct.size === 1 && slugSays(link.url, name) !== "other" && !link.label.split(" | ").some((l) => looksLikeName(l.replace(LINK_WORDS, " ").trim()) && !textNames(l, name))) {
-      const card = cardOf(link.node, seen);
-      const mark = nearest(seen.own, link.node)!;
-      if (card?.own.length && !someoneBetween(seen.others, mark.node, link.node)) urls.add(link.url);
+    if (link && main.every((l) => l.url === link.url) && slugSays(link.url, name) !== "other" && slugSays(link.url, leading(nearest(seen.own, link.node)!.text)) !== "other") {
+      const label = link.label.replace(LINK_WORDS, " ");
+      const named = couldBeName(label) && !wordsOf(label).every((w) => sameFirstName(w, person.first) || PLAIN_WORDS.has(w));
+      if (!named && main.every((l) => belowTheirName(l.node, seen))) placed.add(link.url);
     }
   }
-
-  return { seen: seen.own.length > 0, urls: Array.from(urls), personPages: personPages(seen, name) };
+  return done();
 }
 
 // ---------------------------------------------------------------------------
@@ -464,7 +610,10 @@ export function teamPages(page: Page): string[] {
 }
 
 /** Websites that are somebody else's page about the fund. */
-const NOT_A_FUND_SITE = /(^|\.)(linkedin|facebook|twitter|x|instagram|crunchbase|pitchbook|angel|wellfound|medium|youtube|wikipedia)\.(com|co|org)$/i;
+const NOT_A_FUND_SITE = /(^|\.)((facebook|twitter|x|instagram|crunchbase|pitchbook|angel|wellfound|medium|youtube|wikipedia)\.(com|co|org)|linkedin\.[a-z.]+|lnkd\.in|licdn\.com)$/i;
+
+/** Addresses this job never requests, first or after a redirect: LinkedIn above all. */
+export const notAFundSite = (host: string) => NOT_A_FUND_SITE.test(host.replace(/\.+$/, ""));
 
 /** The address to start from, or null when there is no website of the fund's own. */
 export function siteStart(website: string | null | undefined): string | null {
@@ -473,7 +622,7 @@ export function siteStart(website: string | null | undefined): string | null {
   if (/^[a-z][a-z0-9+.-]*:/i.test(text) && !/^https?:\/\//i.test(text) && !/^[^/:]+\.[^/:]+:\d/.test(text)) return null;
   try {
     const url = new URL(/^https?:\/\//i.test(text) ? text : `https://${text}`);
-    if (!url.hostname.includes(".") || NOT_A_FUND_SITE.test(url.hostname)) return null;
+    if (!url.hostname.includes(".") || notAFundSite(url.hostname)) return null;
     return url.href;
   } catch {
     return null;
@@ -490,7 +639,7 @@ const MAX_OWN_PAGES = 2;
 /** Less text than this: an empty shell that a browser would fill in. */
 const THIN_PAGE = 200;
 
-export type Fetched = { ok: true; html: string; finalUrl: string } | { ok: false; reason: string };
+export type Fetched = { ok: true; html: string; finalUrl: string } | { ok: false; reason: string; /** The site turned the reader away: nothing more is asked of it this run. */ refused?: boolean };
 export type Person = { key: string; name: string };
 export type Outcome = { status: LookupStatus; url: string | null; page: string | null; note: string };
 
@@ -510,6 +659,10 @@ export type Evidence = {
   /** Any page had enough text to read. */
   anyText: boolean;
   cutShort: boolean;
+  /** The site turned the reader away before its team pages were all read. */
+  refused: boolean;
+  /** A link stood by their name, and other pages show it is not theirs alone. */
+  shared: boolean;
 };
 
 /** The outcome of what was read. "Not on the team page" is only said of a site that could be read. */
@@ -519,11 +672,13 @@ export function outcomeOf(e: Evidence): Outcome {
   const distinct = new Set(e.urls.map((u) => u.url));
   if (distinct.size === 1) return { status: "found", url: e.urls[0].url, page: e.urls[0].page, note: "" };
   if (distinct.size > 1) return none("on_site_no_link", "The site shows more than one LinkedIn link by this name.", e.seenOn);
+  if (e.shared) return none("on_site_no_link", "The only link by their name also stands elsewhere on the site.", e.seenOn);
   const limit = e.cutShort ? " Stopped at the page limit." : "";
   if (e.seenOn) {
     return e.ownPageFailed ? none("site_unreadable", "Named on the site, but their own page could not be read.", e.seenOn) : none("on_site_no_link", limit.trim(), e.seenOn);
   }
   if (!e.anyText) return none("site_unreadable", "The site's pages hold almost no text without a browser.");
+  if (e.refused) return none("site_unreadable", "The site turned the reader away before the team was read.");
   if (e.teamLinked > 0 && e.teamRead === 0 && !e.cutShort) return none("site_unreadable", "The team page could not be read.");
   if (e.teamRead > 0 && e.teamWithPeople === 0) return none("site_unreadable", "The team page names nobody without a browser.");
   return none("not_on_team_page", e.teamRead ? limit.trim() : `No team page found.${limit}`);
@@ -544,39 +699,71 @@ export async function lookupSite(input: {
   const maxPages = input.maxPages ?? MAX_PAGES_PER_SITE;
   const outOfTime = input.outOfTime ?? (() => false);
   const outcomes = new Map<string, Outcome>();
-  const read = new Set<string>();
+  type Got = { page: Page } | { reason: string };
+  /** Every address asked for or arrived at, with what came of it. */
+  const read = new Map<string, Got>();
   let pages = 0;
   let stopped = false;
+  /** The site turned us away: final for this run. */
+  let refused = false;
   const canRead = () => {
     if (outOfTime()) stopped = true;
-    return !stopped && pages < maxPages;
+    return !stopped && !refused && pages < maxPages;
   };
-  const get = async (url: string): Promise<{ page: Page } | { reason: string }> => {
-    read.add(pageKey(url));
+  const get = async (url: string): Promise<Got> => {
     pages += 1;
-    const got = await input.fetchPage(url);
-    if (!got.ok) return { reason: got.reason };
-    read.add(pageKey(got.finalUrl));
-    return { page: readPage(got.html, got.finalUrl) };
+    const answer = await input.fetchPage(url);
+    if (!answer.ok && answer.refused) refused = true;
+    // Two addresses can lead to one page.
+    const known = answer.ok ? read.get(pageKey(answer.finalUrl)) : undefined;
+    const got: Got = !answer.ok ? { reason: answer.reason } : known && "page" in known ? known : { page: readPage(answer.html, answer.finalUrl) };
+    read.set(pageKey(url), got);
+    if ("page" in got) read.set(pageKey(got.page.url), got);
+    return got;
   };
 
-  const state = input.people.map((person) => ({ person, urls: [] as Evidence["urls"], seenOn: null as string | null, own: [] as string[], ownFailed: false, ownRead: false, cut: false }));
+  const state = input.people.map((person) => ({ person, urls: [] as Evidence["urls"], byPlace: new Set<string>(), seenOn: null as string | null, own: [] as string[], ownPages: new Set<Page>(), ownFailed: false, cut: false }));
+  type State = (typeof state)[number];
   const site = { teamLinked: 0, teamRead: 0, teamWithPeople: 0, anyText: false };
-  const scan = (page: Page) => {
-    if (page.length >= THIN_PAGE) site.anyText = true;
-    for (const s of state) {
-      const found = findOnPage(page, s.person.name);
-      if (found.seen) s.seenOn = s.seenOn ?? page.url;
-      s.urls.push(...found.urls.map((url) => ({ url, page: page.url })));
-      s.own.push(...found.personPages);
-    }
+  /** The home and team pages: about everybody, whoever's link led there. */
+  const common = new Set<Page>();
+  const look = (s: State, page: Page, ownPage: boolean) => {
+    const found = findOnPage(page, s.person.name, ownPage);
+    if (found.seen) s.seenOn = s.seenOn ?? page.url;
+    s.urls.push(...found.urls.map((url) => ({ url, page: page.url })));
+    for (const url of found.byPlace) s.byPlace.add(url);
+    return found;
   };
-  const finish = (siteRead: boolean, siteReason: string, teamsLeft: boolean) => {
+  const scan = (page: Page) => {
+    if (common.has(page)) return;
+    common.add(page);
+    if (page.length >= THIN_PAGE) site.anyText = true;
+    for (const s of state) s.own.push(...look(s, page, false).personPages);
+  };
+
+  /**
+   * A link that only its place ties to a person must be theirs wherever it stands: one that is also in
+   * the site's header, on another page away from their name, or by somebody else's name, is nobody's.
+   */
+  const isShared = (s: State, url: string) => {
+    if (!s.byPlace.has(url)) return false;
+    if (state.some((o) => o !== s && !sameName(o.person.name, s.person.name) && o.urls.some((u) => u.url === url))) return true;
+    const seenPages = new Set(Array.from(read.values()).flatMap((got) => ("page" in got ? [got.page] : [])));
+    return Array.from(seenPages).some((page) => {
+      const places = page.profiles.filter((l) => l.url === url);
+      if (!places.length) return false;
+      return places.some((l) => l.furniture) || !findOnPage(page, s.person.name, s.ownPages.has(page)).urls.includes(url);
+    });
+  };
+  const finish = (siteRead: boolean, siteReason: string, teamsLeft: boolean, refusedEarly = false) => {
+    const kept = state.map((s) => s.urls.filter((u) => !isShared(s, u.url)));
     state.forEach((s, i) => {
-      const settled = s.urls.length > 0;
       const unfinished = s.cut || (teamsLeft && !s.seenOn);
-      if (siteRead && !settled && (stopped || (unfinished && i > 0))) return;
-      outcomes.set(s.person.key, outcomeOf({ siteRead, siteReason, urls: s.urls, seenOn: s.seenOn, ownPageFailed: s.ownFailed && !s.ownRead, ...site, cutShort: unfinished }));
+      if (siteRead && !s.urls.length && (stopped || (unfinished && i > 0))) return;
+      outcomes.set(
+        s.person.key,
+        outcomeOf({ siteRead, siteReason, urls: kept[i], seenOn: s.seenOn, ownPageFailed: s.ownFailed && !s.ownPages.size, ...site, cutShort: unfinished, refused: refusedEarly, shared: s.urls.length > kept[i].length }),
+      );
     });
     return { outcomes, pages };
   };
@@ -584,7 +771,7 @@ export async function lookupSite(input: {
   if (!canRead()) return { outcomes, pages };
   let home = await get(input.website);
   if ("reason" in home) {
-    // Some funds answer only with "www".
+    // Some funds answer only with "www". Not after a refusal: canRead() is false then.
     const url = new URL(input.website);
     if (!/^www\./i.test(url.hostname) && url.hostname.split(".").length === 2 && canRead()) {
       url.hostname = `www.${url.hostname}`;
@@ -606,7 +793,7 @@ export async function lookupSite(input: {
     if (read.has(pageKey(url))) continue;
     teamTries += 1;
     const got = await get(url);
-    if (!("page" in got)) continue;
+    if (!("page" in got) || common.has(got.page)) continue;
     const people = got.page.marks.some((m) => looksLikeName(m.text) && !inChrome(m.node));
     // A guessed address that shows no people is not a team page.
     if (people || site.teamLinked > 0) site.teamRead += 1;
@@ -615,35 +802,38 @@ export async function lookupSite(input: {
     for (const more of teamPages(got.page)) if (!read.has(pageKey(more)) && !queue.some((q) => pageKey(q) === pageKey(more))) queue.push(more);
   }
   const teamsLeft = queue.length > 0 && teamTries < MAX_TEAM_PAGES && pages >= maxPages;
+  const refusedEarly = refused;
 
   for (const s of state) {
     if (s.urls.length) continue;
     let tries = 0;
     for (const url of Array.from(new Set(s.own))) {
       if (s.urls.length || tries >= MAX_OWN_PAGES) break;
-      if (read.has(pageKey(url))) continue;
-      if (!canRead()) {
-        s.cut = true;
-        break;
+      // A page already read (for the same person at another client, say) is used again, not asked for again.
+      let got = read.get(pageKey(url));
+      if (got && "page" in got && common.has(got.page)) continue;
+      if (!got) {
+        if (!canRead()) {
+          if (refused) s.ownFailed = true;
+          else s.cut = true;
+          break;
+        }
+        got = await get(url);
       }
       tries += 1;
-      const got = await get(url);
-      if (!("page" in got)) {
+      if (!("page" in got) || (got.page.length < THIN_PAGE && !got.page.anchors.length)) {
         s.ownFailed = true;
         continue;
       }
-      if (got.page.length < THIN_PAGE && !got.page.anchors.length) {
-        s.ownFailed = true;
-        continue;
-      }
-      s.ownRead = true;
-      const found = findOnPage(got.page, s.person.name, true);
-      if (found.seen) s.seenOn = s.seenOn ?? got.page.url;
-      s.urls.push(...found.urls.map((u) => ({ url: u, page: got.page.url })));
+      // Their link led back to a page about everybody.
+      if (common.has(got.page)) continue;
+      s.ownPages.add(got.page);
+      look(s, got.page, true);
     }
   }
-  return finish(true, "", teamsLeft);
+  return finish(true, "", teamsLeft, refusedEarly);
 }
+
 
 // ---------------------------------------------------------------------------
 // Whom to look up
@@ -688,12 +878,12 @@ const RETRY_DAYS: Partial<Record<LookupStatus, number>> = { error: 1, site_unrea
 const RETRY_DAYS_DEFAULT = 30;
 
 /**
- * Nothing to do for this contact now: found, handed to the account search, tried often enough, or
+ * Nothing to do for this contact now: found, marked "not them" by an admin, handed to the account search, tried often enough, or
  * tried recently (a day after an error, a week for a site that couldn't be read, else 30 days).
  */
 export function isFresh(row: StoredLookup | null | undefined, now: number): boolean {
   if (!row) return false;
-  if (row.status === "found" || row.status === "pending_account_search" || row.source === "account_search") return true;
+  if (row.status === "found" || row.status === "pending_account_search" || row.status === "rejected" || row.source === "account_search") return true;
   if (row.attempts >= MAX_ATTEMPTS) return true;
   const at = Date.parse(row.checked_at ?? "");
   if (!Number.isFinite(at)) return false;
