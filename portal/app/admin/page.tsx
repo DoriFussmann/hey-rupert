@@ -58,7 +58,7 @@ export default async function AdminClientsPage() {
     <>
       <PageHeader
         title="Clients & Prospects"
-        description="Active clients first, then who to follow up with today, and every prospect."
+        description="Active clients first, then every prospect, with those to follow up with on top."
         actions={<AddClientButton choices={prospectChoices(prospects.prospects, Date.now())} />}
       />
       <ClientTable clients={clients} nudgeable={nudgeable} inPipeline={inPipeline}>

@@ -797,3 +797,8 @@ The entry above was a misread. CEO: remove the filter; "action is the proof". A 
 - **Decided (Claude):** the grouping into Rupert's Turn and Client's Turn is not changed (`nextTurn`), so a live client with an open Live checklist item is still listed under Rupert's Turn. Open question for the CEO: should live clients have a turn at all.
 - **Decided (Claude):** the Admin menu is one panel (sub-menu names on the left, the hovered sub-menu beside them) instead of separate fly-outs: the pointer never crosses a gap, the Agents list gets the room to the right, and the same panel works on a phone.
 
+## 2026-12-25 · Follow Up Today folded into Prospects
+- **Asked (CEO):** merge Follow Up Today and Prospects into a single table, one line each.
+- **Decided (CEO):** one table. Replaces the 15 Dec decision of a separate reminders panel.
+- **Decided (Claude):** follow-ups due are sorted to the top and counted in the header, so the reminder isn't lost; a Follow Up column opens the form in one click; the "+1 Week" row button is dropped to keep the line short.
+
