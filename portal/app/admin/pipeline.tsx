@@ -450,7 +450,7 @@ export function Pipeline({
           <div className="flex flex-wrap items-baseline gap-x-md">
             <h2 className={panelTitle}>
               Prospects <span className="text-muted">({rows.length})</span>
-              {due.length ? <span className="ml-sm font-normal text-warning">{due.length} to follow up</span> : null}
+              {due.length ? <span className="ml-sm font-normal text-warning">{due.length} to Follow Up</span> : null}
             </h2>
             <p className="text-body-sm text-muted">Everyone you were in touch with who isn&apos;t a client yet. Follow-ups due come first. Click a line for the details.</p>
           </div>
