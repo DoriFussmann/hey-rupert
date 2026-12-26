@@ -39,14 +39,9 @@ export const paths = {
   sendInChat: (a: string, chatId: string) => `${account(a)}/chats/${segment(chatId)}/messages/send`,
   // LinkedIn refuses the plain chat list (501): its chats are listed per inbox.
   chats: (a: string) => `${account(a)}/inboxes/CLASSIC_PRIMARY/chats?limit=20`,
-  // Not confirmed in the docs: by analogy with "List Relations of a User".
-  // "List Profile Views": the reference names it but its page would not load, so the
-  // trial tries the likely paths in turn and shows which one answered.
-  profileViews: (a: string) => [
-    `${account(a)}/users/me/profile-views?limit=20`,
-    `${account(a)}/linkedin/profile-views?limit=20`,
-    `${account(a)}/users/profile-views?limit=20`,
-  ],
+  // Confirmed on the live account, 25 Dec 2026.
+  // From Unipile's "Retrieve profile views" guide (v2). date_range is 14, 28, 90 or 365 days.
+  profileViews: (a: string) => [`${account(a)}/linkedin/analytics/profile-views?date_range=90&sort_by=DATE&limit=20&offset=0`],
   relations: (a: string) => `${account(a)}/users/me/relations?limit=20`,
   messages: (a: string, chatId: string) => `${account(a)}/chats/${segment(chatId)}/messages?limit=20`,
 };
