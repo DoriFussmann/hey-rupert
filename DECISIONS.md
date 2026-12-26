@@ -806,3 +806,13 @@ The entry above was a misread. CEO: remove the filter; "action is the proof". A 
 - **Decided (CEO):** no page title or description on Clients; no hint under Active Clients; live clients have no turn; one Status column instead of Stage and Campaign; a live client's status is Live, or Paused while paused. This answers the open question of the entry above (live clients have no turn).
 - **Decided (Claude):** live clients get their own part, "Live", first; parts with no clients are hidden (Rupert's Turn and Client's Turn used to show when empty). Paused means Rupert's pause or the client's stop, not a one-day holiday pause. A client not live yet shows its stage, with the next step on hover; the progress count is gone with the Campaign column. Add Client moved into the Active Clients header.
 
+## 2026-12-25 · LinkedIn lookup: found only on name-spelling links, the rest reviewed by an admin
+- **Decision:** a LinkedIn profile read from a fund's website is stored as `found` only when the link's address spells the contact's name and sits on their own card or page. Links tied to a person by position or label go to `needs_review` for an admin.
+- **Why:** three review rounds kept finding page layouts where position-based matching gave a contact someone else's profile. A wrong profile means a connection request to the wrong person from the client's account.
+- **Rejected:** more layout heuristics (did not converge); auto-accepting positional matches with a "Not them" button only (wrong matches would sit unseen).
+- **Also decided:** results live in `linkedin_lookups`, not the Funds Database, so a wrong match cannot spread; the job identifies itself honestly (RupertLookup) like the newsletter reader, not as a desktop browser; LinkedIn is never fetched by this job.
+
+## 2026-12-25 · Profile views are the LinkedIn "opened" (CEO)
+- **Decision:** Signal+ reporting will show which contacted investors viewed the client's profile, as the counterpart of email opens.
+- **Why and limits:** confirmed on Unipile v2 (`/linkedin/analytics/profile-views`). LinkedIn names only some viewers (1 of 7 on the test account) and gives coarse timing, so it is reported as "at least N viewed", matched on LinkedIn id, with the first-seen day recorded by a daily check.
+
