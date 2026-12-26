@@ -40,6 +40,13 @@ export const paths = {
   // LinkedIn refuses the plain chat list (501): its chats are listed per inbox.
   chats: (a: string) => `${account(a)}/inboxes/CLASSIC_PRIMARY/chats?limit=20`,
   // Not confirmed in the docs: by analogy with "List Relations of a User".
+  // "List Profile Views": the reference names it but its page would not load, so the
+  // trial tries the likely paths in turn and shows which one answered.
+  profileViews: (a: string) => [
+    `${account(a)}/users/me/profile-views?limit=20`,
+    `${account(a)}/linkedin/profile-views?limit=20`,
+    `${account(a)}/users/profile-views?limit=20`,
+  ],
   relations: (a: string) => `${account(a)}/users/me/relations?limit=20`,
   messages: (a: string, chatId: string) => `${account(a)}/chats/${segment(chatId)}/messages?limit=20`,
 };

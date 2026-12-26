@@ -6,6 +6,7 @@ import {
   findByUrl,
   listChats,
   listConnections,
+  listProfileViews,
   listMessages,
   listSentRequests,
   openProfile,
@@ -153,6 +154,7 @@ export function LinkedInTrial({ accounts }: { accounts: ApiResult }) {
           <Message key={`message-${person?.id}`} accountId={accountId} person={person} />
           <RecentConnections accountId={accountId} />
           <Replies accountId={accountId} />
+          <ProfileViews accountId={accountId} />
         </div>
       ) : (
         <p className="text-body-sm text-muted">The other checks appear once a LinkedIn account is listed.</p>
@@ -382,6 +384,41 @@ function Message({ accountId, person }: { accountId: string; person: Person | nu
           <Outcome result={send.result} success={`Message sent to ${person.name}.`} />
         </div>
       )}
+    </Section>
+  );
+}
+
+function ProfileViews({ accountId }: { accountId: string }) {
+  const list = useCall();
+  const body = list.result?.ok ? asObject(asObject(list.result.raw).response) : {};
+  const rows = list.result?.ok ? listOf(body) : [];
+
+  return (
+    <Section title="Who Viewed My Profile">
+      <p className="text-body-sm text-muted">
+        The LinkedIn counterpart of an email open. How many viewers LinkedIn names depends on the plan of this account, and private viewers stay anonymous.
+      </p>
+      <button type="button" className={buttonClass} disabled={list.pending} onClick={() => list.call(() => listProfileViews(accountId))}>
+        {list.pending ? "Loading…" : "Load Profile Views"}
+      </button>
+      <Outcome result={list.result} success={`${rows.length} views shown (first page only).`} />
+      <ul className="mt-sm space-y-xs text-body-sm">
+        {rows.map((r, i) => {
+          const user = asObject(r.user);
+          const viewer = asObject(r.viewer);
+          const name =
+            asText(r.display_name) || asText(user.display_name) || asText(viewer.display_name) || asText(r.name) || "Viewer not named";
+          const when = asText(r.viewed_at) || asText(r.created_at) || asText(r.date);
+          const headline = asText(r.headline) || asText(user.headline) || asText(viewer.headline);
+          return (
+            <li key={asText(r.id) || String(i)} className="border-t border-border pt-xs">
+              <span className="text-heading">{name}</span>
+              {when ? ` · ${when}` : ""}
+              {headline ? <span className="block text-muted">{headline}</span> : null}
+            </li>
+          );
+        })}
+      </ul>
     </Section>
   );
 }

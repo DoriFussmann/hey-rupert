@@ -87,6 +87,18 @@ export async function listConnections(accountId: string) {
   return asAdmin(() => unipile(paths.relations(accountId)));
 }
 
+export async function listProfileViews(accountId: string) {
+  return asAdmin(async () => {
+    const tried: { path: string; error: string; raw: unknown }[] = [];
+    for (const path of paths.profileViews(accountId)) {
+      const result = await unipile(path);
+      if (result.ok) return { ok: true, raw: { path_that_answered: path, response: result.raw } };
+      tried.push({ path, error: result.error, raw: result.raw });
+    }
+    return { ok: false, error: tried[0]?.error ?? "No path to try.", raw: { tried } };
+  });
+}
+
 export async function listChats(accountId: string) {
   return asAdmin(() => unipile(paths.chats(accountId)));
 }
