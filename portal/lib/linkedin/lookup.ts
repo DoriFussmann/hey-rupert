@@ -1,18 +1,18 @@
 // LinkedIn lookup, the pure part: from a fund's own web pages, the LinkedIn profile of a contact.
 //
-// The rule, in two tiers. FOUND, by itself: only when the address or the link's own label spells the
-// person's first and last name, the page puts it by their name, and nobody else of that name is
-// anywhere on the pages read. NEEDS REVIEW: a link that only its place on the page ties to the person
-// (their card, their own page); an admin decides. A URL is never guessed or built from a name, and
-// doubt never ends in "found": a miss costs one contact, a wrong profile means writing to a stranger.
+// The rule, in two tiers. FOUND, by itself, takes both: the address (the /in/ part) spells the person's
+// first and last name and could be nobody else's on the pages read, and the link stands on their own
+// card or below their name on their own page. NEEDS REVIEW: a link with only one of the two, or whose
+// label alone names them; an admin decides. A URL is never guessed or built from a name, and doubt
+// never ends in "found": a miss costs one contact, a wrong profile means writing to a stranger.
 //
 // No network and no database here: lookup-server.ts brings both. Tested in lookup.test.ts.
 
 import { profileIdentifier } from "./core.ts";
-import { allNodes, attr, contains, parseHtml, signature, textOf, type HtmlNode } from "./html-tree.ts";
+import { allNodes, attr, contains, parseHtml, textOf, type HtmlNode } from "./html-tree.ts";
 import { dripQueue, sentSincePush, type QueueMessage } from "../outreach/live.ts";
 import { interleaveByTier } from "../outreach/mix.ts";
-import type { LookupStatus } from "./lookup-status.ts";
+import { MISSES, type LookupStatus } from "./lookup-status.ts";
 
 // ---------------------------------------------------------------------------
 // LinkedIn addresses
@@ -248,19 +248,21 @@ function slugWords(raw: string[]): string[] {
 /** Parts of a longer last name: "jane-mc-doe" and "jane-de-doe" are not Jane Doe. */
 const NAME_JOINTS = new Set([...Array.from(PARTICLES), "mc", "mac", "o", "d", "st", "fitz"]);
 
-/** Whether the words are this name: first and last, at most one middle name between them, and nothing after but a title. */
+/** Whether the words are this name: first and last, at most one middle name between them, and nothing around but a title. */
 function spells(words: string[], person: NameParts, forms: string[]): boolean {
-  const whole = words.join("");
-  if (forms.some((f) => whole === f + person.last || whole === person.last + f)) return true;
+  if (words.length === 1) return forms.some((f) => words[0] === f + person.last || words[0] === person.last + f);
   const harmless = (w: string) => w.length === 1 || PLAIN_WORDS.has(w) || person.middle.includes(w);
+  // Whole words only: "jan-edoe" is not Jane Doe.
+  const run = (from: number, to: number) => words.slice(from, to).join("");
   for (let i = 0; i < words.length; i += 1) {
-    if (!forms.includes(words[i])) continue;
-    for (let from = i + 1; from <= i + 2; from += 1) {
-      for (let to = from + 1; to <= words.length; to += 1) {
-        if (words.slice(from, to).join("") !== person.last) continue;
-        const middle = words.slice(i + 1, from);
-        if (middle.some((w) => NAME_JOINTS.has(w) && !person.initials.includes(w[0]))) continue;
-        if (words.slice(0, i).every(harmless) && words.slice(to).every(harmless)) return true;
+    if (!words.slice(0, i).every(harmless)) break;
+    for (let end = i + 1; end <= words.length; end += 1) {
+      // "smith-john".
+      if (run(i, end) === person.last && forms.some((f) => [1, 2].some((n) => run(end, end + n) === f && words.slice(end + n).every(harmless)))) return true;
+      if (end > i + 2 || !forms.includes(run(i, end))) continue;
+      for (let from = end; from <= end + 1; from += 1) {
+        if (words.slice(end, from).some((w) => NAME_JOINTS.has(w) && !person.initials.includes(w[0]))) continue;
+        for (let to = from + 1; to <= words.length; to += 1) if (run(from, to) === person.last && words.slice(to).every(harmless)) return true;
       }
     }
   }
@@ -317,21 +319,50 @@ export function hasNamesake(pages: Page[], name: string): boolean {
   });
 }
 
-/** Whether an address or a label says which of two namesakes it is: the first name, and the initial or generation, written exactly as ours. */
-function settles(link: Page["profiles"][number], name: string): boolean {
-  const person = nameParts(name);
-  if (!person || !(person.initials.length || person.generation)) return false;
-  let slug = link.url.split("/in/")[1];
+/** The words of an address: letters only, LinkedIn's own ending off. */
+function wordsOfSlug(url: string): string[] {
+  let slug = url.split("/in/")[1] ?? "";
   try {
     slug = decodeURIComponent(slug);
   } catch {
     // Read as it is.
   }
-  const raw = fold(slug).split(NOT_LETTERS_OR_DIGITS).filter((w) => w && !/\d/.test(w));
-  return [raw.join(" "), ...link.label.split(" | ").map((l) => l.replace(LINK_WORDS, " ").trim())].some((text) => {
-    const said = nameParts(text);
-    return Boolean(said && said.last === person.last && writtenAs(said) === writtenAs(person));
-  });
+  return slugWords(fold(slug).split(NOT_LETTERS_OR_DIGITS).filter(Boolean));
+}
+
+/** Whether an address says which of two namesakes it is: the first name, and the initial or generation, written exactly as ours. */
+function settles(url: string, person: NameParts): boolean {
+  if (!(person.initials.length || person.generation)) return false;
+  const generation = fold(url).split(NOT_LETTERS_OR_DIGITS).find((w) => GENERATIONS.has(w)) ?? "";
+  const said = nameParts([...wordsOfSlug(url), generation].join(" "));
+  return Boolean(said && said.last === person.last && writtenAs(said) === writtenAs(person));
+}
+
+/** Whether a run-together address ("janedoe") also fits another name on the page, divided elsewhere ("Jan Edoe"). */
+function fitsAnother(page: Page, slug: string, person: NameParts): boolean {
+  const forms = firstNameForms(person.first);
+  const { words } = page;
+  for (let i = 0; i < words.length; i += 1) {
+    if (!slug.startsWith(words[i]) && !slug.endsWith(words[i])) continue;
+    const next = words[i + 1]?.length === 1 ? words[i + 2] : words[i + 1];
+    // "Edoe" + "Jan", last name first in the address.
+    if (next && next + words[i] === slug && !(forms.includes(words[i]) || words[i] === person.last)) return true;
+    let joined = words[i];
+    for (let n = i + 1; n < words.length && joined.length < slug.length; n += 1) {
+      if (words[n].length === 1) continue;
+      joined += words[n];
+      if (joined === slug && !forms.includes(words[i]) && !person.last.startsWith(words[i])) return true;
+    }
+  }
+  return false;
+}
+
+/** Whether an address that spells the person's name can be nobody else's on these pages. */
+function onlyTheirs(pages: Page[], url: string, name: string, namesake = hasNamesake(pages, name)): boolean {
+  const person = nameParts(name);
+  if (!person || (namesake && !settles(url, person))) return false;
+  const words = wordsOfSlug(url);
+  return words.length !== 1 || !pages.some((page) => fitsAnother(page, words[0], person));
 }
 
 // ---------------------------------------------------------------------------
@@ -497,13 +528,6 @@ const headingOf = (node: HtmlNode) => {
   return null;
 };
 
-/** Another person's name, written like theirs, stands between these two places in the page. */
-function someoneBetween(others: Mark[], a: HtmlNode, b: HtmlNode, like?: HtmlNode | null) {
-  const from = Math.min(a.start, b.start);
-  const to = Math.max(a.start, b.start);
-  return others.some((m) => m.node.start > from && m.node.start < to && (!like || signature(m.node.parent ?? m.node) === signature(like)));
-}
-
 /** Whether a text near the link could be about somebody else. Anything short that isn't plainly a title, a place or the person's own name counts. */
 function mayNameAnother(mark: Mark, seen: Sighting): boolean {
   const own = seen.own.find((m) => contains(m.node, mark.node));
@@ -581,9 +605,9 @@ function belowTheirName(link: HtmlNode, seen: Sighting): boolean {
 export type PageFinding = {
   /** The person is named on the page (a heading, a card, a row; not a mention in a paragraph). */
   seen: boolean;
-  /** Profile links by their name whose address or label spells it. More than one: no way to tell. */
+  /** Profile links whose address spells their name, on their card or below their name on their own page. */
   urls: string[];
-  /** Links that only their place ties to the person: for an admin to look at, never taken by themselves. */
+  /** Links with only one of the two, or a label that names them: for an admin to look at, never taken by themselves. */
   byPlace: string[];
   /** Same-site pages that are this person's own, best first. */
   personPages: string[];
@@ -594,58 +618,62 @@ export function findOnPage(page: Page, name: string, ownPage = false): PageFindi
   const person = nameParts(name);
   if (!person) return { seen: false, urls: [], byPlace: [], personPages: [] };
   const seen = sight(page, name);
-  const sure = new Set<string>();
-  const placed = new Set<string>();
-  const done = (): PageFinding => ({
-    seen: seen.own.length > 0,
-    urls: Array.from(sure),
-    byPlace: Array.from(placed).filter((url) => !sure.has(url)),
-    personPages: personPages(seen, name),
-  });
+  const result = (urls: string[], byPlace: string[]): PageFinding => ({ seen: seen.own.length > 0, urls, byPlace: byPlace.filter((url) => !urls.includes(url)), personPages: personPages(seen, name) });
   // "John A. Smith" and "John B. Smith" on one page, and we only know "John Smith": no way to tell.
-  if (seen.own.slice(0, 50).some((m) => !sameName(leading(m.text), leading(seen.own[0].text)) && nameParts(leading(m.text))?.initials.length)) return done();
+  if (seen.own.slice(0, 50).some((m) => !sameName(leading(m.text), leading(seen.own[0].text)) && nameParts(leading(m.text))?.initials.length)) return result([], []);
 
-  const namesake = hasNamesake([page], name);
+  // The links that could be theirs. Not the site's own, a quote's or "related people"'s, and not one
+  // whose address or label names somebody else.
+  const links: (Page["profiles"][number] & { spelled: boolean })[] = [];
+  /** Addresses that name them, in the address or the label, wherever they stand. */
+  const naming = new Set<string>();
   for (const link of page.profiles) {
-    // The site's own link, a quote, "related people": nobody's here.
     if (link.furniture) continue;
     const says = slugSays(link.url, name);
     if (says === "other") continue;
-    const wrapsName = within(link.node, seen.own).length > 0;
+    // The page may know the middle initial we don't.
+    const mark = nearest(seen.own, link.node);
+    if (mark && slugSays(link.url, leading(mark.text)) === "other") continue;
     const labels = link.label.split(" | ").map((l) => l.replace(LINK_WORDS, " ").replace(/\s+/g, " ").trim()).filter(Boolean);
     const labelled = labels.some((l) => textNames(l, name));
     const first = (l: string) => wordsOf(l).every((w) => sameFirstName(w, person.first) || PLAIN_WORDS.has(w));
-    // The link's own label names somebody else.
-    if (!wrapsName && labels.some((l) => couldBeName(l) && !first(l) && !textNames(l, name))) continue;
-    const mark = nearest(seen.own, link.node);
-    // The page may know the middle initial we don't.
-    if (mark && slugSays(link.url, leading(mark.text)) === "other") continue;
-    // Tier one: the address or the label spells the name, by the name, and it can't be a namesake's.
-    const spelled = labelled || (says === "names" && mark && !someoneBetween(seen.others, mark.node, link.node, mark.node.parent));
-    if (spelled && (!namesake || settles(link, name))) {
-      sure.add(link.url);
-      continue;
-    }
-    // Tier two: its place on the page.
+    if (labels.some((l) => couldBeName(l) && !first(l) && !textNames(l, name)) && !within(link.node, seen.own).length) continue;
+    if (labelled || (says === "names" && seen.own.length)) naming.add(link.url);
+    // Two that name them: no way to tell, however many more there are.
+    if (naming.size > 1) return result([], Array.from(naming));
+    links.push({ ...link, spelled: says === "names" });
+  }
+  if (!links.length) return result([], []);
+
+  const isOwn = seen.own.some((m) => headingOf(m.node)?.tag === "h1") || textNames(page.title, name) || ownPage;
+  const placed = new Set<string>();
+  /** Of `placed`: every place the page names them is on that card, so it is not one Jane Doe's card and another's link. */
+  const onOnlyCard = new Set<string>();
+  for (const link of links) {
     const card = sharedCard(link.node, seen);
     if (!card || page.profiles.some((l) => l.url !== link.url && contains(card.area, l.node))) continue;
     const slug = fold(link.url);
     const related = (person.first.length > 2 && slug.includes(person.first)) || (person.last.length > 2 && slug.includes(person.last));
-    if (onTheirCard(link.node, seen, related ? CARD_TEXT : TIGHT_CARD_TEXT)) placed.add(link.url);
+    if (!onTheirCard(link.node, seen, related ? CARD_TEXT : TIGHT_CARD_TEXT)) continue;
+    placed.add(link.url);
+    if (isOwn || within(card.area, seen.own).length === seen.own.length) onOnlyCard.add(link.url);
   }
 
-  // Tier two on their own page: its one profile link, when it follows their name with nobody else in between.
-  const isOwn = seen.own.some((m) => headingOf(m.node)?.tag === "h1") || textNames(page.title, name) || ownPage;
-  if (!sure.size && !placed.size && isOwn && seen.own.length) {
+  // Their own page: its one profile link, when it follows their name with nobody else in between.
+  if (!placed.size && isOwn && seen.own.length) {
     const main = page.profiles.filter((l) => !l.furniture);
-    const link = main[0];
-    if (link && main.every((l) => l.url === link.url) && slugSays(link.url, name) !== "other" && slugSays(link.url, leading(nearest(seen.own, link.node)!.text)) !== "other") {
+    const link = links[0];
+    if (main.every((l) => l.url === link.url)) {
       const label = link.label.replace(LINK_WORDS, " ");
       const named = couldBeName(label) && !wordsOf(label).every((w) => sameFirstName(w, person.first) || PLAIN_WORDS.has(w));
-      if (!named && main.every((l) => belowTheirName(l.node, seen))) placed.add(link.url);
+      if (!named && main.every((l) => belowTheirName(l.node, seen))) {
+        placed.add(link.url);
+        onOnlyCard.add(link.url);
+      }
     }
   }
-  return done();
+  const sure = Array.from(onOnlyCard).filter((url) => links.some((l) => l.url === url && l.spelled) && onlyTheirs([page], url, name));
+  return result(sure, placed.size ? Array.from(placed) : Array.from(naming));
 }
 
 // ---------------------------------------------------------------------------
@@ -768,9 +796,9 @@ export type Evidence = {
   /** The first page was read. */
   siteRead: boolean;
   siteReason: string;
-  /** Links that spell their name. */
+  /** Links that spell their name and stand by it. */
   urls: { url: string; page: string }[];
-  /** Links that only their place ties to them. */
+  /** Links with only one of the two. */
   candidates: { url: string; page: string }[];
   /** The page that names them. */
   seenOn: string | null;
@@ -849,7 +877,7 @@ export async function lookupSite(input: {
     return got;
   };
 
-  const state = input.people.map((person) => ({ person, urls: [] as Evidence["urls"], candidates: [] as Evidence["candidates"], seenOn: null as string | null, own: [] as string[], ownPages: new Set<Page>(), ownFailed: false, cut: false }));
+  const state = input.people.map((person) => ({ person, urls: [] as Evidence["urls"], candidates: [] as Evidence["candidates"], seenOn: null as string | null, own: new Map<string, boolean>(), ownPages: new Map<Page, boolean>(), onTeam: false, ownFailed: false, cut: false }));
   type State = (typeof state)[number];
   const site = { teamLinked: 0, teamRead: 0, teamWithPeople: 0, anyText: false };
   /** The home and team pages: about everybody, whoever's link led there. */
@@ -861,12 +889,29 @@ export async function lookupSite(input: {
     s.candidates.push(...found.byPlace.map((url) => ({ url, page: page.url })));
     return found;
   };
-  const scan = (page: Page) => {
+  const scan = (page: Page, isHome: boolean) => {
     if (common.has(page)) return;
     common.add(page);
     if (page.length >= THIN_PAGE) site.anyText = true;
-    for (const s of state) s.own.push(...look(s, page, false).personPages);
+    for (const s of state) {
+      const found = look(s, page, false);
+      if (found.seen && !isHome) s.onTeam = true;
+      // Whether a page of the team, not only the first page, calls it theirs.
+      for (const url of found.personPages) s.own.set(url, s.own.get(url) || !isHome);
+    }
   };
+  let first: Page | null = null;
+  /**
+   * The first page may name a namesake (a founder the fund backed). Where the site has a team page, a
+   * link counts only from there, or from a page of their own that it leads to.
+   */
+  const fromTeam = (s: State, url: string) =>
+    s.urls.some((u) => {
+      if (u.url !== url) return false;
+      if (site.teamLinked === 0 && site.teamWithPeople === 0) return true;
+      const own = Array.from(s.ownPages.entries()).find(([page]) => page.url === u.page);
+      return own ? own[1] : u.page !== first?.url;
+    });
 
   /**
    * One that is in the site's header on any page, or also by somebody else's name, is nobody's. A link
@@ -888,7 +933,7 @@ export async function lookupSite(input: {
     const kept = state.map((s) => {
       // Somebody of the same name on any page: an address that doesn't say which of them is for an admin.
       const namesake = s.urls.length > 0 && hasNamesake(all, s.person.name);
-      const sure = (url: string) => !namesake || all.some((page) => page.profiles.some((l) => l.url === url && settles(l, s.person.name)));
+      const sure = (url: string) => fromTeam(s, url) && onlyTheirs(all, url, s.person.name, namesake);
       return {
         urls: s.urls.filter((u) => sure(u.url) && !isShared(s, u.url, false, all)),
         candidates: [...s.urls.filter((u) => !sure(u.url)), ...s.candidates].filter((u) => !isShared(s, u.url, true, all)),
@@ -918,7 +963,8 @@ export async function lookupSite(input: {
     }
   }
   if ("reason" in home) return finish(false, home.reason, false);
-  scan(home.page);
+  first = home.page;
+  scan(home.page, true);
 
   const linked = teamPages(home.page);
   site.teamLinked = linked.length;
@@ -926,7 +972,7 @@ export async function lookupSite(input: {
   // Nothing in the menu (it is often drawn by script): the two usual addresses.
   const queue = linked.length ? linked : [`${origin}/team`, `${origin}/people`];
   let teamTries = 0;
-  while (queue.length && teamTries < MAX_TEAM_PAGES && state.some((s) => !s.seenOn && !s.urls.length) && canRead()) {
+  while (queue.length && teamTries < MAX_TEAM_PAGES && state.some((s) => !s.onTeam) && canRead()) {
     const url = queue.shift()!;
     if (read.has(pageKey(url))) continue;
     teamTries += 1;
@@ -936,17 +982,19 @@ export async function lookupSite(input: {
     // A guessed address that shows no people is not a team page.
     if (people || site.teamLinked > 0) site.teamRead += 1;
     if (people) site.teamWithPeople += 1;
-    scan(got.page);
+    scan(got.page, false);
     for (const more of teamPages(got.page)) if (!read.has(pageKey(more)) && !queue.some((q) => pageKey(q) === pageKey(more))) queue.push(more);
   }
   const teamsLeft = queue.length > 0 && teamTries < MAX_TEAM_PAGES && pages >= maxPages;
   const refusedEarly = refused;
 
   for (const s of state) {
-    if (s.urls.length) continue;
+    const done = () => s.urls.some((u) => fromTeam(s, u.url));
+    if (done()) continue;
     let tries = 0;
-    for (const url of Array.from(new Set(s.own))) {
-      if (s.urls.length || tries >= MAX_OWN_PAGES) break;
+    // The pages the team page leads to first.
+    for (const [url, team] of Array.from(s.own.entries()).sort((a, b) => Number(b[1]) - Number(a[1]))) {
+      if (done() || tries >= MAX_OWN_PAGES) break;
       // A page already read (for the same person at another client, say) is used again, not asked for again.
       let got = read.get(pageKey(url));
       if (got && "page" in got && common.has(got.page)) continue;
@@ -965,7 +1013,7 @@ export async function lookupSite(input: {
       }
       // Their link led back to a page about everybody.
       if (common.has(got.page)) continue;
-      s.ownPages.add(got.page);
+      s.ownPages.set(got.page, s.ownPages.get(got.page) || team);
       look(s, got.page, true);
     }
   }
@@ -1010,6 +1058,19 @@ export function lookupQueue<T extends LookupMessage>(messages: T[], isApproved: 
 
 export type StoredLookup = { status: string; source: string | null; checked_at: string | null; attempts: number };
 
+/** Only a miss is this job's to try again: never a profile found, one to review, or an admin's "Not them". */
+const canRetry = (status: string) => (MISSES as string[]).includes(status);
+
+/**
+ * How the job may write a contact's result, from the row it read when the run began. A new contact:
+ * only if there is still no row. A miss: only if the row is still as it was read. Anything else: not
+ * at all. An admin's decision made meanwhile always stands.
+ */
+export function writeRule(before: { status: string; updated_at: string } | null): { kind: "insert" } | { kind: "update"; where: { status: string; updated_at: string } } | { kind: "skip" } {
+  if (!before) return { kind: "insert" };
+  return canRetry(before.status) ? { kind: "update", where: { status: before.status, updated_at: before.updated_at } } : { kind: "skip" };
+}
+
 export const MAX_ATTEMPTS = 3;
 const DAY = 86_400_000;
 const RETRY_DAYS: Partial<Record<LookupStatus, number>> = { error: 1, site_unreadable: 7 };
@@ -1021,7 +1082,7 @@ const RETRY_DAYS_DEFAULT = 30;
  */
 export function isFresh(row: StoredLookup | null | undefined, now: number): boolean {
   if (!row) return false;
-  if (row.status === "found" || ["needs_review", "rejected", "pending_account_search"].includes(row.status) || row.source === "account_search") return true;
+  if (!canRetry(row.status) || row.source === "account_search") return true;
   if (row.attempts >= MAX_ATTEMPTS) return true;
   const at = Date.parse(row.checked_at ?? "");
   if (!Number.isFinite(at)) return false;

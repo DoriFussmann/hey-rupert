@@ -14,6 +14,7 @@ import {
   pageKey,
   siteStart,
   takeInTurn,
+  writeRule,
   type Fetched,
   type Outcome,
   type StoredLookup,
@@ -42,14 +43,14 @@ export const LOOKUP_TABLE_MISSING = "The LinkedIn lookup table is missing. Run p
 const tableError = (message: string, code?: string) =>
   code === "42P01" || code === "PGRST205" || /relation .*linkedin_lookups.* does not exist|schema cache/i.test(message) ? LOOKUP_TABLE_MISSING : message;
 
-type StoredRow = StoredLookup & { firm_id: string; person_key: string };
+type StoredRow = StoredLookup & { firm_id: string; person_key: string; updated_at: string };
 
 async function loadStored(supabase: ServiceClient, clientId: string): Promise<Result<StoredRow[]>> {
   const rows: StoredRow[] = [];
   for (let from = 0; ; from += 1000) {
     const { data, error } = await supabase
       .from("linkedin_lookups")
-      .select("firm_id, person_key, status, source, checked_at, attempts")
+      .select("firm_id, person_key, status, source, checked_at, attempts, updated_at")
       .eq("client_id", clientId)
       .order("id")
       .range(from, from + 999);
@@ -59,7 +60,7 @@ async function loadStored(supabase: ServiceClient, clientId: string): Promise<Re
   }
 }
 
-type Target = { clientId: string; key: string; firmId: string; personKey: string; fund: string; name: string; email: string; attempts: number };
+type Target = { clientId: string; key: string; firmId: string; personKey: string; fund: string; name: string; email: string; before: StoredRow | null };
 
 type FirmRecords = {
   websites: Map<string, string>;
@@ -119,6 +120,8 @@ export type LookupRun = {
   pages: number;
   /** Contacts still to look up after this run. */
   waiting: number;
+  /** Results not written because the contact's row changed during the run (an admin decided, or another run got there). */
+  changed: number;
   errors: string[];
 };
 
@@ -129,7 +132,7 @@ export type LookupRun = {
 export async function runLinkedinLookup(supabase: ServiceClient, options: { clientId?: string; budgetMs?: number } = {}): Promise<LookupRun> {
   const started = Date.now();
   const outOfTime = () => Date.now() - started > (options.budgetMs ?? JOB_BUDGET_MS);
-  const run: LookupRun = { clients: 0, results: {}, checked: 0, held: 0, sites: 0, pages: 0, waiting: 0, errors: [] };
+  const run: LookupRun = { clients: 0, results: {}, checked: 0, held: 0, sites: 0, pages: 0, waiting: 0, changed: 0, errors: [] };
 
   let query = supabase.from("clients").select("id").eq("package", "signal_plus").is("archived_at", null).order("id");
   if (options.clientId) query = query.eq("id", options.clientId);
@@ -164,7 +167,7 @@ export async function runLinkedinLookup(supabase: ServiceClient, options: { clie
           fund: m.fund_name,
           name: m.person.name,
           email: m.person.email,
-          attempts: known.get(contactKey(m))?.attempts ?? 0,
+          before: known.get(contactKey(m)) ?? null,
         })),
     );
   }
@@ -182,28 +185,46 @@ export async function runLinkedinLookup(supabase: ServiceClient, options: { clie
   const save = async (target: Target, outcome: Outcome, source: LookupSource | null, fdbContactId: string | null = null) => {
     const now = new Date().toISOString();
     // mover_status is left out: it belongs to the later mover check.
-    const { error } = await supabase.from("linkedin_lookups").upsert(
-      {
-        client_id: target.clientId,
-        firm_id: target.firmId,
-        person_key: target.personKey,
-        fund_name: target.fund,
-        contact_name: target.name,
-        fdb_contact_id: fdbContactId,
-        linkedin_url: outcome.url,
-        candidate_url: outcome.candidate,
-        status: outcome.status,
-        source,
-        source_page: outcome.page?.slice(0, 2000) ?? null,
-        note: outcome.note.slice(0, 500),
-        attempts: target.attempts + 1,
-        checked_at: now,
-        updated_at: now,
-      },
-      { onConflict: "client_id,firm_id,person_key" },
-    );
-    if (error) {
+    const row = {
+      client_id: target.clientId,
+      firm_id: target.firmId,
+      person_key: target.personKey,
+      fund_name: target.fund,
+      contact_name: target.name,
+      fdb_contact_id: fdbContactId,
+      linkedin_url: outcome.url,
+      candidate_url: outcome.candidate,
+      status: outcome.status,
+      source,
+      source_page: outcome.page?.slice(0, 2000) ?? null,
+      note: outcome.note.slice(0, 500),
+      attempts: (target.before?.attempts ?? 0) + 1,
+      checked_at: now,
+      updated_at: now,
+    };
+    const rule = writeRule(target.before);
+    const table = supabase.from("linkedin_lookups");
+    const { data, error } =
+      rule.kind === "skip"
+        ? { data: [], error: null }
+        : rule.kind === "insert"
+          ? await table.insert(row).select("id")
+          : await table
+              .update(row)
+              .eq("client_id", target.clientId)
+              .eq("firm_id", target.firmId)
+              .eq("person_key", target.personKey)
+              .eq("status", rule.where.status)
+              .eq("updated_at", rule.where.updated_at)
+              .select("id");
+    // 23505: somebody wrote this contact's row since the run began.
+    if (error && error.code !== "23505") {
       run.errors.push(`${target.name || target.personKey} (${target.fund}) not saved: ${tableError(error.message, error.code)}`);
+      return;
+    }
+    if (error || !data?.length) {
+      run.changed += 1;
+      run.waiting -= 1;
       return;
     }
     run.checked += 1;

@@ -17,6 +17,7 @@ import {
   siteStart,
   slugSays,
   takeInTurn,
+  writeRule,
   teamPages,
   textNames,
   type Evidence,
@@ -139,11 +140,11 @@ test("company pages are ignored, and a page's footer link is nobody's", () => {
 test("table rows, flat lists and labelled links", () => {
   const table = `<table><tr><td>Jane Doe<td>Partner<td>${a("jd83", "LinkedIn")}<tr><td>Bob Smith<td>Partner<td>${a("bs1", "LinkedIn")}</table>`;
   assert.deepEqual(find(table, "Jane Doe").byPlace, [li("jd83")]);
-  // Flat: only an address that spells the name is taken.
+  // Flat: no card of her own, so an address that spells her name is for review.
   const flat = `<div><h3>Jane Doe</h3><p>Partner</p>${a("jane-doe-1a2b")}<h3>Bob Smith</h3><p>Partner</p>${a("bs1")}</div>`;
-  assert.deepEqual(find(flat, "Jane Doe").urls, [li("jane-doe-1a2b")]);
+  assert.deepEqual([find(flat, "Jane Doe").urls, find(flat, "Jane Doe").byPlace], [[], [li("jane-doe-1a2b")]]);
   assert.deepEqual(links(flat, "Bob Smith"), []);
-  assert.deepEqual(find(`<div><a href="https://linkedin.com/in/xk12" aria-label="Jane Doe on LinkedIn"></a></div>`, "Jane Doe").urls, [li("xk12")]);
+  assert.deepEqual(find(`<div><a href="https://linkedin.com/in/xk12" aria-label="Jane Doe on LinkedIn"></a></div>`, "Jane Doe").byPlace, [li("xk12")]);
   assert.deepEqual(links(`<h3>Jane Doe</h3><a href="https://linkedin.com/in/xk12" aria-label="Bob Smith's LinkedIn profile"></a>`, "Jane Doe"), []);
   assert.deepEqual(find(`<h3><span>Jane</span> <span>Doe</span></h3>${a("jd83")}`, "Jane Doe").byPlace, [li("jd83")]);
 });
@@ -464,7 +465,7 @@ test("two tiers: spelled is found, only standing there is for review", async () 
   const team = (link: string) => ({ "/": HOME, "/team": `${FILLER}<ul><li><h3>Jane Doe</h3><p>Partner</p>${link}</li><li><h3>Carl Jung</h3></li></ul>` });
   const run = async (link: string) => (await lookup(team(link), ["Jane Doe"])).outcomes.get("Jane Doe");
   assert.deepEqual(await run(x("jane-doe-1a2b3")), { status: "found", url: li("jane-doe-1a2b3"), candidate: null, page: "https://fund.example/team", note: "" });
-  assert.equal((await run('<a href="https://linkedin.com/in/xk12" title="Jane Doe on LinkedIn"></a>'))?.status, "found");
+  assert.equal((await run('<a href="https://linkedin.com/in/xk12" title="Jane Doe on LinkedIn"></a>'))?.status, "needs_review");
   for (const slug of ["jd83", "jane83", "jdoe", "jane-doe-jones", "jane-mc-doe", "jane-de-doe", "jane-doe-jr", "ACoAAB12"]) assert.deepEqual([(await run(x(slug)))?.status, (await run(x(slug)))?.url], ["needs_review", null], slug);
 });
 
@@ -548,4 +549,92 @@ test("a megabyte of class or text beside hundreds of links is read in time", () 
     const ms = performance.now() - started;
     assert.ok(ms < 2000, `${what}: ${Math.round(ms)} ms`);
   }
+});
+
+// ---------------------------------------------------------------------------
+// From the review of fd9a75a: "found" takes the address and the card, both
+
+test("review c1: a label that names the person, on an address that doesn't, is never found", async () => {
+  const link = (label: string) => `<a href="https://linkedin.com/in/bsmith9" aria-label="${label}"></a>`;
+  const labels = ["Jane Doe on LinkedIn", "Jane Doe, Bob Smith", "Jane Doe / Bob Smith", "Jane Doe - interview by Bob Smith", "Jane Doe (assistant: Bob Smith)", "Jane Doe: photo by Bob"];
+  for (const html of [
+    ...labels.map((l) => `<h3>Bob Smith</h3>${link(l)}`),
+    ...labels.map((l) => `<li><h3>Jane Doe</h3>${link(l)}</li><li><h3>Bob Smith</h3></li>`),
+    ...labels.map((l) => `<h3>Bob Smith</h3>${link("").replace("aria-label", "title").replace('""', `"${l}"`)}`),
+    ...labels.map((l) => `<h3>Bob Smith</h3><a href="https://linkedin.com/in/bsmith9">${l}</a>`),
+    '<a href="https://linkedin.com/in/bsmith9"><img alt="Jane Doe"><h3>Bob Smith</h3></a>',
+  ]) {
+    for (const own of [false, true]) assert.deepEqual(find(html, "Jane Doe", own).urls, [], html);
+    const { outcomes } = await lookup({ "/": HOME, "/team": FILLER + html }, ["Jane Doe"]);
+    assert.equal(outcomes.get("Jane Doe")?.url, null, html);
+  }
+});
+
+test("review c1: an address that spells the name on a neighbour's card is never found", async () => {
+  const cases: [string, string[], string][] = [
+    ["John Smith", ["Jack Smith", "Johnny Smith", "J. Smith", "J.B. Smith"], "john-smith-44"],
+    ["Jane Doe", ["Mary Jane Doe", "Jane Doe-Smith"], "jane-doe-9"],
+  ];
+  for (const [name, neighbours, slug] of cases)
+    for (const n of neighbours)
+      for (const html of [
+        `<div class="card"><h3>${name}</h3><p>Partner</p></div><div class="card"><h3>${n}</h3><p>Partner</p>${x(slug)}</div>`,
+        `<div class="card"><h3>${name}</h3><p>Partner</p></div><div class="card">${x(slug)}<h3>${n}</h3><p>Partner</p></div>`,
+        `<div class="a"><h2 class="lead">${name}</h2></div><div class="b">${x(slug)}<h4 class="small">${n}</h4></div>`,
+        `<div><h2 class="lead">${name}</h2>${x(slug)}<h4 class="small">${n}</h4></div>`,
+      ]) {
+        const { outcomes } = await lookup({ "/": HOME, "/team": FILLER + html }, [name]);
+        assert.equal(outcomes.get(name)?.url, null, html);
+        assert.notEqual(outcomes.get(name)?.status, "found", html);
+      }
+});
+
+test("review c1: a founder of the same name the fund backed is not the partner", async () => {
+  const team = `<section class="partners"><div class="card"><h3>Jane Doe</h3><p>Partner</p></div></section>`;
+  const founder = `<section class="companies"><div class="card"><h3>Jane Doe</h3><p>Founder</p>${x("jane-doe-9")}</div></section>`;
+  const url = async (pages: Record<string, string>) => (await lookup(pages, ["Jane Doe"])).outcomes.get("Jane Doe");
+  // On the team page itself, on the first page, and on a page of the founder's own.
+  for (const pages of [
+    { "/": HOME, "/team": FILLER + team + founder },
+    { "/": HOME + founder, "/team": FILLER + team },
+    { "/": `${HOME}<li><a href="/founders/jane-doe">Jane Doe</a></li>`, "/team": FILLER + team, "/founders/jane-doe": `<h1>Jane Doe</h1><p>Founder</p>${FILLER}${x("jane-doe-9")}` },
+  ])
+    assert.equal((await url(pages))?.url, null, JSON.stringify(pages));
+  // The partner's own link is still found: on the team page, on her page behind it, and on a site of one page.
+  const card = `<div class="card"><h3>Jane Doe</h3><p>Partner</p>${x("jane-doe-9")}</div>`;
+  assert.equal((await url({ "/": HOME, "/team": FILLER + card }))?.status, "found");
+  assert.equal((await url({ "/": HOME + card, "/team": FILLER + card }))?.status, "found");
+  assert.equal((await url({ "/": FILLER + card }))?.status, "found");
+  assert.equal((await url({ "/": HOME, "/team": `${FILLER}<li><a href="/team/jane-doe">Jane Doe</a></li>`, "/team/jane-doe": `<h1>Jane Doe</h1><p>Partner</p>${FILLER}${x("jane-doe-9")}` }))?.status, "found");
+});
+
+test("review c1: a run-together address that fits another name on the pages is never found", async () => {
+  const card = (name: string) => `<div class="card"><h3>${name}</h3><p>Partner</p>${x("janedoe")}</div>`;
+  const run = async (home: string, team: string, name: string) => (await lookup({ "/": HOME + home, "/team": FILLER + team }, [name])).outcomes.get(name);
+  assert.equal((await run("", card("Jane Doe"), "Jane Doe"))?.status, "found");
+  assert.notEqual((await run("", `${card("Jane Doe")}<div class="card"><h3>Jan Edoe</h3></div>`, "Jane Doe"))?.status, "found");
+  assert.notEqual((await run("<p>Jan Edoe has joined us.</p>", card("Jane Doe"), "Jane Doe"))?.status, "found");
+  assert.notEqual((await run("", `<div class="card"><h3>Jane Doe</h3></div>${card("Jan Edoe")}`, "Jane Doe"))?.status, "found");
+  assert.equal(slugSays(li("jan-edoe"), "Jane Doe"), "other");
+  assert.equal(slugSays(li("jean-paul-martin"), "Jean-Paul Martin"), "names");
+  assert.equal(slugSays(li("smith-john"), "John Smith"), "names");
+});
+
+test("review c2: the job never writes over a decision", () => {
+  const at = "2026-12-24T02:00:00.123456+00:00";
+  assert.deepEqual(writeRule(null), { kind: "insert" });
+  for (const status of ["on_site_no_link", "not_on_team_page", "site_unreadable", "no_website", "error"]) assert.deepEqual(writeRule({ status, updated_at: at }), { kind: "update", where: { status, updated_at: at } }, status);
+  for (const status of ["found", "needs_review", "rejected", "pending_account_search", "anything else"]) assert.deepEqual(writeRule({ status, updated_at: at }), { kind: "skip" }, status);
+});
+
+test("review c3: hundreds of links that spell one name: the second one ends the search", async () => {
+  const pad = "lorem ipsum ".repeat(125);
+  const html = `<h1>Jane Doe</h1>${Array.from({ length: 600 }, (_, i) => `<div><p>${pad}</p><h3>Jane Doe</h3>${x(`jane-doe-${i}`)}</div>`).join("")}`;
+  assert.ok(html.length > 900_000);
+  const people = Array.from({ length: 10 }, (_, i) => ({ key: `c${i}`, name: "Jane Doe" }));
+  const started = performance.now();
+  const { outcomes } = await lookupSite({ website: "https://fund.example/", people, fetchPage: site({ "/": HOME, "/team": html }).fetchPage });
+  const ms = performance.now() - started;
+  assert.ok(ms < 2000, `${Math.round(ms)} ms`);
+  for (const p of people) assert.equal(outcomes.get(p.key)?.status, "on_site_no_link");
 });

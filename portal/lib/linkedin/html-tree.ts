@@ -155,14 +155,3 @@ export function textOf(node: HtmlNode): string {
 }
 
 export const contains = (outer: HtmlNode, inner: HtmlNode) => inner.start >= outer.start && inner.start <= outer.end;
-
-/** Same tag and same classes: the cards of a grid, the names on them. */
-export function signature(node: HtmlNode): string {
-  let known = signatures.get(node);
-  if (known === undefined) {
-    known = `${node.tag}.${attr(node, "class").slice(0, 2000).split(/\s+/).filter(Boolean).sort().join(".")}`;
-    signatures.set(node, known);
-  }
-  return known;
-}
-const signatures = new WeakMap<HtmlNode, string>();
