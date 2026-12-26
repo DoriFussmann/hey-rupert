@@ -83,6 +83,10 @@ export async function sendMessage(accountId: string, userId: string, text: strin
   });
 }
 
+export async function listConnections(accountId: string) {
+  return asAdmin(() => unipile(paths.relations(accountId)));
+}
+
 export async function listChats(accountId: string) {
   return asAdmin(() => unipile(paths.chats(accountId)));
 }

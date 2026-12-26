@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import {
   findByUrl,
   listChats,
+  listConnections,
   listMessages,
   listSentRequests,
   openProfile,
@@ -150,6 +151,7 @@ export function LinkedInTrial({ accounts }: { accounts: ApiResult }) {
           <ConnectionRequest key={`request-${person?.id}`} accountId={accountId} person={person} />
           <PendingRequests accountId={accountId} />
           <Message key={`message-${person?.id}`} accountId={accountId} person={person} />
+          <RecentConnections accountId={accountId} />
           <Replies accountId={accountId} />
         </div>
       ) : (
@@ -380,6 +382,37 @@ function Message({ accountId, person }: { accountId: string; person: Person | nu
           <Outcome result={send.result} success={`Message sent to ${person.name}.`} />
         </div>
       )}
+    </Section>
+  );
+}
+
+function RecentConnections({ accountId }: { accountId: string }) {
+  const list = useCall();
+  const rows = list.result?.ok ? listOf(list.result.raw) : [];
+
+  return (
+    <Section title="Recent Connections">
+      <p className="text-body-sm text-muted">
+        The connections of this account, as Unipile lists them. A request someone accepted, or one you accepted, should appear here.
+      </p>
+      <button type="button" className={buttonClass} disabled={list.pending} onClick={() => list.call(() => listConnections(accountId))}>
+        {list.pending ? "Loading…" : "Load Connections"}
+      </button>
+      <Outcome result={list.result} success={`${rows.length} connections shown (first page only).`} />
+      <ul className="mt-sm space-y-xs text-body-sm">
+        {rows.map((r, i) => {
+          const user = asObject(r.user);
+          const name = asText(r.display_name) || asText(user.display_name) || asText(r.name) || asText(r.id);
+          const when = asText(r.connected_at) || asText(r.created_at);
+          return (
+            <li key={asText(r.id) || String(i)} className="border-t border-border pt-xs">
+              <span className="text-heading">{name || "Name not given"}</span>
+              {when ? ` · ${when}` : ""}
+              {r.headline ? <span className="block text-muted">{asText(r.headline)}</span> : null}
+            </li>
+          );
+        })}
+      </ul>
     </Section>
   );
 }

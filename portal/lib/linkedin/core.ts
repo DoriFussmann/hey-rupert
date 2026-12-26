@@ -37,7 +37,10 @@ export const paths = {
   userChat: (a: string, userId: string) => `${account(a)}/users/${segment(userId)}/chat`,
   startChat: (a: string) => `${account(a)}/inboxes/CLASSIC_PRIMARY/chats/send`,
   sendInChat: (a: string, chatId: string) => `${account(a)}/chats/${segment(chatId)}/messages/send`,
-  chats: (a: string) => `${account(a)}/chats?limit=20`,
+  // LinkedIn refuses the plain chat list (501): its chats are listed per inbox.
+  chats: (a: string) => `${account(a)}/inboxes/CLASSIC_PRIMARY/chats?limit=20`,
+  // Not confirmed in the docs: by analogy with "List Relations of a User".
+  relations: (a: string) => `${account(a)}/users/me/relations?limit=20`,
   messages: (a: string, chatId: string) => `${account(a)}/chats/${segment(chatId)}/messages?limit=20`,
 };
 
