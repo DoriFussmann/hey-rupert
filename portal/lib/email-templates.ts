@@ -386,7 +386,7 @@ const WELCOME_TEMPLATE: EmailTemplateDefinition = {
   group: "client",
   title: "Welcome Email (New Client)",
   trigger:
-    "Drafted when you add a client, and again from Welcome Email on the client page. Edit it there, then Send (from the portal's address; delivery, opens and clicks show in the client's email history and on the Sales Pipeline) or copy it and send it yourself. When you add more than one person, each gets it with their own name, link and login, and {team_note} says who can confirm.",
+    "Drafted when you add a client, and again from Welcome Email on the client page. Edit it there, then Send (from the portal's address; delivery, opens and clicks show in the client's email history and in the person's details under Prospects) or copy it and send it yourself. When you add more than one person, each gets it with their own name, link and login, and {team_note} says who can confirm.",
   subject: "Your Rupert Portal & Statement of Work",
   body: [
     "{greeting}",

@@ -230,3 +230,21 @@ export function groupByPerson(items: PipelineItem[]): Map<string, PipelineItem[]
   }
   return map;
 }
+
+// ---------------------------------------------------------------------------
+// Last interaction
+
+/**
+ * The latest of the moments we were in touch with a person (a call held, a
+ * note, an email, their own activity), as an ISO time, or null when none is
+ * known. Moments still ahead (a booked call) are not interactions yet.
+ */
+export function lastInteraction(moments: (string | null | undefined)[], nowMs: number = Date.now()): string | null {
+  let latest: number | null = null;
+  for (const moment of moments) {
+    const at = moment ? Date.parse(moment) : NaN;
+    if (Number.isNaN(at) || at > nowMs) continue;
+    if (latest === null || at > latest) latest = at;
+  }
+  return latest === null ? null : new Date(latest).toISOString();
+}

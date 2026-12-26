@@ -1,27 +1,33 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { activeNavGroup, adminNavGroups, isClientsPath, isDeskPath, navItemActive, navPathMatches, navSections } from "./nav.ts";
+import { activeNavGroup, adminNavGroups, adminNavLinks, isAdminMenuPath, isClientsPath, isDeskPath, isNotifyPath, isWarRoomPath, navItemActive, navPathMatches, navSections, NOTIFY_NAV_HREF, WAR_ROOM_NAV_HREF } from "./nav.ts";
 
 const group = (id: string) => adminNavGroups.find((item) => item.id === id)!;
 const item = (id: string, label: string) => group(id).items.find((entry) => entry.label === label)!;
 
-test("the admin nav has a Clients button, six groups, and keeps every page it had", () => {
+test("the top bar is five buttons; every other page is in the Admin menu, once", () => {
   assert.deepEqual(
     adminNavGroups.map((g) => g.label),
-    ["Activity", "Matching", "Emails", "Newsletter", "Agents", "Admin"],
+    ["Legal", "Newsletter", "Agents", "Emails", "Matching"],
   );
-  const paths = new Set(adminNavGroups.flatMap((g) => g.items.map((i) => i.href)));
-  assert.ok(!paths.has("/admin"), "Clients & Prospects is its own button, not in a menu");
+  assert.deepEqual(adminNavLinks.map((link) => link.label), ["Company Materials", "Call Guide"]);
+  assert.deepEqual(group("legal").items.map((entry) => entry.label), ["Statement of Work", "NDA", "Service Order", "Launch Confirmation"]);
+  const links = [...adminNavGroups.flatMap((g) => g.items), ...adminNavLinks];
+  const paths = new Set(links.map((i) => i.href));
+  // Clients, War Room, Desk and Notify & Nudge are buttons in the bar, not in the menu.
+  for (const href of ["/admin", "/admin/desk", WAR_ROOM_NAV_HREF, NOTIFY_NAV_HREF]) assert.ok(!paths.has(href), href);
+  const keys = links.map((i) => `${i.href}#${i.hash ?? ""}`);
+  assert.equal(new Set(keys).size, keys.length, "no link is listed twice");
   for (const href of [
     "/admin/nudge",
-    "/admin/war-room",
     "/admin/fund-database",
     "/admin/taxonomy",
     "/admin/matching",
-    "/admin/notifications",
+    "/admin/matching/new-engine",
     "/admin/forms/statement-of-work",
     "/admin/forms/service-order",
     "/admin/forms/nda",
+    "/admin/forms/launch-confirmation",
     "/admin/forms/emails",
     "/admin/forms/intake",
     "/admin/forms/materials",
@@ -34,13 +40,15 @@ test("the admin nav has a Clients button, six groups, and keeps every page it ha
   }
 });
 
-test("the current page opens its group and highlights its link", () => {
+test("the current page lights its button in the bar, and its sub-menu under Admin", () => {
   assert.equal(activeNavGroup("/admin"), null);
   assert.equal(activeNavGroup("/admin/clients/abc/setup"), null);
-  assert.equal(activeNavGroup("/admin/war-room/timeline"), "activity");
+  assert.equal(activeNavGroup("/admin/war-room/timeline"), null);
+  assert.equal(activeNavGroup("/admin/notifications"), null);
   assert.equal(activeNavGroup("/admin/matching"), "matching");
-  assert.equal(activeNavGroup("/admin/forms/nda"), "admin");
-  assert.equal(activeNavGroup("/admin/call-guide"), "admin");
+  assert.equal(activeNavGroup("/admin/forms/nda"), "legal");
+  assert.equal(activeNavGroup("/admin/forms/launch-confirmation"), "legal");
+  assert.equal(activeNavGroup("/admin/call-guide"), null);
   assert.equal(activeNavGroup("/admin/forms/emails"), "emails");
   assert.equal(activeNavGroup("/admin/nudge"), "emails");
   assert.equal(activeNavGroup("/admin/newsletter"), "newsletter");
@@ -52,6 +60,14 @@ test("the current page opens its group and highlights its link", () => {
   assert.ok(isClientsPath("/admin/prospects/x"));
   assert.ok(!isClientsPath("/admin/clients/x/desk"));
   assert.ok(!isClientsPath("/admin/war-room/timeline"));
+  assert.ok(isWarRoomPath("/admin/war-room"));
+  assert.ok(isWarRoomPath("/admin/war-room/timeline"));
+  assert.ok(!isWarRoomPath("/admin/notifications"));
+  assert.ok(isNotifyPath("/admin/notifications"));
+  // Nudge (the tool, under Emails) is not Notify & Nudge.
+  assert.ok(!isNotifyPath("/admin/nudge"));
+  for (const path of ["/admin/call-guide", "/admin/forms/materials", "/admin/forms/nda", "/admin/nudge", "/admin/fund-database/db", "/admin/newsletter/issues/abc"]) assert.ok(isAdminMenuPath(path), path);
+  for (const path of ["/admin", "/admin/desk", "/admin/war-room/replies", "/admin/notifications", "/admin/clients/abc"]) assert.ok(!isAdminMenuPath(path), path);
 });
 
 test("section links: the one in the hash is current, the first one when there is no hash", () => {
@@ -87,7 +103,7 @@ test("menus: Agents is split into the lists and the prompts by area, every link 
   assert.ok(found.length > 0 && found.every((section) => section.items.every((entry) => /narrative/i.test(entry.label) && /email/i.test(entry.label))));
   assert.deepEqual(navSections(agents, "zzzz"), []);
   // The other groups are one plain list.
-  assert.deepEqual(navSections(group("activity")).map((section) => [section.label, section.items.length]), [[null, 2]]);
+  assert.deepEqual(navSections(group("legal")).map((section) => [section.label, section.items.length]), [[null, 4]]);
 });
 
 test("the Desk has its own link: the inbox, a client's Desk and its items", () => {
@@ -121,7 +137,7 @@ test("Newsletter: an issue page opens the Newsletter group", () => {
 });
 
 test("Replies is a tab of the War Room, so its pages light the War Room link", () => {
-  assert.equal(activeNavGroup("/admin/war-room/replies"), "activity");
+  assert.ok(isWarRoomPath("/admin/war-room/replies"));
   assert.ok(navPathMatches("/admin/war-room/replies", "/admin/war-room"));
-  assert.ok(!group("activity").items.some((item) => item.href === "/admin/replies"));
+  assert.ok(!adminNavGroups.some((g) => g.items.some((entry) => entry.href === "/admin/replies")));
 });
