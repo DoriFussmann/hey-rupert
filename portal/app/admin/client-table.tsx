@@ -3,15 +3,13 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { ProgressBar } from "@/components/progress-bar";
 import { StagePill } from "@/components/stage-pill";
 import { ClientBadge } from "@/app/admin/client-badge";
 import { NudgeButton } from "@/app/admin/clients/[id]/nudge-button";
 import { panelTitle } from "@/app/admin/panel-title";
-import { nextActionText, nextTurn, overallProgress } from "@/lib/progress";
+import { nextActionText, nextTurn } from "@/lib/progress";
 import type { Client } from "@/lib/types";
 import { contactName } from "@/lib/match-only";
-import { PACKAGE_LABELS, packageOf } from "@/lib/package";
 import { isKickoffReady } from "@/lib/service-order";
 
 function clientName(client: Client) {
@@ -43,7 +41,7 @@ function matches(client: Client, needle: string) {
 
 /**
  * The clients on Clients & Prospects. Active Clients (Service Order signed and
- * Setup Fee paid) come first, in three parts: Rupert's Turn, Client's Turn and
+ * Setup Fee paid) come first, in parts: Live, Rupert's Turn, Client's Turn and
  * Matching Only. `children` (Follow Up Today and Prospects) come next. Clients
  * not signed or paid are in Prospects (`inPipeline`); any left over (a test
  * pilot) are listed as Not Signed Yet. Archived is folded away at the bottom.
@@ -52,11 +50,17 @@ export function ClientTable({
   clients,
   nudgeable = [],
   inPipeline = [],
+  paused = [],
+  actions,
   children,
 }: {
   clients: Client[];
   nudgeable?: string[];
   inPipeline?: string[];
+  /** Clients whose campaign is paused now: a live one reads Paused, not Live. */
+  paused?: string[];
+  /** Shown beside the search: Add Client. */
+  actions?: ReactNode;
   children?: ReactNode;
 }) {
   const [query, setQuery] = useState("");
@@ -83,6 +87,8 @@ export function ClientTable({
           active={groups.active}
           matchOnly={groups.matchOnly}
           searching={Boolean(needle)}
+          paused={paused}
+          actions={actions}
           search={
             <input
               className="w-56 rounded-md border border-border bg-background px-sm py-xs text-body-sm text-body outline-none focus:border-primary"
@@ -104,7 +110,7 @@ export function ClientTable({
             </h2>
             <p className="text-body-sm text-muted">Not signed or paid, and not in Prospects: test pilots.</p>
           </div>
-          <ClientRows clients={groups.prospects} nudgeable={nudgeable} />
+          <ClientRows clients={groups.prospects} nudgeable={nudgeable} paused={paused} />
         </section>
       ) : null}
       {groups.archived.length > 0 || (!needle && clients.length > 0) ? (
@@ -120,7 +126,7 @@ export function ClientTable({
             <span className="hidden text-body-sm text-muted group-open:inline">Hide</span>
           </summary>
           <div className="border-t border-border">
-            {groups.archived.length === 0 ? <p className="px-lg py-md text-body-sm text-muted">No archived clients.</p> : <ClientRows clients={groups.archived} />}
+            {groups.archived.length === 0 ? <p className="px-lg py-md text-body-sm text-muted">No archived clients.</p> : <ClientRows clients={groups.archived} paused={paused} />}
           </div>
         </details>
       ) : null}
@@ -128,8 +134,8 @@ export function ClientTable({
   );
 }
 
-/** Company, Client, Stage, Campaign (what is left). One set for every table here, so the columns line up down the page. */
-const COLUMN_WIDTHS = ["28%", "22%", "16%", undefined];
+/** Company, Client, Status (what is left). One set for every table here, so the columns line up down the page. */
+const COLUMN_WIDTHS = ["36%", "30%", undefined];
 const th = "px-lg py-sm font-medium";
 const td = "px-lg py-sm";
 
@@ -150,8 +156,7 @@ function ColumnHeads({ nudge }: { nudge?: boolean }) {
       <tr className="border-b border-border text-label uppercase tracking-label text-muted">
         <th className={th}>Company</th>
         <th className={th}>Client</th>
-        <th className={th}>Stage</th>
-        <th className={th}>Campaign</th>
+        <th className={th}>Status</th>
         {nudge ? <th className={th} aria-label="Nudge" /> : null}
       </tr>
     </thead>
@@ -159,37 +164,53 @@ function ColumnHeads({ nudge }: { nudge?: boolean }) {
 }
 
 /**
- * Active Clients: one table, so Rupert's Turn, Client's Turn and Matching Only
- * share their columns. Whose turn it is follows the same rule as the client
- * page's next step.
+ * Active Clients: one table, so its parts share their columns. Live clients
+ * come first and have no turn: their campaign is running (or paused). The
+ * others are split by whose move it is, by the same rule as the client page's
+ * next step. Matching Only is last.
  */
-function ActiveClients({ active, matchOnly, searching, search }: { active: Client[]; matchOnly: Client[]; searching: boolean; search: ReactNode }) {
+function ActiveClients({
+  active,
+  matchOnly,
+  searching,
+  paused,
+  search,
+  actions,
+}: {
+  active: Client[];
+  matchOnly: Client[];
+  searching: boolean;
+  paused: string[];
+  search: ReactNode;
+  actions?: ReactNode;
+}) {
+  const live = active.filter((c) => c.stage === "live");
+  const before = active.filter((c) => c.stage !== "live");
   const owner = (client: Client) => nextTurn(client).owner;
   const parts = [
-    { id: "rupert", label: "Rupert's Turn", clients: active.filter((c) => owner(c) === "admin"), empty: "Nothing on you here.", always: true },
-    { id: "client", label: "Client's Turn", clients: active.filter((c) => owner(c) === "client"), empty: "Nothing waiting on clients here.", always: true },
-    { id: "none", label: "Nothing Pending", clients: active.filter((c) => owner(c) === "none"), empty: "", always: false },
-    { id: "match", label: "Matching Only", clients: matchOnly, empty: "", always: false },
-  ]
-    // Rupert's Turn and Client's Turn always show, so an empty one reads as "nothing to do"; the others only when used.
-    .filter((part) => part.always || part.clients.length > 0);
+    { id: "live", label: "Live", clients: live },
+    { id: "rupert", label: "Rupert's Turn", clients: before.filter((c) => owner(c) === "admin") },
+    { id: "client", label: "Client's Turn", clients: before.filter((c) => owner(c) === "client") },
+    { id: "none", label: "Nothing Pending", clients: before.filter((c) => owner(c) === "none") },
+    { id: "match", label: "Matching Only", clients: matchOnly },
+  ].filter((part) => part.clients.length > 0);
 
   return (
     <section className="rounded-card border border-border bg-surface">
       <div className="flex flex-wrap items-center justify-between gap-sm border-b border-border px-lg py-sm">
-        <div className="flex flex-wrap items-baseline gap-x-md">
-          <h2 className={panelTitle}>
-            Active Clients <span className="text-muted">({active.length})</span>
-          </h2>
-          <p className="text-body-sm text-muted">Service Order signed and Setup Fee paid.</p>
+        <h2 className={panelTitle}>
+          Active Clients <span className="text-muted">({active.length})</span>
+        </h2>
+        <div className="flex flex-wrap items-center gap-sm">
+          {search}
+          {actions}
         </div>
-        {search}
       </div>
-      {active.length === 0 && matchOnly.length === 0 ? (
+      {parts.length === 0 ? (
         <p className="px-lg py-md text-body-sm text-muted">{searching ? "No clients match your search." : "No active clients yet."}</p>
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[820px] table-fixed text-left text-body-sm">
+          <table className="w-full min-w-[640px] table-fixed text-left text-body-sm">
             <Columns />
             <ColumnHeads />
             {parts.map((part) => (
@@ -199,15 +220,9 @@ function ActiveClients({ active, matchOnly, searching, search }: { active: Clien
                     {part.label} <span className="font-normal text-muted">({part.clients.length})</span>
                   </th>
                 </tr>
-                {part.clients.length === 0 ? (
-                  <tr className="border-b border-border">
-                    <td colSpan={COLUMN_WIDTHS.length} className={`${td} text-muted`}>
-                      {part.empty}
-                    </td>
-                  </tr>
-                ) : (
-                  part.clients.map((client) => <ClientRow key={client.id} client={client} />)
-                )}
+                {part.clients.map((client) => (
+                  <ClientRow key={client.id} client={client} paused={paused} />
+                ))}
               </tbody>
             ))}
           </table>
@@ -218,15 +233,15 @@ function ActiveClients({ active, matchOnly, searching, search }: { active: Clien
 }
 
 /** A table of clients outside Active Clients, with the same columns. */
-function ClientRows({ clients, nudgeable }: { clients: Client[]; /** These rows get a Nudge button. */ nudgeable?: string[] }) {
+function ClientRows({ clients, nudgeable, paused }: { clients: Client[]; /** These rows get a Nudge button. */ nudgeable?: string[]; paused: string[] }) {
   return (
     <div className="overflow-x-auto">
-      <table className="w-full min-w-[820px] table-fixed text-left text-body-sm">
+      <table className="w-full min-w-[640px] table-fixed text-left text-body-sm">
         <Columns nudge={Boolean(nudgeable)} />
         <ColumnHeads nudge={Boolean(nudgeable)} />
         <tbody>
           {clients.map((client) => (
-            <ClientRow key={client.id} client={client} nudgeable={nudgeable} />
+            <ClientRow key={client.id} client={client} nudgeable={nudgeable} paused={paused} />
           ))}
         </tbody>
       </table>
@@ -234,33 +249,26 @@ function ClientRows({ clients, nudgeable }: { clients: Client[]; /** These rows 
   );
 }
 
+const pill = "inline-flex whitespace-nowrap rounded-full px-sm py-xs text-body-sm";
+
 /**
- * Where a client's campaign stands. A live client is running its campaign:
- * there are no steps to count and no next action to name. Before Live, the
- * steps done and the next one are what matters.
+ * One word for where a client stands. A live client is Live, or Paused while
+ * its campaign is paused. Before Live it is the stage, with the next step in
+ * the hover text. A Matching Only client has no steps.
  */
-function Campaign({ client }: { client: Client }) {
-  if (client.is_match_only) return <span className="text-muted">Matching only</span>;
+function Status({ client, paused }: { client: Client; paused: boolean }) {
+  if (client.is_match_only) return <span className="text-muted">–</span>;
   if (client.stage === "live") {
-    return (
-      <span className="text-heading">
-        Live campaign <span className="text-muted">· {PACKAGE_LABELS[packageOf(client)]}</span>
-      </span>
-    );
+    return paused ? <span className={`${pill} bg-warning/10 text-warning`}>Paused</span> : <span className={`${pill} bg-success/10 text-success`}>Live</span>;
   }
-  const progress = overallProgress(client);
-  const next = nextActionText(client);
   return (
-    <span className="flex items-center gap-sm" title={`${progress.complete} of ${progress.total} complete. ${next}`}>
-      <ProgressBar value={progress.complete} max={progress.total} className="w-20 shrink-0" />
-      <span className="truncate text-muted">
-        {progress.complete} of {progress.total} · {next}
-      </span>
+    <span title={nextActionText(client)}>
+      <StagePill stage={client.stage} />
     </span>
   );
 }
 
-function ClientRow({ client, nudgeable }: { client: Client; nudgeable?: string[] }) {
+function ClientRow({ client, nudgeable, paused }: { client: Client; nudgeable?: string[]; paused: string[] }) {
   const router = useRouter();
   const href = `/admin/clients/${client.id}`;
   const person = clientName(client);
@@ -279,10 +287,7 @@ function ClientRow({ client, nudgeable }: { client: Client; nudgeable?: string[]
       </td>
       <td className={`${td} truncate text-secondary`}>{person || <span className="text-muted">–</span>}</td>
       <td className={td}>
-        <StagePill stage={client.stage} />
-      </td>
-      <td className={td}>
-        <Campaign client={client} />
+        <Status client={client} paused={paused.includes(client.id)} />
       </td>
       {nudgeable ? (
         <td className={`${td} text-right`} onClick={(event) => event.stopPropagation()}>

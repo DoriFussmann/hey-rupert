@@ -1,6 +1,5 @@
 import { speedLog } from "@/lib/speed-log";
 import { EmptyState } from "@/components/empty-state";
-import { PageHeader } from "@/components/page-header";
 import { AddClientButton } from "@/app/admin/add-client-panel";
 import { ClientTable } from "@/app/admin/client-table";
 import { Pipeline, pipelineClients } from "@/app/admin/pipeline";
@@ -46,22 +45,27 @@ async function loadNudgeable(): Promise<string[]> {
     .map((client) => client.id);
 }
 
+/** Clients whose campaign Rupert has paused (or the client stopped). A holiday pause lifts by itself and isn't counted. */
+async function loadPaused(): Promise<string[]> {
+  if (!isServiceRoleConfigured()) return [];
+  const { data, error } = await createServiceClient().from("outreach_campaigns").select("client_id").not("paused_at", "is", null);
+  if (error) return [];
+  return (data ?? []).map((row) => String(row.client_id));
+}
+
 export default async function AdminClientsPage() {
   const started = Date.now();
-  const [clients, prospects, nudgeable, pipeline, estimates] = await Promise.all([listClients(), loadProspects(), loadNudgeable(), loadItems(), loadConversionEstimates()]);
+  const [clients, prospects, nudgeable, pipeline, estimates, paused] = await Promise.all([listClients(), loadProspects(), loadNudgeable(), loadItems(), loadConversionEstimates(), loadPaused()]);
   const inPipeline = pipelineClients(clients).map((client) => client.id);
   // After the clients: only the people with the onboarding link are asked about.
   const welcome = isServiceRoleConfigured() ? welcomeLines(await loadWelcomeLog(createServiceClient(), inPipeline)) : {};
   speedLog("admin/clients-list", started);
+  const addClient = <AddClientButton choices={prospectChoices(prospects.prospects, Date.now())} />;
 
   return (
     <>
-      <PageHeader
-        title="Clients & Prospects"
-        description="Active clients first, then every prospect, with those to follow up with on top."
-        actions={<AddClientButton choices={prospectChoices(prospects.prospects, Date.now())} />}
-      />
-      <ClientTable clients={clients} nudgeable={nudgeable} inPipeline={inPipeline}>
+      <h1 className="sr-only">Clients</h1>
+      <ClientTable clients={clients} nudgeable={nudgeable} inPipeline={inPipeline} paused={paused} actions={addClient}>
         <Pipeline
           prospects={prospects.prospects}
           clients={clients}
@@ -83,7 +87,12 @@ export default async function AdminClientsPage() {
           error={estimates.error}
         />
       </ClientTable>
-      {clients.length === 0 ? <EmptyState title="No Clients Yet" description="New clients will appear here once they are added." /> : null}
+      {clients.length === 0 ? (
+        <>
+          <div className="mt-lg flex justify-end">{addClient}</div>
+          <EmptyState title="No Clients Yet" description="New clients will appear here once they are added." />
+        </>
+      ) : null}
     </>
   );
 }

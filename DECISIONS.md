@@ -802,3 +802,7 @@ The entry above was a misread. CEO: remove the filter; "action is the proof". A 
 - **Decided (CEO):** one table. Replaces the 15 Dec decision of a separate reminders panel.
 - **Decided (Claude):** follow-ups due are sorted to the top and counted in the header, so the reminder isn't lost; a Follow Up column opens the form in one click; the "+1 Week" row button is dropped to keep the line short.
 
+## 2026-12-25 · Active Clients: Live part, one Status column
+- **Decided (CEO):** no page title or description on Clients; no hint under Active Clients; live clients have no turn; one Status column instead of Stage and Campaign; a live client's status is Live, or Paused while paused. This answers the open question of the entry above (live clients have no turn).
+- **Decided (Claude):** live clients get their own part, "Live", first; parts with no clients are hidden (Rupert's Turn and Client's Turn used to show when empty). Paused means Rupert's pause or the client's stop, not a one-day holiday pause. A client not live yet shows its stage, with the next step on hover; the progress count is gone with the Campaign column. Add Client moved into the Active Clients header.
+
