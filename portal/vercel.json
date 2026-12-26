@@ -22,6 +22,10 @@
       "schedule": "0 1 * * *"
     },
     {
+      "path": "/api/cron/linkedin-lookup",
+      "schedule": "0 2 * * *"
+    },
+    {
       "path": "/api/cron/inbox-check",
       "schedule": "30 12 * * *"
     },

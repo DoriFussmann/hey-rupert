@@ -27,6 +27,7 @@ export const SCHEDULED_JOBS: JobSchedule[] = [
   { job: "reminders", label: "Client reminders", at: "16:00", days: DAILY, when: "daily 16:00 UTC" },
   { job: "reply-reminder", label: "Replies-waiting reminder", at: "23:00", days: DAILY, when: "daily 23:00 UTC" },
   { job: "reply-digest", label: "Client reply emails", at: "01:00", days: DAILY, when: "daily 01:00 UTC" },
+  { job: "linkedin-lookup", label: "LinkedIn lookup", at: "02:00", days: DAILY, when: "daily 02:00 UTC" },
 ];
 
 /** A run past its schedule by more than this, with no run since: "didn't run". */

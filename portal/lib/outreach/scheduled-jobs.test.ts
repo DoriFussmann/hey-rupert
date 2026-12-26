@@ -18,6 +18,7 @@ test("the expected jobs and their schedules (CEO, 2026-12-11)", () => {
       ["reminders", "16:00", "0123456"],
       ["reply-reminder", "23:00", "0123456"],
       ["reply-digest", "01:00", "0123456"],
+      ["linkedin-lookup", "02:00", "0123456"],
     ],
   );
   assert.equal(job("holidays").label, "Send Day Guard");

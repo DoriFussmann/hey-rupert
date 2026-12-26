@@ -8,6 +8,8 @@ import { ClientForm } from "@/app/admin/clients/[id]/client-form";
 import { ClientActions } from "@/app/admin/clients/[id]/client-actions";
 import { ResetPasswordSection } from "@/app/admin/clients/[id]/reset-password";
 import { ClientPackageSelect } from "@/app/admin/clients/[id]/package-select";
+import { LinkedinLookup } from "@/app/admin/clients/[id]/linkedin-lookup";
+import { loadLookupSummary } from "@/lib/linkedin/lookup-server";
 import { ClientStageSelect } from "@/app/admin/clients/[id]/stage-select";
 import { GenerateStatementOfWork } from "@/app/admin/clients/[id]/generate-sow";
 import { GenerateServiceOrder } from "@/app/admin/clients/[id]/generate-service-order";
@@ -213,6 +215,8 @@ export default async function ClientDetailPage({
       listReplyRows(clientId),
     ]);
   };
+  // Signal+ only: nothing is read for any other client.
+  const lookupRead = service && packageOf(client) === "signal_plus" ? early(loadLookupSummary(service, clientId)) : null;
   const setupReads = isSetupOpen(client.stage) ? early(startSetupReads()) : null;
 
   const [sends, serviceOrderSends, ndaSends, access, interview, intake, emailPanel, matchProfile, feedback, viewerList] =
@@ -233,6 +237,7 @@ export default async function ClientDetailPage({
   const turn = nextTurn(client);
 
   const [materialLinks, setupFileLinks, materialFields, nudgeLoaded, auditLoaded, factUpdates, deskItems] = await secondReads;
+  const lookup = lookupRead ? await lookupRead : null;
   const nudgeDetail = nudgeLoaded?.ok ? nudgeLoaded.detail : null;
   speedLog("admin/client", started, { client: clientRead });
   const claudeReady = isClaudeConfigured();
@@ -617,6 +622,7 @@ export default async function ClientDetailPage({
           </div>
         }
       />
+      {lookup ? <LinkedinLookup clientId={client.id} summary={lookup.ok ? lookup.value : null} loadError={lookup.ok ? null : lookup.error} /> : null}
       <ClientFlow steps={flowSteps} initial={initialStep}>
         {/* A test pilot: Rupert takes the client's steps from here. */}
         {client.is_test_pilot ? (
