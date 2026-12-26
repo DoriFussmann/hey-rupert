@@ -182,7 +182,12 @@ function AdminMenu({ pathname, hash, onPick }: { pathname: string; hash: string;
         if (event.pointerType !== "mouse") return;
         hovering.current = false;
         hold();
-        timer.current = setTimeout(hide, CLOSE_DELAY_MS);
+        timer.current = setTimeout(() => {
+          // Someone typing in the Agents search keeps the menu, wherever the pointer drifts.
+          const focused = document.activeElement;
+          if (focused instanceof HTMLInputElement && box.current?.contains(focused)) return;
+          hide();
+        }, CLOSE_DELAY_MS);
       }}
     >
       <button
@@ -199,7 +204,7 @@ function AdminMenu({ pathname, hash, onPick }: { pathname: string; hash: string;
       {open ? (
         // The padding keeps the pointer inside on its way from the button to the menu.
         <div id="admin-nav-menu" className="absolute left-md right-md top-full z-40 pt-xs lg:left-0 lg:right-auto">
-          <div className="flex flex-col rounded-card border border-border bg-surface shadow-[0_8px_24px_rgba(0,0,0,0.08)] lg:flex-row">
+          <div className="flex max-h-[calc(100dvh-8rem)] flex-col overflow-y-auto rounded-card border border-border bg-surface shadow-[0_8px_24px_rgba(0,0,0,0.08)] lg:max-h-none lg:flex-row lg:overflow-visible">
             <ul className="flex shrink-0 flex-col p-sm lg:w-52">
               {adminNavGroups.map((group) => {
                 const expanded = sub === group.id;
@@ -212,7 +217,6 @@ function AdminMenu({ pathname, hash, onPick }: { pathname: string; hash: string;
                       onPointerEnter={(event) => {
                         if (event.pointerType === "mouse") setSub(group.id);
                       }}
-                      onFocus={() => setSub(group.id)}
                       onClick={() => setSub(group.id)}
                       className={`${menuItem} ${current === group.id ? "text-primary" : expanded ? "text-heading" : "text-secondary hover:text-heading"} ${expanded ? "bg-background" : "hover:bg-background"}`}
                     >
@@ -231,9 +235,6 @@ function AdminMenu({ pathname, hash, onPick }: { pathname: string; hash: string;
                       prefetch={false}
                       href={item.href}
                       aria-current={active ? "page" : undefined}
-                      onPointerEnter={(event) => {
-                        if (event.pointerType === "mouse") setSub(null);
-                      }}
                       onClick={() => pick("")}
                       className={`${menuItem} ${linkTone(active)}`}
                     >

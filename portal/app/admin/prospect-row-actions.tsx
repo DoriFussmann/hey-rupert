@@ -37,6 +37,9 @@ function toLocalInput(iso: string | null) {
 
 const EDITABLE_STATUSES = PROSPECT_STATUSES.filter((s) => s !== "converted");
 
+/** True when another window (Chance, Nudge) is open over this one: Escape is for the one on top. */
+const coveredByAnother = () => typeof document !== "undefined" && document.querySelectorAll('[role="dialog"]').length > 1;
+
 const dialog = "animate-slide-in max-h-[85vh] w-full overflow-auto rounded-card border border-border bg-surface px-lg py-md text-left shadow-lg";
 
 /**
@@ -80,7 +83,7 @@ export function ProspectRow({ prospect, details, children }: { prospect: RowPros
   useEffect(() => {
     if (!mode) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") close();
+      if (e.key === "Escape" && !coveredByAnother()) close();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -329,7 +332,7 @@ export function ClientRow({ who, details, actions, children }: { who: string; de
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key === "Escape" && !coveredByAnother()) setOpen(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);

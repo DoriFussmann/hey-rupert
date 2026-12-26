@@ -87,6 +87,12 @@ function interactionDay(iso: string | null, today: string) {
   return dayIn(ADMIN_TIME_ZONE, date.getTime()).slice(0, 4) === today.slice(0, 4) ? shortDay.format(date) : longDay.format(date);
 }
 
+/** Entries a person made: the app's own follow-ups and the backfill say nothing about when we were in touch. */
+const madeByAPerson = (items: PipelineItem[]) => items.filter((item) => item.createdBy !== "app" && item.createdBy !== "migration").map((item) => item.createdAt);
+
+/** The stage as the table shows it: short, so what needs attention fits beside it. */
+const TABLE_STAGE: Record<PipelineStage, string> = { ...STAGE_LABEL, link_sent: "Link Sent" };
+
 const firstText = (...values: (string | null | undefined)[]) => values.map((value) => value?.trim()).find(Boolean) ?? null;
 
 /** Everyone we were in touch with who isn't a client: the open pipeline, and those archived or not a fit. */
@@ -125,7 +131,7 @@ function buildRows(
       note,
       comment: firstText(note, view.nextStep, p.outcome_notes, p.potential_note),
       lastOn: interactionDay(
-        lastInteraction([p.created_at, p.nextCall?.booked_at, last?.booked_at, hadCall ? last?.start_time : null, p.follow_up_sent_at, p.outcome_at, ...mine.map((item) => item.createdAt)], now),
+        lastInteraction([p.created_at, p.nextCall?.booked_at, last?.booked_at, hadCall ? last?.start_time : null, p.follow_up_sent_at, p.outcome_at, ...madeByAPerson(mine)], now),
         today,
       ),
       closed: inPipeline ? null : p.archived_at ? `Archived · ${STATUS_LABEL[p.status] ?? p.status}` : STATUS_LABEL[p.status] ?? p.status,
@@ -155,7 +161,7 @@ function buildRows(
       source: null,
       note,
       comment: firstText(note, view.nextStep, nextActionText(client)),
-      lastOn: interactionDay(lastInteraction([client.created_at, client.last_activity_at, ...sent.map((line) => line.at), ...mine.map((item) => item.createdAt)], now), today),
+      lastOn: interactionDay(lastInteraction([client.created_at, client.last_activity_at, ...sent.map((line) => line.at), ...madeByAPerson(mine)], now), today),
       closed: null,
       callAt: 0,
       client,
@@ -170,7 +176,7 @@ function buildRows(
 const th = "whitespace-nowrap px-lg py-sm font-medium";
 const td = "truncate px-lg py-sm";
 /** Name, Company, Stage, Last Interaction, Comment (what is left), Actions. The same in every table of the panel, so the columns line up. */
-const COLUMN_WIDTHS = ["17%", "17%", "16%", "13%", undefined, "208px"];
+const COLUMN_WIDTHS = ["16%", "16%", "21%", "12%", undefined, "208px"];
 const openLink = "rounded-md border border-border bg-surface px-sm py-xs text-body-sm text-secondary no-underline transition-colors duration-hover hover:text-heading";
 
 function Columns() {
@@ -335,7 +341,11 @@ function Details({ row }: { row: Row }) {
 
 /** One person on one line. Clicking the row opens the details. */
 function PersonRow({ row }: { row: Row }) {
-  const attention = !row.closed && needsAttention(row.state);
+  const stage = row.closed ?? TABLE_STAGE[row.stage];
+  const bounced = row.welcome.some((line) => line.state === "bounced");
+  // What needs attention, most serious first; otherwise the day of a call still ahead.
+  const flag = row.closed ? null : bounced ? "Welcome email bounced" : row.state.kind === "due" ? "Due" : row.state.kind === "missing" ? "No next step" : null;
+  const extra = !row.closed && row.callAt ? shortDay.format(new Date(row.callAt)) : null;
   const cells = (
     <>
       <td className={`${td} text-primary`} title={row.name}>
@@ -344,9 +354,9 @@ function PersonRow({ row }: { row: Row }) {
       <td className={`${td} text-secondary`} title={row.company ?? undefined}>
         {row.company || <span className="text-muted">–</span>}
       </td>
-      <td className={`${td} ${row.closed ? "text-muted" : "text-secondary"}`} title={attention ? `${STAGE_LABEL[row.stage]}: ${row.state.kind === "due" ? `follow-up due ${row.state.text}` : "no next step"}` : undefined}>
-        {row.closed ?? STAGE_LABEL[row.stage]}
-        {attention ? <span className="ml-xs text-warning">{row.state.kind === "due" ? "· Due" : "· No next step"}</span> : null}
+      <td className={`${td} ${row.closed ? "text-muted" : "text-secondary"}`} title={[stage, flag ?? extra].filter(Boolean).join(" · ")}>
+        {stage}
+        {flag ? <span className={`ml-xs ${bounced ? "text-error" : "text-warning"}`}>· {flag}</span> : extra ? <span className="ml-xs text-muted">· {extra}</span> : null}
       </td>
       <td className={`${td} text-secondary`}>{row.lastOn ?? <span className="text-muted">–</span>}</td>
       <td className={`${td} text-muted`} title={row.comment ?? undefined}>
