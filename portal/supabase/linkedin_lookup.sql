@@ -17,15 +17,19 @@ create table if not exists public.linkedin_lookups (
   contact_name text not null default '',
   -- The Funds Database record the URL was already held on (source 'held'); no foreign key.
   fdb_contact_id text,
+  -- Theirs: the address or its label spells their name, the Funds Database held it, or an admin said so.
   linkedin_url text,
+  -- Not known to be theirs: waiting for an admin (needs_review), or turned down by one (rejected).
+  candidate_url text,
   status text not null check (status in (
     'found',                   -- linkedin_url is set
+    'needs_review',            -- candidate_url stands by their name but doesn't spell it; an admin decides
     'on_site_no_link',         -- named on the fund's site, with no link that is surely theirs
     'not_on_team_page',        -- the site was read and doesn't name them
     'site_unreadable',         -- the site, its team page or their own page couldn't be read
     'no_website',              -- no website of the fund's own on record
     'pending_account_search',  -- for the later search through the client's own LinkedIn account
-    'rejected',                -- an admin said the profile found isn't theirs (kept in note); never retried by itself
+    'rejected',                -- an admin said the profile found isn't theirs (kept in candidate_url); never retried by itself
     'error'
   )),
   source text check (source in ('held', 'fund_website', 'account_search')),
@@ -39,11 +43,15 @@ create table if not exists public.linkedin_lookups (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   unique (client_id, firm_id, person_key),
-  constraint linkedin_lookups_found_has_url check ((status = 'found') = (linkedin_url is not null))
+  constraint linkedin_lookups_found_has_url check ((status = 'found') = (linkedin_url is not null)),
+  constraint linkedin_lookups_candidate_status check (
+    (candidate_url is null and status <> 'needs_review')
+    or (candidate_url is not null and status in ('needs_review', 'rejected'))
+  )
 );
 
 -- No policies on purpose: only the service role (admin pages and jobs) reads or writes.
 alter table public.linkedin_lookups enable row level security;
 
--- Rollback:
+-- Rollback (removes the table with everything looked up, confirmed and turned down; nothing else refers to it):
 -- drop table if exists public.linkedin_lookups;

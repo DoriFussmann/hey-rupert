@@ -26,6 +26,7 @@ const CLOSES: Record<string, string[]> = { li: ["li"], p: ["p"], tr: ["tr", "td"
 const BOUNDARY = new Set(["ul", "ol", "table", "dl", "div", "section", "article", "main", "body", "select"]);
 const MAX_DEPTH = 250;
 const MAX_NODES = 120_000;
+const MAX_TAG = 64_000;
 
 /** Where the tag that opens at `from` ends: the first ">" outside quotes. -1 when it never does. */
 function tagEnd(html: string, from: number): number {
@@ -97,7 +98,8 @@ export function parseHtml(html: string): HtmlNode {
       if (at > 0) while (stack.length > at) pop();
       continue;
     }
-    const raw = html.slice(lt, gt + 1);
+    // An attribute can be megabytes long and is read more than once: a tag's start is enough.
+    const raw = html.slice(lt, Math.min(gt + 1, lt + MAX_TAG));
     if (OPAQUE.has(tag)) {
       const close = neverClosed.has(tag) ? -1 : lower.indexOf(`</${tag}`, i);
       if (close === -1) {
@@ -155,4 +157,12 @@ export function textOf(node: HtmlNode): string {
 export const contains = (outer: HtmlNode, inner: HtmlNode) => inner.start >= outer.start && inner.start <= outer.end;
 
 /** Same tag and same classes: the cards of a grid, the names on them. */
-export const signature = (node: HtmlNode) => `${node.tag}.${attr(node, "class").split(/\s+/).filter(Boolean).sort().join(".")}`;
+export function signature(node: HtmlNode): string {
+  let known = signatures.get(node);
+  if (known === undefined) {
+    known = `${node.tag}.${attr(node, "class").slice(0, 2000).split(/\s+/).filter(Boolean).sort().join(".")}`;
+    signatures.set(node, known);
+  }
+  return known;
+}
+const signatures = new WeakMap<HtmlNode, string>();

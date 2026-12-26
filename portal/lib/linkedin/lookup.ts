@@ -1,9 +1,10 @@
 // LinkedIn lookup, the pure part: from a fund's own web pages, the LinkedIn profile of a contact.
 //
-// The rule: a link is taken only when the page puts it next to that person's name (the same card,
-// row or list item, or the person's own page). A URL is never guessed or built from a name, and
-// whenever a page leaves room for doubt the answer is "no link": a miss costs one contact, a wrong
-// profile means writing to a stranger.
+// The rule, in two tiers. FOUND, by itself: only when the address or the link's own label spells the
+// person's first and last name, the page puts it by their name, and nobody else of that name is
+// anywhere on the pages read. NEEDS REVIEW: a link that only its place on the page ties to the person
+// (their card, their own page); an admin decides. A URL is never guessed or built from a name, and
+// doubt never ends in "found": a miss costs one contact, a wrong profile means writing to a stranger.
 //
 // No network and no database here: lookup-server.ts brings both. Tested in lookup.test.ts.
 
@@ -79,7 +80,8 @@ export function sameFirstName(a: string, b: string): boolean {
   return a === b || NICKNAMES.some(([full, ...short]) => (a === full && short.includes(b)) || (b === full && short.includes(a)));
 }
 
-export type NameParts = { first: string; middle: string[]; initials: string[]; last: string };
+export type NameParts = { first: string; middle: string[]; initials: string[]; last: string; /** "jr", "sr", "ii"…; "" when not written. */ generation: string };
+const GENERATIONS = new Set(["jr", "sr", "ii", "iii", "iv"]);
 
 /** First, middles and last of a written name; null when it hasn't both a first and a last name. */
 export function nameParts(name: string): NameParts | null {
@@ -93,7 +95,11 @@ export function nameParts(name: string): NameParts | null {
     .filter(Boolean);
   while (words.length && HONORIFICS.has(words[0])) words = words.slice(1);
   // Never down to fewer than two words: "Yo-Yo Ma" keeps its last name.
-  while (words.length > 2 && SUFFIXES.has(words[words.length - 1])) words = words.slice(0, -1);
+  let generation = "";
+  while (words.length > 2 && SUFFIXES.has(words[words.length - 1])) {
+    if (GENERATIONS.has(words[words.length - 1])) generation = words[words.length - 1];
+    words = words.slice(0, -1);
+  }
   if (words.length < 2) return null;
   const first = words[0];
   const particle = words.findIndex((w, i) => i > 0 && i < words.length - 1 && PARTICLES.has(w));
@@ -101,14 +107,14 @@ export function nameParts(name: string): NameParts | null {
   const last = words.slice(cut).join("");
   const between = words.slice(1, cut);
   if (first.length < 2 || last.length < 2) return null;
-  return { first, middle: between.filter((w) => w.length > 1), initials: between.map((w) => w[0]), last };
+  return { first, middle: between.filter((w) => w.length > 1), initials: between.map((w) => w[0]), last, generation };
 }
 
 /** Whether two written names are the same person's. In doubt: no. */
 export function sameName(a: string, b: string): boolean {
   const x = nameParts(a);
   const y = nameParts(b);
-  if (!x || !y) return false;
+  if (!x || !y || (x.generation && y.generation && x.generation !== y.generation)) return false;
   const squeezed = (p: NameParts) => p.first + p.middle.join("") + p.last;
   if (squeezed(x) === squeezed(y) && (!x.initials.length || !y.initials.length || x.initials[0] === y.initials[0])) return true;
   if (x.last !== y.last || !sameFirstName(x.first, y.first)) return false;
@@ -148,7 +154,8 @@ const OWN_HEADINGS = new Set("about me bio biography profile connect contact fol
 /** The part of a piece of text that could be the name: "Jane Doe, CFA | Partner" → "Jane Doe". */
 const leading = (text: string) => text.split(/\s*[,|•·–—(/:]\s*|\s+-\s+/)[0].trim();
 
-const wordsOf = (text: string) => fold(text).replace(/\S+@\S+|https?:\S+/g, " ").replace(/'s\b/g, " ").split(NOT_LETTERS).filter(Boolean);
+/** The words of a short text; of a long one, its beginning is enough. */
+const wordsOf = (text: string) => fold(text.slice(0, 400)).replace(/\S+@\S+|https?:\S+/g, " ").replace(/'s\b/g, " ").split(NOT_LETTERS).filter(Boolean);
 
 /** A title, a place, a menu word or a contact detail: a text that surely names nobody. */
 function namesNobody(text: string): boolean {
@@ -183,7 +190,7 @@ export function textNames(text: string, name: string): boolean {
 }
 
 /**
- * What a slug says about whose profile it is. "names": first and last name are in it. "other": it
+ * What a slug says about whose profile it is. "names": it spells first and last name. "other": it
  * plainly spells another name. "open": it doesn't say ("jd83", a member id, only one of the names).
  */
 export function slugSays(url: string, name: string): "names" | "other" | "open" {
@@ -195,24 +202,22 @@ export function slugSays(url: string, name: string): "names" | "other" | "open" 
     // Read as it is.
   }
   if (!person || /^ACo/.test(slug)) return "open";
-  const otherMiddle = (middle: string) => Boolean(middle && person.initials.length && middle[0] !== person.initials[0]);
   const raw = fold(slug).split(NOT_LETTERS_OR_DIGITS).filter(Boolean);
-  const words = raw
-    .map((w, i) => (/\d/.test(w) ? (NUMBERED.test(w) && !(i === raw.length - 1 && raw.length > 2) ? w.replace(/\d+$/, "") : "") : w))
-    .filter((w) => w && !SUFFIXES.has(w));
+  const generation = raw.find((w) => GENERATIONS.has(w)) ?? "";
+  if (generation && person.generation && generation !== person.generation) return "other";
+  const words = slugWords(raw);
   if (!words.length) return "open";
-  const forms = [person.first, ...NICKNAMES.flatMap((g) => g).filter((n) => sameFirstName(n, person.first))];
+  const forms = firstNameForms(person.first);
+  // Any initial that isn't theirs, wherever it stands: "john-b-smith", "b-john-smith", "john-smith-b".
+  if (person.initials.length && words.length > 1 && words.some((w) => w.length === 1 && w !== person.first[0] && !person.initials.includes(w))) return "other";
   const whole = words.join("");
-  if (forms.some((f) => whole === f + person.last || whole === person.last + f)) return "names";
-  // "john-b-smith", "johnbsmith" and "john-brian-smith" are not John A. Smith.
-  const middle = forms.map((f) => (whole.startsWith(f) && whole.indexOf(person.last, f.length) > f.length ? whole.slice(f.length, whole.indexOf(person.last, f.length)) : "")).sort((a, b) => a.length - b.length).find(Boolean) ?? "";
-  if (otherMiddle(middle)) return "other";
-  // The initial after the last name: "john-smith-b".
-  if (words.length > 1 && words[words.length - 1].length === 1 && words[words.length - 1] !== person.first[0] && otherMiddle(words[words.length - 1])) return "other";
-  const isFirst = (w: string) => forms.includes(w);
-  // The last name as whole words: "van-der-berg" and "smith-jones" too, never the end of a longer one ("mcdoe").
-  const hasLast = words.some((_, i) => words.slice(i).some((__, n) => words.slice(i, i + n + 1).join("") === person.last));
-  if (words.some(isFirst) && hasLast) return "names";
+  // "johnbsmith" and "john-brian-smith" are not John A. Smith.
+  const form = [...forms].sort((a, b) => b.length - a.length).find((f) => whole.startsWith(f));
+  if (form && person.initials.length) {
+    const at = whole.indexOf(person.last, form.length);
+    if (at > form.length && whole[form.length] !== person.initials[0]) return "other";
+  }
+  if (spells(words, person, forms)) return generation && !person.generation ? "open" : "names";
   // One word that ends in the last name: what stands before it must fit ("jdoe", not "mdoe").
   if (words.length === 1) {
     if (!whole.endsWith(person.last) || whole === person.last) return "open";
@@ -221,13 +226,112 @@ export function slugSays(url: string, name: string): "names" | "other" | "open" 
     return person.first.startsWith(before) || initials.startsWith(before) || forms.some((f) => before.startsWith(f)) ? "open" : "other";
   }
   const longer = words.filter((w) => w.length >= 3);
+  const isFirst = (w: string) => forms.includes(w);
   if (words.includes(person.last)) {
     const rest = words.filter((w) => w !== person.last);
-    const fits = rest.some((w) => person.first.startsWith(w) || person.middle.includes(w));
+    const fits = rest.some((w) => person.first.startsWith(w) || isFirst(w) || person.middle.includes(w));
     return rest.length && !fits ? "other" : "open";
   }
   // Another last name with the right first name can be a married name; two other names cannot.
   return longer.length >= 2 && !words.some(isFirst) ? "other" : "open";
+}
+
+const firstNameForms = (first: string) => [first, ...NICKNAMES.flatMap((g) => g).filter((n) => sameFirstName(n, first))];
+
+/** A slug's words, without LinkedIn's own ending and without letters after a name. */
+function slugWords(raw: string[]): string[] {
+  return raw
+    .map((w, i) => (/\d/.test(w) ? (NUMBERED.test(w) && !(i === raw.length - 1 && raw.length > 2) ? w.replace(/\d+$/, "") : "") : w))
+    .filter((w) => w && !SUFFIXES.has(w));
+}
+
+/** Parts of a longer last name: "jane-mc-doe" and "jane-de-doe" are not Jane Doe. */
+const NAME_JOINTS = new Set([...Array.from(PARTICLES), "mc", "mac", "o", "d", "st", "fitz"]);
+
+/** Whether the words are this name: first and last, at most one middle name between them, and nothing after but a title. */
+function spells(words: string[], person: NameParts, forms: string[]): boolean {
+  const whole = words.join("");
+  if (forms.some((f) => whole === f + person.last || whole === person.last + f)) return true;
+  const harmless = (w: string) => w.length === 1 || PLAIN_WORDS.has(w) || person.middle.includes(w);
+  for (let i = 0; i < words.length; i += 1) {
+    if (!forms.includes(words[i])) continue;
+    for (let from = i + 1; from <= i + 2; from += 1) {
+      for (let to = from + 1; to <= words.length; to += 1) {
+        if (words.slice(from, to).join("") !== person.last) continue;
+        const middle = words.slice(i + 1, from);
+        if (middle.some((w) => NAME_JOINTS.has(w) && !person.initials.includes(w[0]))) continue;
+        if (words.slice(0, i).every(harmless) && words.slice(to).every(harmless)) return true;
+      }
+    }
+  }
+  return false;
+}
+
+/** How a name is written, for telling two people of one name apart: first name, middle initial, generation. */
+const writtenAs = (p: Pick<NameParts, "first" | "initials" | "generation">) => `${p.first}|${p.initials[0] ?? ""}|${p.generation}`;
+
+/** The same first and last name, or a first name that shortens to the same, in every way a page writes it: also inside sentences. */
+function writings(page: Page, person: NameParts): string[] {
+  const forms = firstNameForms(person.first);
+  const alike = new Set([...forms, ...forms.flatMap(firstNameForms)]);
+  const out = new Set<string>();
+  const { words } = page;
+  /** Where the last name that starts here ends, or 0. */
+  const lastAt = (from: number) => {
+    let joined = "";
+    for (let to = from; to < words.length && joined.length < person.last.length; to += 1) {
+      joined += words[to];
+      if (joined === person.last) return to + 1;
+    }
+    return 0;
+  };
+  for (let i = 0; i < words.length; i += 1) {
+    if (!alike.has(words[i])) continue;
+    for (let from = i + 1; from <= i + 3; from += 1) {
+      const end = lastAt(from);
+      if (!end) {
+        // "Jane's profile: Jane Doe" is one name after another, not a middle name.
+        const between = words[from] ?? "";
+        if (alike.has(between) || (between.length > 1 && PLAIN_WORDS.has(between))) break;
+        continue;
+      }
+      const generation = GENERATIONS.has(words[end] ?? "") ? words[end] : "";
+      out.add(writtenAs({ first: words[i], initials: words.slice(i + 1, from).map((w) => w[0]), generation }));
+      break;
+    }
+    // "Smith, John B."
+    if (i > 0 && words[i - 1] === person.last && words[i + 1]?.length === 1) out.add(writtenAs({ first: words[i], initials: [words[i + 1]], generation: "" }));
+  }
+  return Array.from(out);
+}
+
+/** Whether the pages may name two people of this first and last name. */
+export function hasNamesake(pages: Page[], name: string): boolean {
+  const person = nameParts(name);
+  if (!person) return false;
+  const all = new Set(pages.flatMap((page) => writings(page, person)));
+  if (all.size > 1) return true;
+  return Array.from(all).some((w) => {
+    const [, initial, generation] = w.split("|");
+    return Boolean((initial && person.initials.length && initial !== person.initials[0]) || (generation && person.generation && generation !== person.generation));
+  });
+}
+
+/** Whether an address or a label says which of two namesakes it is: the first name, and the initial or generation, written exactly as ours. */
+function settles(link: Page["profiles"][number], name: string): boolean {
+  const person = nameParts(name);
+  if (!person || !(person.initials.length || person.generation)) return false;
+  let slug = link.url.split("/in/")[1];
+  try {
+    slug = decodeURIComponent(slug);
+  } catch {
+    // Read as it is.
+  }
+  const raw = fold(slug).split(NOT_LETTERS_OR_DIGITS).filter((w) => w && !/\d/.test(w));
+  return [raw.join(" "), ...link.label.split(" | ").map((l) => l.replace(LINK_WORDS, " ").trim())].some((text) => {
+    const said = nameParts(text);
+    return Boolean(said && said.last === person.last && writtenAs(said) === writtenAs(person));
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -253,6 +357,8 @@ export type Page = {
   anchors: Anchor[];
   /** The profile links among the anchors. */
   profiles: (Anchor & { url: string; furniture: boolean })[];
+  /** Every word of the page in order, texts, labels and title together. */
+  words: string[];
   /** Length of the page's visible text. */
   length: number;
 };
@@ -271,7 +377,7 @@ const PART_OF_A_CARD = /card|member|person|people|profile|bio|team|staff/;
 const OTHER_PEOPLE = /testimonial|quote|related|colleague|similar|(^|[-_\s])more[-_](people|team|members)/;
 
 /** Whether a link stands in a part of the page that is not about the person: the site's own header, menu and footer, a quote, "related people". */
-function inFurniture(node: HtmlNode): boolean {
+function inFurniture(node: HtmlNode, isFurniture: (node: HtmlNode) => boolean): boolean {
   let inArticle = false;
   for (let at: HtmlNode | null = node; at; at = at.parent) {
     if (at.tag === "nav" || at.tag === "footer" || at.tag === "blockquote" || at.tag === "q") return true;
@@ -283,13 +389,25 @@ function inFurniture(node: HtmlNode): boolean {
       if (!inArticle && !up) return true;
     }
     if (at.tag === "body" || at.tag === "html" || at.tag === "main" || at.tag === "#root" || at.tag === "#text") continue;
-    for (const raw of [...attr(at, "class").split(/\s+/), attr(at, "id"), attr(at, "role")]) {
-      const word = raw.replace(/([a-z])([A-Z])/g, "$1-$2").toLowerCase();
-      if (!word) continue;
-      if (OTHER_PEOPLE.test(word) || (FURNITURE.test(word) && !PART_OF_A_CARD.test(word))) return true;
-    }
+    if (isFurniture(at)) return true;
   }
   return false;
+}
+
+/** Whether an element's class, id or role says so. Each element is read once, and only the start of a very long class. */
+function furnitureReader() {
+  const known = new Map<HtmlNode, boolean>();
+  return (node: HtmlNode) => {
+    let answer = known.get(node);
+    if (answer === undefined) {
+      answer = [...attr(node, "class").slice(0, 2000).split(/\s+/), attr(node, "id").slice(0, 200), attr(node, "role").slice(0, 200)].some((raw) => {
+        const word = raw.replace(/([a-z])([A-Z])/g, "$1-$2").toLowerCase();
+        return Boolean(word) && (OTHER_PEOPLE.test(word) || (FURNITURE.test(word) && !PART_OF_A_CARD.test(word)));
+      });
+      known.set(node, answer);
+    }
+    return answer;
+  };
 }
 
 /** Read a page once: its possible names and its links. */
@@ -336,12 +454,14 @@ export function readPage(html: string, url: string): Page {
       const label = [textOf(node), attr(node, "aria-label"), attr(node, "title"), ...alts].filter(Boolean).join(" | ").slice(0, 400);
       return { node, href, label, chrome: inChrome(node) };
     });
+  const isFurniture = furnitureReader();
   const profiles = anchors
     .map((a) => ({ ...a, url: normalizeProfileUrl(a.href) }))
     .filter((a): a is Anchor & { url: string } => Boolean(a.url))
     .slice(0, 600)
-    .map((a) => ({ ...a, furniture: inFurniture(a.node) }));
-  return { url, root, title, marks, texts, pictures: nodes.filter((n) => n.tag === "img"), anchors, profiles, length };
+    .map((a) => ({ ...a, furniture: inFurniture(a.node, isFurniture) }));
+  const words = [title, ...texts.map((t) => t.text), ...anchors.map((a) => a.label)].flatMap((t) => fold(t).replace(/'s\b/g, " ").replace(/['‐‑-]/g, "").split(NOT_LETTERS).filter(Boolean));
+  return { url, root, title, marks, texts, pictures: nodes.filter((n) => n.tag === "img"), anchors, profiles, words, length };
 }
 
 type Sighting = { page: Page; name: string; own: Mark[]; others: Mark[] };
@@ -424,7 +544,7 @@ function isAnotherCard(card: Card, link: HtmlNode, seen: Sighting): boolean {
   const classes = (n: HtmlNode) => attr(n, "class").split(/\s+/).filter(Boolean);
   const cell = here.tag === "td" || here.tag === "span";
   if (!cell && classes(here).some((c) => classes(there).includes(c))) return true;
-  return textOf(here).replace(LINK_WORDS, " ").replace(/\S+@\S+/g, " ").replace(NOT_LETTERS, "").length > 1;
+  return textOf(here).slice(0, 1000).replace(LINK_WORDS, " ").replace(/\S+@\S+/g, " ").replace(NOT_LETTERS, "").length > 1;
 }
 
 const CARD_TEXT = 2500;
@@ -461,9 +581,9 @@ function belowTheirName(link: HtmlNode, seen: Sighting): boolean {
 export type PageFinding = {
   /** The person is named on the page (a heading, a card, a row; not a mention in a paragraph). */
   seen: boolean;
-  /** Profile links the page puts next to their name. More than one: no way to tell. */
+  /** Profile links by their name whose address or label spells it. More than one: no way to tell. */
   urls: string[];
-  /** Those of `urls` that neither the address nor the link's label ties to the name: only their place does. */
+  /** Links that only their place ties to the person: for an admin to look at, never taken by themselves. */
   byPlace: string[];
   /** Same-site pages that are this person's own, best first. */
   personPages: string[];
@@ -478,34 +598,35 @@ export function findOnPage(page: Page, name: string, ownPage = false): PageFindi
   const placed = new Set<string>();
   const done = (): PageFinding => ({
     seen: seen.own.length > 0,
-    urls: Array.from(new Set([...Array.from(sure), ...Array.from(placed)])),
+    urls: Array.from(sure),
     byPlace: Array.from(placed).filter((url) => !sure.has(url)),
     personPages: personPages(seen, name),
   });
   // "John A. Smith" and "John B. Smith" on one page, and we only know "John Smith": no way to tell.
   if (seen.own.slice(0, 50).some((m) => !sameName(leading(m.text), leading(seen.own[0].text)) && nameParts(leading(m.text))?.initials.length)) return done();
 
+  const namesake = hasNamesake([page], name);
   for (const link of page.profiles) {
+    // The site's own link, a quote, "related people": nobody's here.
+    if (link.furniture) continue;
     const says = slugSays(link.url, name);
     if (says === "other") continue;
     const wrapsName = within(link.node, seen.own).length > 0;
     const labels = link.label.split(" | ").map((l) => l.replace(LINK_WORDS, " ").replace(/\s+/g, " ").trim()).filter(Boolean);
-    // The link's own label names someone: that settles it, either way.
-    if (labels.some((l) => textNames(l, name))) {
+    const labelled = labels.some((l) => textNames(l, name));
+    const first = (l: string) => wordsOf(l).every((w) => sameFirstName(w, person.first) || PLAIN_WORDS.has(w));
+    // The link's own label names somebody else.
+    if (!wrapsName && labels.some((l) => couldBeName(l) && !first(l) && !textNames(l, name))) continue;
+    const mark = nearest(seen.own, link.node);
+    // The page may know the middle initial we don't.
+    if (mark && slugSays(link.url, leading(mark.text)) === "other") continue;
+    // Tier one: the address or the label spells the name, by the name, and it can't be a namesake's.
+    const spelled = labelled || (says === "names" && mark && !someoneBetween(seen.others, mark.node, link.node, mark.node.parent));
+    if (spelled && (!namesake || settles(link, name))) {
       sure.add(link.url);
       continue;
     }
-    const first = (l: string) => wordsOf(l).every((w) => sameFirstName(w, person.first) || PLAIN_WORDS.has(w));
-    if ((!wrapsName && labels.some((l) => couldBeName(l) && !first(l))) || !seen.own.length) continue;
-    const mark = nearest(seen.own, link.node)!;
-    // The page may know the middle initial we don't.
-    if (slugSays(link.url, leading(mark.text)) === "other") continue;
-    if (says === "names") {
-      // First and last name are in the address: enough in a flat list too, with nobody else in between.
-      if (!someoneBetween(seen.others, mark.node, link.node, mark.node.parent)) sure.add(link.url);
-      continue;
-    }
-    if (link.furniture) continue;
+    // Tier two: its place on the page.
     const card = sharedCard(link.node, seen);
     if (!card || page.profiles.some((l) => l.url !== link.url && contains(card.area, l.node))) continue;
     const slug = fold(link.url);
@@ -513,7 +634,7 @@ export function findOnPage(page: Page, name: string, ownPage = false): PageFindi
     if (onTheirCard(link.node, seen, related ? CARD_TEXT : TIGHT_CARD_TEXT)) placed.add(link.url);
   }
 
-  // Their own page: its one profile link, when it follows their name with nobody else in between.
+  // Tier two on their own page: its one profile link, when it follows their name with nobody else in between.
   const isOwn = seen.own.some((m) => headingOf(m.node)?.tag === "h1") || textNames(page.title, name) || ownPage;
   if (!sure.size && !placed.size && isOwn && seen.own.length) {
     const main = page.profiles.filter((l) => !l.furniture);
@@ -641,13 +762,16 @@ const THIN_PAGE = 200;
 
 export type Fetched = { ok: true; html: string; finalUrl: string } | { ok: false; reason: string; /** The site turned the reader away: nothing more is asked of it this run. */ refused?: boolean };
 export type Person = { key: string; name: string };
-export type Outcome = { status: LookupStatus; url: string | null; page: string | null; note: string };
+export type Outcome = { status: LookupStatus; url: string | null; /** For "needs_review": the link to look at. Never in `url`. */ candidate: string | null; page: string | null; note: string };
 
 export type Evidence = {
   /** The first page was read. */
   siteRead: boolean;
   siteReason: string;
+  /** Links that spell their name. */
   urls: { url: string; page: string }[];
+  /** Links that only their place ties to them. */
+  candidates: { url: string; page: string }[];
   /** The page that names them. */
   seenOn: string | null;
   /** They have a page of their own, and it could not be read. */
@@ -667,11 +791,14 @@ export type Evidence = {
 
 /** The outcome of what was read. "Not on the team page" is only said of a site that could be read. */
 export function outcomeOf(e: Evidence): Outcome {
-  const none = (status: LookupStatus, note: string, page: string | null = null): Outcome => ({ status, url: null, page, note });
+  const none = (status: LookupStatus, note: string, page: string | null = null): Outcome => ({ status, url: null, candidate: null, page, note });
   if (!e.siteRead) return none("site_unreadable", e.siteReason);
   const distinct = new Set(e.urls.map((u) => u.url));
-  if (distinct.size === 1) return { status: "found", url: e.urls[0].url, page: e.urls[0].page, note: "" };
+  if (distinct.size === 1) return { status: "found", url: e.urls[0].url, candidate: null, page: e.urls[0].page, note: "" };
   if (distinct.size > 1) return none("on_site_no_link", "The site shows more than one LinkedIn link by this name.", e.seenOn);
+  const possible = new Set(e.candidates.map((u) => u.url));
+  if (possible.size === 1) return { status: "needs_review", url: null, candidate: e.candidates[0].url, page: e.candidates[0].page, note: "" };
+  if (possible.size > 1) return none("on_site_no_link", "More than one LinkedIn link could be theirs.", e.seenOn);
   if (e.shared) return none("on_site_no_link", "The only link by their name also stands elsewhere on the site.", e.seenOn);
   const limit = e.cutShort ? " Stopped at the page limit." : "";
   if (e.seenOn) {
@@ -722,7 +849,7 @@ export async function lookupSite(input: {
     return got;
   };
 
-  const state = input.people.map((person) => ({ person, urls: [] as Evidence["urls"], byPlace: new Set<string>(), seenOn: null as string | null, own: [] as string[], ownPages: new Set<Page>(), ownFailed: false, cut: false }));
+  const state = input.people.map((person) => ({ person, urls: [] as Evidence["urls"], candidates: [] as Evidence["candidates"], seenOn: null as string | null, own: [] as string[], ownPages: new Set<Page>(), ownFailed: false, cut: false }));
   type State = (typeof state)[number];
   const site = { teamLinked: 0, teamRead: 0, teamWithPeople: 0, anyText: false };
   /** The home and team pages: about everybody, whoever's link led there. */
@@ -731,7 +858,7 @@ export async function lookupSite(input: {
     const found = findOnPage(page, s.person.name, ownPage);
     if (found.seen) s.seenOn = s.seenOn ?? page.url;
     s.urls.push(...found.urls.map((url) => ({ url, page: page.url })));
-    for (const url of found.byPlace) s.byPlace.add(url);
+    s.candidates.push(...found.byPlace.map((url) => ({ url, page: page.url })));
     return found;
   };
   const scan = (page: Page) => {
@@ -742,27 +869,38 @@ export async function lookupSite(input: {
   };
 
   /**
-   * A link that only its place ties to a person must be theirs wherever it stands: one that is also in
-   * the site's header, on another page away from their name, or by somebody else's name, is nobody's.
+   * One that is in the site's header on any page, or also by somebody else's name, is nobody's. A link
+   * only its place ties to them must moreover be by their name wherever it stands (their own page aside).
    */
-  const isShared = (s: State, url: string) => {
-    if (!s.byPlace.has(url)) return false;
-    if (state.some((o) => o !== s && !sameName(o.person.name, s.person.name) && o.urls.some((u) => u.url === url))) return true;
-    const seenPages = new Set(Array.from(read.values()).flatMap((got) => ("page" in got ? [got.page] : [])));
-    return Array.from(seenPages).some((page) => {
+  const isShared = (s: State, url: string, byPlace: boolean, all: Page[]) => {
+    if (state.some((o) => o !== s && !sameName(o.person.name, s.person.name) && [...o.urls, ...(byPlace ? o.candidates : [])].some((u) => u.url === url))) return true;
+    return all.some((page) => {
       const places = page.profiles.filter((l) => l.url === url);
       if (!places.length) return false;
-      return places.some((l) => l.furniture) || !findOnPage(page, s.person.name, s.ownPages.has(page)).urls.includes(url);
+      if (places.some((l) => l.furniture)) return true;
+      if (!byPlace || s.ownPages.has(page)) return false;
+      const found = findOnPage(page, s.person.name);
+      return !found.urls.includes(url) && !found.byPlace.includes(url);
     });
   };
   const finish = (siteRead: boolean, siteReason: string, teamsLeft: boolean, refusedEarly = false) => {
-    const kept = state.map((s) => s.urls.filter((u) => !isShared(s, u.url)));
+    const all = Array.from(new Set(Array.from(read.values()).flatMap((got) => ("page" in got ? [got.page] : []))));
+    const kept = state.map((s) => {
+      // Somebody of the same name on any page: an address that doesn't say which of them is for an admin.
+      const namesake = s.urls.length > 0 && hasNamesake(all, s.person.name);
+      const sure = (url: string) => !namesake || all.some((page) => page.profiles.some((l) => l.url === url && settles(l, s.person.name)));
+      return {
+        urls: s.urls.filter((u) => sure(u.url) && !isShared(s, u.url, false, all)),
+        candidates: [...s.urls.filter((u) => !sure(u.url)), ...s.candidates].filter((u) => !isShared(s, u.url, true, all)),
+      };
+    });
     state.forEach((s, i) => {
+      const any = s.urls.length + s.candidates.length;
       const unfinished = s.cut || (teamsLeft && !s.seenOn);
-      if (siteRead && !s.urls.length && (stopped || (unfinished && i > 0))) return;
+      if (siteRead && !any && (stopped || (unfinished && i > 0))) return;
       outcomes.set(
         s.person.key,
-        outcomeOf({ siteRead, siteReason, urls: kept[i], seenOn: s.seenOn, ownPageFailed: s.ownFailed && !s.ownPages.size, ...site, cutShort: unfinished, refused: refusedEarly, shared: s.urls.length > kept[i].length }),
+        outcomeOf({ siteRead, siteReason, ...kept[i], seenOn: s.seenOn, ownPageFailed: s.ownFailed && !s.ownPages.size, ...site, cutShort: unfinished, refused: refusedEarly, shared: any > kept[i].urls.length + kept[i].candidates.length }),
       );
     });
     return { outcomes, pages };
@@ -878,12 +1016,12 @@ const RETRY_DAYS: Partial<Record<LookupStatus, number>> = { error: 1, site_unrea
 const RETRY_DAYS_DEFAULT = 30;
 
 /**
- * Nothing to do for this contact now: found, marked "not them" by an admin, handed to the account search, tried often enough, or
+ * Nothing to do for this contact now: found, waiting for an admin's look, marked "not them", handed to the account search, tried often enough, or
  * tried recently (a day after an error, a week for a site that couldn't be read, else 30 days).
  */
 export function isFresh(row: StoredLookup | null | undefined, now: number): boolean {
   if (!row) return false;
-  if (row.status === "found" || row.status === "pending_account_search" || row.status === "rejected" || row.source === "account_search") return true;
+  if (row.status === "found" || ["needs_review", "rejected", "pending_account_search"].includes(row.status) || row.source === "account_search") return true;
   if (row.attempts >= MAX_ATTEMPTS) return true;
   const at = Date.parse(row.checked_at ?? "");
   if (!Number.isFinite(at)) return false;

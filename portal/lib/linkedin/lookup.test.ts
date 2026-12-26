@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   contactKey,
   couldBeName,
+  hasNamesake,
   findOnPage,
   heldUrl,
   isFresh,
@@ -29,6 +30,11 @@ import type { AddressInfo } from "node:net";
 
 const BASE = "https://www.fund.example/team";
 const find = (html: string, name: string, own = false) => findOnPage(readPage(html, BASE), name, own);
+/** Every link either tier would give. */
+const links = (html: string, name: string, own = false) => {
+  const found = find(html, name, own);
+  return [...found.urls, ...found.byPlace];
+};
 const li = (slug: string) => `https://www.linkedin.com/in/${slug}`;
 
 test("profile URLs: one form; company, /pub/, share and look-alike addresses refused", () => {
@@ -102,8 +108,9 @@ const a = (slug: string, label = "") => `<a href="https://www.linkedin.com/in/${
 
 test("the link next to the right name among several people", () => {
   const html = `<main><div class="grid">${card("Ann Lee", "Partner", a("ann-x"))}${card("Jane Doe", "Managing Partner", a("jd83"))}${card("Bob Smith", "Analyst", a("bsmith9"))}</div></main>`;
-  assert.deepEqual(find(html, "Jane Doe").urls, [li("jd83")]);
-  assert.deepEqual(find(html, "Bob Smith").urls, [li("bsmith9")]);
+  assert.deepEqual(find(html, "Jane Doe").urls, []);
+  assert.deepEqual(find(html, "Jane Doe").byPlace, [li("jd83")]);
+  assert.deepEqual(find(html, "Bob Smith").byPlace, [li("bsmith9")]);
   assert.deepEqual(find(html, "Carl Jung"), { seen: false, urls: [], byPlace: [], personPages: [] });
 });
 
@@ -111,34 +118,34 @@ test("a card without a link never takes a neighbour's, whatever the slug", () =>
   const grid = (bob: string) => `<div class="grid">${card("Jane Doe", "Partner")}${bob}</div>`;
   assert.deepEqual(find(grid(card("Bob Smith", "Partner", a("xk12"))), "Jane Doe"), { seen: true, urls: [], byPlace: [], personPages: [] });
   // The neighbour's name isn't recognised as one: the like card still gives it away.
-  assert.deepEqual(find(grid(card("bob", "partner", a("xk12"))), "Jane Doe").urls, []);
-  assert.deepEqual(find(`<ul><li>Jane Doe</li><li>B. Smith ${a("xk12")}</li></ul>`, "Jane Doe").urls, []);
+  assert.deepEqual(links(grid(card("bob", "partner", a("xk12"))), "Jane Doe"), []);
+  assert.deepEqual(links(`<ul><li>Jane Doe</li><li>B. Smith ${a("xk12")}</li></ul>`, "Jane Doe"), []);
 });
 
 test("same last name, different person: no match", () => {
   const html = `<div class="grid">${card("John Doe", "Partner", a("jdoe"))}${card("Jane Doe", "Partner")}</div>`;
-  assert.deepEqual(find(html, "Jane Doe").urls, []);
+  assert.deepEqual(links(html, "Jane Doe"), []);
   assert.deepEqual(find(`<div>${card("John Doe", "Partner", a("john-doe"))}</div>`, "Jane Doe"), { seen: false, urls: [], byPlace: [], personPages: [] });
   // Even on her own card, an address that spells somebody else is not taken.
-  assert.deepEqual(find(card("Jane Doe", "Partner", a("robert-doe")), "Jane Doe").urls, []);
+  assert.deepEqual(links(card("Jane Doe", "Partner", a("robert-doe")), "Jane Doe"), []);
 });
 
 test("company pages are ignored, and a page's footer link is nobody's", () => {
   const html = `${card("Jane Doe", "Partner", '<a href="https://www.linkedin.com/company/fund">LinkedIn</a>')}`;
   assert.deepEqual(find(html, "Jane Doe"), { seen: true, urls: [], byPlace: [], personPages: [] });
-  assert.deepEqual(find(`${card("Jane Doe", "Partner")}<footer>${a("xk12")}</footer>`, "Jane Doe").urls, []);
+  assert.deepEqual(links(`${card("Jane Doe", "Partner")}<footer>${a("xk12")}</footer>`, "Jane Doe"), []);
 });
 
 test("table rows, flat lists and labelled links", () => {
   const table = `<table><tr><td>Jane Doe<td>Partner<td>${a("jd83", "LinkedIn")}<tr><td>Bob Smith<td>Partner<td>${a("bs1", "LinkedIn")}</table>`;
-  assert.deepEqual(find(table, "Jane Doe").urls, [li("jd83")]);
+  assert.deepEqual(find(table, "Jane Doe").byPlace, [li("jd83")]);
   // Flat: only an address that spells the name is taken.
   const flat = `<div><h3>Jane Doe</h3><p>Partner</p>${a("jane-doe-1a2b")}<h3>Bob Smith</h3><p>Partner</p>${a("bs1")}</div>`;
   assert.deepEqual(find(flat, "Jane Doe").urls, [li("jane-doe-1a2b")]);
-  assert.deepEqual(find(flat, "Bob Smith").urls, []);
+  assert.deepEqual(links(flat, "Bob Smith"), []);
   assert.deepEqual(find(`<div><a href="https://linkedin.com/in/xk12" aria-label="Jane Doe on LinkedIn"></a></div>`, "Jane Doe").urls, [li("xk12")]);
-  assert.deepEqual(find(`<h3>Jane Doe</h3><a href="https://linkedin.com/in/xk12" aria-label="Bob Smith's LinkedIn profile"></a>`, "Jane Doe").urls, []);
-  assert.deepEqual(find(`<h3><span>Jane</span> <span>Doe</span></h3>${a("jd83")}`, "Jane Doe").urls, [li("jd83")]);
+  assert.deepEqual(links(`<h3>Jane Doe</h3><a href="https://linkedin.com/in/xk12" aria-label="Bob Smith's LinkedIn profile"></a>`, "Jane Doe"), []);
+  assert.deepEqual(find(`<h3><span>Jane</span> <span>Doe</span></h3>${a("jd83")}`, "Jane Doe").byPlace, [li("jd83")]);
 });
 
 test("a mention in a sentence is not a place on the team", () => {
@@ -187,7 +194,7 @@ test("one click deeper: the grid links to the person's own page, which has the l
     "/team/bob-smith": bio("Bob Smith", ""),
   });
   const { outcomes, pages } = await lookupSite({ website: "https://fund.example/", people: [person("Jane Doe"), person("Bob Smith"), person("Carl Jung")], fetchPage: s.fetchPage });
-  assert.deepEqual(outcomes.get("Jane Doe"), { status: "found", url: li("jd83"), page: "https://fund.example/team/jane-doe", note: "" });
+  assert.deepEqual(outcomes.get("Jane Doe"), { status: "needs_review", url: null, candidate: li("jd83"), page: "https://fund.example/team/jane-doe", note: "" });
   assert.equal(outcomes.get("Bob Smith")?.status, "on_site_no_link");
   assert.equal(outcomes.get("Carl Jung")?.status, "not_on_team_page");
   assert.ok(pages <= 6);
@@ -196,7 +203,7 @@ test("one click deeper: the grid links to the person's own page, which has the l
 
 test("a person's own page that shows a colleague's link: not taken", () => {
   const html = `<h1>Jane Doe</h1>${FILLER}<div class="more"><h2>More people</h2>${card("Bob Smith", "Partner", a("xk12"))}</div>`;
-  assert.deepEqual(find(html, "Jane Doe", true).urls, []);
+  assert.deepEqual(links(html, "Jane Doe", true), []);
 });
 
 test("a site that can't be read is its own outcome, never 'not on the team page'", async () => {
@@ -224,9 +231,13 @@ test("the page limit: those left over wait for the next run, the first person ne
 });
 
 test("outcome: two different links for one name is no link", () => {
-  const e: Evidence = { siteRead: true, siteReason: "", urls: [{ url: li("a1"), page: "p" }, { url: li("b2"), page: "q" }], seenOn: "p", ownPageFailed: false, teamLinked: 1, teamRead: 1, teamWithPeople: 1, anyText: true, cutShort: false, refused: false, shared: false };
+  const e: Evidence = { siteRead: true, siteReason: "", urls: [{ url: li("a1"), page: "p" }, { url: li("b2"), page: "q" }], candidates: [], seenOn: "p", ownPageFailed: false, teamLinked: 1, teamRead: 1, teamWithPeople: 1, anyText: true, cutShort: false, refused: false, shared: false };
   assert.equal(outcomeOf(e).status, "on_site_no_link");
   assert.equal(outcomeOf({ ...e, urls: [e.urls[0], e.urls[0]] }).url, li("a1"));
+  // One that spells the name wins over one that only stands there; two that only stand there are no candidate.
+  assert.deepEqual(outcomeOf({ ...e, urls: [e.urls[0]], candidates: [e.urls[1]] }), { status: "found", url: li("a1"), candidate: null, page: "p", note: "" });
+  assert.deepEqual(outcomeOf({ ...e, urls: [], candidates: [e.urls[1]] }), { status: "needs_review", url: null, candidate: li("b2"), page: "q", note: "" });
+  assert.equal(outcomeOf({ ...e, urls: [], candidates: e.urls }).status, "on_site_no_link");
 });
 
 test("whom to look up: approved, active, not emailed; the next to go first", () => {
@@ -258,6 +269,7 @@ test("when a stored result still stands", () => {
   assert.equal(isFresh(row("found", 400), now), true);
   assert.equal(isFresh(row("pending_account_search", 400), now), true, "the account search's, not this job's");
   assert.equal(isFresh(row("on_site_no_link", 400, 1, "account_search"), now), true);
+  assert.equal(isFresh(row("needs_review", 400), now), true, "waits for an admin");
   assert.equal(isFresh(row("rejected", 400), now), true, "an admin said it isn't them: never found again by itself");
   assert.equal(isFresh({ ...row("on_site_no_link", 1, 0), checked_at: null }, now), false, "after Look again");
   assert.equal(isFresh(row("on_site_no_link", 10), now), true);
@@ -312,7 +324,7 @@ test("review 1: a site-wide personal link is nobody's, in a header, a footer cla
   }
   // Her own link on the page still counts.
   const own = await lookup({ "/": HOME, "/team": team, "/team/jane-doe": `<header>${x("gpfounder9")}</header><h1>Jane Doe</h1><p>Partner</p>${FILLER}${x("jd83")}` }, ["Jane Doe"]);
-  assert.equal(own.outcomes.get("Jane Doe")?.url, li("jd83"));
+  assert.equal(own.outcomes.get("Jane Doe")?.candidate, li("jd83"));
 });
 
 test("review 1: one link that two people's pages show belongs to neither", async () => {
@@ -336,14 +348,14 @@ test("review 2: a neighbour whose name is hard to recognise keeps their link", (
       `<table><tr><td>Jane Doe</td></tr><tr><td>${n}</td><td>${x("xk12")}</td></tr></table>`,
       `<h3>Jane Doe, ${n}</h3>${x("xk12")}`,
     ])
-      assert.deepEqual(find(html, "Jane Doe").urls, [], html);
+      assert.deepEqual(links(html, "Jane Doe"), [], html);
     for (const html of [
       `<h1>Jane Doe</h1>${FILLER}<h2>More people</h2><div><h3>${n}</h3>${x("xk12")}</div>`,
       `<h1>Jane Doe</h1>${FILLER}<h2>More people</h2>${x("xk12")}<h3>${n}</h3>`,
       `<h1>Jane Doe</h1>${FILLER}<div><p>${n}</p>${x("xk12")}</div>`,
       `<h1>Jane Doe</h1>${FILLER}<div>${x("xk12")}<p>${n}</p></div>`,
     ])
-      assert.deepEqual(find(html, "Jane Doe", true).urls, [], html);
+      assert.deepEqual(links(html, "Jane Doe", true), [], html);
   }
   for (const t of ["Managing Partner", "Partner, CFO", "New York", "Read more", "LinkedIn", "jane@fund.example", "+1 212 555 0100"]) assert.equal(couldBeName(t), false, t);
 });
@@ -359,7 +371,7 @@ test("review 2: a neighbour shown only by a picture, and a quote beside the only
     `<section><p>They were in our corner from the very first day, and it showed in every meeting.</p>${x("xk12")}</section>`,
     `<section><p>They were in our corner.</p><cite>Adam West, CEO</cite>${x("aw77")}</section>`,
   ])
-    assert.deepEqual(find(`<main>${jane}${next}</main>`, "Jane Doe").urls, [], next);
+    assert.deepEqual(links(`<main>${jane}${next}</main>`, "Jane Doe"), [], next);
 });
 
 test("review 3: a different middle initial is a different person", () => {
@@ -372,12 +384,12 @@ test("review 3: a different middle initial is a different person", () => {
   assert.equal(slugSays(li("john-smith"), "John A. Smith"), "names");
   assert.equal(slugSays(li("john-b-smith"), "John Smith"), "names");
   const two = `<div>${card("John A. Smith", "Partner")}${card("John B. Smith", "Partner", x("john-b-smith"))}</div>`;
-  assert.deepEqual(find(two, "John A. Smith").urls, []);
+  assert.deepEqual(links(two, "John A. Smith"), []);
   assert.deepEqual(find(two, "John B. Smith").urls, [li("john-b-smith")]);
-  assert.deepEqual(find(two, "John Smith").urls, [], "which of the two is not known");
-  assert.deepEqual(find(card("John Smith", "Partner", x("john-b-smith")), "John A. Smith").urls, []);
-  assert.deepEqual(find(card("John A. Smith", "Partner", x("john-b-smith")), "John Smith").urls, []);
-  assert.deepEqual(find(`<div>${card("John A. Smith", "Partner")}${card("John B. Smith", "Partner", '<a href="https://linkedin.com/in/xk12" aria-label="John B. Smith on LinkedIn"></a>')}</div>`, "John A. Smith").urls, []);
+  assert.deepEqual(links(two, "John Smith"), [], "which of the two is not known");
+  assert.deepEqual(links(card("John Smith", "Partner", x("john-b-smith")), "John A. Smith"), []);
+  assert.deepEqual(links(card("John A. Smith", "Partner", x("john-b-smith")), "John Smith"), []);
+  assert.deepEqual(links(`<div>${card("John A. Smith", "Partner")}${card("John B. Smith", "Partner", '<a href="https://linkedin.com/in/xk12" aria-label="John B. Smith on LinkedIn"></a>')}</div>`, "John A. Smith"), []);
 });
 
 test("review 4: hostile pages of 2 MB are read in linear time", () => {
@@ -397,7 +409,7 @@ test("review 5: the same person at two clients gets the same answer, with one re
   const pages = { "/": HOME, "/team": `${FILLER}<li><a href="/team/jane-doe">Jane Doe</a></li>`, "/team/jane-doe": `<h1>Jane Doe</h1>${FILLER}${x("jd83")}` };
   const s = site(pages);
   const { outcomes } = await lookupSite({ website: "https://fund.example/", people: [{ key: "c1", name: "Jane Doe" }, { key: "c2", name: "Jane Doe" }], fetchPage: s.fetchPage });
-  assert.equal(outcomes.get("c1")?.url, li("jd83"));
+  assert.equal(outcomes.get("c1")?.candidate, li("jd83"));
   assert.deepEqual(outcomes.get("c2"), outcomes.get("c1"));
   assert.equal(s.asked.length, 3);
 });
@@ -443,4 +455,97 @@ test("review 8: a refusal is final; www is tried only when the site doesn't answ
   // Turned away at the team page: nothing more is asked, and it isn't "not on the team page".
   assert.equal(await run((url) => (url.endsWith("/") ? { ok: true, html: `${HOME}<a href="/people">People</a>`, finalUrl: url } : refusal)), "site_unreadable");
   assert.equal(asked.length, 2);
+});
+
+// ---------------------------------------------------------------------------
+// From the review of 37f5a26: a link's place alone is never "found"
+
+test("two tiers: spelled is found, only standing there is for review", async () => {
+  const team = (link: string) => ({ "/": HOME, "/team": `${FILLER}<ul><li><h3>Jane Doe</h3><p>Partner</p>${link}</li><li><h3>Carl Jung</h3></li></ul>` });
+  const run = async (link: string) => (await lookup(team(link), ["Jane Doe"])).outcomes.get("Jane Doe");
+  assert.deepEqual(await run(x("jane-doe-1a2b3")), { status: "found", url: li("jane-doe-1a2b3"), candidate: null, page: "https://fund.example/team", note: "" });
+  assert.equal((await run('<a href="https://linkedin.com/in/xk12" title="Jane Doe on LinkedIn"></a>'))?.status, "found");
+  for (const slug of ["jd83", "jane83", "jdoe", "jane-doe-jones", "jane-mc-doe", "jane-de-doe", "jane-doe-jr", "ACoAAB12"]) assert.deepEqual([(await run(x(slug)))?.status, (await run(x(slug)))?.url], ["needs_review", null], slug);
+});
+
+test("review b1: a neighbour with a name made of plain words is never found", async () => {
+  for (const n of ["A. Page", "S. Read", "Scout", "Singapore"]) {
+    const html = `<div><h3>Jane Doe</h3><p>Partner</p><h3>${n}</h3><p>Partner</p>${x("xk12")}</div>`;
+    assert.deepEqual(find(html, "Jane Doe").urls, [], n);
+    const { outcomes } = await lookup({ "/": HOME, "/team": FILLER + html }, ["Jane Doe"]);
+    assert.notEqual(outcomes.get("Jane Doe")?.status, "found", n);
+    assert.equal(outcomes.get("Jane Doe")?.url, null, n);
+  }
+});
+
+test("review b2: two of one name anywhere on the site: only an initial in the address settles it", async () => {
+  const cards = (slug: string) => `<div class="card"><h3>John A. Smith</h3><p>Partner</p></div><div class="card">${x(slug)}<h3>John B. Smith</h3><p>Partner</p></div>`;
+  const run = async (html: string, names: string[]) => (await lookup({ "/": HOME, "/team": FILLER + html }, names)).outcomes;
+  const both = ["John A. Smith", "John B. Smith"];
+  let out = await run(cards("john-smith-9"), both);
+  for (const n of both) assert.equal(out.get(n)?.url, null, n);
+  assert.equal(out.get("John A. Smith")?.candidate, null);
+  out = await run(cards("john-b-smith-9"), both);
+  assert.equal(out.get("John B. Smith")?.url, li("john-b-smith-9"));
+  assert.notEqual(out.get("John A. Smith")?.status, "found");
+  // The other one is only in a sentence, on another page.
+  const elsewhere = { "/": `${HOME}<p>John B. Smith's book on early rounds is out now.</p>`, "/team": `${FILLER}<li><h3>John A. Smith</h3>${x("john-smith-9")}</li>` };
+  assert.deepEqual((await lookup(elsewhere, ["John A. Smith"])).outcomes.get("John A. Smith"), { status: "needs_review", url: null, candidate: li("john-smith-9"), page: "https://fund.example/team", note: "" });
+  // Generations, and first names that shorten to the same.
+  for (const [mine, other, slug] of [
+    ["John Smith Jr.", "John Smith, Sr.", "john-smith-9"],
+    ["John Smith", "John Smith III", "john-smith-9"],
+    ["John Smith", "John B. Smith", "john-b-smith"],
+    ["Christopher Lee", "Christine Lee", "chris-lee"],
+  ]) {
+    const html = `<div class="card"><h3>${mine}</h3></div><div class="card">${x(slug)}<h3>${other}</h3></div>`;
+    assert.equal((await run(html, [mine])).get(mine)?.url, null, `${mine} / ${other}`);
+  }
+  assert.equal(slugSays(li("b-john-smith"), "John A. Smith"), "other");
+  assert.equal(slugSays(li("john-smith-sr"), "John Smith Jr"), "other");
+  const names = (html: string, name: string) => hasNamesake([readPage(html, BASE)], name);
+  assert.equal(names("<h3>Jane Doe</h3><img alt=\"Jane\"><p>Jane Doe's profile. Jane Doe, Partner</p>", "Jane Doe"), false);
+  assert.equal(names("<h3><span>Jane</span> <span>B.</span> <span>Doe</span></h3>", "Jane A. Doe"), true);
+});
+
+test("review b3: a call to follow somebody unnamed, seen on one bio only", async () => {
+  const { outcomes } = await lookup(
+    { "/": HOME, "/team": `${FILLER}<li><a href="/team/jane-doe">Jane Doe</a></li>`, "/team/jane-doe": `<h1>Jane Doe</h1>${FILLER}<div class="cta">Follow our managing partner ${x("gp9")}</div>` },
+    ["Jane Doe"],
+  );
+  assert.equal(outcomes.get("Jane Doe")?.url, null);
+  assert.ok(["needs_review", "on_site_no_link"].includes(String(outcomes.get("Jane Doe")?.status)));
+});
+
+test("review b4: a neighbour introduced in a long sentence, and a neighbour's card with only a link", async () => {
+  for (const next of [`<p>Bob Smith is a general partner who joined us in 2019 from Acme Capital</p>${x("xk12")}`, `<div class="c2">${x("xk12")}</div>`]) {
+    const { outcomes } = await lookup({ "/": HOME, "/team": `${FILLER}<div><h3>Jane Doe</h3><p>Partner</p>${next}</div>` }, ["Jane Doe"]);
+    assert.notEqual(outcomes.get("Jane Doe")?.status, "found", next);
+    assert.equal(outcomes.get("Jane Doe")?.url, null, next);
+  }
+});
+
+test("a link that spells the name but is in the site's footer is not taken", async () => {
+  const foot = `<footer>${x("jane-doe")}</footer>`;
+  const { outcomes } = await lookup({ "/": HOME + foot, "/team": `${FILLER}<li><h3>Jane Doe</h3></li>${foot}` }, ["Jane Doe"]);
+  assert.equal(outcomes.get("Jane Doe")?.url, null);
+});
+
+test("a megabyte of class or text beside hundreds of links is read in time", () => {
+  const many = Array.from({ length: 600 }, (_, i) => x(`p${i}`)).join("");
+  const same = x("xk12").repeat(600);
+  const long = "lorem ipsum ".repeat(150_000);
+  for (const [what, html] of [
+    ["class", `<div class="${long}"><h3>Jane Doe</h3>${many}</div>`],
+    ["class, one address", `<div class="${long}"><h3>Jane Doe</h3>${same}</div>`],
+    ["text", `<div><h3>Jane Doe</h3><p>${long}</p>${many}</div>`],
+    ["text, one address", `<div><h1>Jane Doe</h1><p>${long}</p>${same}</div>`],
+    ["one long word", `<div><h1>Jane Doe</h1><p>${"x".repeat(1_800_000)}</p>${same}</div>`],
+    ["names and links", `<h3>Jane Doe</h3><a href="https://linkedin.com/in/xk12">Bob Hall</a>`.repeat(20_000)],
+  ]) {
+    const started = performance.now();
+    findOnPage(readPage(html, BASE), "Jane Doe", true);
+    const ms = performance.now() - started;
+    assert.ok(ms < 2000, `${what}: ${Math.round(ms)} ms`);
+  }
 });

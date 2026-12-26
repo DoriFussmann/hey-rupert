@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { getAuthContext } from "@/lib/auth";
 import { isServiceRoleConfigured } from "@/lib/env";
-import { BUTTON_BUDGET_MS, rejectLookup, resetMisses, runLinkedinLookup, type LookupRun } from "@/lib/linkedin/lookup-server";
+import { BUTTON_BUDGET_MS, confirmLookup, rejectLookup, resetMisses, runLinkedinLookup, type LookupRun } from "@/lib/linkedin/lookup-server";
 import { createServiceClient } from "@/lib/supabase/admin";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -16,11 +16,22 @@ async function requireAdmin(...ids: string[]) {
   return { ok: true as const, supabase: createServiceClient() };
 }
 
-/** "Not them": clears a profile that isn't the contact's. */
-export async function rejectLinkedinProfile(clientId: string, id: string, url: string): Promise<{ ok: true } | { ok: false; error: string }> {
+/** "Not them", on a profile found or a link to review. */
+export async function rejectLinkedinProfile(clientId: string, id: string, url: string, from: "found" | "needs_review"): Promise<{ ok: true } | { ok: false; error: string }> {
   const access = await requireAdmin(clientId, id);
   if (!access.ok) return access;
-  const result = await rejectLookup(access.supabase, clientId, id, String(url));
+  if (from !== "found" && from !== "needs_review") return { ok: false, error: "Unknown record." };
+  const result = await rejectLookup(access.supabase, clientId, id, String(url), from);
+  if (!result.ok) return result;
+  revalidatePath(`/admin/clients/${clientId}`);
+  return { ok: true };
+}
+
+/** "That is them": a link to review becomes the contact's profile. */
+export async function confirmLinkedinProfile(clientId: string, id: string, url: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const access = await requireAdmin(clientId, id);
+  if (!access.ok) return access;
+  const result = await confirmLookup(access.supabase, clientId, id, String(url));
   if (!result.ok) return result;
   revalidatePath(`/admin/clients/${clientId}`);
   return { ok: true };

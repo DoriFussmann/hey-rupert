@@ -191,6 +191,7 @@ export async function runLinkedinLookup(supabase: ServiceClient, options: { clie
         contact_name: target.name,
         fdb_contact_id: fdbContactId,
         linkedin_url: outcome.url,
+        candidate_url: outcome.candidate,
         status: outcome.status,
         source,
         source_page: outcome.page?.slice(0, 2000) ?? null,
@@ -215,17 +216,17 @@ export async function runLinkedinLookup(supabase: ServiceClient, options: { clie
   const sites = new Map<string, { website: string; targets: Target[] }>();
   for (const target of targets) {
     if (!nameParts(target.name)) {
-      await save(target, { status: "error", url: null, page: null, note: "No full name on record, so nobody to look for." }, null);
+      await save(target, { status: "error", url: null, candidate: null, page: null, note: "No full name on record, so nobody to look for." }, null);
       continue;
     }
     const held = heldUrl(target, firms.value.contacts.get(target.firmId) ?? []);
     if (held) {
-      await save(target, { status: "found", url: held.url, page: null, note: "" }, "held", held.id);
+      await save(target, { status: "found", url: held.url, candidate: null, page: null, note: "" }, "held", held.id);
       continue;
     }
     const website = siteStart(firms.value.websites.get(target.firmId));
     if (!website) {
-      await save(target, { status: "no_website", url: null, page: null, note: "" }, null);
+      await save(target, { status: "no_website", url: null, candidate: null, page: null, note: "" }, null);
       continue;
     }
     const entry = sites.get(pageKey(website)) ?? { website, targets: [] };
@@ -259,7 +260,7 @@ export async function runLinkedinLookup(supabase: ServiceClient, options: { clie
       } catch (err) {
         const reason = err instanceof Error ? err.message : String(err);
         run.errors.push(`${site.targets[0].fund}: ${reason}`);
-        for (const target of site.targets) await save(target, { status: "error", url: null, page: null, note: reason }, "fund_website");
+        for (const target of site.targets) await save(target, { status: "error", url: null, candidate: null, page: null, note: reason }, "fund_website");
       }
     }
   };
@@ -268,15 +269,15 @@ export async function runLinkedinLookup(supabase: ServiceClient, options: { clie
 }
 
 export type FoundRow = { id: string; name: string; fund: string; url: string; held: boolean; page: string | null };
-export type LookupSummary = { counts: { status: LookupStatus; count: number }[]; held: number; misses: number; lastCheckedAt: string | null; found: FoundRow[] };
+export type LookupSummary = { counts: { status: LookupStatus; count: number }[]; held: number; misses: number; lastCheckedAt: string | null; found: FoundRow[]; review: FoundRow[] };
 
-/** What is stored for one client, for the admin page: how many by status, and every profile found. */
+/** What is stored for one client, for the admin page: how many by status, every profile found and every link to review. */
 export async function loadLookupSummary(supabase: ServiceClient, clientId: string): Promise<Result<LookupSummary>> {
   const rows: Record<string, string | null>[] = [];
   for (let from = 0; ; from += 1000) {
     const { data, error } = await supabase
       .from("linkedin_lookups")
-      .select("id, contact_name, fund_name, linkedin_url, status, source, source_page, checked_at")
+      .select("id, contact_name, fund_name, linkedin_url, candidate_url, status, source, source_page, checked_at")
       .eq("client_id", clientId)
       .order("fund_name")
       .order("contact_name")
@@ -287,10 +288,12 @@ export async function loadLookupSummary(supabase: ServiceClient, clientId: strin
     if (!data || data.length < 1000) break;
   }
   const found: FoundRow[] = [];
+  const review: FoundRow[] = [];
   for (const row of rows) {
     // Only a profile address, and only a web page, ever become links.
-    const url = row.status === "found" ? normalizeProfileUrl(row.linkedin_url) : null;
-    if (url) found.push({ id: String(row.id), name: row.contact_name ?? "", fund: row.fund_name ?? "", url, held: row.source === "held", page: /^https?:\/\//i.test(row.source_page ?? "") ? row.source_page : null });
+    const waiting = row.status === "needs_review";
+    const url = waiting ? normalizeProfileUrl(row.candidate_url) : row.status === "found" ? normalizeProfileUrl(row.linkedin_url) : null;
+    if (url) (waiting ? review : found).push({ id: String(row.id), name: row.contact_name ?? "", fund: row.fund_name ?? "", url, held: row.source === "held", page: /^https?:\/\//i.test(row.source_page ?? "") ? row.source_page : null });
   }
   return {
     ok: true,
@@ -300,26 +303,45 @@ export async function loadLookupSummary(supabase: ServiceClient, clientId: strin
       misses: rows.filter((r) => MISSES.includes(r.status as LookupStatus)).length,
       lastCheckedAt: rows.reduce<string | null>((last, r) => (r.checked_at && (!last || Date.parse(r.checked_at) > Date.parse(last)) ? r.checked_at : last), null),
       found,
+      review,
     },
   };
 }
 
-/** An admin says a profile found isn't the contact's: the URL goes, the note keeps it, and no run looks again by itself. */
-export async function rejectLookup(supabase: ServiceClient, clientId: string, id: string, url: string): Promise<Result<null>> {
+const CHANGED = "This contact has changed since the page was opened. Refresh and try again.";
+
+/**
+ * An admin says a link isn't the contact's, one found or one to review (`from`): no run looks again by
+ * itself, and candidate_url keeps the address. Only the row and address the admin was looking at.
+ */
+export async function rejectLookup(supabase: ServiceClient, clientId: string, id: string, url: string, from: "found" | "needs_review"): Promise<Result<null>> {
   const { data, error } = await supabase
     .from("linkedin_lookups")
-    .update({ status: "rejected", linkedin_url: null, note: `Not them: ${url}`.slice(0, 500), updated_at: new Date().toISOString() })
+    .update({ status: "rejected", linkedin_url: null, candidate_url: url, note: "An admin said this is not them.", updated_at: new Date().toISOString() })
     .eq("id", id)
     .eq("client_id", clientId)
-    .eq("status", "found")
-    // The one the admin was looking at, not another found since.
-    .eq("linkedin_url", url)
+    .eq("status", from)
+    .eq(from === "found" ? "linkedin_url" : "candidate_url", url)
     .select("id");
   if (error) return { ok: false, error: tableError(error.message, error.code) };
-  return data?.length ? { ok: true, value: null } : { ok: false, error: "This contact has changed since the page was opened. Refresh and try again." };
+  return data?.length ? { ok: true, value: null } : { ok: false, error: CHANGED };
 }
 
-/** The misses start over: the next run looks them up again. Found and "Not them" contacts stay. */
+/** An admin says a link to review is the contact's. Only the row and address the admin was looking at. */
+export async function confirmLookup(supabase: ServiceClient, clientId: string, id: string, url: string): Promise<Result<null>> {
+  const { data, error } = await supabase
+    .from("linkedin_lookups")
+    .update({ status: "found", linkedin_url: url, candidate_url: null, source: "fund_website", note: "Confirmed by an admin.", updated_at: new Date().toISOString() })
+    .eq("id", id)
+    .eq("client_id", clientId)
+    .eq("status", "needs_review")
+    .eq("candidate_url", url)
+    .select("id");
+  if (error) return { ok: false, error: tableError(error.message, error.code) };
+  return data?.length ? { ok: true, value: null } : { ok: false, error: CHANGED };
+}
+
+/** The misses start over: the next run looks them up again. Found, "Needs review" and "Not them" contacts stay. */
 export async function resetMisses(supabase: ServiceClient, clientId: string): Promise<Result<number>> {
   const { data, error } = await supabase
     .from("linkedin_lookups")
