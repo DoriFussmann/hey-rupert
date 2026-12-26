@@ -391,7 +391,8 @@ function Message({ accountId, person }: { accountId: string; person: Person | nu
 function ProfileViews({ accountId }: { accountId: string }) {
   const list = useCall();
   const body = list.result?.ok ? asObject(asObject(list.result.raw).response) : {};
-  const rows = list.result?.ok ? listOf(body) : [];
+  const rows = list.result?.ok ? (Array.isArray(body.entities) ? body.entities : listOf(body)) : [];
+  const total = asObject(body.analytics).views_count;
 
   return (
     <Section title="Who Viewed My Profile">
@@ -401,7 +402,7 @@ function ProfileViews({ accountId }: { accountId: string }) {
       <button type="button" className={buttonClass} disabled={list.pending} onClick={() => list.call(() => listProfileViews(accountId))}>
         {list.pending ? "Loading…" : "Load Profile Views"}
       </button>
-      <Outcome result={list.result} success={`${rows.length} views shown (first page only).`} />
+      <Outcome result={list.result} success={`${rows.length} viewers named${typeof total === "number" ? `, ${total} views in the last 90 days` : ""}.`} />
       <ul className="mt-sm space-y-xs text-body-sm">
         {rows.map((r, i) => {
           const user = asObject(r.user);
