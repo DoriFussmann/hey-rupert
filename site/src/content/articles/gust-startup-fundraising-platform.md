@@ -4,7 +4,7 @@ h1: What the Gust Startup Fundraising Platform Actually Does
 description: "Gust helps founders connect with angel groups and accelerators. See how it compares to OpenVC, Y Combinator Startup School, and managed outreach services."
 slug: gust-startup-fundraising-platform
 date: "2026-12-16"
-updatedDate: "2026-12-21"
+updatedDate: 2026-12-27
 author: dori-fussmann
 category: capital raising services
 pillarKeyword: capital raising services
@@ -127,6 +127,8 @@ It also includes YC Co-Founder Matching, described by Y Combinator as the world'
 **Rupert** is a managed investor outreach service. Rupert researches investors for the specific company and raise, writes personalized messages for each investor, and sends from the founder's own inbox. The founder approves everything before it is sent — nothing goes out without that approval. There is no success fee, no percentage of the raise, and no equity. The service suits founders who have a credible story and a round they are ready to raise, but lack the time or disciplined process to run outreach themselves while also running the company.
 
 These services are not mutually exclusive. A founder can work through Y Combinator's free course to understand how fundraising works, build an initial list on Gust or OpenVC, and still engage a managed service to handle the actual execution when the raise is live.
+
+On the OpenVC free plan, founders can send one pitch per day. Premium costs $99 per month or $299 per year and allows 300 pitches per month with up to 10 filters and an intro finder; Ultra costs $299 per month or $899 per year and allows 1,000 pitches per month. These figures are as recorded on the Rupert investor discovery platforms article (heyrupert.com/articles/investor-discovery-platforms-startup-founders/) and should be verified directly with OpenVC before committing.
 
 ## How to Decide: What Are You Actually Short Of?
 
