@@ -3,7 +3,7 @@ title: "Angel Investors for Pre-Seed: How to Find the Right Ones"
 description: "Learn how to identify, prioritize, and reach angel investors actively funding pre-seed startups — so every outreach starts with a credible reason to meet."
 slug: angel-investors-for-pre-seed-funding
 date: "2026-09-30"
-updatedDate: "2026-12-25"
+updatedDate: 2026-12-27
 author: dori-fussmann
 category: startup funding
 pillarKeyword: startup funding stages
@@ -98,6 +98,18 @@ Angels know the founder personally or through warm introduction
  in the vast majority of cases where a deal gets done. This is not gatekeeping for its own sake — it reflects the fact that angels at pre-seed are making deeply personal bets on people they trust. A warm introduction from a portfolio founder, a mutual operator, or a shared investor signals social proof before you've said a word about your company.
 
 **Strategic fit beyond the dollar amount.** The most useful angels for your company are not the most famous ones — they're the ones whose experience maps directly onto your specific problem. A former CFO who built and exited a fintech company brings different value to a payments startup than a generalist angel with a broader portfolio. Strategic fit means the angel has domain knowledge, relationships, or operational experience that will materially help you reach your next milestone, not just write a check and wait for the outcome.
+
+## Named Platforms for Finding Angel Investors
+
+Investor databases and research tools surface targets you can reach — they give you names, thesis descriptions, and contact details, but they do not give you trust. That distinction matters: a database is a starting point for list-building, not a substitute for the warm introduction that actually converts. With that in mind, three platforms come up most consistently in founder outreach guides.
+
+**Crunchbase** is a funding-round database that lets founders search and filter investors by stage, sector, geography, and recent deal activity. Its value at pre-seed is research depth: before personalizing a cold message or preparing for an intro call, Crunchbase lets you verify that an angel has actually been active in your category recently, not just historically.
+
+**AngelList** is both an investor discovery platform and the infrastructure behind a large share of angel syndicates. Syndicates on AngelList pool capital behind a single lead investor who handles diligence, negotiates terms, and manages the deal — producing one cap table entry rather than fifteen individual SAFE signings. This is consistent with how syndicates are described earlier in this guide: one relationship, one negotiation, one entry. The platform reports over $200B in assets on platform.
+
+**OpenVC** is an investor database built specifically for startup founder outreach, with filters for check size, stage, and sector. It is cited across founder fundraising guides as a tool for building a cold outreach list when warm paths are limited.
+
+None of these platforms shortcut the relationship-building that closes pre-seed rounds. They compress the research phase — identifying which investors are plausibly active at your stage and in your sector — so the time you spend on outreach is spent on the right names.
 
 ## Building a Prioritized Angel List
 
