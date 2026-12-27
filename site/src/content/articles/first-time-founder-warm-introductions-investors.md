@@ -4,7 +4,7 @@ h1: How to Reach Investors as a First-Time Founder
 description: "First-time founders have four paths to investors: warm intros, accelerators, investor databases, and managed outreach. Here is how each works."
 slug: first-time-founder-warm-introductions-investors
 date: "2026-12-04"
-updatedDate: "2026-12-04"
+updatedDate: 2026-12-27
 author: dori-fussmann
 category: how to find investors
 pillarKeyword: how to find investors
@@ -124,6 +124,18 @@ It is not a discovery-and-outreach tool — founders should not arrive expecting
 | **What you still do manually** | Verify current activity; handle outreach directly | Find contact information; verify focus; handle outreach | Understand which investors use it and approach accordingly |
 | **Pricing** | Free tier available; check the platform for current plans | Paid plans; check each platform directly for current pricing | Check angellist.com for current terms |
 
+## Named Investor Databases Founders Use to Build a Pipeline
+
+The article above describes what investor databases do as a category. The platforms below are the ones founders encounter most often when building a first list, with the differences that matter for practical use.
+
+**Crunchbase** indexes private company data at scale and surfaces investor profiles alongside funding round history. Its investor discovery filters cover stage, sector, geography, and recent activity. Crunchbase describes its platform as offering predictive intelligence across more than 15 million companies and 39 billion signals. Contact information for investors is often gated behind paid tiers; verify current focus independently before relying on what any database profile shows.
+
+**OpenVC** was built specifically for early-stage founders rather than as a company database with an investor view layered on. Profiles show how each investor prefers to be contacted and whether they are verified as active. The free tier includes investor search, deck sharing with analytics, and a CRM for tracking conversations. As with any database, treat thesis descriptions and check sizes as a starting point and confirm current activity directly.
+
+**Signal by NFX** is an investor network tool that surfaces warm-path intelligence: it shows which investors in its network are connected to founders you know, making it more useful for identifying shared-connection routes than for cold list-building from scratch. Its value is highest after you have already mapped your LinkedIn connections and want to extend that mapping into the NFX investor network.
+
+All three platforms surface names and thesis data. None replaces the verification step — confirming that an investor is currently writing checks at the right size, in the right sector, at the right stage — before you spend time on a personalized outreach message.
+
 ## Cold Outreach: When to Use It and How to Write an Email That Gets a Reply
 
 Cold outreach belongs in your process when warm introduction paths are exhausted, when the target investor has no mutual connection you can reach, or when speed requires running warm and cold tracks simultaneously. Waiting to identify every possible warm path before sending a single cold email is a mistake in the other direction — the raise has a window, and the window does not wait.
@@ -137,6 +149,18 @@ What personalization means in practice is not inserting a portfolio company name
 The structure of a cold investor email that gets read has five elements: a subject line that earns the open (direct and specific, not clever); a one-sentence company description that states the problem and the solution without jargon; a specific reason why this investor is the right fit for this company; one or two proof points — customers, revenue, a notable early signal — that anchor the ask in evidence; and a single, low-friction ask, usually a 20-minute call, not a full pitch. Length is a filter: an email that runs long is working against itself.
 
 Before sending, audit your list against the most common reasons cold emails go unanswered: the investor is at the wrong stage for your round; the sector does not match their current portfolio; the email reads like it was sent to everyone; the email is too long; or there is no clear ask. Any one of those is enough to kill a reply. If multiple apply, the email was never going to get a response regardless of how good the company is. Rupert's published guide on cold outreach, available on the site, covers the full approach including subject line frameworks and templates for each stage of the sequence.
+
+## Cold-Email Follow-Up Cadence
+
+Sending the first email is the smaller part of a cold outreach sequence. Most investor replies — when they come — do not arrive on the first message. A disciplined follow-up sequence is what separates a founder who closes conversations they started from one who lets them go cold.
+
+**First follow-up.** Send a first follow-up five to seven business days after the original email if no reply has been received. Do not resend the original message. Write a new short note — two to four sentences — that opens with one piece of new information: a customer win, a revenue milestone, a press mention, or a relevant market development. The new information gives the investor a reason to open the email that is different from the first send, and it signals that the company is moving.
+
+**Second follow-up.** If there is still no reply, send a second follow-up one to two weeks after the first. Apply the same rule: add something new rather than repeat what you have already said. At this point, a brief and direct close is appropriate — something that makes it easy for the investor to say no if they are not interested, which paradoxically increases the chance of a reply in either direction.
+
+**After the second follow-up.** A third follow-up is rarely productive unless you have material new information — a completed round announcement, a significant customer, or a change in terms that is directly relevant to that investor. Without new information, additional messages read as pressure rather than momentum and are more likely to generate a negative impression than a reply.
+
+**What counts as new information.** Revenue growth, a named new customer or partner, a closed portion of the round, a relevant hire, or a market event that validates the thesis are all appropriate. Rephrasing the original pitch is not.
 
 ## When to Consider a Managed Outreach Service
 
