@@ -827,3 +827,7 @@ The entry above was a misread. CEO: remove the filter; "action is the proof". A 
 - **Decision:** a new version is compared with the one before by its column headers; under half shared (of the narrower one) = refused, with a prompt to add it as its own material; the CEO can confirm it is the same file reshaped.
 - **Why:** the CEO asked that files and their to-do lists never blend. Each material was already separate in the data; the only way to mix two was uploading the wrong file as a version.
 - **Rejected:** comparing file names (they change between versions); blocking with no override (renaming columns to the database's headers is a normal step).
+
+## 2026-12-28 · Declined: Fill With AI on a material (CEO)
+- **Declined:** running the firm lookup over a material's rows that miss required fields and saving the result as a new version. Do not offer again.
+- **Still awaiting go / no-go:** Find New Data candidates landing in Materials (M).
