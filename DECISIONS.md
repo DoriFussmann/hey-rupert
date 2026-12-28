@@ -822,3 +822,8 @@ The entry above was a misread. CEO: remove the filter; "action is the proof". A 
 - **Alternatives rejected:** extending Add › From a File (reads every row with AI, keeps nothing between sessions); storing cleaned rows in a table and editing them in the browser (the CEO cleans in Excel); auditing with AI (not repeatable, costs per version).
 - **Built in two parts:** part 1 writes nothing to the data tables; Send to Database follows.
 - **Ideas offered, awaiting go / no-go:** Fill With AI on a material's missing required fields, saved as a new version (M); Find New Data candidates landing in Materials (M).
+
+## 2026-12-28 · Materials: a different file can't become a version of another (Claude)
+- **Decision:** a new version is compared with the one before by its column headers; under half shared (of the narrower one) = refused, with a prompt to add it as its own material; the CEO can confirm it is the same file reshaped.
+- **Why:** the CEO asked that files and their to-do lists never blend. Each material was already separate in the data; the only way to mix two was uploading the wrong file as a version.
+- **Rejected:** comparing file names (they change between versions); blocking with no override (renaming columns to the database's headers is a normal step).

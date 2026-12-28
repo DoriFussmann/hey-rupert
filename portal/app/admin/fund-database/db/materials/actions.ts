@@ -5,7 +5,7 @@ import { revalidatePath } from "next/cache";
 import { getAuthContext } from "@/lib/auth";
 import { isServiceRoleConfigured } from "@/lib/env";
 import { ALL_FIELDS, cleanRules, intakeFileProblem, verdictLine, type Mapping } from "@/lib/fdb/intake";
-import { INTAKE_FOLDER, addVersion, dropVersion, removeTaskRows, scanFile } from "@/lib/fdb/intake-server";
+import { DifferentFileError, INTAKE_FOLDER, addVersion, dropVersion, removeTaskRows, scanFile } from "@/lib/fdb/intake-server";
 import { errorText } from "@/lib/fdb/server";
 import { FUND_DB_BUCKET } from "@/lib/match/shared";
 import { createServiceClient } from "@/lib/supabase/admin";
@@ -56,9 +56,19 @@ export async function createMaterialUpload(input: { name: string; size: number; 
 }
 
 /** Step 2: the uploaded object becomes the file's next version and is scanned. */
-export async function registerMaterial(input: { fileId: string; path: string; name: string; size: number; note?: string; source?: string }): Promise<Result<{ fileId: string; line: string; aiNote: string | null }>> {
+export async function registerMaterial(input: {
+  fileId: string;
+  path: string;
+  name: string;
+  size: number;
+  note?: string;
+  source?: string;
+  /** The admin confirmed a version whose columns differ from the one before. */
+  allowReshape?: boolean;
+}): Promise<Result<{ fileId: string; line: string; aiNote: string | null }> | { ok: false; error: string; differentFile: true }> {
   const fileId = String(input?.fileId ?? "");
-  return run(fileId, async ({ supabase, email }) => {
+  let different: string | null = null;
+  const result = await run(fileId, async ({ supabase, email }) => {
     const path = String(input.path ?? "");
     if (!path.startsWith(`${INTAKE_FOLDER}/${fileId}/`) || path.includes("..") || !/^[A-Za-z0-9/_.-]+$/.test(path)) throw new Error("Unknown upload.");
     const name = String(input.name ?? "").trim();
@@ -67,14 +77,16 @@ export async function registerMaterial(input: { fileId: string; path: string; na
     const added = await addVersion(supabase, email, { fileId, path, name, size: Number(input.size) || 0, note: input.note, source: input.source });
     let scanned;
     try {
-      scanned = await scanFile(supabase, fileId, email);
+      scanned = await scanFile(supabase, fileId, email, { sameFileOnly: !input.allowReshape });
     } catch (err) {
-      // A file that can't be read is not kept: the material stays as it was.
+      // A file that can't be read, or that looks like another file, is not kept: the material stays as it was.
       await dropVersion(supabase, fileId, added.n, path);
+      if (err instanceof DifferentFileError) different = err.message;
       throw err;
     }
     return { fileId, line: verdictLine(scanned.verdict), aiNote: scanned.aiNote };
   });
+  return !result.ok && different ? { ok: false, error: different, differentFile: true } : result;
 }
 
 /** The audit, again, on the latest version. `ai`: also re-read the columns and the summary with AI. */

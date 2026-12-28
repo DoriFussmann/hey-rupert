@@ -58,6 +58,14 @@ export function FileView({ file, versions, tasks }: { file: FileRow; versions: V
 
   return (
     <>
+      <div className="mb-md rounded-card border border-primary/30 bg-primary/5 px-lg py-md text-body-sm">
+        <p className="font-medium text-heading">
+          Material: {file.title} <span className="font-normal text-muted">· ID {file.id.slice(0, 8)} · added {day(file.createdAt)}</span>
+        </p>
+        <p className="mt-xs text-secondary">
+          Everything on this page belongs to this one file: its versions, its to-do list, its options and its columns. No other material shares or changes any of it.
+        </p>
+      </div>
       <div className={`${card} p-lg`}>
         <div className="flex flex-wrap items-center gap-sm">
           <StatusPill status={file.status} />
@@ -92,7 +100,7 @@ export function FileView({ file, versions, tasks }: { file: FileRow; versions: V
         {!locked ? (
           <div className="mt-md flex flex-wrap items-end gap-sm border-t border-border pt-md">
             <label className="text-body-sm text-secondary">
-              <span className="mb-xs block">Upload the next version: what changed (optional)</span>
+              <span className="mb-xs block">Next version of this file only: what changed (optional)</span>
               <input className={`${inputClass} w-80`} value={versionNote} onChange={(event) => setVersionNote(event.target.value)} placeholder="e.g. filled Stage for all firms" maxLength={500} />
             </label>
             <input
@@ -103,7 +111,15 @@ export function FileView({ file, versions, tasks }: { file: FileRow; versions: V
               onChange={(event) => {
                 const picked = event.target.files?.[0];
                 if (!picked) return;
-                void act(`Uploading and auditing ${picked.name}…`, () => uploadMaterial(picked, { fileId: file.id, note: versionNote }), (result) => {
+                const send = async () => {
+                  const first = await uploadMaterial(picked, { fileId: file.id, note: versionNote });
+                  if (first.ok || !first.differentFile) return first;
+                  // Mostly other columns: probably another file, which belongs in a material of its own.
+                  const sure = window.confirm(`${first.error}\n\nIf this is a different file, press Cancel and add it under Materials › Add a Material, so the two don't mix.\n\nPress OK only if it is the same file with its columns renamed.`);
+                  if (!sure) return { ok: false as const, error: `Not saved: ${first.error} Add it as its own material if it is a different file.` };
+                  return uploadMaterial(picked, { fileId: file.id, note: versionNote, allowReshape: true });
+                };
+                void act(`Uploading and auditing ${picked.name} as version ${file.latest + 1} of ${file.title}…`, send, (result) => {
                   setVersionNote("");
                   return `Version ${file.latest + 1} saved. ${result.line}`;
                 }).then(() => {
@@ -114,6 +130,7 @@ export function FileView({ file, versions, tasks }: { file: FileRow; versions: V
             <button type="button" className={buttonClass} disabled={!!busy} onClick={() => input.current?.click()}>
               Upload Version {file.latest + 1}
             </button>
+            <p className="basis-full text-muted">A different file goes under Materials › Add a Material and gets its own page and to-do list.</p>
           </div>
         ) : null}
         <p className="mt-md text-body-sm text-muted">
@@ -171,7 +188,17 @@ export function FileView({ file, versions, tasks }: { file: FileRow; versions: V
         </div>
       </Section>
 
-      <Section title="To Do" note="What stands between this file and the database, in the order to do it. Tick a box when you have done it; the audit's own count sits beside it and updates with every new version.">
+      <Section
+        title="To Do"
+        action={
+          latest ? (
+            <a className={buttonClass} href={`/admin/fund-database/db/materials/todo?file=${file.id}`}>
+              Download All as .md
+            </a>
+          ) : undefined
+        }
+        note={`For ${file.title}, version ${latest?.n ?? 1}, and for no other file. What stands between it and the database, in the order to do it. Tick a box when you have done it; the audit's own count sits beside it and updates with every new version.`}
+      >
         {blocking.length ? (
           <ul className={`${card} divide-y divide-border`}>
             {blocking.map((task) => (
@@ -267,6 +294,9 @@ function TaskItem({ task, fileId, open, onToggle, busy, act }: { task: TaskRow; 
       {open ? (
         <div className="mt-md border-t border-border pt-md text-body-sm">
           <p className="max-w-prose text-secondary">{task.how}</p>
+          <a className={`${buttonClass} mt-sm mr-sm inline-block`} href={`/admin/fund-database/db/materials/todo?file=${fileId}&task=${encodeURIComponent(task.key)}`}>
+            Download This To-Do as .md
+          </a>
           {task.removable && stillOpen ? (
             <button
               type="button"
