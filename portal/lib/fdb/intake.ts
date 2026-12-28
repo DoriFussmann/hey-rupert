@@ -698,6 +698,58 @@ export function verdictLine(verdict: Verdict): string {
   return `${verdict.ready ? "Ready" : "Not ready"}: ${parts.join(", ")}.`;
 }
 
+const mdCell = (text: string) => text.replace(/\|/g, "\\|").replace(/\s+/g, " ").trim();
+
+export type TodoItem = { task: Pick<Task, "key" | "title" | "blocking" | "unit" | "count" | "how">; done: boolean; rows: { row: number; label: string; note: string }[] };
+export type TodoDoc = { title: string; source: string; version: number; fileName: string; audited: string; verdict: string };
+
+/** One to-do as Markdown: what it is, how to fix it, every row it covers. */
+export function taskMarkdown(item: TodoItem, heading = "#"): string {
+  const { task } = item;
+  const units = { rows: ["row", "rows"], firms: ["firm", "firms"], columns: ["column", "columns"] }[task.unit];
+  const lines = [
+    `${heading} ${task.title}`,
+    "",
+    `- Status: ${item.done ? "ticked as done" : "not ticked"}; the audit ${task.count ? `still finds ${task.count} ${units[task.count === 1 ? 0 : 1]}` : "finds nothing left"}`,
+    `- ${task.blocking ? "Required: rows with this stay out of the database" : "Optional: nothing here stops the file"}`,
+    "",
+    `**How to fix:** ${task.how}`,
+  ];
+  if (item.rows.length) {
+    lines.push("", `| Row | What | Found |`, `| --- | --- | --- |`, ...item.rows.map((row) => `| ${row.row} | ${mdCell(row.label)} | ${mdCell(row.note)} |`));
+  }
+  return lines.join("\n");
+}
+
+function docHeader(doc: TodoDoc): string[] {
+  return [`- Material: ${doc.title}`, `- File: ${doc.fileName} (version ${doc.version})`, ...(doc.source ? [`- Source: ${doc.source}`] : []), `- Audited: ${doc.audited}`, `- ${doc.verdict}`];
+}
+
+/** One to-do of one material, as a file of its own. */
+export function oneTodoMarkdown(doc: TodoDoc, item: TodoItem): string {
+  return [taskMarkdown(item), "", "---", "", ...docHeader(doc), ""].join("\n");
+}
+
+/** The material's whole to-do list, in order: required first, then what is only worth knowing. */
+export function todoMarkdown(doc: TodoDoc, items: TodoItem[]): string {
+  const required = items.filter((item) => item.task.blocking);
+  const optional = items.filter((item) => !item.task.blocking);
+  const lines = [`# To Do: ${doc.title}`, "", ...docHeader(doc), ""];
+  if (required.length) lines.push("## Checklist", "", ...required.map((item, index) => `${index + 1}. [${item.done ? "x" : " "}] ${item.task.title} (${item.task.count})`), "");
+  else lines.push("Nothing left to do: every row passes.", "");
+  required.forEach((item, index) => lines.push(taskMarkdown({ ...item, task: { ...item.task, title: `${index + 1}. ${item.task.title}` } }, "##"), ""));
+  if (optional.length) lines.push("## Worth Knowing", "", ...optional.flatMap((item) => [taskMarkdown(item, "###"), ""]));
+  return lines.join("\n");
+}
+
+/** Columns two versions share, as a share of the wider one: a low number means a different file. */
+export function headerOverlap(before: string[], after: string[]): number {
+  const a = new Set(before.map((header) => header.toLowerCase().trim()).filter(Boolean));
+  const b = new Set(after.map((header) => header.toLowerCase().trim()).filter(Boolean));
+  if (!a.size || !b.size) return 1;
+  return Array.from(a).filter((header) => b.has(header)).length / Math.max(a.size, b.size);
+}
+
 export type FileStatus = "new" | "in_work" | "ready" | "sent" | "archived";
 export const STATUS_LABEL: Record<FileStatus, string> = { new: "New", in_work: "In Work", ready: "Ready", sent: "In the Database", archived: "Archived" };
 

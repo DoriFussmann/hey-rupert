@@ -77,6 +77,9 @@ export function MaterialsPanel({ files }: { files: FileListItem[] }) {
         <p className="mt-xs max-w-prose text-body-sm text-muted">
           Drop a .xlsx or .csv here as you found it. It is stored, scanned, and given a to-do list; nothing reaches the database until the file passes its audit.
         </p>
+        <p className="mt-xs max-w-prose text-body-sm text-muted">
+          Each file added here becomes its own material, with its own page, versions and to-do list. To continue a file you already added, open it and use Upload Version there.
+        </p>
         <div className="mt-md flex flex-wrap items-end gap-sm">
           <label className="text-body-sm text-secondary">
             <span className="mb-xs block">Source (where it came from, optional)</span>

@@ -10,6 +10,10 @@ import {
   aliasMapping,
   audit,
   cleanRules,
+  headerOverlap,
+  oneTodoMarkdown,
+  todoMarkdown,
+  verdictLine,
   keysOf,
   kindOf,
   profileOf,
@@ -24,6 +28,7 @@ import {
   type Profile,
   type Rules,
   type Task,
+  type TodoItem,
   type Verdict,
 } from "@/lib/fdb/intake";
 import type { SectorLists } from "@/lib/fdb/lists";
@@ -328,7 +333,12 @@ export async function auditVersion(
  * the file has no mapping yet), audits every row, and saves the scan, the
  * to-do list and the file's status.
  */
-export async function scanFile(supabase: ServiceClient, fileId: string, actor: string, options: { ai?: boolean; mapping?: Mapping } = {}): Promise<{ verdict: Verdict; aiNote: string | null }> {
+export async function scanFile(
+  supabase: ServiceClient,
+  fileId: string,
+  actor: string,
+  options: { ai?: boolean; mapping?: Mapping; sameFileOnly?: boolean } = {},
+): Promise<{ verdict: Verdict; aiNote: string | null }> {
   const loaded = await loadFile(supabase, fileId);
   if (!loaded) throw new FdbError("Unknown file.");
   const { file, versions, tasks } = loaded;
@@ -345,6 +355,13 @@ export async function scanFile(supabase: ServiceClient, fileId: string, actor: s
     } else aiNote = `The AI reading didn't run (${read.error}); the columns were matched by their names only.`;
   }
   const audited = await auditVersion(supabase, file, version, mapping);
+  // A new version with mostly other columns is probably another file: it belongs in a material of its own.
+  const earlier = versions[1]?.scan?.profile.columns.map((column) => column.header);
+  if (options.sameFileOnly && earlier) {
+    const now = audited.profile.columns.map((column) => column.header);
+    const share = headerOverlap(earlier, now);
+    if (share < 0.5) throw new DifferentFileError(`Only ${Math.round(share * 100)}% of this file's columns match version ${versions[1].n} of “${file.title}”.`);
+  }
   const at = new Date().toISOString();
   const scan: Scan = { profile: audited.profile, verdict: audited.result.verdict, at };
   const saved = await supabase.from("fdb_intake_versions").update({ scan }).eq("id", version.id);
@@ -381,6 +398,41 @@ export async function scanFile(supabase: ServiceClient, fileId: string, actor: s
   const update = await supabase.from("fdb_intake_files").update({ mapping: audited.mapping, summary, status, updated_at: at }).eq("id", fileId);
   if (update.error) fail(update.error.message);
   return { verdict: audited.result.verdict, aiNote };
+}
+
+/** A new version that doesn't look like the material it was uploaded to. */
+export class DifferentFileError extends FdbError {}
+
+/** The to-do list of one material as Markdown, from a fresh audit of its latest version: every row, not the first 200. `key`: one to-do only. */
+export async function todoFile(supabase: ServiceClient, fileId: string, key: string | null): Promise<{ text: string; name: string } | null> {
+  const loaded = await loadFile(supabase, fileId);
+  const version = loaded?.versions[0];
+  if (!loaded || !version) return null;
+  const audited = await auditVersion(supabase, loaded.file, version);
+  const done = new Map(loaded.tasks.map((task) => [task.key, task.done]));
+  const items: TodoItem[] = audited.result.tasks.map((task) => ({
+    task,
+    done: done.get(task.key) ?? false,
+    rows: audited.result.rows.filter((row) => row.problems.includes(task.key) || row.info?.includes(task.key)).map((row) => ({ row: row.row, label: row.label, note: row.note })),
+  }));
+  // Ticked to-dos the latest version no longer has stay on the list, as cleared.
+  for (const task of loaded.tasks) {
+    if (task.done && task.blocking && !items.some((item) => item.task.key === task.key)) items.push({ task: { key: task.key, title: task.title, blocking: true, unit: task.unit, count: 0, how: task.how }, done: true, rows: [] });
+  }
+  const doc = {
+    title: loaded.file.title,
+    source: loaded.file.source,
+    version: version.n,
+    fileName: version.fileName,
+    audited: new Date().toLocaleString("en-US", { timeZone: "America/Los_Angeles", dateStyle: "medium", timeStyle: "short" }),
+    verdict: verdictLine(audited.result.verdict),
+  };
+  const safe = (text: string) => text.replace(/[^A-Za-z0-9 ._()-]/g, "").replace(/\s+/g, " ").trim().slice(0, 80);
+  if (key === null) return { text: todoMarkdown(doc, items), name: `${safe(loaded.file.title)} - To Do (v${version.n}).md` };
+  const index = items.filter((item) => item.task.blocking).findIndex((item) => item.task.key === key);
+  const item = items.find((entry) => entry.task.key === key);
+  if (!item) return null;
+  return { text: oneTodoMarkdown(doc, item), name: `${safe(loaded.file.title)} - To Do ${index >= 0 ? `${index + 1} ` : ""}- ${safe(item.task.title)}.md` };
 }
 
 /** Registers an uploaded object as the file's next version (and the file itself when new). */

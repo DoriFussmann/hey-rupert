@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DEFAULT_RULES, NOTHING_KNOWN, aliasMapping, audit, cleanRules, keysOf, kindOf, readRecords, splitName, tidySheet, verdictLine, withCheckColumn, withoutRows, type Known, type Mapping } from "./intake.ts";
+import { DEFAULT_RULES, NOTHING_KNOWN, aliasMapping, audit, cleanRules, keysOf, kindOf, headerOverlap, oneTodoMarkdown, readRecords, splitName, tidySheet, todoMarkdown, verdictLine, withCheckColumn, withoutRows, type Known, type Mapping } from "./intake.ts";
 import { readBook } from "./workbook.ts";
 import ExcelJS from "exceljs";
 import type { Sheet } from "./workbook.ts";
@@ -212,4 +212,24 @@ test("raw workbooks: date cells read as dates, blank rows keep their place", asy
   const plain = (await readBook(bytes)).Deals!;
   assert.equal(plain.rows.length, 2);
   assert.equal(plain.rows[0][1], "45292");
+});
+
+test("to-dos as Markdown: one file per to-do, or the whole list in order", () => {
+  const doc = { title: "VCs List", source: "OpenVC", version: 2, fileName: "vcs.xlsx", audited: "Dec 28, 2026", verdict: "Not ready: 1 of 3 rows pass, 2 need work." };
+  const stage = { task: { key: "missing:Stage", title: "Stage missing on new firms", blocking: true, unit: "firms" as const, count: 2, how: "Fill it." }, done: true, rows: [{ row: 3, label: "A | B Capital", note: "Stage\nmissing." }] };
+  const extra = { task: { key: "enrich", title: "Enrichment: fields worth adding", blocking: false, unit: "columns" as const, count: 1, how: "Optional." }, done: false, rows: [] };
+  const one = oneTodoMarkdown(doc, stage);
+  assert.ok(one.startsWith("# Stage missing on new firms\n"));
+  assert.match(one, /ticked as done; the audit still finds 2 firms/);
+  assert.match(one, /\| 3 \| A \\\| B Capital \| Stage missing\. \|/);
+  assert.match(one, /- Material: VCs List\n- File: vcs\.xlsx \(version 2\)\n- Source: OpenVC/);
+  const all = todoMarkdown(doc, [stage, extra]);
+  assert.ok(all.startsWith("# To Do: VCs List\n"));
+  assert.match(all, /## Checklist\n\n1\. \[x\] Stage missing on new firms \(2\)/);
+  assert.match(all, /## 1\. Stage missing on new firms/);
+  assert.match(all, /## Worth Knowing\n\n### Enrichment/);
+  assert.match(todoMarkdown(doc, []), /Nothing left to do/);
+  assert.equal(headerOverlap(["Firm", "Website", "Stage", "Notes"], ["firm", "Website ", "Stage", "Type"]), 0.75);
+  assert.equal(headerOverlap(["Firm", "Website"], ["Company", "Round", "Date", "Investors"]), 0);
+  assert.equal(headerOverlap([], ["A"]), 1);
 });
