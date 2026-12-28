@@ -147,7 +147,7 @@ This is where most founders lose time they cannot recover. Researching the right
 Start the investor relationship work 12 months before your target close.
  That means the preparation clock starts when your seed round closes, not when you decide you are ready to raise.
 
-When you are 4–6 months out from launching your formal Series A process, the infrastructure question becomes urgent. The founders who close in 4–5 months are the ones who already have a curated list of investors who fund their stage and sector, warm introductions to the most relevant ones, and a pitch calibrated to investor pattern-matching in their category. Building that infrastructure from scratch once you are already in market adds months you cannot afford. Rupert's team works with founders at exactly this inflection point — building the investor research, outreach sequencing, and pipeline management before you officially launch — so that when you do go to market, you are not starting from zero.
+When you are 4–6 months out from launching your formal Series A process, the infrastructure question becomes urgent. The founders who close in 4–5 months are the ones who already have a curated list of investors who fund their stage and sector, warm introductions to the most relevant ones, and a pitch calibrated to investor pattern-matching in their category. Building that infrastructure from scratch once you are already in market adds months you cannot afford. [Rupert](/book-call/)'s team works with founders at exactly this inflection point — building the investor research, outreach sequencing, and pipeline management before you officially launch — so that when you do go to market, you are not starting from zero.
 
 ## Where Things Stand
 <!-- WHERE-THINGS-STAND:START -->
@@ -167,10 +167,6 @@ Carta data shows that 16.6% of all startup cash raised on Carta in Q2 2025 came 
 - The Series A bar in 2026 requires $2M–$5M ARR, consistent 15–20% month-over-month growth, NRR above 110%, and a demonstrably repeatable GTM motion — evidence of a business, not just a promising team.
 - Founders who deliberately extend runway to hit stronger metrics close faster and raise more: companies that raised $30M+ Series A rounds closed in roughly 14–15 months post-seed, while those raising under $10M took closer to 22 months.
 - Start building investor relationships and Series A preparation materials — data room, financial model, cohort analysis — at least 6 months before you intend to formally launch the process, not the month before your first pitch.
-
-<!-- CMS-INTERNAL:START -->
-Further reading: [series a](/articles/series-a/) · [pre seed vs seed vs series a](/articles/startup-funding-stages/) · [seed funding vs series a](/articles/seed-funding-vs-series-a/) · [seed vs series a](/articles/seed-vs-series-a/)
-<!-- CMS-INTERNAL:END -->
 
 <!-- CMS-EXTERNAL:START -->
 Sources: [Series — pandas 3.0.6 documentation](https://pandas.pydata.org/docs/reference/series.html) · [Series Report - BLS Data - Bureau of Labor Statistics](https://data.bls.gov/series-report) · [Policy Research Working Paper Series, The World Bank](https://ideas.repec.org/s/wbk/wbrwps.html).

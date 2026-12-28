@@ -60,7 +60,7 @@ externalLinks:
     url: https://underscore.vc/resources/how-to-pitch-to-investors/
     addedAt: 2026-08-13
 ---
-A seed round pitch deck is not a company brochure. It is a sequenced argument — a series of claims, each building on the last, designed to move a skeptical investor from "I've never heard of this company" to "I want to take a meeting." The sequence is not arbitrary. Every slide has a job. And the order in which you make your case determines whether the story lands or quietly falls apart before the fifth slide.
+A seed round [pitch deck](/articles/pitch-deck/) is not a company brochure. It is a sequenced argument — a series of claims, each building on the last, designed to move a skeptical investor from "I've never heard of this company" to "I want to take a meeting." The sequence is not arbitrary. Every slide has a job. And the order in which you make your case determines whether the story lands or quietly falls apart before the fifth slide.
 
 Most investors will see your deck before they meet you, and many will decide whether to take a meeting based on it alone.
  That means your deck is doing sales work without you in the room. It needs to be structured to answer investor questions in the exact order those questions arise — and those questions always start with the same one: *Is this a real problem worth solving?*
@@ -191,7 +191,7 @@ Early stage funding grew meaningfully in 2025, with seed deal sizes hitting reco
 
 That concentration means spray-and-pray outreach is actively counterproductive. Sending a generic deck to 200 investors who don't focus on your stage or sector doesn't build pipeline — it builds a reputation for not doing your homework. The founders who close seed rounds efficiently are the ones who send fewer, better-targeted messages to investors with a demonstrated history of writing checks into their specific category.
 
-That's exactly where Rupert comes in. Once your deck is built, the work shifts to figuring out which investors are most likely to fund a company like yours — by stage, sector, check size, and portfolio fit — and reaching them with outreach that's researched, personalized, and sequenced properly. Rupert's experienced operators handle that entire process while founders retain complete visibility into every conversation and every investor relationship. The deck gets you to the table. The outreach gets investors to sit down.
+That's exactly where [Rupert](/book-call/) comes in. Once your deck is built, the work shifts to figuring out which investors are most likely to fund a company like yours — by stage, sector, check size, and portfolio fit — and reaching them with outreach that's researched, personalized, and sequenced properly. Rupert's experienced operators handle that entire process while founders retain complete visibility into every conversation and every investor relationship. The deck gets you to the table. The outreach gets investors to sit down.
 
 ---
 

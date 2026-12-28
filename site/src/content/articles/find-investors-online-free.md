@@ -143,7 +143,7 @@ Free tools get you the names. They give you the starting point. For many early-s
 
 The honest question is what comes next. Researching, personalizing, and managing outreach to 100 or more investors while simultaneously running a company is where most founders' processes break down. Not because the work is impossible, but because it competes directly with every other priority that also demands their attention. Deals slow. Follow-ups get missed. Investor conversations go cold at exactly the moment when consistent communication would have kept them alive.
 
-Rupert is built for the execution layer that comes after the list exists. Every campaign is researched and personalized by experienced operators who understand what good investor outreach actually looks like — and founders retain complete visibility into every conversation and every relationship that results. The free tools in this article are the right place to start. Rupert is the right place to go when you need someone to make those tools actually produce meetings.
+[Rupert](/book-call/) is built for the execution layer that comes after the list exists. Every campaign is researched and personalized by experienced operators who understand what good investor outreach actually looks like — and founders retain complete visibility into every conversation and every relationship that results. The free tools in this article are the right place to start. Rupert is the right place to go when you need someone to make those tools actually produce meetings.
 
 ---
 
@@ -155,10 +155,6 @@ Recent analysis notes that the best free VC databases for founders now include s
 raising venture capital has increasingly become a precise targeting game rather than a volume play, with single blast emails to unfiltered lists no longer generating replies.
  The broader trend observed across multiple sources is that founders who move from spray-and-pray volume to thesis-level personalization are the ones seeing meaningful response rates — a shift that makes the quality of research behind any free list more important than the size of the list itself. No major structural changes to platforms like SEC EDGAR, AngelList, or OpenVC have been reported in the past 45 days; the competitive dynamic is stable, though the bar for what counts as genuinely personalized outreach continues to rise.
 <!-- WHERE-THINGS-STAND:END -->
-
-<!-- CMS-INTERNAL:START -->
-Further reading: [angel investors](/articles/angel-investors/) · [how to find investors](/articles/how-to-find-investors/) · [where to find investors for startup](/articles/where-to-find-startup-investors-warm-intros-vs-cold-outreach/)
-<!-- CMS-INTERNAL:END -->
 
 <!-- CMS-EXTERNAL:START -->
 Sources: [Find My - App Store - Apple](https://apps.apple.com/us/app/find-my/id1514844621) · [Find Devices - Apple iCloud](https://www.icloud.com/find) · [FIND | Diagnosis for all](https://www.finddx.org/).
