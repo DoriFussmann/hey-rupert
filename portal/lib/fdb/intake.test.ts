@@ -230,6 +230,8 @@ test("to-dos as Markdown: one file per to-do, or the whole list in order", () =>
   assert.match(all, /## Worth Knowing\n\n### Enrichment/);
   assert.match(todoMarkdown(doc, []), /Nothing left to do/);
   assert.equal(headerOverlap(["Firm", "Website", "Stage", "Notes"], ["firm", "Website ", "Stage", "Type"]), 0.75);
+  // Adding the columns the to-do list asks for is the same file.
+  assert.equal(headerOverlap(["Firm Name", "Website"], ["Firm Name", "Website", "Stage", "Type of Firm", "First Name", "Last Name", "Title", "Work Email"]), 1);
   assert.equal(headerOverlap(["Firm", "Website"], ["Company", "Round", "Date", "Investors"]), 0);
   assert.equal(headerOverlap([], ["A"]), 1);
 });

@@ -310,6 +310,7 @@ export async function auditVersion(
   file: Pick<FileRow, "mapping" | "rules">,
   version: Pick<VersionRow, "path" | "fileName">,
   mappingOverride?: Mapping,
+  rowsKept?: number,
 ): Promise<{ book: Book; sheet: Sheet; mapping: Mapping; profile: Profile; result: Audit }> {
   const book = await readStored(supabase, version);
   const picked = pickSheet(book, (mappingOverride ?? file.mapping)?.sheet);
@@ -323,7 +324,7 @@ export async function auditVersion(
     deals ? Promise.resolve({}) : closedLists(supabase),
     deals ? (supabaseRpc(supabase)("fdb_sector_lists", { p_for: "company" }) as Promise<SectorLists>) : Promise.resolve(null),
   ]);
-  const result = audit(records, mapping, known, file.rules, lists, sectors);
+  const result = audit(records, mapping, known, file.rules, lists, sectors, rowsKept);
   const others = sheetNames(book).filter((entry) => entry.name !== picked.name);
   return { book, sheet: picked.sheet, mapping, profile: profileOf(picked.name, picked.sheet, mapping, others), result };
 }
@@ -408,12 +409,12 @@ export async function todoFile(supabase: ServiceClient, fileId: string, key: str
   const loaded = await loadFile(supabase, fileId);
   const version = loaded?.versions[0];
   if (!loaded || !version) return null;
-  const audited = await auditVersion(supabase, loaded.file, version);
+  const audited = await auditVersion(supabase, loaded.file, version, undefined, Infinity);
   const done = new Map(loaded.tasks.map((task) => [task.key, task.done]));
   const items: TodoItem[] = audited.result.tasks.map((task) => ({
     task,
     done: done.get(task.key) ?? false,
-    rows: audited.result.rows.filter((row) => row.problems.includes(task.key) || row.info?.includes(task.key)).map((row) => ({ row: row.row, label: row.label, note: row.note })),
+    rows: task.rows,
   }));
   // Ticked to-dos the latest version no longer has stay on the list, as cleared.
   for (const task of loaded.tasks) {
@@ -428,11 +429,12 @@ export async function todoFile(supabase: ServiceClient, fileId: string, key: str
     verdict: verdictLine(audited.result.verdict),
   };
   const safe = (text: string) => text.replace(/[^A-Za-z0-9 ._()-]/g, "").replace(/\s+/g, " ").trim().slice(0, 80);
-  if (key === null) return { text: todoMarkdown(doc, items), name: `${safe(loaded.file.title)} - To Do (v${version.n}).md` };
+  const title = safe(loaded.file.title) || "Material";
+  if (key === null) return { text: todoMarkdown(doc, items), name: `${title} - To Do (v${version.n}).md` };
   const index = items.filter((item) => item.task.blocking).findIndex((item) => item.task.key === key);
   const item = items.find((entry) => entry.task.key === key);
   if (!item) return null;
-  return { text: oneTodoMarkdown(doc, item), name: `${safe(loaded.file.title)} - To Do ${index >= 0 ? `${index + 1} ` : ""}- ${safe(item.task.title)}.md` };
+  return { text: oneTodoMarkdown(doc, item), name: `${title} - To Do ${index >= 0 ? `${index + 1} ` : ""}- ${safe(item.task.title) || "To-Do"}.md` };
 }
 
 /** Registers an uploaded object as the file's next version (and the file itself when new). */

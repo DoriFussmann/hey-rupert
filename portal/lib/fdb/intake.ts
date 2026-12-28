@@ -291,6 +291,8 @@ type Problem = { key: string; note: string };
 const ROWS_KEPT = 200;
 
 class TaskList {
+  /** Rows listed per task: 200 for the page, all of them for a download. */
+  limit = ROWS_KEPT;
   private readonly map = new Map<string, Task & { seen: Set<number>; order: number }>();
   add(order: number, key: string, row: number, label: string, base: Omit<Task, "key" | "count" | "rows">, note?: string) {
     let task = this.map.get(key);
@@ -301,7 +303,7 @@ class TaskList {
     if (task.seen.has(row)) return;
     task.seen.add(row);
     task.count += 1;
-    if (task.rows.length < ROWS_KEPT) task.rows.push(note ? { row, label, note } : { row, label });
+    if (task.rows.length < this.limit) task.rows.push(note ? { row, label, note } : { row, label });
   }
   setCount(key: string, count: number) {
     const task = this.map.get(key);
@@ -345,10 +347,11 @@ const personLabel = (rec: Rec) => [rec.values["First Name"], rec.values["Last Na
  * Checks every record the way the Add forms would, against what the database
  * already holds, and turns what it finds into rows' verdicts and a to-do list.
  */
-export function audit(allRecords: Rec[], mapping: Mapping, known: Known, rules: Rules, lists: Partial<Record<string, string[]>> = {}, sectors: SectorLists | null = null): Audit {
+export function audit(allRecords: Rec[], mapping: Mapping, known: Known, rules: Rules, lists: Partial<Record<string, string[]>> = {}, sectors: SectorLists | null = null, rowsKept = ROWS_KEPT): Audit {
   const records = allRecords.filter((rec) => !rec.blank);
   const kind = kindOf(mapping.columns);
   const tasks = new TaskList();
+  tasks.limit = rowsKept;
   const rows: RowVerdict[] = [];
   const mapped = new Set(Object.values(mapping.columns).filter(Boolean) as string[]);
   const counts = { firms: { new: 0, existing: 0 }, contacts: { new: 0, existing: 0 }, deals: { new: 0, existing: 0 } };
@@ -700,7 +703,7 @@ export function verdictLine(verdict: Verdict): string {
 
 const mdCell = (text: string) => text.replace(/\|/g, "\\|").replace(/\s+/g, " ").trim();
 
-export type TodoItem = { task: Pick<Task, "key" | "title" | "blocking" | "unit" | "count" | "how">; done: boolean; rows: { row: number; label: string; note: string }[] };
+export type TodoItem = { task: Pick<Task, "key" | "title" | "blocking" | "unit" | "count" | "how">; done: boolean; rows: { row: number; label: string; note?: string }[] };
 export type TodoDoc = { title: string; source: string; version: number; fileName: string; audited: string; verdict: string };
 
 /** One to-do as Markdown: what it is, how to fix it, every row it covers. */
@@ -716,7 +719,7 @@ export function taskMarkdown(item: TodoItem, heading = "#"): string {
     `**How to fix:** ${task.how}`,
   ];
   if (item.rows.length) {
-    lines.push("", `| Row | What | Found |`, `| --- | --- | --- |`, ...item.rows.map((row) => `| ${row.row} | ${mdCell(row.label)} | ${mdCell(row.note)} |`));
+    lines.push("", `| Row | What | Found |`, `| --- | --- | --- |`, ...item.rows.map((row) => `| ${row.row} | ${mdCell(row.label)} | ${mdCell(row.note ?? "")} |`));
   }
   return lines.join("\n");
 }
@@ -742,12 +745,13 @@ export function todoMarkdown(doc: TodoDoc, items: TodoItem[]): string {
   return lines.join("\n");
 }
 
-/** Columns two versions share, as a share of the wider one: a low number means a different file. */
+/** Columns two versions share, as a share of the narrower one: a low number means a different file. */
 export function headerOverlap(before: string[], after: string[]): number {
   const a = new Set(before.map((header) => header.toLowerCase().trim()).filter(Boolean));
   const b = new Set(after.map((header) => header.toLowerCase().trim()).filter(Boolean));
   if (!a.size || !b.size) return 1;
-  return Array.from(a).filter((header) => b.has(header)).length / Math.max(a.size, b.size);
+  // Of the narrower one, so columns added (what the to-do list asks for) or dropped don't count against it.
+  return Array.from(a).filter((header) => b.has(header)).length / Math.min(a.size, b.size);
 }
 
 export type FileStatus = "new" | "in_work" | "ready" | "sent" | "archived";
