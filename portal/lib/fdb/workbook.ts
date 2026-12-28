@@ -47,8 +47,12 @@ function attr(tag: string, name: string): string | null {
  * not depend on the order of the parts in the file (that reader dropped tabs
  * of workbooks written by a streamed writer, this portal's exports included).
  * Booleans read as Yes / No; any other cell as its stored text.
+ *
+ * `raw` (files as people keep them, not this portal's own exports): cells
+ * formatted as dates read as YYYY-MM-DD instead of Excel's day number, and
+ * blank rows are kept, so a row's place is its row in the file.
  */
-export async function readBook(input: Buffer): Promise<Book> {
+export async function readBook(input: Buffer, options: { raw?: boolean } = {}): Promise<Book> {
   const zip = await JSZip.loadAsync(input);
   const read = async (path: string) => {
     const file = zip.file(path);
@@ -67,6 +71,9 @@ export async function readBook(input: Buffer): Promise<Book> {
   const strings = await read("xl/sharedStrings.xml");
   if (strings) for (const match of Array.from(strings.matchAll(/<si>([\s\S]*?)<\/si>|<si\/>/g))) shared.push(runText(match[1] ?? ""));
 
+  const dateStyles = options.raw ? dateStyleIndexes((await read("xl/styles.xml")) ?? "") : new Set<number>();
+  const offset1904 = /<workbookPr\b[^>]*\sdate1904="(1|true)"/.test(workbook) ? 1462 : 0;
+
   const book: Book = {};
   for (const match of Array.from(workbook.matchAll(/<sheet\b[^>]*>/g))) {
     const name = unescape(attr(match[0], "name") ?? "").trim();
@@ -74,8 +81,12 @@ export async function readBook(input: Buffer): Promise<Book> {
     const xml = await read(path);
     if (!name || !xml) continue;
     let header: string[] | null = null;
+    let headerRow = 0;
+    let counted = 0;
     const rows: Cell[][] = [];
     for (const rowMatch of Array.from(xml.matchAll(/<row\b[^>]*?(?:\/>|>([\s\S]*?)<\/row>)/g))) {
+      counted += 1;
+      const rowNumber = Number(attr(` ${rowMatch[0].slice(4, rowMatch[0].indexOf(">"))}`, "r")) || counted;
       const cells: Cell[] = [];
       let next = 0;
       for (const cellMatch of Array.from((rowMatch[1] ?? "").matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g))) {
@@ -92,21 +103,44 @@ export async function readBook(input: Buffer): Promise<Book> {
         else if (type === "b") text = value == null ? null : value === "1" ? "Yes" : "No";
         else if (type === "e") text = null;
         else text = value != null ? unescape(value) : null;
+        if (text && (type === null || type === "n") && dateStyles.has(Number(attr(tag, "s"))) && /^\d+(\.\d+)?$/.test(text) && Number(text) >= 1) {
+          text = new Date(Math.round((Number(text) + offset1904 - 25569) * 86_400_000)).toISOString().slice(0, 10);
+        }
         cells[index] = text === "" ? null : text;
       }
       if (!header) {
         header = Array.from({ length: cells.length }, (_, index) => (cells[index] ?? "").trim());
         while (header.length && header[header.length - 1] === "") header.pop();
+        headerRow = rowNumber;
         continue;
       }
       const width = header.length;
       const aligned = Array.from({ length: width }, (_, index) => cells[index] ?? null);
       if (aligned.every((cell) => cell === null)) continue;
+      // Raw: rows the file skips or leaves blank are kept as blank rows (capped, in case of a stray far-away cell).
+      if (options.raw) for (let gap = Math.min(rowNumber - headerRow - 1 - rows.length, 5000); gap > 0; gap -= 1) rows.push(Array.from({ length: width }, () => null));
       rows.push(aligned);
     }
     if (header) book[name] = { header, rows };
   }
   return book;
+}
+
+/** The cell-style indexes (a cell's `s`) whose number format is a date. */
+function dateStyleIndexes(styles: string): Set<number> {
+  const custom = new Map<number, string>();
+  for (const match of Array.from(styles.matchAll(/<numFmt\b[^>]*>/g))) custom.set(Number(attr(match[0], "numFmtId")), unescape(attr(match[0], "formatCode") ?? ""));
+  const isDate = (id: number) => {
+    if ((id >= 14 && id <= 17) || id === 22 || (id >= 27 && id <= 36) || (id >= 50 && id <= 58)) return true;
+    const code = (custom.get(id) ?? "").replace(/"[^"]*"/g, "").replace(/\[[^\]]*\]/g, "").replace(/\\./g, "");
+    return /[dy]/i.test(code) || /m+[/-]|[/-]m+/i.test(code);
+  };
+  const out = new Set<number>();
+  const xfs = styles.match(/<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/)?.[1] ?? "";
+  Array.from(xfs.matchAll(/<xf\b[^>]*>/g)).forEach((match, index) => {
+    if (isDate(Number(attr(match[0], "numFmtId")))) out.add(index);
+  });
+  return out;
 }
 
 /** Problems with the workbook's shape: missing tabs, or columns not as the tab defines them. */

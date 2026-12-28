@@ -10,6 +10,8 @@ import { createServiceClient } from "@/lib/supabase/admin";
 import { AddPanel } from "@/app/admin/fund-database/db/add-panel";
 import { CarryPanel } from "@/app/admin/fund-database/db/carry-panel";
 import { loadCarryClients, loadCarryItems } from "@/lib/fdb/carry-server";
+import { listFiles } from "@/lib/fdb/intake-server";
+import { MaterialsPanel } from "@/app/admin/fund-database/db/materials/materials-panel";
 import { PublishPanel, ReviewPanel, VersionsPanel } from "@/app/admin/fund-database/db/staging-panels";
 import {
   CompanyLink,
@@ -328,6 +330,8 @@ export default async function FundsDatabasePage({ searchParams }: { searchParams
         );
       } else if (tab === "add") {
         body = <AddPanel kind={one(searchParams, "kind")} lists={await formLists(supabase)} />;
+      } else if (tab === "materials") {
+        body = <MaterialsPanel files={await listFiles(supabase)} />;
       } else if (tab === "carry") {
         const clients = await loadCarryClients(supabase);
         if (!clients.ok) body = <p className="text-body-sm text-error">{clients.error}</p>;
