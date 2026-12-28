@@ -181,6 +181,21 @@ export function tidySheet(sheet: Sheet): Sheet {
   return { header, rows };
 }
 
+/** Most tabs one workbook is split into. */
+export const MAX_TABS = 12;
+
+/**
+ * The tabs of a workbook that hold data (a named column and at least one
+ * row), each as the material it becomes: one tab, one material, so two kinds
+ * of record never share a to-do list. Fewer than two = the file stays whole.
+ */
+export function tabParts(book: Partial<Record<string, Sheet>>, fileName: string): { tab: string; title: string; fileName: string; sheet: Sheet }[] {
+  const base = fileName.replace(/\.[a-z]+$/i, "").trim() || "Workbook";
+  return Object.entries(book)
+    .filter(([, sheet]) => sheet && sheet.header.some(Boolean) && sheet.rows.some((row) => row.some((cell) => clean(cell))))
+    .map(([tab, sheet]) => ({ tab, title: `${base} › ${tab}`.slice(0, 200), fileName: `${base} - ${tab.replace(/[\\/:*?"<>|]/g, " ").trim()}.xlsx`, sheet: sheet! }));
+}
+
 /** One file row in the database's fields. `row` is the row number in the file (the header is row 1). `blank`: nothing in any cell. */
 export type Rec = { row: number; values: Record<string, string>; blank?: boolean };
 

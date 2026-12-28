@@ -5,7 +5,7 @@ import { revalidatePath } from "next/cache";
 import { getAuthContext } from "@/lib/auth";
 import { isServiceRoleConfigured } from "@/lib/env";
 import { ALL_FIELDS, cleanRules, intakeFileProblem, verdictLine, type Mapping } from "@/lib/fdb/intake";
-import { DifferentFileError, INTAKE_FOLDER, addVersion, dropVersion, removeTaskRows, scanFile } from "@/lib/fdb/intake-server";
+import { DifferentFileError, INTAKE_FOLDER, addVersion, dropVersion, removeTaskRows, scanFile, splitTabs } from "@/lib/fdb/intake-server";
 import { errorText } from "@/lib/fdb/server";
 import { FUND_DB_BUCKET } from "@/lib/match/shared";
 import { createServiceClient } from "@/lib/supabase/admin";
@@ -65,7 +65,7 @@ export async function registerMaterial(input: {
   source?: string;
   /** The admin confirmed a version whose columns differ from the one before. */
   allowReshape?: boolean;
-}): Promise<Result<{ fileId: string; line: string; aiNote: string | null }> | { ok: false; error: string; differentFile: true }> {
+}): Promise<Result<{ fileId: string; line: string; aiNote: string | null; split?: number }> | { ok: false; error: string; differentFile: true }> {
   const fileId = String(input?.fileId ?? "");
   let different: string | null = null;
   const result = await run(fileId, async ({ supabase, email }) => {
@@ -74,6 +74,16 @@ export async function registerMaterial(input: {
     const name = String(input.name ?? "").trim();
     const problem = intakeFileProblem({ name, size: Number(input.size) || 0 });
     if (problem) throw new Error(problem);
+    // A new workbook with several tabs of data: one material per tab, so their to-do lists never mix.
+    const known = await supabase.from("fdb_intake_files").select("id").eq("id", fileId).maybeSingle();
+    if (known.error) throw new Error(known.error.message);
+    if (!known.data && /\.xlsx$/i.test(name)) {
+      const split = await splitTabs(supabase, email, { fileId, path, name, source: input.source });
+      if (split) {
+        const skipped = split.skipped.length ? ` Not added: ${split.skipped.join(" ")}` : "";
+        return { fileId: split.made[0].fileId, split: split.made.length, aiNote: null, line: `${name}: each tab became its own material (${split.made.map((made) => made.title.split(" › ").pop()).join(", ")}).${skipped}` };
+      }
+    }
     const added = await addVersion(supabase, email, { fileId, path, name, size: Number(input.size) || 0, note: input.note, source: input.source });
     let scanned;
     try {

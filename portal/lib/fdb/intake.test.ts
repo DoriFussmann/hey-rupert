@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DEFAULT_RULES, NOTHING_KNOWN, aliasMapping, audit, cleanRules, keysOf, kindOf, headerOverlap, oneTodoMarkdown, readRecords, splitName, tidySheet, todoMarkdown, verdictLine, withCheckColumn, withoutRows, type Known, type Mapping } from "./intake.ts";
+import { DEFAULT_RULES, NOTHING_KNOWN, aliasMapping, audit, cleanRules, keysOf, kindOf, headerOverlap, oneTodoMarkdown, readRecords, splitName, tabParts, tidySheet, todoMarkdown, verdictLine, withCheckColumn, withoutRows, type Known, type Mapping } from "./intake.ts";
 import { readBook } from "./workbook.ts";
 import ExcelJS from "exceljs";
 import type { Sheet } from "./workbook.ts";
@@ -234,4 +234,10 @@ test("to-dos as Markdown: one file per to-do, or the whole list in order", () =>
   assert.equal(headerOverlap(["Firm Name", "Website"], ["Firm Name", "Website", "Stage", "Type of Firm", "First Name", "Last Name", "Title", "Work Email"]), 1);
   assert.equal(headerOverlap(["Firm", "Website"], ["Company", "Round", "Date", "Investors"]), 0);
   assert.equal(headerOverlap([], ["A"]), 1);
+});
+
+test("a workbook's tabs with data each become a material; empty tabs are left", () => {
+  const parts = tabParts({ Firms: sheetOf(["Firm"], [["Acme"]]), "Deals/2026": sheetOf(["Company"], [["Newco"]]), Empty: sheetOf(["A"], []), Blank: sheetOf(["A"], [[null]]), NoHeader: sheetOf([""], [["x"]]) }, "VC data.xlsx");
+  assert.deepEqual(parts.map((part) => [part.tab, part.title, part.fileName]), [["Firms", "VC data › Firms", "VC data - Firms.xlsx"], ["Deals/2026", "VC data › Deals/2026", "VC data - Deals 2026.xlsx"]]);
+  assert.equal(tabParts({ Only: sheetOf(["Firm"], [["Acme"]]) }, "x.xlsx").length, 1);
 });
