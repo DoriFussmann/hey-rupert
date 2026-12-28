@@ -1,0 +1,433 @@
+"use client";
+
+import { useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { archiveMaterial, auditMaterial, removeMaterialRows, saveMaterialMapping, saveMaterialOptions, tickMaterialTask } from "@/app/admin/fund-database/db/materials/actions";
+import { StatusPill, day } from "@/app/admin/fund-database/db/materials/materials-panel";
+import { uploadMaterial } from "@/app/admin/fund-database/db/materials/upload";
+import { Section, buttonClass, card, inputClass, n, primaryClass, td, th } from "@/app/admin/fund-database/db/ui";
+import { ALL_FIELDS, CONTACT_ENRICH, FIRM_ENRICH, verdictLine, type Rules } from "@/lib/fdb/intake";
+import type { FileRow, TaskRow, VersionRow } from "@/lib/fdb/intake-server";
+
+// One material. The page shows what the last scan stored; every button that
+// changes the file (a new version, the columns, the options) audits it again.
+
+const KIND_TEXT = { firms: "Firms (one row per firm)", contacts: "Contacts (one row per person, with their firm)", deals: "Deals (one row per round)" } as const;
+const UNIT = { rows: ["row", "rows"], firms: ["firm", "firms"], columns: ["column", "columns"] } as const;
+
+function count(value: number, unit: TaskRow["unit"]) {
+  return `${n(value)} ${UNIT[unit][value === 1 ? 0 : 1]}`;
+}
+
+function downloadHref(fileId: string, versionId: string, check = false) {
+  return `/admin/fund-database/db/materials/file?file=${fileId}&version=${versionId}${check ? "&check=1" : ""}`;
+}
+
+export function FileView({ file, versions, tasks }: { file: FileRow; versions: VersionRow[]; tasks: TaskRow[] }) {
+  const router = useRouter();
+  const input = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  const [versionNote, setVersionNote] = useState("");
+  const latest = versions[0] ?? null;
+  const scan = latest?.scan ?? null;
+  const verdict = scan?.verdict ?? null;
+  const locked = file.status === "sent";
+
+  async function act<T extends { ok: boolean; error?: string }>(label: string, work: () => Promise<T>, done?: (result: Extract<T, { ok: true }>) => string | null) {
+    setBusy(label);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await work();
+      if (!result.ok) setError(result.error ?? "Something went wrong.");
+      else if (done) setNotice(done(result as Extract<T, { ok: true }>));
+    } catch {
+      setError("That took too long or the connection dropped. Reload the page to see where it got to.");
+    }
+    setBusy(null);
+    router.refresh();
+  }
+
+  const blocking = tasks.filter((task) => task.blocking && (task.openCount > 0 || task.done));
+  const optional = tasks.filter((task) => !task.blocking && task.openCount > 0);
+  const cleared = tasks.filter((task) => task.blocking && task.openCount === 0 && !task.done);
+  const mappedColumns = scan?.profile.columns.filter((column) => column.field) ?? [];
+
+  return (
+    <>
+      <div className={`${card} p-lg`}>
+        <div className="flex flex-wrap items-center gap-sm">
+          <StatusPill status={file.status} />
+          <p className={`text-body ${verdict?.ready ? "text-success" : "text-heading"}`}>{verdict ? verdictLine(verdict) : "Not scanned yet."}</p>
+        </div>
+        {latest ? (
+          <p className="mt-xs text-body-sm text-muted">
+            Version {latest.n} · {latest.fileName} · uploaded {day(latest.createdAt)}
+            {scan ? ` · audited ${day(scan.at)}` : ""}
+          </p>
+        ) : null}
+        <div className="mt-md flex flex-wrap items-end gap-sm">
+          <button type="button" className={primaryClass} disabled={!!busy || !latest || locked} onClick={() => void act("Auditing every row against the database…", () => auditMaterial({ fileId: file.id }), (result) => result.line)}>
+            Audit Now
+          </button>
+          {latest ? (
+            <>
+              <a className={buttonClass} href={downloadHref(file.id, latest.id, true)}>
+                Download With Check Column
+              </a>
+              <a className={buttonClass} href={downloadHref(file.id, latest.id)}>
+                Download as Uploaded
+              </a>
+            </>
+          ) : null}
+          {!locked ? (
+            <button type="button" className={buttonClass} disabled={!!busy} onClick={() => void act(file.status === "archived" ? "Restoring…" : "Archiving…", () => archiveMaterial({ fileId: file.id, archived: file.status !== "archived" }))}>
+              {file.status === "archived" ? "Restore" : "Archive"}
+            </button>
+          ) : null}
+        </div>
+        {!locked ? (
+          <div className="mt-md flex flex-wrap items-end gap-sm border-t border-border pt-md">
+            <label className="text-body-sm text-secondary">
+              <span className="mb-xs block">Upload the next version: what changed (optional)</span>
+              <input className={`${inputClass} w-80`} value={versionNote} onChange={(event) => setVersionNote(event.target.value)} placeholder="e.g. filled Stage for all firms" maxLength={500} />
+            </label>
+            <input
+              ref={input}
+              type="file"
+              accept=".xlsx,.csv,.tsv"
+              className="hidden"
+              onChange={(event) => {
+                const picked = event.target.files?.[0];
+                if (!picked) return;
+                void act(`Uploading and auditing ${picked.name}…`, () => uploadMaterial(picked, { fileId: file.id, note: versionNote }), (result) => {
+                  setVersionNote("");
+                  return `Version ${file.latest + 1} saved. ${result.line}`;
+                }).then(() => {
+                  if (input.current) input.current.value = "";
+                });
+              }}
+            />
+            <button type="button" className={buttonClass} disabled={!!busy} onClick={() => input.current?.click()}>
+              Upload Version {file.latest + 1}
+            </button>
+          </div>
+        ) : null}
+        <p className="mt-md text-body-sm text-muted">
+          {verdict?.ready ? "Every row passes. " : ""}Send to Database (stage and publish in one click, rows that still fail kept as a leftover file) is the next part of this build; until it ships, a file that passes can go in through Add › From a File or Text.
+        </p>
+        {busy ? <p className="mt-sm text-body-sm text-secondary" role="status">{busy}</p> : null}
+        {notice ? <p className="mt-sm text-body-sm text-success" role="status">{notice}</p> : null}
+        {error ? <p className="mt-sm text-body-sm text-error" role="alert">{error}</p> : null}
+      </div>
+
+      <Section title="Summary">
+        <div className={`${card} p-lg text-body-sm`}>
+          {file.summary ? (
+            <>
+              <p className="text-heading">{file.summary.what}</p>
+              <p className="mt-xs text-secondary">{file.summary.fits}</p>
+              {file.summary.notes.length ? (
+                <ul className="mt-sm list-disc pl-lg text-secondary">
+                  {file.summary.notes.map((note) => (
+                    <li key={note}>{note}</li>
+                  ))}
+                </ul>
+              ) : null}
+            </>
+          ) : (
+            <p className="text-muted">No AI reading yet: the columns were matched by their names. Use Scan Again With AI under Columns.</p>
+          )}
+          {scan && verdict ? (
+            <dl className="mt-md grid gap-x-lg gap-y-xs border-t border-border pt-md sm:grid-cols-[max-content_1fr]">
+              <dt className="text-muted">Holds</dt>
+              <dd>{verdict.kind ? KIND_TEXT[verdict.kind] : "Not recognised"}</dd>
+              <dt className="text-muted">Rows</dt>
+              <dd>
+                {n(scan.profile.rows)} in tab “{scan.profile.sheet}”
+                {scan.profile.otherSheets.length ? ` · not read: ${scan.profile.otherSheets.map((sheet) => `${sheet.name} (${n(sheet.rows)})`).join(", ")}` : ""}
+              </dd>
+              {verdict.kind === "deals" ? (
+                <>
+                  <dt className="text-muted">Passing rows</dt>
+                  <dd>{n(verdict.deals.new)} rounds of companies new to the database · {n(verdict.deals.existing)} of companies already there</dd>
+                </>
+              ) : verdict.kind ? (
+                <>
+                  <dt className="text-muted">Passing rows</dt>
+                  <dd>
+                    Firms: {n(verdict.firms.new)} new, {n(verdict.firms.existing)} already in the database
+                    {verdict.kind === "contacts" ? ` · Contacts: ${n(verdict.contacts.new)} new, ${n(verdict.contacts.existing)} already there` : ""}
+                  </dd>
+                </>
+              ) : null}
+              <dt className="text-muted">Fields in the file</dt>
+              <dd>{mappedColumns.length ? mappedColumns.map((column) => `${column.field} (${Math.round((column.filled / Math.max(1, scan.profile.rows)) * 100)}%)`).join(" · ") : "None recognised"}</dd>
+            </dl>
+          ) : null}
+        </div>
+      </Section>
+
+      <Section title="To Do" note="What stands between this file and the database, in the order to do it. Tick a box when you have done it; the audit's own count sits beside it and updates with every new version.">
+        {blocking.length ? (
+          <ul className={`${card} divide-y divide-border`}>
+            {blocking.map((task) => (
+              <TaskItem key={task.id} task={task} fileId={file.id} open={open === task.key} onToggle={() => setOpen(open === task.key ? null : task.key)} busy={!!busy || locked} act={act} />
+            ))}
+          </ul>
+        ) : (
+          <p className={`${card} p-lg text-body-sm ${verdict?.ready ? "text-success" : "text-muted"}`}>{verdict?.ready ? "Nothing left to do: every row passes." : "Nothing listed yet."}</p>
+        )}
+        {cleared.length ? <p className="mt-sm text-body-sm text-muted">Cleared by an earlier version: {cleared.map((task) => task.title).join(" · ")}.</p> : null}
+        {optional.length ? (
+          <>
+            <h3 className="mb-sm mt-lg text-body-sm font-medium text-heading">Worth Knowing (nothing here stops the file)</h3>
+            <ul className={`${card} divide-y divide-border`}>
+              {optional.map((task) => (
+                <TaskItem key={task.id} task={task} fileId={file.id} open={open === task.key} onToggle={() => setOpen(open === task.key ? null : task.key)} busy={!!busy || locked} act={act} />
+              ))}
+            </ul>
+          </>
+        ) : null}
+      </Section>
+
+      <OptionsForm key={`${file.updatedAt}-options`} file={file} disabled={!!busy || locked} act={act} />
+      {scan ? <ColumnsForm key={`${scan.at}-columns`} file={file} columns={scan.profile.columns} sheet={scan.profile.sheet} disabled={!!busy || locked} act={act} /> : null}
+
+      <Section title="Versions" note="Every upload is kept. Removing rows from the to-do list also saves a version.">
+        <div className={`${card} overflow-x-auto`}>
+          <table className="w-full text-body-sm">
+            <thead className="border-b border-border text-muted">
+              <tr>
+                <th className={th}>Version</th>
+                <th className={th}>File</th>
+                <th className={th}>What Changed</th>
+                <th className={th}>Audit</th>
+                <th className={th}>Uploaded</th>
+                <th className={th}>Download</th>
+              </tr>
+            </thead>
+            <tbody>
+              {versions.map((version) => (
+                <tr key={version.id} className="border-b border-border last:border-0">
+                  <td className={td}>v{version.n}</td>
+                  <td className={td}>{version.fileName}</td>
+                  <td className={td}>{version.note || (version.n === 1 ? "As found" : "")}</td>
+                  <td className={td}>{version.scan ? `${n(version.scan.verdict.ok)} of ${n(version.scan.verdict.total)} rows pass` : "Not scanned"}</td>
+                  <td className={`${td} whitespace-nowrap`}>{day(version.createdAt)}</td>
+                  <td className={`${td} whitespace-nowrap`}>
+                    <a className="text-primary hover:underline" href={downloadHref(file.id, version.id)}>
+                      As uploaded
+                    </a>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </Section>
+    </>
+  );
+}
+
+type Act = <T extends { ok: boolean; error?: string }>(label: string, work: () => Promise<T>, done?: (result: Extract<T, { ok: true }>) => string | null) => Promise<void>;
+
+function TaskItem({ task, fileId, open, onToggle, busy, act }: { task: TaskRow; fileId: string; open: boolean; onToggle: () => void; busy: boolean; act: Act }) {
+  const stillOpen = task.openCount > 0;
+  return (
+    <li className="p-md">
+      <div className="flex items-start gap-md">
+        {task.blocking ? (
+          <input
+            type="checkbox"
+            className="mt-[3px] h-4 w-4"
+            checked={task.done}
+            disabled={busy}
+            aria-label={`Done: ${task.title}`}
+            onChange={(event) => void act("Saving…", () => tickMaterialTask({ fileId, taskId: task.id, done: event.target.checked }))}
+          />
+        ) : null}
+        <div className="min-w-0 flex-1">
+          <button type="button" className="text-left text-body-sm font-medium text-heading hover:underline" aria-expanded={open} onClick={onToggle}>
+            {task.title}
+          </button>
+          <p className="text-body-sm text-muted">
+            {stillOpen ? `Audit: ${count(task.openCount, task.unit)}` : "Audit: clear"}
+            {task.firstCount > task.openCount ? ` (was ${n(task.firstCount)})` : ""}
+            {task.done && stillOpen && task.blocking ? " · ticked, but the latest version still has it" : ""}
+          </p>
+        </div>
+        <button type="button" className={buttonClass} onClick={onToggle}>
+          {open ? "Hide" : "Details"}
+        </button>
+      </div>
+      {open ? (
+        <div className="mt-md border-t border-border pt-md text-body-sm">
+          <p className="max-w-prose text-secondary">{task.how}</p>
+          {task.removable && stillOpen ? (
+            <button
+              type="button"
+              className={`${buttonClass} mt-sm`}
+              disabled={busy}
+              onClick={() => {
+                if (!window.confirm(`Remove these ${count(task.openCount, task.unit)} from the file? It is saved as a new version; the version before it is kept.`)) return;
+                void act("Removing the rows and auditing the new version…", () => removeMaterialRows({ fileId, key: task.key }), (result) => `${n(result.removed)} rows removed, saved as a new version.`);
+              }}
+            >
+              Remove These Rows
+            </button>
+          ) : null}
+          {task.rows.length && stillOpen ? (
+            <div className="mt-md max-h-80 overflow-auto rounded-md border border-border">
+              <table className="w-full">
+                <thead className="sticky top-0 border-b border-border bg-surface text-muted">
+                  <tr>
+                    <th className={th}>Row</th>
+                    <th className={th}>What</th>
+                    <th className={th}>Found</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {task.rows.map((row) => (
+                    <tr key={row.row} className="border-b border-border last:border-0">
+                      <td className={td}>{row.row}</td>
+                      <td className={td}>{row.label}</td>
+                      <td className={td}>{row.note ?? ""}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
+          {task.rows.length && stillOpen && task.openCount > task.rows.length ? (
+            <p className="mt-xs text-muted">First {n(task.rows.length)} shown. Download With Check Column lists every row.</p>
+          ) : null}
+        </div>
+      ) : null}
+    </li>
+  );
+}
+
+function OptionsForm({ file, disabled, act }: { file: FileRow; disabled: boolean; act: Act }) {
+  const [title, setTitle] = useState(file.title);
+  const [source, setSource] = useState(file.source);
+  const [note, setNote] = useState(file.note);
+  const [rules, setRules] = useState<Rules>(file.rules);
+  const toggle = (list: "extraFirm" | "extraContact", field: string) =>
+    setRules({ ...rules, [list]: rules[list].includes(field) ? rules[list].filter((entry) => entry !== field) : [...rules[list], field] });
+  return (
+    <Section title="Options" note="What this file must meet before it can go in, on top of the database's own required fields. Saving audits the file again.">
+      <div className={`${card} grid gap-md p-lg text-body-sm md:grid-cols-2`}>
+        <label className="text-secondary">
+          <span className="mb-xs block">Name</span>
+          <input className={`${inputClass} w-full`} value={title} onChange={(event) => setTitle(event.target.value)} maxLength={200} />
+        </label>
+        <label className="text-secondary">
+          <span className="mb-xs block">Source (stored on every record the file adds)</span>
+          <input className={`${inputClass} w-full`} value={source} onChange={(event) => setSource(event.target.value)} maxLength={300} />
+        </label>
+        <label className="text-secondary md:col-span-2">
+          <span className="mb-xs block">Notes to yourself</span>
+          <textarea className={`${inputClass} w-full`} rows={2} value={note} onChange={(event) => setNote(event.target.value)} maxLength={2000} />
+        </label>
+        <label className="text-secondary">
+          <span className="mb-xs block">Contacts each firm needs (those already in the database count)</span>
+          <select className={inputClass} value={rules.minContacts} onChange={(event) => setRules({ ...rules, minContacts: Number(event.target.value) })}>
+            {[0, 1, 2, 3, 4, 5].map((value) => (
+              <option key={value} value={value}>
+                {value === 0 ? "0 (firms go to Needs Contacts)" : value}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="text-secondary">
+          <span className="mb-xs block">Rows already in the database</span>
+          <select className={inputClass} value={rules.existing} onChange={(event) => setRules({ ...rules, existing: event.target.value === "skip" ? "skip" : "fill" })}>
+            <option value="fill">Fill their empty fields</option>
+            <option value="skip">Leave out</option>
+          </select>
+        </label>
+        <fieldset className="md:col-span-2">
+          <legend className="mb-xs text-secondary">Also require on every new firm</legend>
+          <div className="flex flex-wrap gap-x-lg gap-y-xs">
+            {FIRM_ENRICH.map((field) => (
+              <label key={field} className="flex items-center gap-xs text-heading">
+                <input type="checkbox" checked={rules.extraFirm.includes(field)} onChange={() => toggle("extraFirm", field)} />
+                {field}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+        <fieldset className="md:col-span-2">
+          <legend className="mb-xs text-secondary">Also require on every new contact</legend>
+          <div className="flex flex-wrap gap-x-lg gap-y-xs">
+            {CONTACT_ENRICH.map((field) => (
+              <label key={field} className="flex items-center gap-xs text-heading">
+                <input type="checkbox" checked={rules.extraContact.includes(field)} onChange={() => toggle("extraContact", field)} />
+                {field}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+        <div className="md:col-span-2">
+          <button type="button" className={primaryClass} disabled={disabled} onClick={() => void act("Saving and auditing…", () => saveMaterialOptions({ fileId: file.id, title, source, note, rules }), (result) => `Saved. ${result.line}`)}>
+            Save and Audit
+          </button>
+        </div>
+      </div>
+    </Section>
+  );
+}
+
+function ColumnsForm({ file, columns, sheet, disabled, act }: { file: FileRow; columns: { header: string; field: string | null; filled: number; sample: string[] }[]; sheet: string; disabled: boolean; act: Act }) {
+  const [picked, setPicked] = useState<Record<string, string | null>>(Object.fromEntries(columns.map((column) => [column.header, column.field])));
+  return (
+    <Section
+      title="Columns"
+      note="How the file's columns are read. Correct one when it points at the wrong field; a column set to Not Used is ignored. Use the database's own headers in your next version and they are recognised without help."
+      action={
+        <button type="button" className={buttonClass} disabled={disabled} onClick={() => void act("Reading the file with AI and auditing…", () => auditMaterial({ fileId: file.id, ai: true }), (result) => result.aiNote ?? `Columns read again. ${result.line}`)}>
+          Scan Again With AI
+        </button>
+      }
+    >
+      <div className={`${card} overflow-x-auto`}>
+        <table className="w-full text-body-sm">
+          <thead className="border-b border-border text-muted">
+            <tr>
+              <th className={th}>Column in the File</th>
+              <th className={th}>Database Field</th>
+              <th className={th}>Filled</th>
+              <th className={th}>Examples</th>
+            </tr>
+          </thead>
+          <tbody>
+            {columns.map((column) => (
+              <tr key={column.header} className="border-b border-border last:border-0">
+                <td className={td}>{column.header}</td>
+                <td className={td}>
+                  <select className={inputClass} aria-label={`Field for ${column.header}`} value={picked[column.header] ?? ""} onChange={(event) => setPicked({ ...picked, [column.header]: event.target.value || null })}>
+                    <option value="">Not Used</option>
+                    {ALL_FIELDS.map((field) => (
+                      <option key={field} value={field}>
+                        {field}
+                      </option>
+                    ))}
+                  </select>
+                </td>
+                <td className={td}>{n(column.filled)}</td>
+                <td className={`${td} text-muted`}>{column.sample.join(" · ")}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <button type="button" className={`${primaryClass} mt-md`} disabled={disabled} onClick={() => void act("Saving the columns and auditing…", () => saveMaterialMapping({ fileId: file.id, mapping: { sheet, columns: picked } }), (result) => `Columns saved. ${result.line}`)}>
+        Save Columns and Audit
+      </button>
+    </Section>
+  );
+}

@@ -1,0 +1,643 @@
+// Materials: raw files waiting to enter the Funds Database. A file's columns
+// are mapped to the database's fields once (aliases, then AI for the rest);
+// every version of the file is then read and checked by code, so a re-scan
+// costs nothing and a large file works. Pure: no I/O. Nothing here writes to
+// the database: the audit only says what would happen.
+
+import { domainOf, isEmail } from "../fund-db/schema.ts";
+import { CONTACT_REQUIRED, firmMissing, readAmount, readDate } from "./flows.ts";
+import type { Cell, Sheet } from "./workbook.ts";
+
+export type IntakeKind = "firms" | "contacts" | "deals";
+
+/** The fields a file's column can be mapped to (workbook header names). */
+export const FIRM_FIELDS = [
+  "Firm Name", "Website", "Type of Firm", "Stage", "Financing", "Geography", "HQ Country", "HQ City", "Region",
+  "Industry (self-declared)", "Vertical (self-declared)", "Year Founded", "LinkedIn", "X / Twitter", "Cheque Min", "Cheque Max",
+  "Cheque Currency", "Leads Rounds", "Last Fund Size", "Fund Description", "Notes", "FirmID", "Different Fund",
+] as const;
+export const CONTACT_FIELDS = ["Full Name", "First Name", "Last Name", "Title", "Work Email", "Work Phone", "Contact LinkedIn", "City", "Country"] as const;
+export const DEAL_FIELDS = [
+  "Company Name", "Company Website", "Company Sector", "Company Vertical", "Company Description", "Round Type", "Date", "Amount",
+  "Currency", "Investors", "Lead Investors",
+] as const;
+export const ALL_FIELDS: readonly string[] = [...FIRM_FIELDS, ...CONTACT_FIELDS, ...DEAL_FIELDS, "Source"];
+
+/** Fields worth having on a firm beyond the required ones: the choices for "also require". */
+export const FIRM_ENRICH = ["HQ City", "Region", "Year Founded", "LinkedIn", "Cheque Min", "Cheque Max", "Leads Rounds", "Fund Description"] as const;
+export const CONTACT_ENRICH = ["Contact LinkedIn", "Work Phone"] as const;
+
+/** Fields holding "; "-separated lists: several file columns mapped to one are joined. */
+const LIST_FIELDS = new Set(["Stage", "Financing", "Geography", "Industry (self-declared)", "Vertical (self-declared)", "Investors", "Lead Investors"]);
+/** Firm fields whose values must already be in use in the database (spelling drift). */
+export const CLOSED_LISTS = ["Type of Firm", "Stage", "Financing", "Region"] as const;
+
+export type Mapping = {
+  /** The tab read (a workbook can hold several). */
+  sheet: string;
+  /** File header → database field; null = not used. */
+  columns: Record<string, string | null>;
+};
+
+export type Rules = {
+  /** Usable contacts a firm needs (in the file plus already in the database). */
+  minContacts: number;
+  /** Fields required on a new firm on top of the standing ones. */
+  extraFirm: string[];
+  /** Fields required on a new contact on top of the standing ones. */
+  extraContact: string[];
+  /** Rows already in the database: "fill" their empty fields, or "skip" them. */
+  existing: "fill" | "skip";
+};
+export const DEFAULT_RULES: Rules = { minContacts: 1, extraFirm: [], extraContact: [], existing: "fill" };
+
+export function cleanRules(input: unknown): Rules {
+  const raw = (input && typeof input === "object" ? input : {}) as Partial<Rules>;
+  const min = Number(raw.minContacts);
+  const pick = (list: unknown, allowed: readonly string[]) => (Array.isArray(list) ? allowed.filter((field) => list.includes(field)) : []);
+  return {
+    minContacts: Number.isInteger(min) && min >= 0 && min <= 5 ? min : DEFAULT_RULES.minContacts,
+    extraFirm: pick(raw.extraFirm, FIRM_ENRICH),
+    extraContact: pick(raw.extraContact, CONTACT_ENRICH),
+    existing: raw.existing === "skip" ? "skip" : "fill",
+  };
+}
+
+const norm = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+const clean = (value: unknown) => (value == null ? "" : String(value).replace(/\s+/g, " ").trim());
+
+/** Header spellings read without AI. Checked in order: the first field whose alias fits wins. */
+const ALIASES: [string, string[]][] = [
+  ["FirmID", ["firmid", "firm id"]],
+  ["Different Fund", ["different fund"]],
+  ["Work Email", ["work email", "email", "e mail", "email address", "contact email", "person email"]],
+  ["Full Name", ["full name", "name", "contact name", "contact", "person", "investor name"]],
+  ["First Name", ["first name", "firstname", "given name"]],
+  ["Last Name", ["last name", "lastname", "surname", "family name"]],
+  ["Title", ["title", "job title", "position", "role"]],
+  ["Work Phone", ["work phone", "phone", "telephone", "mobile"]],
+  ["Contact LinkedIn", ["contact linkedin", "person linkedin", "linkedin profile", "linkedin url person"]],
+  ["City", ["city"]],
+  ["Country", ["country"]],
+  ["Company Name", ["company name", "company", "startup", "portfolio company"]],
+  ["Company Website", ["company website", "company url", "company domain"]],
+  ["Company Sector", ["company sector", "sector"]],
+  ["Company Vertical", ["company vertical"]],
+  ["Company Description", ["company description"]],
+  ["Round Type", ["round type", "round", "series", "funding round", "funding type"]],
+  ["Date", ["date", "announced", "announced date", "round date", "deal date"]],
+  ["Amount", ["amount", "round size", "amount raised", "money raised", "raised"]],
+  ["Currency", ["currency"]],
+  ["Lead Investors", ["lead investors", "lead investor", "lead", "leads"]],
+  ["Investors", ["investors", "investor", "investor names", "all investors"]],
+  ["Firm Name", ["firm name", "firm", "fund", "fund name", "investor firm", "organization", "organisation", "vc", "vc firm"]],
+  ["Website", ["website", "firm website", "url", "web", "site", "domain", "website domain", "firm url"]],
+  ["Type of Firm", ["type of firm", "firm type", "type", "investor type"]],
+  ["Stage", ["stage", "stages", "investment stage", "stage focus"]],
+  ["Financing", ["financing", "financing type"]],
+  ["Geography", ["geography", "geographies", "invests in", "investment geography", "geo focus"]],
+  ["HQ Country", ["hq country", "headquarters country"]],
+  ["HQ City", ["hq city", "headquarters city", "hq"]],
+  ["Region", ["region"]],
+  ["Industry (self-declared)", ["industry self declared", "industry", "industries", "sectors"]],
+  ["Vertical (self-declared)", ["vertical self declared", "vertical", "verticals", "themes"]],
+  ["Year Founded", ["year founded", "founded"]],
+  ["LinkedIn", ["linkedin", "firm linkedin", "company linkedin"]],
+  ["X / Twitter", ["x twitter", "twitter", "x"]],
+  ["Cheque Min", ["cheque min", "check min", "min cheque", "min check", "ticket min", "min ticket", "cheque min gbp"]],
+  ["Cheque Max", ["cheque max", "check max", "max cheque", "max check", "ticket max", "max ticket", "cheque max gbp"]],
+  ["Cheque Currency", ["cheque currency", "check currency", "ticket currency"]],
+  ["Leads Rounds", ["leads rounds", "leads"]],
+  ["Last Fund Size", ["last fund size", "fund size", "aum"]],
+  ["Fund Description", ["fund description", "description", "about", "thesis"]],
+  ["Notes", ["notes", "note", "comments"]],
+  ["Source", ["source"]],
+];
+
+/** The mapping aliases alone give. A field is used once, except list fields. */
+export function aliasMapping(header: string[]): Record<string, string | null> {
+  const out: Record<string, string | null> = {};
+  const used = new Set<string>();
+  const names = header.filter(Boolean);
+  const hasDeal = names.some((name) => ["round type", "round", "funding round", "investors", "lead investors"].includes(norm(name)));
+  for (const name of names) {
+    const key = norm(name);
+    let field = ALL_FIELDS.find((candidate) => norm(candidate) === key) ?? ALIASES.find(([, aliases]) => aliases.includes(key))?.[0] ?? null;
+    // In a deals file "Company" is the startup and "Website" its site; elsewhere a "Company" column is the firm.
+    if (!hasDeal && field === "Company Name") field = "Firm Name";
+    if (hasDeal && field === "Website") field = "Company Website";
+    if (hasDeal && field === "Industry (self-declared)" && key === "sectors") field = "Company Sector";
+    if (field && used.has(field) && !LIST_FIELDS.has(field)) field = null;
+    if (field) used.add(field);
+    out[name] = field;
+  }
+  return out;
+}
+
+/** What the mapped columns make the file: deals, contacts (with or without their firm's columns) or firms. */
+export function kindOf(columns: Record<string, string | null>): IntakeKind | null {
+  const fields = new Set(Object.values(columns).filter(Boolean) as string[]);
+  if (fields.has("Company Name") && (fields.has("Round Type") || fields.has("Investors") || fields.has("Date"))) return "deals";
+  if (fields.has("Work Email") || fields.has("Last Name") || fields.has("Full Name")) return "contacts";
+  if (fields.has("Firm Name") || fields.has("Website") || fields.has("FirmID")) return "firms";
+  return null;
+}
+
+export type ColumnProfile = { header: string; field: string | null; filled: number; sample: string[] };
+export type Profile = { sheet: string; rows: number; columns: ColumnProfile[]; otherSheets: { name: string; rows: number }[] };
+
+export function profileOf(sheetName: string, sheet: Sheet, mapping: Mapping, others: { name: string; rows: number }[] = []): Profile {
+  return {
+    sheet: sheetName,
+    rows: sheet.rows.length,
+    otherSheets: others,
+    columns: sheet.header.map((header, index) => {
+      const values = sheet.rows.map((row) => clean(row[index])).filter(Boolean);
+      return { header, field: mapping.columns[header] ?? null, filled: values.length, sample: Array.from(new Set(values)).slice(0, 3).map((value) => value.slice(0, 60)) };
+    }).filter((column) => column.header),
+  };
+}
+
+/** One file row in the database's fields. `row` is the row number in the file (the header is row 1). */
+export type Rec = { row: number; values: Record<string, string> };
+
+export function splitName(full: string): { first: string; last: string } {
+  const parts = clean(full).replace(/,\s*(jr|sr|ii|iii|phd|md|cfa)\.?$/i, "").split(" ").filter(Boolean);
+  if (parts.length < 2) return { first: parts[0] ?? "", last: "" };
+  return { first: parts[0], last: parts.slice(1).join(" ") };
+}
+
+export function readRecords(sheet: Sheet, mapping: Mapping): Rec[] {
+  const targets = sheet.header.map((header) => mapping.columns[header] ?? null);
+  return sheet.rows.map((cells, index) => {
+    const values: Record<string, string> = {};
+    cells.forEach((cell: Cell, column) => {
+      const field = targets[column];
+      const value = clean(cell);
+      if (!field || !value) return;
+      if (!values[field]) values[field] = value;
+      else if (LIST_FIELDS.has(field) && !values[field].split("; ").includes(value)) values[field] = `${values[field]}; ${value}`;
+    });
+    if (values["Full Name"]) {
+      const { first, last } = splitName(values["Full Name"]);
+      if (!values["First Name"] && first) values["First Name"] = first;
+      if (!values["Last Name"] && last) values["Last Name"] = last;
+      delete values["Full Name"];
+    }
+    return { row: index + 2, values };
+  });
+}
+
+/** What the database already holds for the file's firms, emails and companies (from fdb_intake_match). */
+export type Known = {
+  firms: { id: string; name: string | null; domain: string | null; country: string | null; contacts: number; staged: boolean }[];
+  contacts: { id: string; email: string; firmId: string | null; staged: boolean }[];
+  companies: { id: string; name: string | null; domain: string | null; variants: string | null; staged: boolean }[];
+};
+export const NOTHING_KNOWN: Known = { firms: [], contacts: [], companies: [] };
+
+export type Keys = { firmIds: string[]; domains: string[]; names: string[]; emails: string[]; companyDomains: string[]; companyNames: string[] };
+
+const uniq = (list: string[]) => Array.from(new Set(list.filter(Boolean)));
+const lower = (value: string | undefined | null) => clean(value).toLowerCase();
+/** List separators in files: ; | and new lines (a comma is kept: "Sequoia Capital, LLC"). */
+const listOf = (value: string | undefined) => clean(value).split(/\s*[;|]\s*/).map((part) => part.trim()).filter(Boolean);
+
+/** What to look up in the database for these records. */
+export function keysOf(records: Rec[]): Keys {
+  const investors = records.flatMap((rec) => [...listOf(rec.values.Investors), ...listOf(rec.values["Lead Investors"])]);
+  return {
+    firmIds: uniq(records.map((rec) => clean(rec.values.FirmID))),
+    domains: uniq(records.map((rec) => (rec.values.Website ? domainOf(rec.values.Website) : ""))),
+    names: uniq([...records.map((rec) => lower(rec.values["Firm Name"])), ...investors.map(lower)]),
+    emails: uniq(records.map((rec) => lower(rec.values["Work Email"]))),
+    companyDomains: uniq(records.map((rec) => (rec.values["Company Website"] ? domainOf(rec.values["Company Website"]) : ""))),
+    companyNames: uniq(records.map((rec) => lower(rec.values["Company Name"]))),
+  };
+}
+
+export type RowState = "ok" | "fail" | "skip";
+export type RowVerdict = {
+  row: number;
+  /** What the row is, for lists: the firm, the person or the round. */
+  label: string;
+  state: RowState;
+  /** Task keys of what stops the row. */
+  problems: string[];
+  /** In plain words: what would happen, or what is wrong. */
+  note: string;
+  /** Non-blocking task keys the row belongs to (e.g. already in the database). */
+  info?: string[];
+};
+
+export type Task = {
+  key: string;
+  title: string;
+  /** Blocking tasks keep rows out; the others are worth doing but stop nothing. */
+  blocking: boolean;
+  /** Rows, firms or columns (as `unit` says) still affected. */
+  count: number;
+  unit: "rows" | "firms" | "columns";
+  /** How to fix it. */
+  how: string;
+  /** Up to 200 affected rows. */
+  rows: { row: number; label: string; note?: string }[];
+  /** Rows the system can remove for you (duplicates, empty rows, rows already in the database). */
+  removable: boolean;
+};
+
+export type Verdict = {
+  kind: IntakeKind | null;
+  total: number;
+  ok: number;
+  fail: number;
+  skip: number;
+  /** Every row passes. */
+  ready: boolean;
+  firms: { new: number; existing: number };
+  contacts: { new: number; existing: number };
+  deals: { new: number; existing: number };
+};
+
+export type Audit = { verdict: Verdict; rows: RowVerdict[]; tasks: Task[] };
+
+type Problem = { key: string; note: string };
+const ROWS_KEPT = 200;
+
+class TaskList {
+  private readonly map = new Map<string, Task & { seen: Set<number>; order: number }>();
+  add(order: number, key: string, row: number, label: string, base: Omit<Task, "key" | "count" | "rows">, note?: string) {
+    let task = this.map.get(key);
+    if (!task) {
+      task = { key, ...base, count: 0, rows: [], seen: new Set(), order };
+      this.map.set(key, task);
+    }
+    if (task.seen.has(row)) return;
+    task.seen.add(row);
+    task.count += 1;
+    if (task.rows.length < ROWS_KEPT) task.rows.push(note ? { row, label, note } : { row, label });
+  }
+  setCount(key: string, count: number) {
+    const task = this.map.get(key);
+    if (task) task.count = count;
+  }
+  column(order: number, key: string, base: Omit<Task, "key" | "count" | "rows" | "unit">) {
+    this.map.set(key, { key, ...base, unit: "columns", count: 1, rows: [], seen: new Set(), order });
+  }
+  list(): Task[] {
+    return Array.from(this.map.values())
+      .sort((a, b) => a.order - b.order || Number(b.blocking) - Number(a.blocking) || b.count - a.count)
+      .map((task): Task => ({ key: task.key, title: task.title, blocking: task.blocking, count: task.count, unit: task.unit, how: task.how, rows: task.rows, removable: task.removable }));
+  }
+}
+
+const FIELD_HOW: Record<string, string> = {
+  "Firm Name": "Every row needs the firm's name.",
+  Website: "The firm's own website (not LinkedIn or Crunchbase). Not needed for an Individual Angel.",
+  "Type of Firm": "One of the database's types, e.g. Venture Capital Investment Firm, Individual Angel, Family Investment Office, Angel Investor Group, Corporate Venture Capital.",
+  Stage: "The stages it invests in, separated by “; ” (Pre-Seed; Seed; Series A; …). “Early-stage” = Pre-Seed; Seed; Series A.",
+  Financing: "What it provides, separated by “; ” (Equity, Debt, …).",
+  Geography: "Where it invests, separated by “; ”. No “Global”: list the six regions.",
+  "HQ Country": "The country the firm is based in.",
+  "Industry or Vertical": "At least one of Industry and Vertical. A sector-agnostic fund is “Diversified”.",
+  "First Name": "The person's first name.",
+  "Last Name": "The person's last name.",
+  Title: "The person's job title.",
+  "Work Email": "The person's own work address (not info@ or a colleague's).",
+  "Company Name": "The company that raised the round.",
+  "Round Type": "Pre-Seed, Seed, Series A, … as announced.",
+  Date: "YYYY-MM-DD, YYYY-MM or YYYY: at least the year.",
+  Currency: "ISO code of the amount (USD, EUR, GBP…).",
+  "Company Vertical": "A company not yet in the database needs its vertical (e.g. Fintech, Healthtech).",
+};
+
+const has = (rec: Rec, field: string) => !!rec.values[field];
+const firmLabel = (rec: Rec) => rec.values["Firm Name"] || rec.values.Website || rec.values.FirmID || "(no firm)";
+const personLabel = (rec: Rec) => [rec.values["First Name"], rec.values["Last Name"]].filter(Boolean).join(" ") || rec.values["Work Email"] || "(no name)";
+
+/**
+ * Checks every record the way the Add forms would, against what the database
+ * already holds, and turns what it finds into rows' verdicts and a to-do list.
+ */
+export function audit(records: Rec[], mapping: Mapping, known: Known, rules: Rules, lists: Partial<Record<string, string[]>> = {}): Audit {
+  const kind = kindOf(mapping.columns);
+  const tasks = new TaskList();
+  const rows: RowVerdict[] = [];
+  const mapped = new Set(Object.values(mapping.columns).filter(Boolean) as string[]);
+  const counts = { firms: { new: 0, existing: 0 }, contacts: { new: 0, existing: 0 }, deals: { new: 0, existing: 0 } };
+  const live = records.filter((rec) => Object.keys(rec.values).length > 0);
+
+  // Structure first.
+  const unread = Object.entries(mapping.columns).filter(([, field]) => !field).map(([header]) => header);
+  if (!kind) {
+    tasks.column(0, "structure", {
+      title: "The file's columns aren't recognised",
+      blocking: true,
+      how: "Name the columns under Columns below, or give the file a header row with a Firm Name (firms), a Work Email (contacts) or a Company Name and Round Type (deals).",
+      removable: false,
+    });
+  }
+  if (unread.length) {
+    tasks.column(90, "unread", {
+      title: `${unread.length} column${unread.length === 1 ? "" : "s"} not used`,
+      blocking: false,
+      how: `Not read into the database: ${unread.join(", ")}. Point a column at a field under Columns if it belongs to one; otherwise nothing to do.`,
+      removable: false,
+    });
+    tasks.setCount("unread", unread.length);
+  }
+  for (const rec of records) {
+    if (Object.keys(rec.values).length > 0) continue;
+    tasks.add(1, "empty", rec.row, "(empty row)", { title: "Rows with nothing in the columns read", blocking: true, unit: "rows", how: "Remove them.", removable: true });
+    rows.push({ row: rec.row, label: "(empty row)", state: "fail", problems: ["empty"], note: "Nothing in the columns read." });
+  }
+
+  if (kind === "deals") auditDeals(live, mapped, known, tasks, rows, counts);
+  else if (kind) auditFirms(kind, live, mapped, known, rules, lists, tasks, rows, counts);
+  else for (const rec of live) rows.push({ row: rec.row, label: firmLabel(rec), state: "fail", problems: ["structure"], note: "Columns not recognised." });
+
+  rows.sort((a, b) => a.row - b.row);
+  const ok = rows.filter((row) => row.state === "ok").length;
+  const fail = rows.filter((row) => row.state === "fail").length;
+  const skip = rows.filter((row) => row.state === "skip").length;
+  return { verdict: { kind, total: rows.length, ok, fail, skip, ready: fail === 0 && ok > 0, ...counts }, rows, tasks: tasks.list() };
+}
+
+type Counts = { firms: { new: number; existing: number }; contacts: { new: number; existing: number }; deals: { new: number; existing: number } };
+
+function auditFirms(
+  kind: IntakeKind,
+  records: Rec[],
+  mapped: Set<string>,
+  known: Known,
+  rules: Rules,
+  lists: Partial<Record<string, string[]>>,
+  tasks: TaskList,
+  rows: RowVerdict[],
+  counts: Counts,
+) {
+  const byId = new Map(known.firms.map((firm) => [firm.id, firm]));
+  const byDomain = new Map<string, Known["firms"]>();
+  const byName = new Map<string, Known["firms"]>();
+  for (const firm of known.firms) {
+    if (firm.domain) byDomain.set(firm.domain.toLowerCase(), [...(byDomain.get(firm.domain.toLowerCase()) ?? []), firm]);
+    if (firm.name) byName.set(lower(firm.name), [...(byName.get(lower(firm.name)) ?? []), firm]);
+  }
+  const emails = new Map(known.contacts.map((contact) => [contact.email.toLowerCase(), contact]));
+  const hasContactColumns = kind === "contacts";
+  const firmColumns = (["Stage", "Type of Firm", "Financing", "Geography", "HQ Country"] as const).filter((field) => !mapped.has(field));
+  const needIndustry = !mapped.has("Industry (self-declared)") && !mapped.has("Vertical (self-declared)");
+
+  // Rows of one firm, in file order: by FirmID, else website domain, else name.
+  const groups = new Map<string, Rec[]>();
+  for (const rec of records) {
+    const key = clean(rec.values.FirmID) ? `id:${clean(rec.values.FirmID)}` : rec.values.Website && domainOf(rec.values.Website) ? `d:${domainOf(rec.values.Website)}` : rec.values["Firm Name"] ? `n:${lower(rec.values["Firm Name"])}` : `row:${rec.row}`;
+    groups.set(key, [...(groups.get(key) ?? []), rec]);
+  }
+  const seenEmail = new Map<string, number>();
+  let anyNewFirm = false;
+
+  for (const [groupKey, group] of Array.from(groups.entries())) {
+    const first = group[0];
+    const fields: Record<string, string> = {};
+    for (const rec of group) for (const field of FIRM_FIELDS) if (!fields[field] && rec.values[field]) fields[field] = rec.values[field];
+    const label = fields["Firm Name"] || fields.Website || fields.FirmID || "(no firm)";
+    const firmProblems: Problem[] = [];
+    const flag = (order: number, key: string, note: string, base: Omit<Task, "key" | "count" | "rows">, rec = first) => {
+      firmProblems.push({ key, note });
+      tasks.add(order, key, rec.row, label, { ...base, unit: key === "no_firm" ? "rows" : "firms" }, note);
+    };
+
+    // Which firm is it?
+    let existing: Known["firms"][number] | null = null;
+    let isNew = false;
+    const domain = fields.Website ? domainOf(fields.Website) : "";
+    if (groupKey.startsWith("row:") && !fields["Firm Name"]) {
+      flag(10, "no_firm", "No firm on the row.", {
+        title: hasContactColumns ? "People with no firm" : "Rows with no firm name",
+        blocking: true, unit: "rows",
+        how: hasContactColumns ? "Give each person's firm: a Firm Name, the firm's Website, or its FirmID when it is already in the database. Or remove the rows." : "Give the firm's name, or remove the rows.",
+        removable: true,
+      });
+    } else if (fields.FirmID) {
+      existing = byId.get(fields.FirmID) ?? null;
+      if (!existing) flag(20, "firm_id_unknown", `FirmID ${fields.FirmID} isn't in the database.`, { title: "FirmIDs the database doesn't hold", blocking: true, unit: "rows", how: "Correct the FirmID, or clear it so the firm is found by its website or name.", removable: false });
+    } else {
+      const domainHits = domain ? (byDomain.get(domain) ?? []) : [];
+      const nameHits = fields["Firm Name"] ? (byName.get(lower(fields["Firm Name"])) ?? []) : [];
+      const sure = domainHits.length ? domainHits : nameHits.filter((firm) => fields["HQ Country"] && lower(firm.country) === lower(fields["HQ Country"]));
+      if (sure.length > 1) {
+        flag(20, "firm_ambiguous", `${sure.length} firms fit: ${sure.slice(0, 4).map((firm) => `${firm.name} ${firm.id}`).join(", ")}.`, { title: "Rows that fit several firms in the database", blocking: true, unit: "rows", how: "Offices of one fund share a website. Add a FirmID column and give the right firm's ID on these rows.", removable: false });
+      } else if (sure.length === 1) existing = sure[0];
+      else if (nameHits.length && !/^(y|yes|true|1)$/i.test(fields["Different Fund"] ?? "")) {
+        flag(21, "name_match", `Same name as ${nameHits.slice(0, 3).map((firm) => `${firm.name} (${firm.id}${firm.country ? `, ${firm.country}` : ""})`).join("; ")}.`, { title: "Firms with the same name as one in the database", blocking: true, unit: "rows", how: "If it is the same fund, add a FirmID column with its ID. If it is a different fund, add a Different Fund column and put Yes.", removable: false });
+      } else if (fields["Firm Name"]) isNew = true;
+      else flag(10, "no_firm", "A website but no firm name.", { title: "Rows with no firm name", blocking: true, unit: "rows", how: "Give the firm's name, or remove the rows.", removable: true });
+    }
+    if (existing?.staged) {
+      flag(22, "staged", `${existing.name} is staged, not yet published.`, { title: "Firms waiting in Staged & Publish", blocking: true, unit: "rows", how: "Publish (or discard) what is staged, then audit again.", removable: false });
+    }
+
+    // A new firm needs what Add a Firm needs.
+    if (isNew) {
+      anyNewFirm = true;
+      for (const field of firmMissing(fields)) {
+        const wholeColumn = field === "Industry or Vertical" ? needIndustry : (firmColumns as readonly string[]).includes(field);
+        flag(wholeColumn ? 30 : 31, `missing:${field}`, `${field} missing.`, {
+          title: wholeColumn ? `No ${field} column: every new firm needs it` : `${field} missing on new firms`,
+          blocking: true, unit: "rows",
+          how: `${FIELD_HOW[field] ?? ""} Fill it on each row of the firm (one row is enough when a firm has several).`.trim(),
+          removable: false,
+        });
+      }
+      for (const field of CLOSED_LISTS) {
+        const allowed = lists[field];
+        if (!allowed?.length || !fields[field]) continue;
+        const set = new Set(allowed.map(lower));
+        const odd = listOf(fields[field]).filter((value) => !set.has(lower(value)));
+        if (odd.length) flag(40, `value:${field}`, `${field}: ${odd.map((value) => `“${value}”`).join(", ")} not in the database's list.`, { title: `${field}: values the database doesn't use`, blocking: true, unit: "rows", how: `Use the database's spellings, separated by “; ”: ${allowed.join(", ")}.`, removable: false });
+      }
+      for (const field of rules.extraFirm) {
+        if (!fields[field]) flag(60, `extra:${field}`, `${field} missing.`, { title: `${field} missing (required for this file)`, blocking: true, unit: "rows", how: `You asked for ${field} on every new firm in this file. Fill it, or drop the requirement under Options.`, removable: false });
+      }
+    }
+
+    // Its people in the file.
+    const people = hasContactColumns ? group.filter((rec) => CONTACT_FIELDS.some((field) => has(rec, field))) : [];
+    const personProblems = new Map<number, Problem[]>();
+    const personNew = new Map<number, boolean>();
+    let usable = 0;
+    for (const rec of people) {
+      const problems: Problem[] = [];
+      const who = personLabel(rec);
+      const note = (order: number, key: string, text: string, base: Omit<Task, "key" | "count" | "rows">) => {
+        problems.push({ key, note: text });
+        tasks.add(order, key, rec.row, `${who} · ${label}`, base, text);
+      };
+      const email = lower(rec.values["Work Email"]);
+      const inDb = email ? emails.get(email) : undefined;
+      if (email && !isEmail(email)) note(51, "bad_email", `“${rec.values["Work Email"]}” isn't an email address.`, { title: "Work Emails that aren't addresses", blocking: true, unit: "rows", how: "Correct the address, or remove the row.", removable: true });
+      else if (email && seenEmail.has(email)) note(11, "dup_email", `Same email as row ${seenEmail.get(email)}.`, { title: "The same email on more than one row", blocking: true, unit: "rows", how: "One record per email. Remove the repeats (the first row is kept).", removable: true });
+      if (email && !seenEmail.has(email)) seenEmail.set(email, rec.row);
+      if (inDb?.staged) note(22, "staged", "This person is staged, not yet published.", { title: "Firms waiting in Staged & Publish", blocking: true, unit: "rows", how: "Publish (or discard) what is staged, then audit again.", removable: false });
+      if (!inDb) {
+        for (const field of CONTACT_REQUIRED) {
+          if (has(rec, field)) continue;
+          const wholeColumn = !mapped.has(field) && !(mapped.has("Full Name") && (field === "First Name" || field === "Last Name"));
+          note(wholeColumn ? 50 : 52, `missing:${field}`, `${field} missing.`, { title: wholeColumn ? `No ${field} column: every new contact needs it` : `${field} missing on new contacts`, blocking: true, unit: "rows", how: FIELD_HOW[field] ?? "", removable: false });
+        }
+        for (const field of rules.extraContact) {
+          if (!has(rec, field)) note(61, `extra:${field}`, `${field} missing.`, { title: `${field} missing (required for this file)`, blocking: true, unit: "rows", how: `You asked for ${field} on every new contact in this file. Fill it, or drop the requirement under Options.`, removable: false });
+        }
+      }
+      personProblems.set(rec.row, problems);
+      personNew.set(rec.row, !inDb);
+      if (!problems.length) usable += 1;
+    }
+
+    // Enough people?
+    const total = usable + (existing?.contacts ?? 0);
+    if ((isNew || existing) && !firmProblems.length && total < rules.minContacts) {
+      flag(55, "contacts_min", `${total} usable contact${total === 1 ? "" : "s"}, needs ${rules.minContacts}.`, {
+        title: `Firms with fewer than ${rules.minContacts} contact${rules.minContacts === 1 ? "" : "s"}`,
+        blocking: true, unit: "rows",
+        how: `${hasContactColumns ? "Add a row per person" : "This file has no contact columns: add First Name, Last Name, Title and Work Email, one row per person,"} (name, title and their own work email) until each firm has ${rules.minContacts}. Contacts already in the database count. The number is set under Options.`,
+        removable: false,
+      });
+    }
+
+    if (!firmProblems.length) {
+      if (isNew) counts.firms.new += 1;
+      else if (existing) counts.firms.existing += 1;
+    }
+    for (const rec of group) {
+      const own = personProblems.get(rec.row) ?? [];
+      const all = [...firmProblems, ...own];
+      const isPerson = personProblems.has(rec.row);
+      const rowLabel = isPerson ? `${personLabel(rec)} · ${label}` : label;
+      if (all.length) {
+        rows.push({ row: rec.row, label: rowLabel, state: "fail", problems: uniq(all.map((problem) => problem.key)), note: uniq(all.map((problem) => problem.note)).join(" ") });
+        continue;
+      }
+      const newPerson = isPerson && personNew.get(rec.row);
+      if (isPerson) counts.contacts[newPerson ? "new" : "existing"] += 1;
+      const nothingNew = !isNew && !newPerson;
+      if (nothingNew && rules.existing === "skip") {
+        rows.push({ row: rec.row, label: rowLabel, state: "skip", problems: [], note: `Already in the database (${existing?.id}): left out.` });
+        continue;
+      }
+      const firmPart = isNew ? "New firm" : `${existing?.name ?? label} (${existing?.id}) is in the database: its empty fields are filled`;
+      const personPart = !isPerson ? "" : newPerson ? "; new contact" : "; contact already there: empty fields filled";
+      rows.push({ row: rec.row, label: rowLabel, state: "ok", problems: [], note: `${firmPart}${personPart}.`, ...(nothingNew ? { info: ["in_db"] } : {}) });
+      if (nothingNew) tasks.add(95, "in_db", rec.row, rowLabel, { title: "Rows already in the database", blocking: false, unit: "rows", how: "Nothing is added twice: these rows only fill fields that are empty in the database, and a different value goes to Review. Set Options › Already in the database to Leave Out to skip them instead.", removable: true });
+    }
+  }
+
+  // Worth having, never blocking.
+  if (anyNewFirm) {
+    const thin = [...FIRM_ENRICH, ...(hasContactColumns ? CONTACT_ENRICH : [])].filter((field) => !rules.extraFirm.includes(field) && !rules.extraContact.includes(field));
+    const lines = thin.map((field) => ({ field, filled: records.filter((rec) => has(rec, field)).length })).filter((entry) => entry.filled < records.length);
+    if (lines.length) {
+      tasks.column(96, "enrich", {
+        title: "Enrichment: fields worth adding",
+        blocking: false,
+        how: `Not required, but the database has a place for them: ${lines.map((entry) => `${entry.field} (${entry.filled} of ${records.length} rows)`).join(", ")}. Make any of them required for this file under Options.`,
+        removable: false,
+      });
+      tasks.setCount("enrich", lines.length);
+    }
+  }
+}
+
+function auditDeals(records: Rec[], mapped: Set<string>, known: Known, tasks: TaskList, rows: RowVerdict[], counts: Counts) {
+  const companies = new Map<string, Known["companies"][number]>();
+  for (const company of known.companies) {
+    if (company.domain) companies.set(`d:${company.domain.toLowerCase()}`, company);
+    for (const name of [company.name ?? "", ...String(company.variants ?? "").split(";")]) if (clean(name)) companies.set(`n:${lower(name)}`, company);
+  }
+  const firmNames = new Map<string, number>();
+  for (const firm of known.firms) if (firm.name && !firm.staged) firmNames.set(lower(firm.name), (firmNames.get(lower(firm.name)) ?? 0) + 1);
+  const seen = new Map<string, number>();
+  let nameOnly = 0;
+  let linked = 0;
+  for (const rec of records) {
+    const label = [rec.values["Company Name"], rec.values["Round Type"]].filter(Boolean).join(" · ") || "(no company)";
+    const problems: Problem[] = [];
+    const flag = (order: number, key: string, note: string, title: string, how: string, removable = false) => {
+      problems.push({ key, note });
+      tasks.add(order, key, rec.row, label, { title, blocking: true, unit: "rows", how, removable }, note);
+    };
+    for (const field of ["Company Name", "Round Type", "Date"] as const) {
+      if (has(rec, field)) continue;
+      const wholeColumn = !mapped.has(field);
+      flag(wholeColumn ? 30 : 31, `missing:${field}`, `${field} missing.`, wholeColumn ? `No ${field} column: every deal needs it` : `${field} missing`, FIELD_HOW[field]);
+    }
+    const date = readDate(rec.values.Date);
+    if (has(rec, "Date") && !date.date) flag(41, "bad_date", `“${rec.values.Date}” isn't a date the database reads.`, "Dates not in YYYY-MM-DD, YYYY-MM or YYYY", "Retype them as YYYY-MM-DD, YYYY-MM or YYYY (set the column to text in Excel so it keeps the format).");
+    if (has(rec, "Amount") && !readAmount(rec.values.Amount)) flag(42, "bad_amount", `“${rec.values.Amount}” isn't a number.`, "Amounts that aren't numbers", "A plain number (2500000, or 2.5M). Put the currency in its own Currency column.");
+    if (readAmount(rec.values.Amount) && !has(rec, "Currency")) flag(43, "missing:Currency", "Amount without a currency.", "Amounts with no currency", FIELD_HOW.Currency);
+    const investors = uniq([...listOf(rec.values["Lead Investors"]), ...listOf(rec.values.Investors)]);
+    if (!investors.length) flag(32, "no_investors", "No investors named.", "Deals with no investor named", "A deal needs at least one investor. Name them in an Investors column, separated by “;”. Or remove the rows.", true);
+    const company = companies.get(`d:${rec.values["Company Website"] ? domainOf(rec.values["Company Website"]) : ""}`) ?? companies.get(`n:${lower(rec.values["Company Name"])}`) ?? null;
+    if (has(rec, "Company Name") && !company && !has(rec, "Company Vertical")) flag(44, "missing:Company Vertical", "New company without a vertical.", "New companies with no vertical", FIELD_HOW["Company Vertical"]);
+    const key = `${lower(rec.values["Company Name"])}|${lower(rec.values["Round Type"])}|${date.date ?? ""}`;
+    if (has(rec, "Company Name") && has(rec, "Round Type") && seen.has(key)) flag(11, "dup_deal", `Same round as row ${seen.get(key)}.`, "The same round on more than one row", "One row per round, every investor in its Investors cell. Merge the investors into the first row and remove the repeats.", true);
+    else seen.set(key, rec.row);
+    if (problems.length) {
+      rows.push({ row: rec.row, label, state: "fail", problems: uniq(problems.map((problem) => problem.key)), note: problems.map((problem) => problem.note).join(" ") });
+      continue;
+    }
+    const known_ = investors.filter((name) => firmNames.get(lower(name)) === 1).length;
+    linked += known_;
+    nameOnly += investors.length - known_;
+    counts.deals[company ? "existing" : "new"] += 1;
+    rows.push({ row: rec.row, label, state: "ok", problems: [], note: `${company ? `${company.name} (${company.id}) is in the database` : "New company"}; ${known_} of ${investors.length} investors found in the database, the rest stay name only.` });
+  }
+  if (nameOnly) {
+    tasks.column(94, "name_only", {
+      title: "Investors not found in the database",
+      blocking: false,
+      how: `${nameOnly} investor mention${nameOnly === 1 ? "" : "s"} (of ${nameOnly + linked}) match no firm by exact name: they go in as name only and can be linked later (Firm page › Link Investor). Use the database's firm names to link them now.`,
+      removable: false,
+    });
+    tasks.setCount("name_only", nameOnly);
+  }
+}
+
+/** The file's rows without the rows named (row numbers as in the file). */
+export function withoutRows(sheet: Sheet, remove: Set<number>): Sheet {
+  return { header: sheet.header, rows: sheet.rows.filter((_, index) => !remove.has(index + 2)) };
+}
+
+export const CHECK_HEADER = "Rupert Check";
+
+/** The sheet with a first column saying what the audit found on each row. */
+export function withCheckColumn(sheet: Sheet, rows: RowVerdict[]): Sheet {
+  const notes = new Map(rows.map((row) => [row.row, `${row.state === "ok" ? "OK" : row.state === "skip" ? "LEFT OUT" : "FIX"}: ${row.note}`]));
+  const at = sheet.header.indexOf(CHECK_HEADER);
+  const strip = <T,>(cells: T[]): T[] => (at < 0 ? cells : cells.filter((_, index) => index !== at));
+  return { header: [CHECK_HEADER, ...strip(sheet.header)], rows: sheet.rows.map((cells, index) => [notes.get(index + 2) ?? "", ...strip(cells)]) };
+}
+
+/** The verdict in one line. */
+export function verdictLine(verdict: Verdict): string {
+  if (!verdict.kind) return "Not ready: the columns aren't recognised.";
+  if (!verdict.total) return "Not ready: no rows.";
+  const parts = [`${verdict.ok} of ${verdict.total} rows pass`];
+  if (verdict.fail) parts.push(`${verdict.fail} need work`);
+  if (verdict.skip) parts.push(`${verdict.skip} left out (already in the database)`);
+  return `${verdict.ready ? "Ready" : "Not ready"}: ${parts.join(", ")}.`;
+}
+
+export type FileStatus = "new" | "in_work" | "ready" | "sent" | "archived";
+export const STATUS_LABEL: Record<FileStatus, string> = { new: "New", in_work: "In Work", ready: "Ready", sent: "In the Database", archived: "Archived" };
+
+export const INTAKE_MAX_BYTES = 40 * 1024 * 1024;
+export const INTAKE_MAX_ROWS = 30_000;
+
+export function intakeFileProblem(file: { name: string; size: number }): string | null {
+  if (!/\.(xlsx|csv|tsv)$/i.test(file.name)) return "Upload a .xlsx, .csv or .tsv file.";
+  if (file.size <= 0) return "The file is empty.";
+  if (file.size > INTAKE_MAX_BYTES) return "The file must be under 40 MB.";
+  return null;
+}
