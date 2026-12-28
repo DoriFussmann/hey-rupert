@@ -139,7 +139,7 @@ Fundraising will consume 3–6 months of a founder's time, pulling them away fro
 
 The eight questions in this checklist work as a set. A consultant who aces questions one through five but fumbles on question eight has told you something important about what they value. A consultant who offers total transparency on investor lists and reporting but cannot produce a single reference founder from the past 18 months has answered something different. Used together, the questions build a picture of whether you are looking at a genuine fundraising partner or a sophisticated-seeming outreach vendor.
 
-Rupert was designed to pass every question on this list before a single engagement begins: a named, annotated investor target list built specifically for your stage and sector; founder approval before any outreach goes out; outreach written by experienced operators with genuine investor-side research; structured weekly reporting on every conversation; a clear track record at Seed and Series A; fee terms documented before signature; tail-period carve-outs named explicitly; and every investor relationship owned by the founder from the first introduction. These are not differentiators — they are the standard any serious capital raising service should be held to. The checklist is how you find out whether they agree.
+Rupert was designed to pass every question on this list before a single engagement begins: a named, annotated investor target list built specifically for your stage and sector; founder approval before any outreach goes out; outreach written by experienced operators with genuine investor-side research; structured weekly reporting on every conversation; a clear track record at Seed and Series A; fee terms documented before signature; tail-period carve-outs named explicitly; and every investor relationship owned by the founder from the first introduction. These are not differentiators — they are the standard any serious [capital raising service](/articles/capital-raising-services/) should be held to. The checklist is how you find out whether they agree.
 
 ---
 
@@ -165,7 +165,3 @@ Separately, heightened regulatory scrutiny around transaction-based compensation
 - Fee structure transparency — including what you pay if the round doesn't close and which investors are explicitly carved out of the tail period — should be fully documented before you sign anything.
 - Track record questions should be scoped to the last 18 months and to your specific stage (Seed or Series A), because performance in the 2021–2022 vintage market does not predict performance in today's far more selective environment.
 - The checklist doubles as a self-audit: founders who can answer all eight questions about their own current process are running a professional fundraising operation regardless of whether they use an outside service.
-
-<!-- CMS-INTERNAL:START -->
-Further reading: [investor database](/articles/investor-database/) · [capital raising advisory services](/articles/capital-raising-advisory-services/) · [capital raising fees](/articles/capital-raising-fees/) · [capital raising services](/articles/capital-raising-services/) · [startup fundraising consultant](/articles/startup-fundraising-consultant/)
-<!-- CMS-INTERNAL:END -->

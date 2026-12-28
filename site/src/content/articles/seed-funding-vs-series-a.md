@@ -179,7 +179,7 @@ Expect three to nine months for Series A. Founders typically contact 200+ invest
 
 That discipline is where most founders lose ground. They start the process too late, they reach out sequentially rather than in parallel, and they end up negotiating from a position of one offer rather than several. The founders who run the sharpest Series A processes do one thing consistently: they build the investor list months before they need it, map each investor's recent portfolio and stated thesis, and enter conversations with context that makes the pitch feel like a natural fit rather than a cold ask.
 
-If you are at or approaching Series A readiness — you have the traction, you know the story, and you can see the growth runway clearly — the next step is not spending three months researching investors. Rupert's managed outreach process does that work on your behalf: every investor on your list is vetted for thesis fit, every campaign is personalized and sequenced by experienced operators, and you retain full visibility into every conversation and every relationship as it develops. Founders who use it typically compress months of pipeline-building into weeks — and enter meetings with context that shows, not just tells, why they belong in that room.
+If you are at or approaching Series A readiness — you have the traction, you know the story, and you can see the growth runway clearly — the next step is not spending three months researching investors. [Rupert](/book-call/)'s managed outreach process does that work on your behalf: every investor on your list is vetted for thesis fit, every campaign is personalized and sequenced by experienced operators, and you retain full visibility into every conversation and every relationship as it develops. Founders who use it typically compress months of pipeline-building into weeks — and enter meetings with context that shows, not just tells, why they belong in that room.
 
 ---
 
@@ -197,10 +197,6 @@ The seed and Series A markets entering late 2026 reflect a widening bifurcation 
 - Seed rounds (usually SAFEs) are structurally lightweight — no board seat, no liquidation preferences, fast to close; Series A priced rounds introduce preferred stock, governance rights, anti-dilution protections, and a lead investor board seat that shapes company governance for years.
 - The "am I ready?" question has a practical answer: raise seed if you are still finding product-market fit, raise Series A if you have measurable proof that your business model works and need capital to scale what is already producing results.
 - Only 15–20% of seed-funded companies reach a Series A within 24 months, which means timing, investor selection, and process discipline matter as much as the quality of your underlying metrics.
-
-<!-- CMS-INTERNAL:START -->
-Further reading: [series a](/articles/series-a/) · [how long between seed and series a](/articles/how-long-between-seed-and-series-a/) · [pre seed vs seed vs series a](/articles/startup-funding-stages/) · [seed vs series a](/articles/seed-vs-series-a/)
-<!-- CMS-INTERNAL:END -->
 
 <!-- CMS-EXTERNAL:START -->
 Sources: [Series — pandas 3.0.6 documentation](https://pandas.pydata.org/docs/reference/series.html) · [Series Report - BLS Data - Bureau of Labor Statistics](https://data.bls.gov/series-report) · [Policy Research Working Paper Series, The World Bank](https://ideas.repec.org/s/wbk/wbrwps.html).

@@ -180,11 +180,7 @@ For founders who have already confirmed their investor fit — who know which in
 
 That execution layer is where most rounds are won or lost. Not at the pitch meeting, but in the research that preceded it, the follow-up that kept it alive, and the pipeline discipline that created momentum rather than waiting for it to appear.
 
-For founders who have the conviction and the story but lack the bandwidth to build that infrastructure themselves, working with experienced operators who specialize in investor outreach — who handle the research, personalization, and pipeline management while the founder retains complete ownership of every conversation and every relationship — is not a shortcut. It's a recognition that fundraising is a full-time job, and building the company is another one. Rupert is built for exactly that moment: when the fit is confirmed, the story is ready, and what's needed is a disciplined, transparent process run by people who have done this before.
-
-<!-- CMS-INTERNAL:START -->
-Further reading: [angel investors](/articles/angel-investors/) · [angel investors for small business](/articles/angel-investors/) · [angel investors for startups](/articles/angel-investors-for-startups/) · [how to get investors for small business](/articles/how-to-find-investors/) · [types of investors for small business](/articles/how-to-find-investors/)
-<!-- CMS-INTERNAL:END -->
+For founders who have the conviction and the story but lack the bandwidth to build that infrastructure themselves, working with experienced operators who specialize in investor outreach — who handle the research, personalization, and pipeline management while the founder retains complete ownership of every conversation and every relationship — is not a shortcut. It's a recognition that fundraising is a full-time job, and building the company is another one. [Rupert](/book-call/) is built for exactly that moment: when the fit is confirmed, the story is ready, and what's needed is a disciplined, transparent process run by people who have done this before.
 
 <!-- CMS-EXTERNAL:START -->
 Sources: [How to find investors for your small business](https://mercury.com/blog/how-to-find-investors-for-small-business) · [Guide to Finding Business Investors | CO](https://www.uschamber.com/co/run/business-financing/guide-to-finding-business-investors) · [Tips for Pitching to Small Business Investors](https://www.toryburchfoundation.org/resources/raise-capital/find-small-business-investors/).
