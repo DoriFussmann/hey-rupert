@@ -190,7 +190,7 @@ export const MAX_TABS = 12;
  * of record never share a to-do list. Fewer than two = the file stays whole.
  */
 export function tabParts(book: Partial<Record<string, Sheet>>, fileName: string): { tab: string; title: string; fileName: string; sheet: Sheet }[] {
-  const base = fileName.replace(/\.[a-z]+$/i, "").trim() || "Workbook";
+  const base = fileName.replace(/\.[a-z]+$/i, "").trim().slice(0, 150) || "Workbook";
   return Object.entries(book)
     .filter(([, sheet]) => sheet && sheet.header.some(Boolean) && sheet.rows.some((row) => row.some((cell) => clean(cell))))
     .map(([tab, sheet]) => ({ tab, title: `${base} › ${tab}`.slice(0, 200), fileName: `${base} - ${tab.replace(/[\\/:*?"<>|]/g, " ").trim()}.xlsx`, sheet: sheet! }));

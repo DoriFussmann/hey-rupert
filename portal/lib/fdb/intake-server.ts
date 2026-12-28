@@ -466,7 +466,10 @@ export async function addVersion(
   return { n };
 }
 
-export type SplitResult = { made: { fileId: string; title: string; line: string }[]; skipped: string[] };
+export type SplitResult = { made: { fileId: string; title: string; line: string }[]; skipped: string[]; byName: string[] };
+
+/** After this long in one upload, the remaining tabs are mapped by their headers' names, without the AI reading. */
+const SPLIT_AI_BUDGET_MS = 150_000;
 
 /**
  * A new workbook with several tabs of data: each tab becomes its own material
@@ -475,10 +478,18 @@ export type SplitResult = { made: { fileId: string; title: string; line: string 
  * one tab of data: it is then kept whole.
  */
 export async function splitTabs(supabase: ServiceClient, actor: string, input: { fileId: string; path: string; name: string; source?: string }): Promise<SplitResult | null> {
-  const parts = tabParts(await readStored(supabase, { path: input.path, fileName: input.name }), input.name);
+  const started = Date.now();
+  let parts: ReturnType<typeof tabParts>;
+  try {
+    parts = tabParts(await readStored(supabase, { path: input.path, fileName: input.name }), input.name);
+    if (parts.length > MAX_TABS) throw new FdbError(`The workbook has ${parts.length} tabs with data; the most split at once is ${MAX_TABS}. Save the tabs you want as their own files.`);
+  } catch (err) {
+    // Nothing was made of it: the upload is not kept.
+    await supabase.storage.from(FUND_DB_BUCKET).remove([input.path]);
+    throw err;
+  }
   if (parts.length < 2) return null;
-  if (parts.length > MAX_TABS) throw new FdbError(`The workbook has ${parts.length} tabs with data; the most split at once is ${MAX_TABS}. Save the tabs you want as their own files.`);
-  const out: SplitResult = { made: [], skipped: [] };
+  const out: SplitResult = { made: [], skipped: [], byName: [] };
   for (const [index, part] of Array.from(parts.entries())) {
     // The first tab takes the upload's own id, so the original sits in a material's folder.
     const fileId = index === 0 ? input.fileId : randomUUID();
@@ -488,11 +499,16 @@ export async function splitTabs(supabase: ServiceClient, actor: string, input: {
       const bytes = await writeBook([{ name: part.tab, header: part.sheet.header, rows: part.sheet.rows }]);
       await storageFiles(supabase).put(path, bytes, XLSX);
       n = (await addVersion(supabase, actor, { fileId, path, name: part.fileName, size: bytes.length, title: part.title, source: input.source, note: `Tab “${part.tab}” of ${input.name}, split on upload.` })).n;
-      const scanned = await scanFile(supabase, fileId, actor);
+      const late = Date.now() - started > SPLIT_AI_BUDGET_MS;
+      const scanned = await scanFile(supabase, fileId, actor, late ? { mapping: { sheet: part.tab, columns: aliasMapping(part.sheet.header) } } : {});
+      if (late || scanned.aiNote) out.byName.push(part.tab);
       out.made.push({ fileId, title: part.title, line: verdictLine(scanned.verdict) });
     } catch (err) {
       if (n) await dropVersion(supabase, fileId, n, path);
-      else await supabase.storage.from(FUND_DB_BUCKET).remove([path]);
+      else {
+        await supabase.storage.from(FUND_DB_BUCKET).remove([path]);
+        await supabase.from("fdb_intake_files").delete().eq("id", fileId).eq("latest", 0);
+      }
       out.skipped.push(`${part.tab}: ${err instanceof Error ? err.message : "could not be read"}`);
     }
   }

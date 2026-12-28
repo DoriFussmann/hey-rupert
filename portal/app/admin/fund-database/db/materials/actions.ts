@@ -80,7 +80,8 @@ export async function registerMaterial(input: {
     if (!known.data && /\.xlsx$/i.test(name)) {
       const split = await splitTabs(supabase, email, { fileId, path, name, source: input.source });
       if (split) {
-        const skipped = split.skipped.length ? ` Not added: ${split.skipped.join(" ")}` : "";
+        const byName = split.byName.length ? ` No AI reading for ${split.byName.join(", ")}: columns matched by name; use Scan Again With AI on their pages.` : "";
+        const skipped = `${byName}${split.skipped.length ? ` Not added: ${split.skipped.join(" ")}` : ""}`;
         return { fileId: split.made[0].fileId, split: split.made.length, aiNote: null, line: `${name}: each tab became its own material (${split.made.map((made) => made.title.split(" › ").pop()).join(", ")}).${skipped}` };
       }
     }
