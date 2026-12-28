@@ -1,7 +1,7 @@
 // CSV reading and writing. Pure module (no server code).
 
 /** RFC 4180-style parser: quoted fields, escaped quotes, newlines in quotes. Detects ; and tab files. */
-export function parseCsv(input: string): string[][] {
+export function parseCsv(input: string, keepEmpty = false): string[][] {
   const text = input.replace(/^﻿/, "");
   const firstLine = text.split(/\r?\n/, 1)[0] ?? "";
   const commas = firstLine.match(/,/g)?.length ?? 0;
@@ -52,6 +52,8 @@ export function parseCsv(input: string): string[][] {
     rows.push(row);
   }
 
+  // `keepEmpty`: blank lines stay, so a row's place is its line in the file.
+  if (keepEmpty) return rows;
   return rows.filter((cells) => cells.some((cell) => cell.trim() !== ""));
 }
 

@@ -45,9 +45,13 @@ export function MaterialsPanel({ files }: { files: FileListItem[] }) {
     let last: string | null = null;
     for (const [index, file] of Array.from(picked.entries())) {
       setBusy(`Uploading and scanning ${file.name} (${index + 1} of ${picked.length})…`);
-      const result = await uploadMaterial(file, { source });
-      if (!result.ok) problems.push(`${file.name}: ${result.error}`);
-      else last = result.fileId;
+      try {
+        const result = await uploadMaterial(file, { source });
+        if (!result.ok) problems.push(`${file.name}: ${result.error}`);
+        else last = result.fileId;
+      } catch {
+        problems.push(`${file.name}: that took too long or the connection dropped.`);
+      }
     }
     setBusy(null);
     if (input.current) input.current.value = "";

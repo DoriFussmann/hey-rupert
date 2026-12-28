@@ -184,7 +184,7 @@ export function FileView({ file, versions, tasks }: { file: FileRow; versions: V
         {cleared.length ? <p className="mt-sm text-body-sm text-muted">Cleared by an earlier version: {cleared.map((task) => task.title).join(" · ")}.</p> : null}
         {optional.length ? (
           <>
-            <h3 className="mb-sm mt-lg text-body-sm font-medium text-heading">Worth Knowing (nothing here stops the file)</h3>
+            <h3 className="mb-sm mt-lg text-body-sm font-medium text-heading">Worth Knowing (Nothing Here Stops the File)</h3>
             <ul className={`${card} divide-y divide-border`}>
               {optional.map((task) => (
                 <TaskItem key={task.id} task={task} fileId={file.id} open={open === task.key} onToggle={() => setOpen(open === task.key ? null : task.key)} busy={!!busy || locked} act={act} />
@@ -351,7 +351,7 @@ function OptionsForm({ file, disabled, act }: { file: FileRow; disabled: boolean
           </select>
         </label>
         <fieldset className="md:col-span-2">
-          <legend className="mb-xs text-secondary">Also require on every new firm</legend>
+          <legend className="mb-xs text-secondary">Also Require on Every New Firm</legend>
           <div className="flex flex-wrap gap-x-lg gap-y-xs">
             {FIRM_ENRICH.map((field) => (
               <label key={field} className="flex items-center gap-xs text-heading">
@@ -362,7 +362,7 @@ function OptionsForm({ file, disabled, act }: { file: FileRow; disabled: boolean
           </div>
         </fieldset>
         <fieldset className="md:col-span-2">
-          <legend className="mb-xs text-secondary">Also require on every new contact</legend>
+          <legend className="mb-xs text-secondary">Also Require on Every New Contact</legend>
           <div className="flex flex-wrap gap-x-lg gap-y-xs">
             {CONTACT_ENRICH.map((field) => (
               <label key={field} className="flex items-center gap-xs text-heading">

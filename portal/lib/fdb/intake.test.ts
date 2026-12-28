@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DEFAULT_RULES, NOTHING_KNOWN, aliasMapping, audit, cleanRules, keysOf, kindOf, readRecords, splitName, verdictLine, withCheckColumn, withoutRows, type Known, type Mapping } from "./intake.ts";
+import { DEFAULT_RULES, NOTHING_KNOWN, aliasMapping, audit, cleanRules, keysOf, kindOf, readRecords, splitName, tidySheet, verdictLine, withCheckColumn, withoutRows, type Known, type Mapping } from "./intake.ts";
+import { readBook } from "./workbook.ts";
+import ExcelJS from "exceljs";
 import type { Sheet } from "./workbook.ts";
 
 const sheetOf = (header: string[], rows: (string | null)[][]): Sheet => ({ header, rows });
@@ -31,7 +33,7 @@ test("records: full names are split, list columns joined, row numbers are the fi
   const sheet = sheetOf(["Firm", "Name", "Stage", "Stages"], [["Acme", " Jo  Bloggs ", "Seed", "Series A"], [null, null, null, null]]);
   const records = readRecords(sheet, { sheet: "s", columns: { Firm: "Firm Name", Name: "Full Name", Stage: "Stage", Stages: "Stage" } });
   assert.deepEqual(records[0], { row: 2, values: { "Firm Name": "Acme", "First Name": "Jo", "Last Name": "Bloggs", Stage: "Seed; Series A" } });
-  assert.deepEqual(records[1], { row: 3, values: {} });
+  assert.deepEqual(records[1], { row: 3, values: {}, blank: true });
   assert.deepEqual(keysOf(records).names, ["acme"]);
 });
 
@@ -148,4 +150,66 @@ test("the check column and row removal", () => {
   assert.match(String(checked.rows[1][0]), /^FIX: /);
   assert.deepEqual(withCheckColumn(checked, result.rows).header, checked.header);
   assert.equal(withoutRows(sheet, new Set([3])).rows.length, 1);
+});
+
+test("review fixes: counting people, repeated headers, grouping, name-only firms", () => {
+  const known: Known = {
+    firms: [{ id: "F00001", name: "Acme Ventures", domain: "acme.vc", country: null, contacts: 1, staged: false }],
+    contacts: [{ id: "C1", email: "jo@acme.vc", firmId: "F00001", staged: false }],
+    companies: [],
+    people: [{ id: "C2", firmId: "F00001", key: "al|ko" }],
+  };
+  const header = ["Firm Name", "Website", ...PERSON];
+  // The person already in the database is not counted twice towards the minimum.
+  const two = run(sheetOf(header, [["Acme Ventures", "acme.vc", "Jo", "Bloggs", "GP", "jo@acme.vc"]]), known, { ...DEFAULT_RULES, minContacts: 2 });
+  assert.deepEqual(two.result.rows[0].problems, ["contacts_min"]);
+  // Left out, not asked for contacts.
+  assert.equal(run(sheetOf(header, [["Acme Ventures", "acme.vc", "Jo", "Bloggs", "GP", "jo@acme.vc"]]), known, { ...DEFAULT_RULES, minContacts: 2, existing: "skip" }).result.rows[0].state, "skip");
+  // A new firm can't take a contact whose email belongs to another firm.
+  const stolen = run(sheetOf([...FIRM, ...PERSON], [["New Fund", "newfund.vc", ...acme.slice(2), "Jo", "Bloggs", "GP", "jo@acme.vc"]]), known);
+  assert.deepEqual(stolen.result.rows[0].problems, ["contacts_min", "email_elsewhere"]);
+  // Found by name at the firm, with no email: not a new contact, nothing missing.
+  const named = run(sheetOf(header, [["Acme Ventures", null, "Al", "Ko", null, null]]), known);
+  assert.equal(named.result.rows[0].state, "ok");
+  assert.deepEqual(named.result.verdict.contacts, { new: 0, existing: 1 });
+  // A name-only row joins its firm's website row; one row with the fields is enough.
+  const joined = run(sheetOf([...FIRM, ...PERSON], [[...acme.map((v, i) => (i === 0 ? "Beta Fund" : i === 1 ? "beta.vc" : v)), "Al", "Ko", "GP", "al@beta.vc"], ["Beta Fund", null, null, null, null, null, null, null, "Bo", "Li", "GP", "bo@beta.vc"]]));
+  assert.equal(joined.result.verdict.ready, true);
+  assert.deepEqual(joined.result.verdict.firms, { new: 1, existing: 0 });
+  // The same new name with two websites is asked about.
+  const twice = run(sheetOf(FIRM, [["Gamma", "gamma.vc", ...acme.slice(2)], ["Gamma", "gamma.io", ...acme.slice(2)]]), NOTHING_KNOWN, { ...DEFAULT_RULES, minContacts: 0 });
+  assert.deepEqual(twice.result.rows.map((row) => row.problems), [[], ["name_repeat"]]);
+  // Repeated headers are told apart; an old check column is dropped; trailing blank rows cut.
+  const tidy = tidySheet(sheetOf(["Rupert Check", "Email", "Email", "Firm"], [["OK", "a@b.co", "info@b.co", "B"], [null, null, null, null]]));
+  assert.deepEqual(tidy.header, ["Email", "Email (2)", "Firm"]);
+  assert.equal(tidy.rows.length, 1);
+  assert.deepEqual(aliasMapping(tidy.header), { Email: "Work Email", "Email (2)": null, Firm: "Firm Name" });
+  // Removable firm problems list every row they would remove.
+  const lost = run(sheetOf(["Website", ...PERSON], [["x.vc", "A", "B", "GP", "a@x.vc"], ["x.vc", "C", "D", "GP", "c@x.vc"]]));
+  assert.equal(lost.result.tasks.find((task) => task.key === "no_firm")!.count, 2);
+});
+
+test("deals: an unknown vertical needs a sector; commas are pointed out", () => {
+  const sectors = { sectors: [{ id: "s1", label: "Financial Services" }], verticals: [{ id: "v1", label: "Fintech", sector: "Financial Services", sectorId: "s1", status: "active" as const, aliases: [] }] };
+  const sheet = sheetOf(["Company", "Round", "Date", "Investors", "Company Vertical"], [["Newco", "Seed", "2026", "Sequoia, Accel", "Zorblax"], ["Otherco", "Seed", "2026", "Accel", "Fintech"]]);
+  const mapping: Mapping = { sheet: "s", columns: aliasMapping(sheet.header) };
+  const result = audit(readRecords(sheet, mapping), mapping, NOTHING_KNOWN, DEFAULT_RULES, {}, sectors as never);
+  assert.deepEqual(result.rows.map((row) => row.problems), [["vertical_unknown"], []]);
+  assert.equal(result.tasks.find((task) => task.key === "comma_investors")!.count, 1);
+});
+
+test("raw workbooks: date cells read as dates, blank rows keep their place", async () => {
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet("Deals");
+  sheet.addRow(["Company", "Date", "Amount"]);
+  sheet.addRow(["Newco", new Date(Date.UTC(2024, 0, 1)), 45292]);
+  sheet.addRow([]);
+  sheet.addRow(["Otherco", "2023-05", 7]);
+  sheet.getCell("B2").numFmt = "dd/mm/yyyy";
+  const bytes = Buffer.from(await workbook.xlsx.writeBuffer());
+  const raw = (await readBook(bytes, { raw: true })).Deals!;
+  assert.deepEqual(raw.rows, [["Newco", "2024-01-01", "45292"], [null, null, null], ["Otherco", "2023-05", "7"]]);
+  const plain = (await readBook(bytes)).Deals!;
+  assert.equal(plain.rows.length, 2);
+  assert.equal(plain.rows[0][1], "45292");
 });

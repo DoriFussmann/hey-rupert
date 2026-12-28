@@ -5,7 +5,7 @@ import { revalidatePath } from "next/cache";
 import { getAuthContext } from "@/lib/auth";
 import { isServiceRoleConfigured } from "@/lib/env";
 import { ALL_FIELDS, cleanRules, intakeFileProblem, verdictLine, type Mapping } from "@/lib/fdb/intake";
-import { INTAKE_FOLDER, addVersion, removeTaskRows, scanFile } from "@/lib/fdb/intake-server";
+import { INTAKE_FOLDER, addVersion, dropVersion, removeTaskRows, scanFile } from "@/lib/fdb/intake-server";
 import { errorText } from "@/lib/fdb/server";
 import { FUND_DB_BUCKET } from "@/lib/match/shared";
 import { createServiceClient } from "@/lib/supabase/admin";
@@ -64,8 +64,15 @@ export async function registerMaterial(input: { fileId: string; path: string; na
     const name = String(input.name ?? "").trim();
     const problem = intakeFileProblem({ name, size: Number(input.size) || 0 });
     if (problem) throw new Error(problem);
-    await addVersion(supabase, email, { fileId, path, name, size: Number(input.size) || 0, note: input.note, source: input.source });
-    const scanned = await scanFile(supabase, fileId, email);
+    const added = await addVersion(supabase, email, { fileId, path, name, size: Number(input.size) || 0, note: input.note, source: input.source });
+    let scanned;
+    try {
+      scanned = await scanFile(supabase, fileId, email);
+    } catch (err) {
+      // A file that can't be read is not kept: the material stays as it was.
+      await dropVersion(supabase, fileId, added.n, path);
+      throw err;
+    }
     return { fileId, line: verdictLine(scanned.verdict), aiNote: scanned.aiNote };
   });
 }

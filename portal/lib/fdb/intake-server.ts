@@ -14,6 +14,7 @@ import {
   kindOf,
   profileOf,
   readRecords,
+  tidySheet,
   withCheckColumn,
   withoutRows,
   type Audit,
@@ -25,8 +26,10 @@ import {
   type Task,
   type Verdict,
 } from "@/lib/fdb/intake";
+import type { SectorLists } from "@/lib/fdb/lists";
 import { formLists } from "@/lib/fdb/read-server";
 import { FdbError, storageFiles, supabaseRpc, type ServiceClient } from "@/lib/fdb/server";
+import { FUND_DB_BUCKET } from "@/lib/match/shared";
 import { readBook, writeBook, type Book, type Sheet } from "@/lib/fdb/workbook";
 import { promptSystem } from "@/lib/prompts";
 import { loadPrompt } from "@/lib/prompts-server";
@@ -105,15 +108,20 @@ export async function listFiles(supabase: ServiceClient): Promise<FileListItem[]
   const rows = (files.data ?? []).map(fileOf);
   if (!rows.length) return [];
   const ids = rows.map((file) => file.id);
-  const [versions, tasks] = await Promise.all([
-    supabase.from("fdb_intake_versions").select("file_id, n, file_name, scan").in("file_id", ids),
-    supabase.from("fdb_intake_tasks").select("file_id, blocking, open_count, done").in("file_id", ids),
-  ]);
-  if (versions.error) fail(versions.error.message);
-  if (tasks.error) fail(tasks.error.message);
+  // Read in pages: the API returns at most 1,000 rows a call.
+  const pages = async (table: "fdb_intake_versions" | "fdb_intake_tasks", columns: string) => {
+    const out: Record<string, unknown>[] = [];
+    for (let from = 0; ; from += 1000) {
+      const page = await supabase.from(table).select(columns).in("file_id", ids).order("id").range(from, from + 999);
+      if (page.error) fail(page.error.message);
+      out.push(...((page.data ?? []) as unknown as Record<string, unknown>[]));
+      if ((page.data ?? []).length < 1000) return out;
+    }
+  };
+  const [versions, tasks] = await Promise.all([pages("fdb_intake_versions", "file_id, n, file_name, scan"), pages("fdb_intake_tasks", "file_id, blocking, open_count, done")]);
   return rows.map((file) => {
-    const latest = (versions.data ?? []).find((version) => version.file_id === file.id && Number(version.n) === file.latest);
-    const own = (tasks.data ?? []).filter((task) => task.file_id === file.id && task.blocking);
+    const latest = versions.find((version) => version.file_id === file.id && Number(version.n) === file.latest);
+    const own = tasks.filter((task) => task.file_id === file.id && task.blocking);
     return {
       ...file,
       verdict: ((latest?.scan as Scan | null) ?? null)?.verdict ?? null,
@@ -161,11 +169,17 @@ export async function loadFile(supabase: ServiceClient, id: string): Promise<{ f
 /** A stored file as sheets of text cells. */
 export async function readStored(supabase: ServiceClient, version: { path: string; fileName: string }): Promise<Book> {
   const bytes = await storageFiles(supabase).get(version.path);
-  if (/\.xlsx$/i.test(version.fileName)) return readBook(bytes);
-  const rows = parseCsv(bytes.toString("utf8"));
-  if (!rows.length) return {};
-  const header = rows[0].map((cell) => cell.trim());
-  return { Sheet1: { header, rows: rows.slice(1).map((row) => header.map((_, index) => (row[index]?.trim() ? row[index].trim() : null))) } };
+  if (/\.xlsx$/i.test(version.fileName)) {
+    const book = await readBook(bytes, { raw: true });
+    return Object.fromEntries(Object.entries(book).map(([name, sheet]) => [name, tidySheet(sheet!)]));
+  }
+  // Blank lines are kept (the header is the first line with text), so row numbers are the file's.
+  const lines = parseCsv(bytes.toString("utf8"), true);
+  const start = lines.findIndex((row) => row.some((cell) => cell.trim() !== ""));
+  if (start < 0) return {};
+  const header = lines[start].map((cell) => cell.trim());
+  while (header.length && header[header.length - 1] === "") header.pop();
+  return { Sheet1: tidySheet({ header, rows: lines.slice(start + 1).map((row) => header.map((_, index) => (row[index]?.trim() ? row[index].trim() : null))) }) };
 }
 
 function sheetNames(book: Book): { name: string; rows: number }[] {
@@ -180,12 +194,12 @@ function pickSheet(book: Book, wanted?: string | null): { name: string; sheet: S
   return { name, sheet: book[name]! };
 }
 
-/** The mapping for a sheet: saved columns kept for headers the file still has, aliases for the rest. */
+/** The mapping for a sheet: saved columns kept for headers the file still has (whatever the tab is called now), aliases for the rest. */
 function mappingFor(name: string, sheet: Sheet, saved: Mapping | null): Mapping {
   const alias = aliasMapping(sheet.header);
   const columns: Record<string, string | null> = {};
   for (const header of sheet.header.filter(Boolean)) {
-    const kept = saved && saved.sheet === name && header in saved.columns ? saved.columns[header] : undefined;
+    const kept = saved && header in saved.columns ? saved.columns[header] : undefined;
     const field = kept !== undefined ? kept : alias[header];
     columns[header] = field && ALL_FIELDS.includes(field) ? field : null;
   }
@@ -268,11 +282,13 @@ async function loadKnown(supabase: ServiceClient, keys: ReturnType<typeof keysOf
     p_emails: keys.emails,
     p_company_domains: keys.companyDomains,
     p_company_names: keys.companyNames,
+    p_people: keys.people,
   })) as Partial<Known> | null;
   return {
     firms: (data?.firms ?? []).map((firm) => ({ ...firm, contacts: Number(firm.contacts ?? 0) })),
     contacts: data?.contacts ?? [],
     companies: data?.companies ?? [],
+    people: data?.people ?? [],
   };
 }
 
@@ -296,8 +312,13 @@ export async function auditVersion(
   if (picked.sheet.rows.length > INTAKE_MAX_ROWS) throw new FdbError(`The tab has ${picked.sheet.rows.length.toLocaleString("en-US")} rows; the most a file can hold here is ${INTAKE_MAX_ROWS.toLocaleString("en-US")}. Split it.`);
   const mapping = mappingOverride ?? mappingFor(picked.name, picked.sheet, file.mapping);
   const records = readRecords(picked.sheet, mapping);
-  const [known, lists] = await Promise.all([loadKnown(supabase, keysOf(records)), kindOf(mapping.columns) === "deals" ? Promise.resolve({}) : closedLists(supabase)]);
-  const result = audit(records, mapping, known, file.rules, lists);
+  const deals = kindOf(mapping.columns) === "deals";
+  const [known, lists, sectors] = await Promise.all([
+    loadKnown(supabase, keysOf(records)),
+    deals ? Promise.resolve({}) : closedLists(supabase),
+    deals ? (supabaseRpc(supabase)("fdb_sector_lists", { p_for: "company" }) as Promise<SectorLists>) : Promise.resolve(null),
+  ]);
+  const result = audit(records, mapping, known, file.rules, lists, sectors);
   const others = sheetNames(book).filter((entry) => entry.name !== picked.name);
   return { book, sheet: picked.sheet, mapping, profile: profileOf(picked.name, picked.sheet, mapping, others), result };
 }
@@ -389,6 +410,16 @@ export async function addVersion(
   return { n };
 }
 
+/** Takes back a version that could not be read (and the material itself when it was its first): nothing half-added stays. */
+export async function dropVersion(supabase: ServiceClient, fileId: string, n: number, path: string): Promise<void> {
+  if (n <= 1) await supabase.from("fdb_intake_files").delete().eq("id", fileId);
+  else {
+    await supabase.from("fdb_intake_versions").delete().eq("file_id", fileId).eq("n", n);
+    await supabase.from("fdb_intake_files").update({ latest: n - 1 }).eq("id", fileId).eq("latest", n);
+  }
+  await supabase.storage.from(FUND_DB_BUCKET).remove([path]);
+}
+
 /** A new version without the rows a removable task names; the upload it came from is kept. */
 export async function removeTaskRows(supabase: ServiceClient, fileId: string, key: string, actor: string): Promise<{ removed: number }> {
   const loaded = await loadFile(supabase, fileId);
@@ -406,8 +437,13 @@ export async function removeTaskRows(supabase: ServiceClient, fileId: string, ke
   const name = `${version.fileName.replace(/\.[a-z]+$/i, "").replace(/ \(rows removed\)$/, "")} (rows removed).xlsx`;
   const path = `${INTAKE_FOLDER}/${fileId}/${randomUUID()}.xlsx`;
   await storageFiles(supabase).put(path, bytes, XLSX);
-  await addVersion(supabase, actor, { fileId, path, name, size: bytes.length, note: `Removed ${remove.size} row${remove.size === 1 ? "" : "s"}: ${task.title}.` });
-  await scanFile(supabase, fileId, actor);
+  const added = await addVersion(supabase, actor, { fileId, path, name, size: bytes.length, note: `Removed ${remove.size} row${remove.size === 1 ? "" : "s"}: ${task.title}.` });
+  try {
+    await scanFile(supabase, fileId, actor);
+  } catch (err) {
+    await dropVersion(supabase, fileId, added.n, path);
+    throw err;
+  }
   return { removed: remove.size };
 }
 

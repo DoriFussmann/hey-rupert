@@ -6,7 +6,7 @@
 -- Needs supabase/fdb_tables.sql, and supabase/prompt_versions.sql for the prompt.
 --
 -- Rollback:
---   drop function if exists public.fdb_intake_match(text[], text[], text[], text[], text[], text[]);
+--   drop function if exists public.fdb_intake_match(text[], text[], text[], text[], text[], text[], text[]);
 --   drop table if exists public.fdb_intake_tasks;
 --   drop table if exists public.fdb_intake_versions;
 --   drop table if exists public.fdb_intake_files;
@@ -85,7 +85,7 @@ alter table public.fdb_intake_tasks enable row level security;
 -- marked. "contacts" = usable contacts (an email and no Contact Status), as in
 -- the Needs Contacts queue.
 create or replace function public.fdb_intake_match(p_firm_ids text[], p_domains text[], p_names text[], p_emails text[],
-  p_company_domains text[], p_company_names text[])
+  p_company_domains text[], p_company_names text[], p_people text[])
 returns jsonb language sql stable as $$
   with firm_cand as (
     select f.firm_id as id, f.firm_name as name, f.website_domain as domain, f.hq_country as country, false as staged
@@ -98,8 +98,8 @@ returns jsonb language sql stable as $$
     select c.*, (select count(*) from public.fdb_contacts k
       where k.firm_id = c.id and k.contact_status is null and k.work_email is not null) as contacts
     from firm_cand c
-    where c.id = any (coalesce(p_firm_ids, '{}')) or lower(c.domain) = any (coalesce(p_domains, '{}'))
-      or lower(trim(c.name)) = any (coalesce(p_names, '{}'))
+    where c.id in (select unnest(coalesce(p_firm_ids, '{}'))) or lower(c.domain) in (select unnest(coalesce(p_domains, '{}')))
+      or lower(trim(c.name)) in (select unnest(coalesce(p_names, '{}')))
   ),
   contact_cand as (
     select c.contact_id as id, c.work_email as email, c.firm_id, false as staged from public.fdb_contacts c
@@ -108,7 +108,14 @@ returns jsonb language sql stable as $$
     from public.fdb_staged s where s.status = 'staged' and s.action = 'insert' and s.tab = 'fdb_contacts'
   ),
   contacts as (
-    select * from contact_cand c where lower(c.email) = any (coalesce(p_emails, '{}'))
+    select * from contact_cand c where lower(c.email) in (select unnest(coalesce(p_emails, '{}')))
+  ),
+  -- People of the firms found whose first and last name the file also holds ("first|last", lower case).
+  people as (
+    select k.contact_id as id, k.firm_id, lower(trim(k.first_name)) || '|' || lower(trim(k.last_name)) as key
+    from public.fdb_contacts k
+    where k.firm_id in (select id from firms)
+      and lower(trim(k.first_name)) || '|' || lower(trim(k.last_name)) in (select unnest(coalesce(p_people, '{}')))
   ),
   company_cand as (
     select co.company_id as id, co.company_name as name, co.website_domain as domain, co.name_variants as variants, false as staged
@@ -119,25 +126,28 @@ returns jsonb language sql stable as $$
   ),
   companies as (
     select * from company_cand c
-    where lower(c.domain) = any (coalesce(p_company_domains, '{}')) or lower(trim(c.name)) = any (coalesce(p_company_names, '{}'))
-      or exists (select 1 from unnest(string_to_array(coalesce(c.variants, ''), ';')) v where lower(trim(v)) = any (coalesce(p_company_names, '{}')))
+    where lower(c.domain) in (select unnest(coalesce(p_company_domains, '{}')))
+      or lower(trim(c.name)) in (select unnest(coalesce(p_company_names, '{}')))
+      or exists (select 1 from unnest(string_to_array(coalesce(c.variants, ''), ';')) v
+        where lower(trim(v)) in (select unnest(coalesce(p_company_names, '{}'))))
   )
   select jsonb_build_object(
     'firms', (select coalesce(jsonb_agg(jsonb_build_object('id', id, 'name', name, 'domain', domain, 'country', country,
       'contacts', contacts, 'staged', staged)), '[]'::jsonb) from firms),
     'contacts', (select coalesce(jsonb_agg(jsonb_build_object('id', id, 'email', lower(email), 'firmId', firm_id, 'staged', staged)), '[]'::jsonb) from contacts),
+    'people', (select coalesce(jsonb_agg(jsonb_build_object('id', id, 'firmId', firm_id, 'key', key)), '[]'::jsonb) from people),
     'companies', (select coalesce(jsonb_agg(jsonb_build_object('id', id, 'name', name, 'domain', domain, 'variants', variants,
       'staged', staged)), '[]'::jsonb) from companies))
 $$;
 
-revoke all on function public.fdb_intake_match(text[], text[], text[], text[], text[], text[]) from public;
+revoke all on function public.fdb_intake_match(text[], text[], text[], text[], text[], text[], text[]) from public;
 do $$
 begin
   if exists (select 1 from pg_roles where rolname = 'service_role') then
-    grant execute on function public.fdb_intake_match(text[], text[], text[], text[], text[], text[]) to service_role;
+    grant execute on function public.fdb_intake_match(text[], text[], text[], text[], text[], text[], text[]) to service_role;
   end if;
   if exists (select 1 from pg_roles where rolname = 'anon') then
-    revoke all on function public.fdb_intake_match(text[], text[], text[], text[], text[], text[]) from anon, authenticated;
+    revoke all on function public.fdb_intake_match(text[], text[], text[], text[], text[], text[], text[]) from anon, authenticated;
   end if;
 end $$;
 
