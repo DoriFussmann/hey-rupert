@@ -32,6 +32,8 @@ export const CONTACT_ENRICH = ["Contact LinkedIn", "Work Phone"] as const;
 const LIST_FIELDS = new Set(["Stage", "Financing", "Geography", "Industry (self-declared)", "Vertical (self-declared)", "Investors", "Lead Investors"]);
 /** Firm fields whose values must already be in use in the database (spelling drift). */
 export const CLOSED_LISTS = ["Type of Firm", "Stage", "Financing", "Region"] as const;
+/** Firm fields where a new spelling is allowed but worth a look (a typo, or a second name for something the database has). */
+export const SOFT_LISTS = ["Geography", "Industry (self-declared)", "Vertical (self-declared)"] as const;
 
 export type Mapping = {
   /** The tab read (a workbook can hold several). */
@@ -50,7 +52,8 @@ export type Rules = {
   /** Rows already in the database: "fill" their empty fields, or "skip" them. */
   existing: "fill" | "skip";
 };
-export const DEFAULT_RULES: Rules = { minContacts: 1, extraFirm: [], extraContact: [], existing: "fill" };
+/** No contact is needed to go in (CEO, 2026-12-28): a firm can be matched without one and lands in Needs Contacts; contacts are found when a match makes it worth it. */
+export const DEFAULT_RULES: Rules = { minContacts: 0, extraFirm: [], extraContact: [], existing: "fill" };
 
 export function cleanRules(input: unknown): Rules {
   const raw = (input && typeof input === "object" ? input : {}) as Partial<Rules>;
@@ -535,6 +538,20 @@ function auditFirms(
       }
     }
 
+    // Spellings the database doesn't have yet: allowed, but shown.
+    if (isNew || existing) {
+      for (const field of SOFT_LISTS) {
+        const allowed = lists[field];
+        if (!allowed?.length || !fields[field]) continue;
+        const set = new Set(allowed.map(lower));
+        const odd = listOf(fields[field]).filter((value) => !set.has(lower(value)));
+        const short = field.replace(" (self-declared)", "");
+        if (odd.length) {
+          tasks.add(92, `spelling:${field}`, first.row, label, { title: `${short}: values new to the database`, blocking: false, unit: "firms", how: `These don't stop the file, but each would add a new value to the database. Check for typos and for another name of something it already has${short === "Geography" ? " (and no “Global”: list the six regions)" : ""}. Its values: ${allowed.slice(0, 90).join(", ")}.`, removable: false }, odd.map((value) => `“${value}”`).join(", "));
+        }
+      }
+    }
+
     // Its people in the file.
     const people = hasContactColumns ? group.filter((rec) => CONTACT_FIELDS.some((field) => has(rec, field))) : [];
     const personProblems = new Map<number, Problem[]>();
@@ -577,7 +594,8 @@ function auditFirms(
     // Enough people? (A firm that is only being left out isn't asked.)
     const total = usable + (existing?.contacts ?? 0);
     const leftOut = !!existing && rules.existing === "skip" && !people.some((rec) => personNew.get(rec.row));
-    if ((isNew || existing) && !leftOut && !firmProblems.length && total < rules.minContacts) {
+    // Asked of every firm from the first audit, whatever else it still misses, so the count doesn't grow as other to-dos are done.
+    if ((isNew || existing) && !leftOut && total < rules.minContacts) {
       flag(55, "contacts_min", `${total} usable contact${total === 1 ? "" : "s"}, needs ${rules.minContacts}.`, {
         title: `Firms with fewer than ${rules.minContacts} contact${rules.minContacts === 1 ? "" : "s"}`,
         blocking: true, unit: "rows",

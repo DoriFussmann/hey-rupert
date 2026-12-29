@@ -42,7 +42,9 @@ test("a complete new firm with one contact passes; without a contact it needs on
   assert.equal(withPerson.result.verdict.ready, true);
   assert.deepEqual(withPerson.result.verdict.firms, { new: 1, existing: 0 });
   assert.deepEqual(withPerson.result.verdict.contacts, { new: 1, existing: 0 });
-  const alone = run(sheetOf(FIRM, [acme]));
+  const ONE = { ...DEFAULT_RULES, minContacts: 1 };
+  assert.equal(run(sheetOf(FIRM, [acme])).result.verdict.ready, true);
+  const alone = run(sheetOf(FIRM, [acme]), NOTHING_KNOWN, ONE);
   assert.equal(alone.result.verdict.ready, false);
   assert.deepEqual(alone.result.rows[0].problems, ["contacts_min"]);
   assert.equal(run(sheetOf(FIRM, [acme]), NOTHING_KNOWN, { ...DEFAULT_RULES, minContacts: 0 }).result.verdict.ready, true);
@@ -114,7 +116,7 @@ test("closed lists and file rules", () => {
   assert.deepEqual(rules, { minContacts: 0, extraFirm: ["LinkedIn"], extraContact: [], existing: "fill" });
   const { result } = run(sheetOf(FIRM, [odd]), NOTHING_KNOWN, rules, { Stage: ["Pre-Seed", "Seed", "Series A"] });
   assert.deepEqual(result.rows[0].problems, ["value:Stage", "extra:LinkedIn"]);
-  assert.equal(cleanRules(null).minContacts, 1);
+  assert.equal(cleanRules(null).minContacts, 0);
 });
 
 test("deals: required fields, dates, investors, new companies, repeats", () => {
@@ -166,7 +168,7 @@ test("review fixes: counting people, repeated headers, grouping, name-only firms
   // Left out, not asked for contacts.
   assert.equal(run(sheetOf(header, [["Acme Ventures", "acme.vc", "Jo", "Bloggs", "GP", "jo@acme.vc"]]), known, { ...DEFAULT_RULES, minContacts: 2, existing: "skip" }).result.rows[0].state, "skip");
   // A new firm can't take a contact whose email belongs to another firm.
-  const stolen = run(sheetOf([...FIRM, ...PERSON], [["New Fund", "newfund.vc", ...acme.slice(2), "Jo", "Bloggs", "GP", "jo@acme.vc"]]), known);
+  const stolen = run(sheetOf([...FIRM, ...PERSON], [["New Fund", "newfund.vc", ...acme.slice(2), "Jo", "Bloggs", "GP", "jo@acme.vc"]]), known, { ...DEFAULT_RULES, minContacts: 1 });
   assert.deepEqual(stolen.result.rows[0].problems, ["contacts_min", "email_elsewhere"]);
   // Found by name at the firm, with no email: not a new contact, nothing missing.
   const named = run(sheetOf(header, [["Acme Ventures", null, "Al", "Ko", null, null]]), known);
@@ -344,4 +346,18 @@ test("the comparison survives the fixes themselves: a website or FirmID added, p
   const d1 = sheetOf(["Company", "Round", "Date", "Investors"], [["Newco", "Seed", "March 2024", "A"]]);
   const d2 = sheetOf(["Company", "Round", "Date", "Investors"], [["Newco", "Seed", "2024-03", "A"]]);
   assert.equal(contentDiff(recs(d1), recs(d2), "deals").removed.count, 0);
+});
+
+test("contacts are asked of every firm from the first audit; new spellings are shown, not stopped", () => {
+  // A new firm missing a field is also counted as lacking a contact.
+  const noStage = run(sheetOf(FIRM, [acme.map((value, index) => (index === 3 ? null : value))]), NOTHING_KNOWN, { ...DEFAULT_RULES, minContacts: 1 });
+  assert.deepEqual(noStage.result.rows[0].problems, ["missing:Stage", "contacts_min"]);
+  const lists = { Geography: ["Europe", "United Kingdom"], "Industry (self-declared)": ["Software", "Fintech"] };
+  const odd = acme.map((value, index) => (index === 5 ? "Europe; Global" : index === 7 ? "Softwear" : value));
+  const { result } = run(sheetOf(FIRM, [odd]), NOTHING_KNOWN, { ...DEFAULT_RULES, minContacts: 0 }, lists);
+  assert.equal(result.verdict.ready, true);
+  const geography = result.tasks.find((task) => task.key === "spelling:Geography")!;
+  assert.equal(geography.blocking, false);
+  assert.equal(geography.rows[0].note, "“Global”");
+  assert.equal(result.tasks.find((task) => task.key === "spelling:Industry (self-declared)")!.rows[0].note, "“Softwear”");
 });
