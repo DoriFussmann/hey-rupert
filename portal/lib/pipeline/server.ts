@@ -265,3 +265,22 @@ async function moveEstimates(supabase: ServiceClient, clientId: string, prospect
     console.error(`Estimates not moved to the client: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
+
+/**
+ * Clients row id → the prospect it was made from (prospects.client_id), for
+ * the given clients rows. Best effort: on an error the map is empty and rows
+ * lead to the client page.
+ */
+export async function loadLinkedProspects(supabase: ServiceClient, clientIds: string[]): Promise<Record<string, string>> {
+  const linked: Record<string, string> = {};
+  try {
+    for (let at = 0; at < clientIds.length; at += 150) {
+      const { data, error } = await supabase.from("prospects").select("id, client_id").in("client_id", clientIds.slice(at, at + 150)).order("created_at", { ascending: true });
+      if (error) return {};
+      for (const row of (data ?? []) as { id: string; client_id: string | null }[]) if (row.client_id && !linked[row.client_id]) linked[row.client_id] = row.id;
+    }
+  } catch {
+    return {};
+  }
+  return linked;
+}

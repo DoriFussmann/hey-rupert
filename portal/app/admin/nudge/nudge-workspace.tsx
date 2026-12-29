@@ -223,7 +223,7 @@ export function NudgeWorkspace({ detail }: { detail: NudgeDetail }) {
           </div>
           <div className="flex flex-wrap items-center gap-sm">
             <span className="inline-flex whitespace-nowrap rounded-full bg-primary-tint px-sm py-xs text-body-sm text-heading">
-              {detail.stageLabel}
+              {detail.prospect ? `Prospect · ${detail.stageLabel}` : detail.stageLabel}
             </span>
             <Link prefetch={false}
               href={`/admin/clients/${detail.id}`}

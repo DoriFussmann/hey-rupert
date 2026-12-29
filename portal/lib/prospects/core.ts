@@ -306,7 +306,8 @@ export const STATUS_LABEL: Record<ProspectStatus, string> = {
   not_a_fit: "Not a Fit",
   no_show: "No-Show",
   cancelled: "Cancelled",
-  converted: "Client",
+  // Has a clients row: the agreements went out. A client only once signed and paid (lib/relationship.ts).
+  converted: "Agreements",
   potential: "Potential",
 };
 

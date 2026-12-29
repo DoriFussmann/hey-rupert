@@ -26,7 +26,7 @@ import { followUpView } from "@/lib/pipeline/view";
 import { nextActionText } from "@/lib/progress";
 import { STATUS_LABEL, dayIn, formatWhen, sourceTag, type SourceTag } from "@/lib/prospects/core";
 import { ADMIN_TIME_ZONE, type ProspectListItem } from "@/lib/prospects/server";
-import { isKickoffReady } from "@/lib/service-order";
+import { adminLists, agreementState, inAgreements } from "@/lib/relationship";
 import type { Client } from "@/lib/types";
 import { welcomeText, type WelcomeLine } from "@/lib/pipeline/welcome";
 
@@ -56,13 +56,23 @@ type Row = {
   welcome: WelcomeLine[];
   /** The admin's conversion estimate and its history. */
   estimate: EstimateView;
+  /** Where clicking the row leads: the prospect page, or the clients row's page for a prospect at Agreements with no prospect page. */
+  href: string;
+  /** Prospects at Agreements: where the SoW, Service Order and invoice stand ("SoW sent"). */
+  agreements: string | null;
+  /** Prospects at Agreements: the clients row's page, with the agreement steps. */
+  agreementsHref: string | null;
 };
 
 const clientPerson = (client: Client) => [client.first_name, client.last_name].filter(Boolean).join(" ") || client.founder_name || "";
 
-/** Clients who have the onboarding link and haven't signed and paid. Test pilots are not sales. */
+/**
+ * Prospects at Agreements: they have a clients row (the agreements went out)
+ * and haven't signed and paid, so they are not clients yet (lib/relationship.ts).
+ * Test pilots are not sales.
+ */
 export function pipelineClients(clients: Client[]): Client[] {
-  return clients.filter((client) => !client.archived_at && !client.is_test_pilot && !isKickoffReady(client));
+  return clients.filter(inAgreements);
 }
 
 const historyFormat = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: ADMIN_TIME_ZONE });
@@ -91,7 +101,7 @@ function interactionDay(iso: string | null, today: string) {
 const madeByAPerson = (items: PipelineItem[]) => items.filter((item) => item.createdBy !== "app" && item.createdBy !== "migration").map((item) => item.createdAt);
 
 /** The stage as the table shows it: short, so what needs attention fits beside it. */
-const TABLE_STAGE: Record<PipelineStage, string> = { ...STAGE_LABEL, link_sent: "Link Sent" };
+const TABLE_STAGE: Record<PipelineStage, string> = STAGE_LABEL;
 
 const firstText = (...values: (string | null | undefined)[]) => values.map((value) => value?.trim()).find(Boolean) ?? null;
 
@@ -104,6 +114,7 @@ function buildRows(
   today: string,
   welcome: Record<string, WelcomeLine[]>,
   estimates: Map<string, Estimate[]>,
+  linked: Record<string, string>,
 ): { open: Row[]; closed: Row[] } {
   const byPerson = groupByPerson(items);
   const now = Date.now();
@@ -140,10 +151,15 @@ function buildRows(
       nudge: false,
       welcome: [],
       estimate: estimateView(person, p.name || p.email, estimates.get(personKey(person)) ?? []),
+      href: `/admin/prospects/${p.id}`,
+      agreements: null,
+      agreementsHref: null,
     };
     (inPipeline ? open : closed).push(row);
   }
-  for (const client of pipelineClients(clients)) {
+  // One row per person: a prospect at Agreements is listed by their clients row (their notes and
+  // follow-ups moved to it), and the row leads to their prospect page when they have one.
+  for (const { client, href, agreementsHref } of adminLists(clients, linked).agreements) {
     const person = { clientId: client.id };
     const mine = byPerson.get(personKey(person)) ?? [];
     const who = clientPerson(client) || client.company_name || "Client";
@@ -168,6 +184,9 @@ function buildRows(
       nudge: nudgeable.includes(client.id),
       welcome: sent,
       estimate: estimateView(person, who, estimates.get(personKey(person)) ?? []),
+      href,
+      agreements: agreementState(client),
+      agreementsHref,
     });
   }
   return { open, closed };
@@ -176,7 +195,7 @@ function buildRows(
 const th = "whitespace-nowrap px-lg py-sm font-medium";
 const td = "truncate px-lg py-sm";
 /** Name, Company, Stage, Last Interaction, Follow Up, Comment (what is left), Actions. The same in every table of the panel, so the columns line up. */
-const COLUMN_WIDTHS = ["13%", "13%", "12%", "10%", "16%", undefined, "208px"];
+const COLUMN_WIDTHS = ["13%", "13%", "12%", "10%", "16%", undefined, "272px"];
 const openLink = "rounded-md border border-border bg-surface px-sm py-xs text-body-sm text-secondary no-underline transition-colors duration-hover hover:text-heading";
 
 function Columns() {
@@ -296,7 +315,7 @@ function Details({ row }: { row: Row }) {
           <dd className="text-heading">{row.lastOn ?? <span className="text-muted">–</span>}</dd>
         </div>
         <div>
-          <dt className={fact}>{row.client ? "Onboarding" : "Call"}</dt>
+          <dt className={fact}>{row.client ? "Agreements" : "Call"}</dt>
           <dd className="text-heading">
             <Stands row={row} />
           </dd>
@@ -325,13 +344,13 @@ function Details({ row }: { row: Row }) {
   );
 }
 
-/** One person on one line. Clicking the row opens the details. */
+/** One person on one line. Clicking the row opens their page; Details opens the window. */
 function PersonRow({ row }: { row: Row }) {
   const stage = row.closed ?? TABLE_STAGE[row.stage];
   const bounced = row.welcome.some((line) => line.state === "bounced");
-  // The follow-up has its own column; here only a bounced welcome email, or the day of a call still ahead.
+  // The follow-up has its own column; here a bounced welcome email, where the agreements stand, or the day of a call still ahead.
   const flag = !row.closed && bounced ? "Welcome email bounced" : null;
-  const extra = !row.closed && row.callAt ? shortDay.format(new Date(row.callAt)) : null;
+  const extra = row.closed ? null : row.agreements || (row.callAt ? shortDay.format(new Date(row.callAt)) : null);
   const cells = (
     <>
       <td className={`${td} text-primary`} title={row.name}>
@@ -353,7 +372,7 @@ function PersonRow({ row }: { row: Row }) {
   );
   if (row.prospect) {
     return (
-      <ProspectRow prospect={rowProspect(row.prospect, row.closed ? undefined : row.stage)} details={<Details row={row} />}>
+      <ProspectRow prospect={rowProspect(row.prospect, row.closed ? undefined : row.stage)} href={row.href} details={<Details row={row} />}>
         {cells}
       </ProspectRow>
     );
@@ -361,12 +380,13 @@ function PersonRow({ row }: { row: Row }) {
   return (
     <ClientRow
       who={row.name}
+      href={row.href}
       details={<Details row={row} />}
       actions={
         <>
           {row.nudge ? <NudgeButton clientId={row.client!.id} /> : null}
-          <Link prefetch={false} href={`/admin/clients/${row.client!.id}`} className={openLink}>
-            Open
+          <Link prefetch={false} href={row.agreementsHref ?? `/admin/clients/${row.client!.id}`} className={openLink} title="The Statement of Work, Service Order and invoice">
+            Agreements
           </Link>
         </>
       }
@@ -417,6 +437,7 @@ export function Pipeline({
   items,
   nudgeable,
   welcome = {},
+  linked = {},
   estimates = [],
   estimateProspects = [],
   prospectError,
@@ -429,6 +450,8 @@ export function Pipeline({
   nudgeable: string[];
   /** Client id → the welcome email's status per person. */
   welcome?: Record<string, WelcomeLine[]>;
+  /** Clients row id → the prospect it was made from: a prospect at Agreements leads to that prospect's page. */
+  linked?: Record<string, string>;
   /** Conversion estimates, and the prospects they were made on (to follow a prospect who became a client). */
   estimates?: Estimate[];
   estimateProspects?: { id: string; clientId: string | null }[];
@@ -437,7 +460,7 @@ export function Pipeline({
   estimatesError?: string;
 }) {
   const today = dayIn(ADMIN_TIME_ZONE);
-  const { open: rows, closed } = buildRows(prospects, clients, items, nudgeable, today, welcome, estimatesByPerson(estimates, estimateProspects));
+  const { open: rows, closed } = buildRows(prospects, clients, items, nudgeable, today, welcome, estimatesByPerson(estimates, estimateProspects), linked);
   // Who to follow up with comes first (overdue, then no next step), then everyone else by stage.
   const due = byUrgency(rows.filter((row) => needsAttention(row.state)));
   const rest = PIPELINE_STAGES.flatMap((stage) => ordered(stage, rows.filter((row) => row.stage === stage && !needsAttention(row.state))));
@@ -452,7 +475,7 @@ export function Pipeline({
               Prospects <span className="text-muted">({rows.length})</span>
               {due.length ? <span className="ml-sm font-normal text-warning">{due.length} to Follow Up</span> : null}
             </h2>
-            <p className="text-body-sm text-muted">Everyone you were in touch with who isn&apos;t a client yet. Follow-ups due come first. Click a line for the details.</p>
+            <p className="text-body-sm text-muted">Everyone you were in touch with who isn&apos;t a client yet (a client has signed the Service Order and paid the Setup Fee). Follow-ups due come first. Click a line to open their page.</p>
           </div>
           <AddPotentialButton />
         </div>

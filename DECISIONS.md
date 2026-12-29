@@ -836,3 +836,9 @@ The entry above was a misread. CEO: remove the filter; "action is the proof". A 
 - **Decision (CEO):** the default number of contacts a firm needs is 0. Complete fund data goes in without a contact; the firm can still be matched; the effort of finding a contact is spent only once a firm is matched.
 - **Replaces** the 2026-12-27 default of 1. In line with the 2026-12-18 rule (a firm with no contact goes to the Needs Contacts queue).
 - **Not built, by the same reasoning:** a "find the people" chat task and an email-finder step inside Materials.
+
+## 2026-12-29 · Prospect until signed and paid (CEO)
+- **Decision (CEO):** a person is a prospect until the Service Order is signed and the Setup Fee is paid; only then a client. Never both. Prospects get the SoW, SO and invoice emails. On Clients & Prospects a client row opens the client page and a prospect row the prospect page.
+- **How:** one rule (`lib/relationship.ts`, on `kickoffDate`). The clients row stays the vehicle for the agreements; only labels, lists and links follow the rule. Prospects at Agreements are listed once, under Prospects, and lead to their prospect page.
+- **Rejected:** a new status or table for "Agreements" (no schema change needed: signed and paid is already stored); creating the clients row only at signing (the agreements, the login and Stripe all hang on it).
+- **Left as before, for the CEO:** test pilots, Matching Only and the sandbox (outside the rule).

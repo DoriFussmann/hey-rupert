@@ -5,8 +5,10 @@
 // ./server.ts; the table is supabase/pipeline_items.sql.
 
 /**
- * A person is a prospect (before the onboarding link) or a client (after it).
- * When the link goes out, a prospect's entries move to the client.
+ * Whose entries these are: a prospect's row, or a clients row. A clients row
+ * exists from the agreements on (the person is still a prospect until the
+ * Service Order is signed and the Setup Fee paid, lib/relationship.ts). When
+ * the agreements go out, a prospect's entries move to the clients row.
  */
 export type PersonRef = { prospectId: string; clientId?: never } | { clientId: string; prospectId?: never };
 
@@ -38,14 +40,14 @@ export type PipelineStage = (typeof PIPELINE_STAGES)[number];
 export const STAGE_LABEL: Record<PipelineStage, string> = {
   call_booked: "Call Booked",
   call_done: "Call Done",
-  link_sent: "Onboarding Link Sent",
+  link_sent: "Agreements",
   lead: "Lead",
 };
 
 export const STAGE_HINT: Record<PipelineStage, string> = {
   call_booked: "A call is coming up.",
   call_done: "Had the call. No onboarding link yet.",
-  link_sent: "Has the onboarding link. Not signed or paid yet.",
+  link_sent: "The agreements went out (SoW, Service Order, invoice). Not signed and paid yet, so still a prospect.",
   lead: "No call yet, or the call didn't happen.",
 };
 

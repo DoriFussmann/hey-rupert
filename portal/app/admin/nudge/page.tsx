@@ -84,7 +84,7 @@ export default async function NudgePage({
           <table className="w-full min-w-[720px] text-left text-body-sm">
             <thead>
               <tr className="border-b border-border text-label uppercase tracking-label text-muted">
-                <th scope="col" className="px-md py-sm font-medium">Client</th>
+                <th scope="col" className="px-md py-sm font-medium">Client or Prospect</th>
                 <th scope="col" className="px-md py-sm font-medium">Stage</th>
                 <th scope="col" className="px-md py-sm font-medium">Waiting on Client</th>
                 <th scope="col" className="px-md py-sm font-medium">Your Turn</th>
@@ -104,7 +104,7 @@ export default async function NudgePage({
                       <span className="block text-muted">{client.company}</span>
                     ) : null}
                   </td>
-                  <td className="px-md py-sm text-secondary">{client.stageLabel}</td>
+                  <td className="px-md py-sm text-secondary">{client.prospect ? `Prospect · ${client.stageLabel}` : client.stageLabel}</td>
                   <td className="px-md py-sm text-body">{clientTurnText(client)}</td>
                   <td className="px-md py-sm text-body">{ourTurnText(client)}</td>
                 </tr>

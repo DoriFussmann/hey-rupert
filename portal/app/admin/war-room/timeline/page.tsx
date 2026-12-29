@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { PageHeader } from "@/components/page-header";
 import { listClients } from "@/lib/data";
+import { relationshipOf } from "@/lib/relationship";
 import { formatDate, statusLabel } from "@/lib/format";
 import {
   POST_KICKOFF_MILESTONES,
@@ -9,7 +10,7 @@ import {
 } from "@/lib/timeline";
 
 export default async function TimelinePage() {
-  const clients = (await listClients()).filter((client) => !client.archived_at && !client.is_match_only);
+  const clients = (await listClients()).filter((client) => !client.archived_at && !client.is_match_only && relationshipOf(client) !== "prospect");
   const now = new Date();
 
   const rows = clients
