@@ -21,6 +21,7 @@ import {
 import { ONBOARDING_STEPS, getOnboardingItems } from "@/lib/onboarding";
 import { PORTAL_URL } from "@/lib/portal-url";
 import { nextTurn, type ProgressSource } from "@/lib/progress";
+import { inAgreements, type RelationshipSource } from "@/lib/relationship";
 import { activeSendDates, pendingClientTurns } from "@/lib/reminders";
 import {
   EMAIL_BODY_MAX,
@@ -108,6 +109,7 @@ function summarize(row: ClientRow, sends: Sends, now: Date): NudgeClientSummary 
     name: clientDisplayName(row),
     company: text(row.company_name),
     stageLabel: stageLabel(text(row.stage)),
+    prospect: inAgreements(row as RelationshipSource),
     clientTurns,
     ourItems,
   };

@@ -17,6 +17,7 @@ import { analysisStatusNow, factViews, reviewState, storedReview, wordCount } fr
 import { loadTranscripts } from "@/lib/prospects/call-review-server";
 import { meetStatus, type MeetStatusView } from "@/lib/calls/meet";
 import { lastAccessFailure, loadFetchRows, meetConnection } from "@/lib/calls/meet-server";
+import { agreementState, relationshipOf, type RelationshipSource } from "@/lib/relationship";
 import { CallTranscript, type TranscriptView } from "./call-transcript";
 import { PrepBrief, PrepEmail, type PanelProspect } from "./prospect-panel";
 
@@ -59,9 +60,28 @@ export default async function ProspectPage({ params }: { params: { id: string } 
     .filter((a): a is { name: string; label: string; value: string } => Boolean(a.value));
   const source = describeLeadSource(prospect.utm, ADMIN_TIME_ZONE);
 
-  // Notes and the follow-up. Once the onboarding link is out they belong to the client.
+  // Notes and the follow-up. Once the agreements are out they belong to the clients row.
   const person = prospect.client_id ? { clientId: prospect.client_id } : { prospectId: prospect.id };
-  const entries = await itemsOf(supabase, person);
+  const [entries, linkedRead] = await Promise.all([
+    itemsOf(supabase, person),
+    // The clients row made from this prospect: a client only once signed and paid (lib/relationship.ts).
+    prospect.client_id
+      ? supabase
+          .from("clients")
+          .select("id, service_order_agreed_at, payment_received_at, archived_at, is_test_pilot, is_match_only, sow_confirmed_at, statement_of_work_content, service_order_content, setup_invoice_url")
+          .eq("id", prospect.client_id)
+          .maybeSingle<RelationshipSource & { id: string }>()
+      : null,
+  ]);
+  const linkedClient = linkedRead?.data ?? null;
+  // "client", "prospect" (Agreements) or null (no clients row, or one outside the rule, as a test pilot).
+  const relationship = linkedClient ? relationshipOf(linkedClient) : null;
+  const statusText =
+    relationship === "client"
+      ? "Client"
+      : relationship === "prospect"
+        ? ["Agreements", agreementState(linkedClient!)].filter(Boolean).join(" · ")
+        : STATUS_LABEL[prospect.status];
   const live = shownCalls.filter((c) => c.status === "ACCEPTED" || c.status === "PENDING");
   const stage = prospect.client_id
     ? "link_sent"
@@ -157,7 +177,7 @@ export default async function ProspectPage({ params }: { params: { id: string } 
       <BackLink href="/admin" label="← Clients & Prospects" />
       <PageHeader
         title={prospect.name || prospect.email}
-        description={[prospect.company_name, prospect.email, STATUS_LABEL[prospect.status]].filter(Boolean).join(" · ")}
+        description={[prospect.company_name, prospect.email, statusText].filter(Boolean).join(" · ")}
         actions={
           <div className="flex flex-wrap items-center gap-sm">
             <Link
@@ -168,8 +188,9 @@ export default async function ProspectPage({ params }: { params: { id: string } 
               Open Call Guide
             </Link>
             {prospect.client_id ? (
+              // Still a prospect: the clients row holds the SoW, Service Order and invoice steps.
               <Link prefetch={false} href={`/admin/clients/${prospect.client_id}`} className="rounded-md bg-primary px-md py-sm text-body-sm text-white no-underline hover:bg-primary-hover">
-                Open Client →
+                {relationship === "client" ? "Open Client →" : "Agreements →"}
               </Link>
             ) : (
               <AddClientButton label="Convert to Client" initial={clientPrefill(prospect)} />

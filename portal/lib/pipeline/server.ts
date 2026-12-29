@@ -8,7 +8,7 @@ import {
   type PersonRef,
   type PipelineItem,
 } from "@/lib/pipeline/core";
-import type { WelcomeLogRow } from "@/lib/pipeline/welcome";
+import { accessKey, type WelcomeAccess, type WelcomeLogRow } from "@/lib/pipeline/welcome";
 import { currentEstimate, type Estimate, type ProspectFacts } from "@/lib/pipeline/estimate";
 
 // Pipeline entries (notes and follow-ups) in public.pipeline_items. Sends nothing.
@@ -153,7 +153,7 @@ export async function followUpAfterLinkSent(supabase: ServiceClient, clientId: s
  * with what Resend has reported about each. Never fails the page: on any
  * error (the tracking columns missing included) there is simply nothing to show.
  */
-export async function loadWelcomeLog(supabase: ServiceClient, clientIds: string[]): Promise<WelcomeLogRow[]> {
+export async function loadWelcomeLog(supabase: ServiceClient, clientIds: string[], { strict = false } = {}): Promise<WelcomeLogRow[]> {
   if (clientIds.length === 0) return [];
   try {
     const { data, error } = await supabase
@@ -166,10 +166,62 @@ export async function loadWelcomeLog(supabase: ServiceClient, clientIds: string[
       .order("created_at", { ascending: false })
       .limit(1000)
       .returns<WelcomeLogRow[]>();
-    if (error) return [];
+    if (error) {
+      if (strict) throw new Error(error.message);
+      return [];
+    }
     return data ?? [];
-  } catch {
+  } catch (err) {
+    // The evening email must say it couldn't look, not that everyone was seen.
+    if (strict) throw err;
     return [];
+  }
+}
+
+/**
+ * Each person's login state, keyed by accessKey(client, email): password set (the set-password link
+ * was used) and last sign-in (auth). Null when any of it can't be read: better unknown than "never".
+ */
+export async function loadWelcomeAccess(supabase: ServiceClient, clientIds: string[]): Promise<Map<string, WelcomeAccess> | null> {
+  if (clientIds.length === 0) return new Map();
+  try {
+    const [clients, setups, viewers] = await Promise.all([
+      supabase.from("clients").select("id, email").in("id", clientIds),
+      supabase.from("client_password_setups").select("client_id, used_at, expires_at").in("client_id", clientIds),
+      supabase.from("client_viewers").select("client_id, email, setup_used_at, setup_expires_at").in("client_id", clientIds),
+    ]);
+    if (clients.error || setups.error || viewers.error) return null;
+
+    const signIns = new Map<string, string>();
+    const perPage = 1000;
+    for (let page = 1; page <= 10; page += 1) {
+      const { data, error } = await supabase.auth.admin.listUsers({ page, perPage });
+      if (error) return null;
+      for (const user of data.users) {
+        if (user.email && user.last_sign_in_at) signIns.set(user.email.trim().toLowerCase(), user.last_sign_in_at);
+      }
+      if (data.users.length < perPage) break;
+    }
+
+    const out = new Map<string, WelcomeAccess>();
+    const add = (clientId: unknown, email: unknown, passwordSet: unknown, linkExpires: unknown) => {
+      const address = String(email ?? "").trim().toLowerCase();
+      if (!address) return;
+      out.set(accessKey(String(clientId), address), {
+        passwordSet: passwordSet ? String(passwordSet) : null,
+        lastSignIn: signIns.get(address) ?? null,
+        linkExpires: linkExpires ? String(linkExpires) : null,
+      });
+    };
+    const setupOf = new Map((setups.data ?? []).map((row) => [String(row.client_id), row]));
+    for (const client of clients.data ?? []) {
+      const setup = setupOf.get(String(client.id));
+      add(client.id, client.email, setup?.used_at, setup?.expires_at);
+    }
+    for (const viewer of viewers.data ?? []) add(viewer.client_id, viewer.email, viewer.setup_used_at, viewer.setup_expires_at);
+    return out;
+  } catch {
+    return null;
   }
 }
 
@@ -264,4 +316,23 @@ async function moveEstimates(supabase: ServiceClient, clientId: string, prospect
   } catch (error) {
     console.error(`Estimates not moved to the client: ${error instanceof Error ? error.message : String(error)}`);
   }
+}
+
+/**
+ * Clients row id → the prospect it was made from (prospects.client_id), for
+ * the given clients rows. Best effort: on an error the map is empty and rows
+ * lead to the client page.
+ */
+export async function loadLinkedProspects(supabase: ServiceClient, clientIds: string[]): Promise<Record<string, string>> {
+  const linked: Record<string, string> = {};
+  try {
+    for (let at = 0; at < clientIds.length; at += 150) {
+      const { data, error } = await supabase.from("prospects").select("id, client_id").in("client_id", clientIds.slice(at, at + 150)).order("created_at", { ascending: true });
+      if (error) return {};
+      for (const row of (data ?? []) as { id: string; client_id: string | null }[]) if (row.client_id && !linked[row.client_id]) linked[row.client_id] = row.id;
+    }
+  } catch {
+    return {};
+  }
+  return linked;
 }

@@ -32,7 +32,7 @@ test("one line per person, the signer (written to first) first, each client apar
     row({ client_id: "c2", recipients: ["zed@other.io"] }),
   ]);
   assert.deepEqual(lines.c1.map((line) => line.email), ["maya@acme.com", "ben@acme.com"]);
-  assert.deepEqual(lines.c1.map(welcomeText), ["Opened 3×", "Delivered, not opened"]);
+  assert.deepEqual(lines.c1.map(welcomeText), ["Opened 3×", "Accepted by their server, not opened"]);
   assert.deepEqual(lines.c2.map((line) => line.email), ["zed@other.io"]);
 });
 

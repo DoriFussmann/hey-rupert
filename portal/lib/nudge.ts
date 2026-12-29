@@ -44,6 +44,8 @@ export type NudgeClientSummary = {
   name: string;
   company: string;
   stageLabel: string;
+  /** A prospect at Agreements (a clients row, not signed and paid; lib/relationship.ts). Shown in the admin only, never in a draft. */
+  prospect?: boolean;
   clientTurns: NudgeTurn[];
   ourItems: NudgeOurItem[];
 };

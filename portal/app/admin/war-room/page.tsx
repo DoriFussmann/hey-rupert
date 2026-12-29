@@ -17,6 +17,7 @@ import type { WeekDay } from "@/lib/outreach/war-room";
 import { currentClearedKeys } from "@/lib/outreach/war-room-cleared-server";
 import { loadWarRoom, type WarRoomClient } from "@/lib/outreach/war-room-server";
 import { nextTurn } from "@/lib/progress";
+import { inAgreements } from "@/lib/relationship";
 import { createServiceClient } from "@/lib/supabase/admin";
 
 // The War Room: where every live campaign stands, in three questions (Dec 10, 2026 redesign).
@@ -89,7 +90,9 @@ export default async function WarRoomPage({ searchParams }: { searchParams?: { c
   const waiting: Waiting[] = [
     { label: "Replies to review", count: pendingReplies.error ? 0 : (pendingReplies.count ?? 0), href: "/admin/war-room/replies" },
     { label: "Desk items on you", count: deskCount, href: "/admin/desk" },
-    { label: "Clients on your turn", count: allClients.filter((c) => !c.archived_at && nextTurn(c).owner === "admin").length, href: "/admin" },
+    // Prospects at Agreements (a clients row, not signed and paid) are not clients: counted on their own line (lib/relationship.ts).
+    { label: "Clients on your turn", count: allClients.filter((c) => !c.archived_at && !inAgreements(c) && nextTurn(c).owner === "admin").length, href: "/admin" },
+    { label: "Prospects' agreements on your turn", count: allClients.filter((c) => inAgreements(c) && nextTurn(c).owner === "admin").length, href: "/admin" },
     { label: "Unread notifications", count: unread, href: "/admin/notifications" },
   ];
   // Lines Rupert dismissed. Ones whose condition is over are forgotten, unless something didn't load.

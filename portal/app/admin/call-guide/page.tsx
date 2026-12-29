@@ -9,6 +9,7 @@ import { autoStart, prepStatusNow, staleReasons, storedPrep } from "@/lib/call-g
 import { loadCallPrep, loadCompany, loadPickerProspects } from "@/lib/call-guide/prep-server";
 import { loadCallGuide } from "@/lib/call-guide/server";
 import { STATUS_LABEL, dayIn, formatWhen } from "@/lib/prospects/core";
+import { relationshipOf } from "@/lib/relationship";
 import { ADMIN_TIME_ZONE } from "@/lib/prospects/server";
 import { CallBlock } from "./call-block";
 import { CallGuideView, type LeadBlock } from "./call-guide-view";
@@ -47,6 +48,16 @@ async function companyParts(supabase: ReturnType<typeof createServiceClient>, ch
       const c = company.company;
       const p = c.prospect;
       selectedLabel = [p.name || p.email, p.company_name].filter(Boolean).join(" · ");
+      // A converted prospect is a client only once the Service Order is signed and the Setup Fee paid.
+      let statusLabel: string | undefined = STATUS_LABEL[p.status];
+      if (p.client_id) {
+        const { data: linked } = await supabase
+          .from("clients")
+          .select("service_order_agreed_at, payment_received_at, is_test_pilot, is_match_only")
+          .eq("id", p.client_id)
+          .maybeSingle();
+        if (linked && relationshipOf(linked) !== "prospect") statusLabel = "Client";
+      }
       let talking: TalkingPointsView;
       if (!prep || !prep.ok) {
         talking = { kind: "missing", message: prep && !prep.ok ? prep.error : "" };
@@ -69,7 +80,7 @@ async function companyParts(supabase: ReturnType<typeof createServiceClient>, ch
           <CallBlock
             prospectId={p.id}
             callWhen={c.callWhen}
-            status={[STATUS_LABEL[p.status], p.archived_at ? "Archived" : null].filter(Boolean).join(" · ") || null}
+            status={[statusLabel, p.archived_at ? "Archived" : null].filter(Boolean).join(" · ") || null}
             joinUrl={c.joinUrl}
             groups={c.groups}
             notKnown={c.notKnown}
