@@ -497,7 +497,8 @@ export async function todoFile(supabase: ServiceClient, fileId: string, key: str
   const index = items.filter((item) => item.task.blocking).findIndex((item) => item.task.key === key);
   const item = items.find((entry) => entry.task.key === key);
   if (!item) return null;
-  return { text: oneTodoMarkdown(doc, item, reference, audited.result.verdict.kind), name: `${title} - To Do ${index >= 0 ? `${index + 1} ` : ""}- ${safe(item.task.title) || "To-Do"}.md` };
+  const open = items.filter((entry) => entry.task.blocking && entry.task.count > 0).length;
+  return { text: oneTodoMarkdown(doc, item, reference, audited.result.verdict.kind, open), name: `${title} - To Do ${index >= 0 ? `${index + 1} ` : ""}- ${safe(item.task.title) || "To-Do"}.md` };
 }
 
 /** Registers an uploaded object as the file's next version (and the file itself when new). */

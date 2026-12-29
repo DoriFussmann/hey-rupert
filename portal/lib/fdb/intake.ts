@@ -581,7 +581,7 @@ function auditFirms(
       flag(55, "contacts_min", `${total} usable contact${total === 1 ? "" : "s"}, needs ${rules.minContacts}.`, {
         title: `Firms with fewer than ${rules.minContacts} contact${rules.minContacts === 1 ? "" : "s"}`,
         blocking: true, unit: "rows",
-        how: `${hasContactColumns ? "Add a row per person" : "This file has no contact columns: add First Name, Last Name, Title and Work Email, one row per person,"} (name, title and their own work email) until each firm has ${rules.minContacts}. Contacts already in the database count. The number is set under Options.`,
+        how: `${hasContactColumns ? "Add a row per person" : "This file has no contact columns: add First Name, Last Name, Title and Work Email, one row per person,"} (name, title and their own work email) until each firm has ${rules.minContacts}. Contacts already in the database count. Only real addresses found in a source: never build one from a pattern (first.last@…). The number is set under Options.`,
         removable: false,
       });
     }
@@ -793,18 +793,28 @@ export function referenceMarkdown(kind: IntakeKind | null, lists: Record<string,
  * another chat together with the latest version of the data, with no other
  * explanation.
  */
-export function briefMarkdown(doc: TodoDoc, kind: IntakeKind | null, tasks: number, hasReference = true): string {
+export function briefMarkdown(doc: TodoDoc, kind: IntakeKind | null, tasks: number, hasReference = true, openTotal = tasks): string {
   const holds = kind === "deals" ? "funding rounds and their investors" : kind === "contacts" ? "investor firms and the people at them" : "investor firms (funds and investors)";
+  const given = tasks === 0 ? "Nothing is left that stops its rows; what follows is for reference." : tasks === 1 ? "You have been given one of those tasks, below." : "You have been given those tasks, below: do them in order.";
+  const scope =
+    tasks === 0
+      ? ""
+      : tasks < openTotal
+        ? ` This is ${tasks} of the ${openTotal} open tasks for this version. The “Rupert Check” column also shows the problems of the other tasks, sometimes on the same rows: leave those alone, they are handled separately.`
+        : " These are all the open tasks for this version.";
   return [
     "## Brief",
     "",
-    `You are helping clean a data file for Rupert's Funds Database, a database of ${holds}. The spreadsheet given to you with this note is **version ${doc.version}** of “${doc.title}” (${doc.fileName}). It is being cleaned in steps: the database audits each version and lists what still stops its rows from going in. ${tasks === 0 ? "Nothing is left that stops its rows; what follows is for reference." : tasks === 1 ? "You have been given one of those tasks, below." : "You have been given those tasks, below: do them in order."}`,
+    `You are helping clean a data file for Rupert's Funds Database, a database of ${holds}. The spreadsheet given to you with this note is **version ${doc.version}** of “${doc.title}” (${doc.fileName}). It is being cleaned in steps: the database audits each version and lists what still stops its rows from going in. ${given}${scope}`,
     "",
     "How to work:",
     "",
+    "- You have what you need to start: this note and the spreadsheet. Don't ask for confirmation first. If part of a task can't be done as written, do the rest and say why.",
     "- Do what the task asks and nothing else. Keep every other row, column and value, and the row order, as they are. Remove a row only when a task says to.",
     "- Keep the header names. Add a column only when a task asks for one, named exactly as the task names it.",
     `- ${hasReference ? "Use the exact values under Reference at the end. " : ""}When a fact can't be established, leave the cell empty and say so: do not guess.`,
+    "- Sources: the firm's own website first, then reputable public sources (LinkedIn, Crunchbase, press). In your list, name the source behind each firm's values.",
+    "- You can't look into the database. If a task needs a FirmID it doesn't give you (a firm that was renamed or merged, say), don't choose one: name the firm that needs looking up.",
     "- “Row” in the tables is the row in the spreadsheet (the header is row 1). If the file has a first column “Rupert Check”, it holds the audit's note for each row: use it, leave it as it is.",
     "- Hand back the whole file as .xlsx (every row, not only the changed ones). Then list: what you changed, with a count per column; the rows you could not fix and why; anything that looked wrong but was outside the task.",
     "",
@@ -813,15 +823,15 @@ export function briefMarkdown(doc: TodoDoc, kind: IntakeKind | null, tasks: numb
 }
 
 /** One to-do of one material, as a file of its own. `reference`: the database's values, appended. */
-export function oneTodoMarkdown(doc: TodoDoc, item: TodoItem, reference = "", kind: IntakeKind | null = null): string {
-  return [`# Task for “${doc.title}”, version ${doc.version}`, "", briefMarkdown(doc, kind, 1, !!reference), "", taskMarkdown(item, "##"), "", ...(reference ? [reference, ""] : []), "---", "", ...docHeader(doc), ""].join("\n");
+export function oneTodoMarkdown(doc: TodoDoc, item: TodoItem, reference = "", kind: IntakeKind | null = null, openTotal = 1): string {
+  return [`# Task for “${doc.title}”, version ${doc.version}`, "", briefMarkdown(doc, kind, 1, !!reference, Math.max(1, openTotal)), "", taskMarkdown(item, "##"), "", ...(reference ? [reference, ""] : []), "---", "", ...docHeader(doc), ""].join("\n");
 }
 
 /** The material's whole to-do list, in order: required first, then what is only worth knowing. */
 export function todoMarkdown(doc: TodoDoc, items: TodoItem[], reference = "", kind: IntakeKind | null = null): string {
   const required = items.filter((item) => item.task.blocking);
   const optional = items.filter((item) => !item.task.blocking);
-  const lines = [`# To Do: ${doc.title}`, "", ...docHeader(doc), "", briefMarkdown(doc, kind, required.length, !!reference), ""];
+  const lines = [`# To Do: ${doc.title}`, "", ...docHeader(doc), "", briefMarkdown(doc, kind, required.filter((item) => item.task.count > 0).length, !!reference), ""];
   if (required.length) lines.push("## Checklist", "", ...required.map((item, index) => `${index + 1}. [${item.done ? "x" : " "}] ${item.task.title} (${item.task.count})`), "");
   else lines.push("Nothing left to do: every row passes.", "");
   required.forEach((item, index) => lines.push(taskMarkdown({ ...item, task: { ...item.task, title: `${index + 1}. ${item.task.title}` } }, "##"), ""));

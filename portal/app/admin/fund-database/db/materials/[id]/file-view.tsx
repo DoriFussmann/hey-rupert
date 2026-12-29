@@ -261,9 +261,15 @@ export function FileView({ file, versions, tasks }: { file: FileRow; versions: V
         title="To Do"
         action={
           latest ? (
-            <a className={buttonClass} href={`/admin/fund-database/db/materials/todo?file=${file.id}`}>
-              Download All as .md
-            </a>
+            <span className="flex flex-wrap items-center gap-sm">
+              <span className="text-body-sm text-muted">To work on it in a chat, give it both:</span>
+              <a className={buttonClass} href={downloadHref(file.id, latest.id, true)}>
+                1. Latest File With Check Column
+              </a>
+              <a className={buttonClass} href={`/admin/fund-database/db/materials/todo?file=${file.id}`}>
+                2. All To-Dos as .md
+              </a>
+            </span>
           ) : undefined
         }
         note={`For ${file.title}, version ${latest?.n ?? 1}, and for no other file. What stands between it and the database, in the order to do it. With every new version the audit ticks what it finds done and updates each count; you can also tick a box yourself. Click a to-do's title for its rows and how to fix it.`}

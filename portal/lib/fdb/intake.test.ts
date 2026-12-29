@@ -223,6 +223,10 @@ test("to-dos as Markdown: one file per to-do, or the whole list in order", () =>
   assert.match(one, /\n## Stage missing on new firms\n/);
   assert.match(one, /is \*\*version 2\*\* of “VCs List” \(vcs\.xlsx\)/);
   assert.match(one, /You have been given one of those tasks/);
+  assert.match(one, /These are all the open tasks for this version\./);
+  assert.match(oneTodoMarkdown(doc, stage, "", "firms", 9), /This is 1 of the 9 open tasks for this version\. The “Rupert Check” column also shows/);
+  assert.match(one, /Don't ask for confirmation first/);
+  assert.match(one, /name the firm that needs looking up/);
   assert.match(one, /ticked as done; the audit still finds 2 firms/);
   assert.match(one, /\| 3 \| A \\\| B Capital \| Stage missing\. \|/);
   assert.match(one, /- Material: VCs List\n- File: vcs\.xlsx \(version 2\)\n- Source: OpenVC/);
