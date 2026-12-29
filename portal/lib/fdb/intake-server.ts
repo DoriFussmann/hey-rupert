@@ -19,11 +19,14 @@ import {
   kindOf,
   profileOf,
   readRecords,
+  sameReading,
   tabParts,
+  versionDelta,
   tidySheet,
   withCheckColumn,
   withoutRows,
   type Audit,
+  type Delta,
   type FileStatus,
   type Known,
   type Mapping,
@@ -45,11 +48,13 @@ import { loadPrompt } from "@/lib/prompts-server";
 // Funds Database; writes only the fdb_intake_ tables and the intake/ folder.
 
 export const INTAKE_FOLDER = "intake";
+/** `done_by` of a tick the audit made itself. */
+export const AUDIT = "audit";
 export const INTAKE_SQL_NOTE = "Materials is not set up yet: run supabase/fdb_intake.sql.";
 const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
 export type Summary = { what: string; fits: string; notes: string[] };
-export type Scan = { profile: Profile; verdict: Verdict; at: string };
+export type Scan = { profile: Profile; verdict: Verdict; at: string; delta?: Delta };
 export type FileRow = {
   id: string;
   title: string;
@@ -65,7 +70,7 @@ export type FileRow = {
   updatedAt: string;
 };
 export type VersionRow = { id: string; n: number; fileName: string; path: string; bytes: number; note: string; scan: Scan | null; createdBy: string | null; createdAt: string };
-export type TaskRow = Omit<Task, "count" | "rows" | "how"> & { id: number; how: string; rows: Task["rows"]; firstCount: number; openCount: number; done: boolean; doneAt: string | null };
+export type TaskRow = Omit<Task, "count" | "rows" | "how"> & { id: number; how: string; rows: Task["rows"]; firstCount: number; openCount: number; done: boolean; doneAt: string | null; doneBy: string | null };
 
 function fail(message: string | undefined): never {
   throw new FdbError(/does not exist|schema cache|Could not find/i.test(message ?? "") ? INTAKE_SQL_NOTE : `Materials: ${message ?? "unknown error"}`);
@@ -168,6 +173,7 @@ export async function loadFile(supabase: ServiceClient, id: string): Promise<{ f
         openCount: Number(row.open_count ?? 0),
         done: !!row.done,
         doneAt: (row.done_at as string | null) ?? null,
+        doneBy: (row.done_by as string | null) ?? null,
       };
     }),
   };
@@ -341,7 +347,7 @@ export async function scanFile(
   fileId: string,
   actor: string,
   options: { ai?: boolean; mapping?: Mapping; sameFileOnly?: boolean } = {},
-): Promise<{ verdict: Verdict; aiNote: string | null }> {
+): Promise<{ verdict: Verdict; aiNote: string | null; delta: Delta | null }> {
   const loaded = await loadFile(supabase, fileId);
   if (!loaded) throw new FdbError("Unknown file.");
   const { file, versions, tasks } = loaded;
@@ -366,7 +372,14 @@ export async function scanFile(
     if (share < 0.5) throw new DifferentFileError(`Only ${Math.round(share * 100)}% of this file's columns match version ${versions[1].n} of “${file.title}”.`);
   }
   const at = new Date().toISOString();
-  const scan: Scan = { profile: audited.profile, verdict: audited.result.verdict, at };
+  // The first audit of a new version says what it changed; later audits of the same version keep that.
+  const fresh = !version.scan && version.n > 1 && !!versions[1]?.scan;
+  // A to-do that disappears is done only if the file is still read the same way.
+  const trusted = sameReading(file.mapping, (version.scan ?? versions[1]?.scan)?.verdict.kind, audited.mapping);
+  const delta = fresh
+    ? versionDelta(versions[1].n, tasks.map((task) => ({ key: task.key, title: task.title, blocking: task.blocking, count: task.openCount })), audited.result.tasks, versions[1].scan!.verdict.ok, audited.result.verdict, trusted)
+    : (version.scan?.delta ?? null);
+  const scan: Scan = { profile: audited.profile, verdict: audited.result.verdict, at, ...(delta ? { delta } : {}) };
   const saved = await supabase.from("fdb_intake_versions").update({ scan }).eq("id", version.id);
   if (saved.error) fail(saved.error.message);
 
@@ -391,16 +404,29 @@ export async function scanFile(
     );
     if (upsert.error) fail(upsert.error.message);
   }
-  const cleared = tasks.filter((task) => task.openCount > 0 && !found.some((entry) => entry.key === task.key)).map((task) => task.id);
+  const gone = tasks.filter((task) => !found.some((entry) => entry.key === task.key));
+  const cleared = gone.filter((task) => task.openCount > 0).map((task) => task.id);
   if (cleared.length) {
     const update = await supabase.from("fdb_intake_tasks").update({ open_count: 0, updated_at: at }).in("id", cleared);
+    if (update.error) fail(update.error.message);
+  }
+  // The audit ticks what it finds done, and takes its own tick back if the problem returns. A tick made by hand is never changed.
+  // A box the admin unticked by hand (done_by kept) is left alone.
+  const tick = trusted ? gone.filter((task) => task.blocking && !task.done && !task.doneBy).map((task) => task.id) : [];
+  if (tick.length) {
+    const update = await supabase.from("fdb_intake_tasks").update({ done: true, done_at: at, done_by: AUDIT }).in("id", tick).eq("done", false).is("done_by", null);
+    if (update.error) fail(update.error.message);
+  }
+  const untick = tasks.filter((task) => task.done && task.doneBy === AUDIT && found.some((entry) => entry.key === task.key && entry.count > 0)).map((task) => task.id);
+  if (untick.length) {
+    const update = await supabase.from("fdb_intake_tasks").update({ done: false, done_at: null, done_by: null }).in("id", untick).eq("done_by", AUDIT);
     if (update.error) fail(update.error.message);
   }
   const worked = version.n > 1 || tasks.some((task) => task.done);
   const status: FileStatus = file.status === "sent" || file.status === "archived" ? file.status : audited.result.verdict.ready ? "ready" : worked ? "in_work" : "new";
   const update = await supabase.from("fdb_intake_files").update({ mapping: audited.mapping, summary, status, updated_at: at }).eq("id", fileId);
   if (update.error) fail(update.error.message);
-  return { verdict: audited.result.verdict, aiNote };
+  return { verdict: audited.result.verdict, aiNote, delta: fresh ? delta : null };
 }
 
 /** A new version that doesn't look like the material it was uploaded to. */

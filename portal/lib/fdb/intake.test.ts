@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DEFAULT_RULES, NOTHING_KNOWN, aliasMapping, audit, cleanRules, keysOf, kindOf, headerOverlap, oneTodoMarkdown, readRecords, splitName, tabParts, tidySheet, todoMarkdown, verdictLine, withCheckColumn, withoutRows, type Known, type Mapping } from "./intake.ts";
+import { DEFAULT_RULES, NOTHING_KNOWN, aliasMapping, audit, cleanRules, deltaLine, keysOf, kindOf, headerOverlap, oneTodoMarkdown, readRecords, sameReading, splitName, tabParts, tidySheet, todoMarkdown, verdictLine, versionDelta, withCheckColumn, withoutRows, type Known, type Mapping } from "./intake.ts";
 import { readBook } from "./workbook.ts";
 import ExcelJS from "exceljs";
 import type { Sheet } from "./workbook.ts";
@@ -240,4 +240,38 @@ test("a workbook's tabs with data each become a material; empty tabs are left", 
   const parts = tabParts({ Firms: sheetOf(["Firm"], [["Acme"]]), "Deals/2026": sheetOf(["Company"], [["Newco"]]), Empty: sheetOf(["A"], []), Blank: sheetOf(["A"], [[null]]), NoHeader: sheetOf([""], [["x"]]) }, "VC data.xlsx");
   assert.deepEqual(parts.map((part) => [part.tab, part.title, part.fileName]), [["Firms", "VC data › Firms", "VC data - Firms.xlsx"], ["Deals/2026", "VC data › Deals/2026", "VC data - Deals 2026.xlsx"]]);
   assert.equal(tabParts({ Only: sheetOf(["Firm"], [["Acme"]]) }, "x.xlsx").length, 1);
+});
+
+test("what a new version changed: cleared, smaller, larger, new, unchanged", () => {
+  const before = [
+    { key: "name_match", title: "Same name", blocking: true, count: 18 },
+    { key: "missing:Type of Firm", title: "Type missing", blocking: true, count: 65 },
+    { key: "missing:Stage", title: "No Stage column", blocking: true, count: 65 },
+    { key: "contacts_min", title: "Contacts", blocking: true, count: 6 },
+    { key: "enrich", title: "Enrichment", blocking: false, count: 8 },
+    { key: "old", title: "Cleared long ago", blocking: true, count: 0 },
+  ];
+  const task = (key: string, count: number, blocking = true) => ({ key, title: `T ${key}`, blocking, count, unit: "firms" as const, how: "", rows: [], removable: false });
+  const after = [task("missing:Type of Firm", 2), task("missing:Stage", 67), task("contacts_min", 6), task("value:Type of Firm", 3), task("enrich", 8, false)];
+  const verdict = { kind: "firms" as const, total: 219, ok: 144, fail: 75, skip: 0, ready: false, firms: { new: 0, existing: 144 }, contacts: { new: 0, existing: 0 }, deals: { new: 0, existing: 0 } };
+  const delta = versionDelta(1, before, after, 127, verdict);
+  assert.deepEqual(delta.cleared, ["Same name"]);
+  assert.deepEqual(delta.down, [{ title: "T missing:Type of Firm", before: 65, after: 2 }]);
+  assert.deepEqual(delta.up, [{ title: "T missing:Stage", before: 65, after: 67 }]);
+  assert.deepEqual(delta.added, [{ title: "T value:Type of Firm", count: 3 }]);
+  assert.equal(delta.same, 1);
+  assert.equal(deltaLine(delta), "Rows passing: 127 → 144 of 219. 1 to-do cleared and ticked, 1 smaller, 1 larger, 1 new, 1 unchanged.");
+  // A to-do that vanishes because its column is no longer read is not "done".
+  const loose = versionDelta(1, before, after, 127, verdict, false);
+  assert.deepEqual([loose.cleared, loose.unchecked], [[], ["Same name"]]);
+  const was: Mapping = { sheet: "s", columns: { Firm: "Firm Name", Email: "Work Email" } };
+  assert.equal(sameReading(was, "contacts", { sheet: "s", columns: { Firm: "Firm Name", Email: "Work Email", Stage: "Stage" } }), true);
+  assert.equal(sameReading(was, "contacts", { sheet: "s", columns: { Firm: "Firm Name", "Mail X": null } }), false);
+  assert.equal(sameReading(was, "contacts", { sheet: "s", columns: { Foo: null } }), false);
+  assert.equal(sameReading(null, undefined, { sheet: "s", columns: { Firm: "Firm Name" } }), true);
+});
+
+test("a missing closed-list field names the database's own values", () => {
+  const { result } = run(sheetOf(FIRM.filter((h) => h !== "Type of Firm"), [acme.filter((_, i) => i !== 2)]), NOTHING_KNOWN, { ...DEFAULT_RULES, minContacts: 0 }, { "Type of Firm": ["Venture Capital Investment Firm", "Individual Angel"] });
+  assert.match(result.tasks.find((entry) => entry.key === "missing:Type of Firm")!.how, /Use the database's spellings: Venture Capital Investment Firm, Individual Angel\./);
 });

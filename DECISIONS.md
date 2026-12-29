@@ -827,3 +827,7 @@ The entry above was a misread. CEO: remove the filter; "action is the proof". A 
 - **Decision:** a new version is compared with the one before by its column headers; under half shared (of the narrower one) = refused, with a prompt to add it as its own material; the CEO can confirm it is the same file reshaped.
 - **Why:** the CEO asked that files and their to-do lists never blend. Each material was already separate in the data; the only way to mix two was uploading the wrong file as a version.
 - **Rejected:** comparing file names (they change between versions); blocking with no override (renaming columns to the database's headers is a normal step).
+
+## 2026-12-28 · Materials: the audit ticks the to-dos it finds done (CEO)
+- **Decision (CEO):** when a new version is uploaded, the audit checks the boxes of the to-dos it finds completed and gives a short summary of what the version changed.
+- **Replaces** the 2026-12-27 rule that the tick is only the CEO's. Kept from it: a tick made by hand is never changed by the audit; the audit only takes back ticks it made itself.

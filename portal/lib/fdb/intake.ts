@@ -337,7 +337,7 @@ class TaskList {
 const FIELD_HOW: Record<string, string> = {
   "Firm Name": "Every row needs the firm's name.",
   Website: "The firm's own website (not LinkedIn or Crunchbase). Not needed for an Individual Angel.",
-  "Type of Firm": "One of the database's types, e.g. Venture Capital Investment Firm, Individual Angel, Family Investment Office, Angel Investor Group, Corporate Venture Capital.",
+  "Type of Firm": "One of the types the database already uses.",
   Stage: "The stages it invests in, separated by “; ” (Pre-Seed; Seed; Series A; …). “Early-stage” = Pre-Seed; Seed; Series A.",
   Financing: "What it provides, separated by “; ” (Equity, Debt, …).",
   Geography: "Where it invests, separated by “; ”. No “Global”: list the six regions.",
@@ -519,7 +519,7 @@ function auditFirms(
         flag(wholeColumn ? 30 : 31, `missing:${field}`, `${field} missing.`, {
           title: wholeColumn ? `No ${field} column: every new firm needs it` : `${field} missing on new firms`,
           blocking: true, unit: "rows",
-          how: `${FIELD_HOW[field] ?? ""} Fill it on each row of the firm (one row is enough when a firm has several).`.trim(),
+          how: `${FIELD_HOW[field] ?? ""}${lists[field]?.length ? ` Use the database's spellings: ${lists[field]!.slice(0, 40).join(", ")}.` : ""} Fill it on each row of the firm (one row is enough when a firm has several).`.trim(),
           removable: false,
         });
       }
@@ -767,6 +767,57 @@ export function headerOverlap(before: string[], after: string[]): number {
   if (!a.size || !b.size) return 1;
   // Of the narrower one, so columns added (what the to-do list asks for) or dropped don't count against it.
   return Array.from(a).filter((header) => b.has(header)).length / Math.min(a.size, b.size);
+}
+
+/** What a new version changed, against the version before it: the required to-dos only. */
+export type Delta = {
+  /** The version compared with. */
+  from: number;
+  pass: { before: number; after: number; total: number };
+  cleared: string[];
+  /** No longer found, but only because the file is read differently now (a column lost its field, or the kind changed): not counted as done. */
+  unchecked: string[];
+  down: { title: string; before: number; after: number }[];
+  up: { title: string; before: number; after: number }[];
+  added: { title: string; count: number }[];
+  same: number;
+};
+
+export function versionDelta(from: number, before: { key: string; title: string; blocking: boolean; count: number }[], after: Task[], passBefore: number, verdict: Verdict, sameReading = true): Delta {
+  const now = new Map(after.filter((task) => task.blocking).map((task) => [task.key, task]));
+  const delta: Delta = { from, pass: { before: passBefore, after: verdict.ok, total: verdict.total }, cleared: [], unchecked: [], down: [], up: [], added: [], same: 0 };
+  for (const old of before.filter((task) => task.blocking && task.count > 0)) {
+    const task = now.get(old.key);
+    if (!task) (sameReading ? delta.cleared : delta.unchecked).push(old.title);
+    else if (task.count < old.count) delta.down.push({ title: task.title, before: old.count, after: task.count });
+    else if (task.count > old.count) delta.up.push({ title: task.title, before: old.count, after: task.count });
+    else delta.same += 1;
+  }
+  const had = new Set(before.filter((task) => task.blocking && task.count > 0).map((task) => task.key));
+  for (const task of Array.from(now.values())) if (!had.has(task.key)) delta.added.push({ title: task.title, count: task.count });
+  return delta;
+}
+
+/** The delta in one or two sentences, for the notice after an upload. */
+export function deltaLine(delta: Delta): string {
+  const parts = [`Rows passing: ${delta.pass.before} → ${delta.pass.after} of ${delta.pass.total}.`];
+  const bits: string[] = [];
+  if (delta.cleared.length) bits.push(`${delta.cleared.length} to-do${delta.cleared.length === 1 ? "" : "s"} cleared and ticked`);
+  if (delta.unchecked.length) bits.push(`${delta.unchecked.length} no longer checked (the columns are read differently)`);
+  if (delta.down.length) bits.push(`${delta.down.length} smaller`);
+  if (delta.up.length) bits.push(`${delta.up.length} larger`);
+  if (delta.added.length) bits.push(`${delta.added.length} new`);
+  if (delta.same) bits.push(`${delta.same} unchanged`);
+  if (bits.length) parts.push(`${bits.join(", ")}.`);
+  return parts.join(" ");
+}
+
+/** True when the file is read the same way as before: the same kind, and no field that had a column has lost it. Only then does a to-do that disappears count as done. */
+export function sameReading(before: Mapping | null, kindBefore: IntakeKind | null | undefined, now: Mapping): boolean {
+  const kind = kindOf(now.columns);
+  if (!kind || (kindBefore !== undefined && kindBefore !== kind)) return false;
+  const fields = new Set(Object.values(now.columns).filter(Boolean));
+  return Object.values(before?.columns ?? {}).every((field) => !field || fields.has(field));
 }
 
 export type FileStatus = "new" | "in_work" | "ready" | "sent" | "archived";

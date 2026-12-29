@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { getAuthContext } from "@/lib/auth";
 import { isServiceRoleConfigured } from "@/lib/env";
-import { ALL_FIELDS, cleanRules, intakeFileProblem, verdictLine, type Mapping } from "@/lib/fdb/intake";
+import { ALL_FIELDS, cleanRules, deltaLine, intakeFileProblem, verdictLine, type Mapping } from "@/lib/fdb/intake";
 import { DifferentFileError, INTAKE_FOLDER, addVersion, dropVersion, removeTaskRows, scanFile, splitTabs } from "@/lib/fdb/intake-server";
 import { errorText } from "@/lib/fdb/server";
 import { FUND_DB_BUCKET } from "@/lib/match/shared";
@@ -95,7 +95,7 @@ export async function registerMaterial(input: {
       if (err instanceof DifferentFileError) different = err.message;
       throw err;
     }
-    return { fileId, line: verdictLine(scanned.verdict), aiNote: scanned.aiNote };
+    return { fileId, line: `${verdictLine(scanned.verdict)}${scanned.delta ? ` Against version ${scanned.delta.from}: ${deltaLine(scanned.delta)}` : ""}`, aiNote: scanned.aiNote };
   });
   return !result.ok && different ? { ok: false, error: different, differentFile: true } : result;
 }
@@ -137,7 +137,8 @@ export async function tickMaterialTask(input: { fileId: string; taskId: number; 
     const done = !!input.done;
     const { error } = await supabase
       .from("fdb_intake_tasks")
-      .update({ done, done_at: done ? new Date().toISOString() : null, done_by: done ? email : null })
+      // done_by is kept on an untick: it marks the box as the admin's, so the audit doesn't tick it again.
+      .update({ done, done_at: done ? new Date().toISOString() : null, done_by: email })
       .eq("id", Number(input.taskId))
       .eq("file_id", input.fileId);
     if (error) throw new Error(error.message);

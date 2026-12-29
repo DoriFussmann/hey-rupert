@@ -51,7 +51,9 @@ export function FileView({ file, versions, tasks }: { file: FileRow; versions: V
     router.refresh();
   }
 
-  const blocking = tasks.filter((task) => task.blocking && (task.openCount > 0 || task.done));
+  // Open to-dos first, in the audit's order; the done and cleared ones after them.
+  const blocking = tasks.filter((task) => task.blocking && (task.openCount > 0 || task.done)).sort((a, b) => Number(a.openCount === 0) - Number(b.openCount === 0));
+  const delta = scan?.delta ?? null;
   const optional = tasks.filter((task) => !task.blocking && task.openCount > 0);
   const cleared = tasks.filter((task) => task.blocking && task.openCount === 0 && !task.done);
   const mappedColumns = scan?.profile.columns.filter((column) => column.field) ?? [];
@@ -141,6 +143,47 @@ export function FileView({ file, versions, tasks }: { file: FileRow; versions: V
         {error ? <p className="mt-sm text-body-sm text-error" role="alert">{error}</p> : null}
       </div>
 
+      {delta ? (
+        <Section title="What This Version Changed" note={`Version ${latest?.n} against version ${delta.from}, as the audit sees it. To-dos it finds done are ticked for you.`}>
+          <div className={`${card} p-lg text-body-sm`}>
+            <p className="text-heading">
+              Rows passing: {n(delta.pass.before)} → {n(delta.pass.after)} of {n(delta.pass.total)}
+            </p>
+            <ul className="mt-sm space-y-xs">
+              {delta.cleared.map((title) => (
+                <li key={`c-${title}`} className="text-success">
+                  Done: {title}
+                </li>
+              ))}
+              {(delta.unchecked ?? []).map((title) => (
+                <li key={`x-${title}`} className="text-warning">
+                  No longer checked (a column is read differently, see Columns): {title}
+                </li>
+              ))}
+              {delta.down.map((item) => (
+                <li key={`d-${item.title}`} className="text-heading">
+                  Partly done: {item.title} ({n(item.before)} → {n(item.after)} left)
+                </li>
+              ))}
+              {delta.up.map((item) => (
+                <li key={`u-${item.title}`} className="text-warning">
+                  Grew: {item.title} ({n(item.before)} → {n(item.after)})
+                </li>
+              ))}
+              {delta.added.map((item) => (
+                <li key={`a-${item.title}`} className="text-warning">
+                  New: {item.title} ({n(item.count)})
+                </li>
+              ))}
+              {delta.same ? <li className="text-muted">Unchanged: {delta.same} to-do{delta.same === 1 ? "" : "s"}</li> : null}
+            </ul>
+            {delta.up.length || delta.added.length ? (
+              <p className="mt-sm max-w-prose text-muted">A to-do can grow or appear after a fix: a firm that was stopped at an earlier step (for example, the same name as a firm in the database) is now checked for everything a new firm needs.</p>
+            ) : null}
+          </div>
+        </Section>
+      ) : null}
+
       <Section title="Summary">
         <div className={`${card} p-lg text-body-sm`}>
           {file.summary ? (
@@ -197,7 +240,7 @@ export function FileView({ file, versions, tasks }: { file: FileRow; versions: V
             </a>
           ) : undefined
         }
-        note={`For ${file.title}, version ${latest?.n ?? 1}, and for no other file. What stands between it and the database, in the order to do it. Tick a box when you have done it; the audit's own count sits beside it and updates with every new version.`}
+        note={`For ${file.title}, version ${latest?.n ?? 1}, and for no other file. What stands between it and the database, in the order to do it. With every new version the audit ticks what it finds done and updates each count; you can also tick a box yourself.`}
       >
         {blocking.length ? (
           <ul className={`${card} divide-y divide-border`}>
@@ -285,6 +328,7 @@ function TaskItem({ task, fileId, open, onToggle, busy, act }: { task: TaskRow; 
             {stillOpen ? `Audit: ${count(task.openCount, task.unit)}` : "Audit: clear"}
             {task.firstCount > task.openCount ? ` (was ${n(task.firstCount)})` : ""}
             {task.done && stillOpen && task.blocking ? " · ticked, but the latest version still has it" : ""}
+            {task.done && !stillOpen && task.doneBy === "audit" ? " · ticked by the audit" : ""}
           </p>
         </div>
         <button type="button" className={buttonClass} onClick={onToggle}>
