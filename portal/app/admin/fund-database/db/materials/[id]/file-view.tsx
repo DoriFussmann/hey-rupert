@@ -266,7 +266,7 @@ export function FileView({ file, versions, tasks }: { file: FileRow; versions: V
             </a>
           ) : undefined
         }
-        note={`For ${file.title}, version ${latest?.n ?? 1}, and for no other file. What stands between it and the database, in the order to do it. With every new version the audit ticks what it finds done and updates each count; you can also tick a box yourself.`}
+        note={`For ${file.title}, version ${latest?.n ?? 1}, and for no other file. What stands between it and the database, in the order to do it. With every new version the audit ticks what it finds done and updates each count; you can also tick a box yourself. Click a to-do's title for its rows and how to fix it.`}
       >
         {blocking.length ? (
           <ul className={`${card} divide-y divide-border`}>
@@ -357,16 +357,13 @@ function TaskItem({ task, fileId, open, onToggle, busy, act }: { task: TaskRow; 
             {task.done && !stillOpen && task.doneBy === "audit" ? " · ticked by the audit" : ""}
           </p>
         </div>
-        <button type="button" className={buttonClass} onClick={onToggle}>
-          {open ? "Hide" : "Details"}
-        </button>
+        <a className={`${buttonClass} whitespace-nowrap`} href={`/admin/fund-database/db/materials/todo?file=${fileId}&task=${encodeURIComponent(task.key)}`} aria-label={`Download as .md: ${task.title}`}>
+          Download .md
+        </a>
       </div>
       {open ? (
         <div className="mt-md border-t border-border pt-md text-body-sm">
           <p className="max-w-prose text-secondary">{task.how}</p>
-          <a className={`${buttonClass} mt-sm mr-sm inline-block`} href={`/admin/fund-database/db/materials/todo?file=${fileId}&task=${encodeURIComponent(task.key)}`}>
-            Download This To-Do as .md
-          </a>
           {task.removable && stillOpen ? (
             <button
               type="button"
