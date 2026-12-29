@@ -321,3 +321,22 @@ test("what else a version changed: records gone, values replaced or emptied; fil
   assert.deepEqual(contacts.removed, { count: 1, sample: ["Al Ko · Acme"] });
   assert.equal(contacts.changed[0].field, "Title");
 });
+
+test("the comparison survives the fixes themselves: a website or FirmID added, people added, an email corrected", () => {
+  const recs = (sheet: Sheet) => readRecords(sheet, { sheet: "s", columns: aliasMapping(sheet.header) });
+  // A firms file gains a website, a FirmID and a person per firm: nothing is gone.
+  const v1 = sheetOf(["Firm Name", "Stage"], [["Acme", "Seed"], ["Beta", "Seed"]]);
+  const v2 = sheetOf(["Firm Name", "Website", "FirmID", "Stage", ...PERSON], [["Acme", "acme.vc", "F1", "Seed", "Jo", "Bloggs", "GP", "jo@acme.vc"], ["Acme", null, null, null, "Al", "Ko", "GP", "al@acme.vc"], ["Beta", "beta.vc", null, "Series A", null, null, null, null]]);
+  const grown = contentDiff(recs(v1), recs(v2), "contacts");
+  assert.deepEqual([grown.removed.count, grown.added, grown.emptied], [0, 0, []]);
+  assert.deepEqual(grown.changed.map((entry) => [entry.field, entry.count]), [["Stage", 1]]);
+  // A corrected email is a replaced value, not a person gone.
+  const p1 = sheetOf(["Firm Name", ...PERSON], [["Acme", "Jo", "Bloggs", "GP", "info@acme.vc"]]);
+  const p2 = sheetOf(["Firm Name", ...PERSON], [["Acme", "Jo", "Bloggs", "GP", "jo@acme.vc"]]);
+  const fixed = contentDiff(recs(p1), recs(p2), "contacts");
+  assert.deepEqual([fixed.removed.count, fixed.added, fixed.changed.map((entry) => entry.field)], [0, 0, ["Work Email"]]);
+  // A retyped date keeps its round.
+  const d1 = sheetOf(["Company", "Round", "Date", "Investors"], [["Newco", "Seed", "March 2024", "A"]]);
+  const d2 = sheetOf(["Company", "Round", "Date", "Investors"], [["Newco", "Seed", "2024-03", "A"]]);
+  assert.equal(contentDiff(recs(d1), recs(d2), "deals").removed.count, 0);
+});
