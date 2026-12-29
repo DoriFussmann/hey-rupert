@@ -836,3 +836,12 @@ The entry above was a misread. CEO: remove the filter; "action is the proof". A 
 - **Decision (CEO):** the default number of contacts a firm needs is 0. Complete fund data goes in without a contact; the firm can still be matched; the effort of finding a contact is spent only once a firm is matched.
 - **Replaces** the 2026-12-27 default of 1. In line with the 2026-12-18 rule (a firm with no contact goes to the Needs Contacts queue).
 - **Not built, by the same reasoning:** a "find the people" chat task and an email-finder step inside Materials.
+
+## 2026-12-28 · Declined: Fill With AI on a material (CEO)
+- **Declined:** running the firm lookup over a material's rows that miss required fields and saving the result as a new version. Do not offer again.
+- **Still awaiting go / no-go:** Find New Data candidates landing in Materials (M).
+
+## 2026-12-29 · Materials: Send to Database (CEO go)
+- **Decision (CEO):** a material that passes its audit is staged and published from its own page in one click; what doesn't pass stays behind as a leftover material.
+- **Decided (Claude):** it builds the staged rows from the audit's plan (one `fdb_stage` call per 100 firms) instead of calling Add a Firm once per row: a file of thousands of rows would otherwise need thousands of batches and minutes of round trips, and the audit has already applied the same rules. Deals keep the Add a Deal flow (company, round and investors each found before they are created). Where the file disagrees with a filled field, the database's value is kept by default (CEO can switch a file to Review).
+- **Alternatives rejected:** one batch per row (`stageImported` for everything): correct but slow and it floods Staged & Publish; writing straight to the data tables: against the staging rule; a new SQL function for bulk IDs: a migration for a few seconds saved.
