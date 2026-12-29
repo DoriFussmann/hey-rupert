@@ -180,9 +180,6 @@ export async function sendMaterial(input: { fileId: string; start?: boolean }): 
 }
 
 /** Discards what a send staged, before it is published. */
-export async function discardMaterialSend(input: { fileId: string }): Promise<Result<object>> {
-  return run(input?.fileId, async ({ supabase, email }) => {
-    await cancelSend(supabase, input.fileId, email);
-    return {};
-  });
+export async function discardMaterialSend(input: { fileId: string }): Promise<Result<{ warning: string | null }>> {
+  return run(input?.fileId, async ({ supabase, email }) => ({ warning: await cancelSend(supabase, input.fileId, email) }));
 }

@@ -544,8 +544,8 @@ function auditFirms(
       }
     }
 
-    // Closed lists hold for a firm already there too: its empty fields are filled from this row.
-    if (isNew || existing) {
+    // Closed lists hold for a firm already there too, when its empty fields are filled from this row (not when it is left out).
+    if (isNew || (existing && rules.existing !== "skip")) {
       for (const field of CLOSED_LISTS) {
       const allowed = lists[field];
       if (!allowed?.length || !fields[field]) continue;
@@ -593,7 +593,8 @@ function auditFirms(
       else if (email && seenEmail.has(email)) note(11, "dup_email", `Same email as row ${seenEmail.get(email)}.`, { title: "The same email on more than one row", blocking: true, unit: "rows", how: "One record per email. Remove keeps the first row and takes out the later ones: check the first is the complete one.", removable: true });
       if (email && !seenEmail.has(email)) seenEmail.set(email, rec.row);
       // One record per person at a firm, whatever the email (as Add a Contact finds a person by name and firm).
-      if (has(rec, "First Name") && has(rec, "Last Name")) {
+      // Not asked of someone the database already knows by this email: two namesakes there are two people.
+      if (!byEmail && has(rec, "First Name") && has(rec, "Last Name")) {
         const samePerson = `${existing?.id ?? groupKey}|${lower(rec.values["First Name"])}|${lower(rec.values["Last Name"])}`;
         if (seenPerson.has(samePerson) && !problems.some((problem) => problem.key === "dup_email")) note(12, "dup_person", `Same person as row ${seenPerson.get(samePerson)}.`, { title: "The same person at a firm on more than one row", blocking: true, unit: "rows", how: "One row per person. Keep the row with the right email and remove the others (Remove keeps the first).", removable: true });
         else if (!seenPerson.has(samePerson)) seenPerson.set(samePerson, rec.row);
@@ -662,7 +663,7 @@ function auditFirms(
       // A firm already there that is only left out gives its fields to nobody: just its new people go in.
       // List fields go in the database's form: parts joined by "; ", in its spelling where it has one.
       const tidy = (field: string, value: string) => {
-        if (!LIST_FIELDS.has(field)) return value;
+        if (!LIST_FIELDS.has(field) && !(CLOSED_LISTS as readonly string[]).includes(field)) return value;
         const spelt = new Map((lists[field] ?? []).map((entry) => [lower(entry), entry]));
         return uniq(listOf(value).map((part) => spelt.get(lower(part)) ?? part)).join("; ");
       };

@@ -73,7 +73,7 @@ function progress(send: SendState): SendProgress {
   return { state: send.state, next: send.next, total: send.total, line, version: send.version ?? null, leftoverId: send.leftoverId ?? null, leftoverDue: leftoverDue(send), error: send.error ?? null };
 }
 
-const leftoverDue = (send: SendState) => send.state === "published" && send.left > 0 && !send.leftoverId;
+const leftoverDue = (send: SendState) => send.state === "published" && send.left > 0 && !send.leftoverReady;
 
 /** Audits the latest version afresh and fixes what will be sent: the plan is stored beside the file. */
 async function start(supabase: ServiceClient, fileId: string): Promise<SendState> {
@@ -125,9 +125,14 @@ async function currentRows(supabase: ServiceClient, table: "fdb_firms" | "fdb_co
 
 /** What a batch staged, counted from its rows (for a batch adopted after a step that died). */
 async function countsOfBatch(supabase: ServiceClient, batchId: string): Promise<SendCounts> {
-  const { data, error } = await supabase.from("fdb_staged").select("tab, action").eq("batch_id", batchId).limit(5000);
-  if (error) throw new FdbError(`Materials: ${error.message}`);
-  const count = (tab: string, action: string) => (data ?? []).filter((row) => row.tab === tab && row.action === action).length;
+  const data: { tab: string; action: string }[] = [];
+  for (let from = 0; ; from += 1000) {
+    const page = await supabase.from("fdb_staged").select("tab, action").eq("batch_id", batchId).order("seq").range(from, from + 999);
+    if (page.error) throw new FdbError(`Materials: ${page.error.message}`);
+    data.push(...((page.data ?? []) as { tab: string; action: string }[]));
+    if ((page.data ?? []).length < 1000) break;
+  }
+  const count = (tab: string, action: string) => data.filter((row) => row.tab === tab && row.action === action).length;
   return { ...NO_COUNTS, newFirms: count("fdb_firms", "insert"), filledFirms: count("fdb_firms", "update"), newContacts: count("fdb_contacts", "insert"), filledContacts: count("fdb_contacts", "update") };
 }
 
@@ -151,7 +156,9 @@ async function stageNext(supabase: ServiceClient, fileId: string, actor: string,
       send = { ...send, pending: send.next };
       await save(supabase, fileId, send);
       const result = await stageImported(rpc, actor, "deal", item.record, item.source ?? doc.source);
-      send = result.ok ? { ...send, next: send.next + 1, pending: null, batchIds: [...send.batchIds, result.batchId], counts: addCounts(send.counts, { ...NO_COUNTS, deals: 1 }) } : lost(result.error);
+      send = result.ok
+        ? { ...send, next: send.next + 1, pending: null, batchIds: [...send.batchIds, result.batchId], ranges: { ...send.ranges, [result.batchId]: [send.next, send.next + 1] }, counts: addCounts(send.counts, { ...NO_COUNTS, deals: 1 }) }
+        : lost(result.error);
       await save(supabase, fileId, send);
       continue;
     }
@@ -163,7 +170,19 @@ async function stageNext(supabase: ServiceClient, fileId: string, actor: string,
     if (earlier.error) throw new FdbError(`Materials: ${earlier.error.message}`);
     if (earlier.data?.length) {
       const batchId = String(earlier.data[0].id);
-      send = { ...send, next: end, batchIds: send.batchIds.includes(batchId) ? send.batchIds : [...send.batchIds, batchId], counts: addCounts(send.counts, await countsOfBatch(supabase, batchId)) };
+      // What that step had set aside for this piece (rows left behind, notes, counts) was saved before it staged.
+      const prep = send.prep?.key === key ? send.prep : null;
+      send = {
+        ...send,
+        next: end,
+        prep: null,
+        batchIds: send.batchIds.includes(batchId) ? send.batchIds : [...send.batchIds, batchId],
+        ranges: { ...send.ranges, [batchId]: [send.next, end] },
+        counts: addCounts(send.counts, prep?.counts ?? (await countsOfBatch(supabase, batchId))),
+        left: send.left + (prep?.failedRows.length ?? 0),
+        failedRows: [...send.failedRows, ...(prep?.failedRows ?? [])],
+        notes: [...send.notes, ...(prep?.notes ?? [])].slice(-200),
+      };
       await save(supabase, fileId, send);
       continue;
     }
@@ -211,10 +230,16 @@ async function stageNext(supabase: ServiceClient, fileId: string, actor: string,
       notes.push(...made.notes);
     }
     const batchIds = [...send.batchIds];
+    let ranges = send.ranges;
     if (rows.length) {
-      batchIds.push(String(await rpc("fdb_stage", { p_kind: "material", p_title: `Material “${doc.title}” v${doc.n}: firms ${send.next + 1} to ${end} of ${doc.items.length} ${key}`, p_source: doc.source, p_client_ref: null, p_by: actor, p_rows: rows })));
+      // Saved first: if this step dies right after staging, the next one adopts the batch and still knows what stayed behind.
+      send = { ...send, prep: { key, failedRows, notes, counts } };
+      await save(supabase, fileId, send);
+      const batchId = String(await rpc("fdb_stage", { p_kind: "material", p_title: `Material “${doc.title}” v${doc.n}: firms ${send.next + 1} to ${end} of ${doc.items.length} ${key}`, p_source: doc.source, p_client_ref: null, p_by: actor, p_rows: rows }));
+      batchIds.push(batchId);
+      ranges = { ...ranges, [batchId]: [send.next, end] };
     }
-    send = { ...send, next: end, batchIds, counts: addCounts(send.counts, counts), left: send.left + failedRows.length, failedRows: [...send.failedRows, ...failedRows], notes: [...send.notes, ...notes].slice(-200) };
+    send = { ...send, next: end, prep: null, batchIds, ranges, counts: addCounts(send.counts, counts), left: send.left + failedRows.length, failedRows: [...send.failedRows, ...failedRows], notes: [...send.notes, ...notes].slice(-200) };
     await save(supabase, fileId, send);
   }
   if (send.next >= doc.items.length) send = { ...send, state: "staged" };
@@ -223,25 +248,34 @@ async function stageNext(supabase: ServiceClient, fileId: string, actor: string,
 
 /**
  * The rows that stayed behind become a material of their own, with the same
- * columns and options. Its id is saved before it is scanned, so a retry
- * finishes the same file and never makes a second one.
+ * columns and options. Its id is saved before anything is made, and each
+ * part is skipped when it is already there, so a retry finishes the same
+ * file and never makes a second one.
  */
-async function leftover(supabase: ServiceClient, fileId: string, actor: string, send: SendState): Promise<SendState> {
+async function leftover(supabase: ServiceClient, fileId: string, actor: string, sendIn: SendState): Promise<SendState> {
+  let send = sendIn;
   const loaded = await loadFile(supabase, fileId);
-  if (!loaded) return send;
+  if (!loaded) throw new FdbError("Unknown file.");
+  const doc = await readPlan(supabase, send);
+  const keep = new Set([...doc.leftRows, ...send.failedRows]);
+  if (!keep.size) return { ...send, left: 0, leftoverReady: true };
   if (!send.leftoverId) {
-    const doc = await readPlan(supabase, send);
-    const keep = new Set([...doc.leftRows, ...send.failedRows]);
+    send = { ...send, leftoverId: randomUUID() };
+    await save(supabase, fileId, send);
+  }
+  const id = send.leftoverId!;
+  const made = await supabase.from("fdb_intake_files").select("latest").eq("id", id).maybeSingle();
+  if (made.error) throw new FdbError(`Materials: ${made.error.message}`);
+  if (!made.data || Number(made.data.latest) < 1) {
     const version = loaded.versions.find((entry) => entry.n === send.n);
-    if (!keep.size || !version) return send;
+    if (!version) throw new FdbError(`Version ${send.n} of this file is no longer stored: the leftover file can't be made.`);
     const book = await readStored(supabase, version);
     const name = loaded.file.mapping?.sheet && book[loaded.file.mapping.sheet] ? loaded.file.mapping.sheet : Object.keys(book)[0];
     const sheet = name ? book[name] : undefined;
-    if (!sheet) return send;
+    if (!sheet) throw new FdbError("The file's tab could not be read: the leftover file can't be made.");
     const left = withoutRows(sheet, new Set(sheet.rows.map((_, index) => index + 2).filter((row) => !keep.has(row))));
-    if (!left.rows.length) return send;
+    if (!left.rows.length) return { ...send, left: 0, leftoverId: null, leftoverReady: true };
     const bytes = await writeBook([{ name, header: left.header, rows: left.rows }]);
-    const id = randomUUID();
     const path = `${INTAKE_FOLDER}/${id}/${randomUUID()}.xlsx`;
     await storageFiles(supabase).put(path, bytes, XLSX);
     await addVersion(supabase, actor, {
@@ -253,26 +287,41 @@ async function leftover(supabase: ServiceClient, fileId: string, actor: string, 
       source: loaded.file.source,
       note: `The ${left.rows.length} row${left.rows.length === 1 ? "" : "s"} of “${loaded.file.title}” v${send.n} that did not go in when it was sent to the database${send.version ? ` (version ${send.version})` : ""}.`,
     });
-    send = { ...send, leftoverId: id };
-    await save(supabase, fileId, send);
   }
-  const copied = await supabase.from("fdb_intake_files").update({ rules: loaded.file.rules, mapping: loaded.file.mapping }).eq("id", send.leftoverId!);
+  const copied = await supabase.from("fdb_intake_files").update({ rules: loaded.file.rules, mapping: loaded.file.mapping }).eq("id", id);
   if (copied.error) throw new FdbError(`Materials: ${copied.error.message}`);
   // The same columns as the file it came from: no AI reading needed.
-  await scanFile(supabase, send.leftoverId!, actor, loaded.file.mapping ? { mapping: loaded.file.mapping } : {});
-  return send;
+  await scanFile(supabase, id, actor, loaded.file.mapping ? { mapping: loaded.file.mapping } : {});
+  return { ...send, leftoverReady: true, error: null };
 }
 
 /** Publishes what was staged as its own version, then closes the material. It is marked sent only when every batch is published and the version is closed. */
-async function publish(supabase: ServiceClient, fileId: string, actor: string, send: SendState): Promise<SendState> {
+async function publish(supabase: ServiceClient, fileId: string, actor: string, sendIn: SendState): Promise<SendState> {
+  let send = sendIn;
   const rpc = supabaseRpc(supabase);
   const doc = await readPlan(supabase, send);
   const stop = (error: string): SendState => ({ ...send, error });
   let version: string | null = null;
   if (send.batchIds.length) {
+    // A batch someone discarded by hand (in Staged & Publish) is out: its rows go to the leftover file, the rest goes on.
     const before = (await rpc("fdb_publish_status", { p_batches: send.batchIds })) as BatchStatus;
-    const odd = send.batchIds.filter((id) => !before.batches.some((batch) => batch.id === id && (batch.status === "staged" || batch.status === "published")));
-    if (odd.length) return stop(`${odd.length} of the ${send.batchIds.length} staged batches of this file were discarded (in Staged & Publish?). Discard the rest here and send the file again.`);
+    const gone = send.batchIds.filter((id) => !before.batches.some((batch) => batch.id === id && (batch.status === "staged" || batch.status === "published")));
+    if (gone.length) {
+      const rows = gone.flatMap((id) => {
+        const [from, to] = send.ranges?.[id] ?? [0, 0];
+        return doc.items.slice(from, to).flatMap((item) => item.rows);
+      });
+      send = {
+        ...send,
+        batchIds: send.batchIds.filter((id) => !gone.includes(id)),
+        left: send.left + rows.length,
+        failedRows: [...send.failedRows, ...rows],
+        notes: [...send.notes, `${gone.length} staged batch${gone.length === 1 ? " was" : "es were"} discarded by hand: ${rows.length} row${rows.length === 1 ? "" : "s"} left behind. The counts above still include them.`].slice(-200),
+      };
+      await save(supabase, fileId, send);
+    }
+  }
+  if (send.batchIds.length) {
     const result = await publishOwnBatches(rpc, actor, send.batchIds, { waitMs: 60_000, label: `Material “${doc.title}” v${doc.n}` });
     if (!result.ok) return stop(`${result.error}${result.failed?.length ? ` Failed checks: ${result.failed.join(", ")}.` : ""} If a version was left open, finish it in Staged & Publish, then press Publish Again here.`);
     const after = (await rpc("fdb_publish_status", { p_batches: send.batchIds })) as BatchStatus;
@@ -318,27 +367,50 @@ export async function sendStep(supabase: ServiceClient, fileId: string, actor: s
 /**
  * Drops a send that has not been published: its staged batches are discarded,
  * newest first, and the file is audited again. Refused outright when any part
- * is published: then the send can only be finished.
+ * is published: then the send can only be finished. Returns a warning when
+ * something may still be staged that it could not find.
  */
-export async function cancelSend(supabase: ServiceClient, fileId: string, actor: string): Promise<void> {
+export async function cancelSend(supabase: ServiceClient, fileId: string, actor: string): Promise<string | null> {
   const loaded = await loadFile(supabase, fileId);
-  const send = loaded?.file.send;
-  if (!loaded || !send || !sending(loaded.file)) throw new FdbError("Nothing staged to discard for this file.");
-  if (send.busyAt && Date.now() - new Date(send.busyAt).getTime() < CLAIM_MS) throw new FdbError("A step of this send is still running. Wait a few minutes, then discard.");
+  const stored = loaded?.file.send;
+  if (!loaded || !stored || !sending(loaded.file)) throw new FdbError("Nothing staged to discard for this file.");
+  // One step at a time holds for discarding too: a Continue or Publish running in another tab is not cut across.
+  const send = await claim(supabase, loaded.file, stored);
   const rpc = supabaseRpc(supabase);
-  const status = send.batchIds.length ? ((await rpc("fdb_publish_status", { p_batches: send.batchIds })) as BatchStatus) : { publishing: null, batches: [] };
-  if (status.batches.some((batch) => batch.status === "published")) throw new FdbError("Part of this file is already published, so it can't be discarded: press Publish Again to finish it.");
-  if (status.publishing && status.batches.some((batch) => batch.version === status.publishing)) throw new FdbError(`Version ${status.publishing} is being published with this file in it: finish it in Staged & Publish first.`);
-  const staged = new Set(status.batches.filter((batch) => batch.status === "staged").map((batch) => batch.id));
-  for (const batch of [...send.batchIds].reverse()) {
-    if (!staged.has(batch)) continue;
-    try {
-      await rpc("fdb_discard_batch", { p_batch: batch, p_by: actor });
-    } catch (err) {
-      throw new FdbError(`Could not discard everything that was staged (${say(err)}). Nothing was published; press Discard again, or discard the rest in Staged & Publish.`);
+  try {
+    const doc = await readPlan(supabase, send);
+    // Also the batch of a step that died right after staging: it carries this send's key but was never recorded.
+    const orphans = await supabase.from("fdb_batches").select("id").like("title", `%[send ${doc.id}#%`).eq("status", "staged");
+    if (orphans.error) throw new FdbError(`Materials: ${orphans.error.message}`);
+    const ids = Array.from(new Set([...send.batchIds, ...(orphans.data ?? []).map((row) => String(row.id))]));
+    const status = ids.length ? ((await rpc("fdb_publish_status", { p_batches: ids })) as BatchStatus) : { publishing: null, batches: [] };
+    if (status.batches.some((batch) => batch.status === "published")) throw new FdbError("Part of this file is already published, so it can't be discarded: press Publish Again to finish it.");
+    if (status.publishing && status.batches.some((batch) => batch.version === status.publishing)) throw new FdbError(`Version ${status.publishing} is being published with this file in it: finish it in Staged & Publish first.`);
+    const staged = new Set(status.batches.filter((batch) => batch.status === "staged").map((batch) => batch.id));
+    for (const batch of [...ids].reverse()) {
+      if (!staged.has(batch)) continue;
+      try {
+        await rpc("fdb_discard_batch", { p_batch: batch, p_by: actor });
+      } catch (err) {
+        throw new FdbError(`Could not discard everything that was staged (${say(err)}). Nothing was published; press Discard again, or discard the rest in Staged & Publish.`);
+      }
     }
+    await supabase.storage.from(FUND_DB_BUCKET).remove([send.planPath]);
+    await save(supabase, fileId, null);
+  } catch (err) {
+    await save(supabase, fileId, { ...send, busyAt: null });
+    throw err;
   }
-  await supabase.storage.from(FUND_DB_BUCKET).remove([send.planPath]);
-  await save(supabase, fileId, null);
   await scanFile(supabase, fileId, actor);
+  const begun = send.pending != null ? (await readPlanSafe(supabase, send))?.items[send.pending] : null;
+  return send.pending != null ? `One deal${begun ? ` (${begun.label})` : ""} was being staged when a step stopped: if it shows in Staged & Publish, discard it there too.` : null;
+}
+
+/** The plan, or null once its file is gone. */
+async function readPlanSafe(supabase: ServiceClient, send: SendState): Promise<PlanDoc | null> {
+  try {
+    return await readPlan(supabase, send);
+  } catch {
+    return null;
+  }
 }

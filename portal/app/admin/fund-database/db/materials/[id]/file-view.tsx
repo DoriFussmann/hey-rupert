@@ -187,7 +187,7 @@ export function FileView({ file, versions, tasks }: { file: FileRow; versions: V
                   </a>
                 </p>
               ) : null}
-              {send.left > 0 && !send.leftoverId ? (
+              {send.left > 0 && !send.leftoverReady ? (
                 <p className="mt-xs">
                   <span className="text-warning">The leftover file with the {n(send.left)} rows that stayed behind has not been made yet. </span>
                   <button type="button" className={buttonClass} disabled={!!busy} onClick={() => void runSend(false)}>
@@ -220,7 +220,7 @@ export function FileView({ file, versions, tasks }: { file: FileRow; versions: V
                   className={buttonClass}
                   disabled={!!busy}
                   onClick={() => {
-                    if (window.confirm("Discard what was staged for this file? Nothing was published; the file goes back to its to-do list.")) void act("Discarding what was staged…", () => discardMaterialSend({ fileId: file.id }), () => "Discarded. The file is unlocked.");
+                    if (window.confirm("Discard what was staged for this file? Nothing was published; the file goes back to its to-do list.")) void act("Discarding what was staged…", () => discardMaterialSend({ fileId: file.id }), (result) => `Discarded. The file is unlocked.${result.warning ? ` ${result.warning}` : ""}`);
                   }}
                 >
                   Discard What Was Staged

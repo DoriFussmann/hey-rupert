@@ -114,6 +114,12 @@ export type SendState = {
   error?: string | null;
   /** A step is running since this time (one at a time; taken over after it must have ended). */
   busyAt?: string | null;
+  /** Plan items each batch holds, as [from, to): what a batch discarded by hand takes back out. */
+  ranges?: Record<string, [number, number]>;
+  /** What the piece about to be staged leaves behind, saved before it is staged: a step that dies after staging loses none of it. */
+  prep?: { key: string; failedRows: number[]; notes: string[]; counts: SendCounts } | null;
+  /** The leftover material is made and audited. */
+  leftoverReady?: boolean;
   /** The deal being staged when a step last began one: if it is still here on the next step, that step never finished. */
   pending?: number | null;
 };
