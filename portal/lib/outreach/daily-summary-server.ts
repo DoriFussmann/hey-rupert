@@ -13,7 +13,11 @@ import { loadDayChoices } from "@/lib/outreach/sending-days-server";
 import { federalHolidayOn } from "@/lib/outreach/holidays";
 import { dayText, softLaunchProgress, todayDone } from "@/lib/outreach/soft-launch";
 import type { WarRoomClientData } from "@/lib/outreach/war-room-server";
+import { loadWelcomeAccess, loadWelcomeLog } from "@/lib/pipeline/server";
+import { welcomeLines } from "@/lib/pipeline/welcome";
+import { unseenWelcomes, type Unseen } from "@/lib/pipeline/welcome-unseen";
 import { PORTAL_URL } from "@/lib/portal-url";
+import { isKickoffReady } from "@/lib/service-order";
 
 // Rupert's evening email (CEO, 2026-12-11): one email a weekday (cron 00:45 UTC Tue–Sat, 4:45 pm
 // Pacific Mon–Fri) to ADMIN_NOTIFY_EMAIL for every live client, built by evening-email.ts. Each run
@@ -149,6 +153,19 @@ function softLaunchLine(d: WarRoomClientData, now: number): string | null {
   return null;
 }
 
+/** Prospects (onboarding link sent, not signed and paid) whose welcome email shows no sign of life. */
+async function unseenWelcomeNews(supabase: ServiceClient, day: string, now: number): Promise<{ unseen: Unseen[]; error: string | null }> {
+  const failed = { unseen: [], error: "the welcome emails' status" };
+  const { data, error } = await supabase.from("clients").select("id, company_name, email, archived_at, is_test_pilot, is_match_sandbox, service_order_agreed_at, payment_received_at");
+  if (error) return failed;
+  const open = (data ?? []).filter((c) => !c.archived_at && !c.is_test_pilot && !c.is_match_sandbox && !isKickoffReady(c));
+  const ids = open.map((c) => String(c.id));
+  const [log, access] = await Promise.all([loadWelcomeLog(supabase, ids, { strict: true }), loadWelcomeAccess(supabase, ids)]);
+  if (!access) return failed;
+  const lines = welcomeLines(log, access);
+  return { unseen: unseenWelcomes(open.map((c) => ({ company: String(c.company_name || c.email || "Prospect"), lines: lines[String(c.id)] ?? [] })), day, now), error: null };
+}
+
 /** Each expected job's runs of the last 3 days, newest first (cron_runs). */
 async function recentRuns(supabase: ServiceClient, now: number): Promise<{ map: Map<string, JobRunRow[]>; error: string | null }> {
   const jobs = SCHEDULED_JOBS.map((j) => j.job);
@@ -244,7 +261,14 @@ export async function sendDailySummary(
       }
     }
     const jobs = jobStatuses(runs.map, now);
-    const input: EveningInput = { day, clients, errors, jobs, warRoomLink: `${PORTAL_URL}/admin/war-room` };
+    // Never stops the email: a failure or a hang is reported in it instead.
+    const welcomeFailed = { unseen: [] as Unseen[], error: "the welcome emails' status" };
+    const welcome = await Promise.race([
+      unseenWelcomeNews(supabase, day, now).catch(() => welcomeFailed),
+      new Promise<typeof welcomeFailed>((resolve) => setTimeout(() => resolve(welcomeFailed), 20_000).unref()),
+    ]);
+    if (welcome.error) errors.push(welcome.error);
+    const input: EveningInput = { day, clients, errors, jobs, warRoomLink: `${PORTAL_URL}/admin/war-room`, unseen: welcome.unseen, prospectsLink: `${PORTAL_URL}/admin` };
     const quiet = force || runs.error ? null : quietReason(input);
     if (quiet) return { sent: false, clients: clients.length, reason: quiet, errors };
     const email = eveningEmail(input);

@@ -88,8 +88,8 @@ test("the status line under an email", () => {
   const text = (parts: { text: string }[]) => parts.map((p) => p.text).join(" · ");
   const opened = { ...NO_TRACKING, delivered_at: "2026-11-16T20:37:10.000Z", first_opened_at: "2026-11-16T20:41:00.000Z", last_opened_at: "2026-11-16T20:48:00.000Z", open_count: 2, first_clicked_at: "2026-11-16T20:50:00.000Z", click_count: 1 };
 
-  assert.equal(text(trackingParts({ tracked: true, tracking: opened }, "2026-11-16T20:51:00.000Z", when)), "Delivered · Opened 2× (last 20:48) · Clicked a link 20:50 · Viewed in portal 20:51");
-  assert.equal(text(trackingParts({ tracked: true, tracking: { ...NO_TRACKING, delivered_at: "2026-11-16T20:37:10.000Z" } }, null, when)), "Delivered · Not opened yet · Not viewed in portal yet");
+  assert.equal(text(trackingParts({ tracked: true, tracking: opened }, "2026-11-16T20:51:00.000Z", when)), "Accepted by their server · Opened 2× (last 20:48) · Clicked a link 20:50 · Viewed in portal 20:51");
+  assert.equal(text(trackingParts({ tracked: true, tracking: { ...NO_TRACKING, delivered_at: "2026-11-16T20:37:10.000Z" } }, null, when)), "Accepted by their server · Not opened yet · Not viewed in portal yet");
   assert.equal(text(trackingParts({ tracked: true, tracking: { ...NO_TRACKING, bounced_at: "2026-11-16T20:38:00.000Z" } }, undefined, when)), "Bounced 20:38");
   // Untracked: no open or click claims, but a portal view still shows.
   assert.equal(text(trackingParts({ tracked: false, tracking: NO_TRACKING }, undefined, when)), "");

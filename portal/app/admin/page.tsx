@@ -10,7 +10,7 @@ import { prospectChoices } from "@/lib/prospects/prefill";
 import { listProspects, type ProspectListItem } from "@/lib/prospects/server";
 import { loadNudgeOverview } from "@/lib/nudge-server";
 import type { PipelineItem } from "@/lib/pipeline/core";
-import { loadEstimates, loadPipelineItems, loadWelcomeLog } from "@/lib/pipeline/server";
+import { loadEstimates, loadPipelineItems, loadWelcomeAccess, loadWelcomeLog } from "@/lib/pipeline/server";
 import type { Estimate, ProspectFacts } from "@/lib/pipeline/estimate";
 import { welcomeLines } from "@/lib/pipeline/welcome";
 import { createServiceClient } from "@/lib/supabase/admin";
@@ -58,7 +58,12 @@ export default async function AdminClientsPage() {
   const [clients, prospects, nudgeable, pipeline, estimates, paused] = await Promise.all([listClients(), loadProspects(), loadNudgeable(), loadItems(), loadConversionEstimates(), loadPaused()]);
   const inPipeline = pipelineClients(clients).map((client) => client.id);
   // After the clients: only the people with the onboarding link are asked about.
-  const welcome = isServiceRoleConfigured() ? welcomeLines(await loadWelcomeLog(createServiceClient(), inPipeline)) : {};
+  let welcome: ReturnType<typeof welcomeLines> = {};
+  if (isServiceRoleConfigured()) {
+    const supabase = createServiceClient();
+    const [log, access] = await Promise.all([loadWelcomeLog(supabase, inPipeline), loadWelcomeAccess(supabase, inPipeline)]);
+    welcome = welcomeLines(log, access);
+  }
   speedLog("admin/clients-list", started);
   const addClient = <AddClientButton choices={prospectChoices(prospects.prospects, Date.now())} />;
 

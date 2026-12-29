@@ -162,7 +162,7 @@ export function trackingParts(
   const parts: TrackingPart[] = [];
   const t = entry.tracking;
   if (t.bounced_at) parts.push({ text: `Bounced ${when(t.bounced_at)}`, tone: "error" });
-  else if (t.delivered_at) parts.push({ text: "Delivered", tone: "muted" });
+  else if (t.delivered_at) parts.push({ text: "Accepted by their server", tone: "muted" });
   if (entry.tracked) {
     if (t.open_count > 0 && t.last_opened_at) {
       parts.push({ text: `Opened ${t.open_count > 1 ? `${t.open_count}× (last ${when(t.last_opened_at)})` : when(t.last_opened_at)}`, tone: "ok" });

@@ -76,6 +76,10 @@ export type EveningInput = {
   errors: string[];
   jobs: JobStatus[];
   warRoomLink: string;
+  /** Prospects' welcome emails with no sign of life (lib/pipeline/welcome-unseen.ts). */
+  unseen?: { text: string; isNew: boolean }[];
+  /** Where to act on them. */
+  prospectsLink?: string;
 };
 
 const num = (n: number) => n.toLocaleString("en-US");
@@ -278,7 +282,7 @@ const realClients = (input: EveningInput) => input.clients.filter((c) => !c.test
  */
 export function quietReason(input: EveningInput): string | null {
   const real = realClients(input);
-  if (!real.length || input.errors.length || jobProblems(input.jobs).length) return null;
+  if (!real.length || input.errors.length || jobProblems(input.jobs).length || input.unseen?.some((u) => u.isNew)) return null;
   const quiet = real.every((c) => c.pause && !c.pause.isNew && c.firsts + c.followups === 0 && c.bounced === 0 && !c.replies.length && !clientDecisions(c, input.day).length);
   return quiet ? "quiet: every client is paused and nothing happened" : null;
 }
@@ -306,7 +310,9 @@ export function eveningEmail(input: EveningInput): { subject: string; body: stri
   ];
   const chase = real.flatMap((c) => c.chase.map((r) => `- ${c.company} · ${chaseText(r)}`));
 
-  const counts = [decide.length ? plural(decide.length, "decision") : "", fix.length ? `${num(fix.length)} to fix` : "", chase.length ? `${num(chase.length)} to chase` : ""].filter(Boolean);
+  const unseen = (input.unseen ?? []).map((u) => `- ${u.text}`);
+
+  const counts = [decide.length ? plural(decide.length, "decision") : "", fix.length ? `${num(fix.length)} to fix` : "", chase.length ? `${num(chase.length)} to chase` : "", unseen.length ? `${num(unseen.length)} welcome not seen` : ""].filter(Boolean);
   const subject = `Day done · ${eveningDate(input.day)} · ${counts.join(", ") || "All well"}`;
 
   const sections: string[] = [];
@@ -316,6 +322,7 @@ export function eveningEmail(input: EveningInput): { subject: string; body: stri
   section("DECIDE", decide);
   section("FIX", fix);
   section("CHASE", chase);
+  section("WELCOME NOT SEEN", unseen);
   if (!counts.length) sections.push("Nothing needs you.");
 
   if (!real.length) sections.push("No live client.");
@@ -344,6 +351,6 @@ export function eveningEmail(input: EveningInput): { subject: string; body: stri
 
   // Links only for the clients with something to open.
   const linked = real.filter((c) => clientDecisions(c, input.day).length || clientFixes(c).length || c.chase.length || c.bounced);
-  sections.push([...linked.map((c) => `${c.company}: ${c.link}`), `War Room: ${input.warRoomLink}`].join("\n"));
+  sections.push([...linked.map((c) => `${c.company}: ${c.link}`), ...(unseen.length && input.prospectsLink ? [`Prospects: ${input.prospectsLink}`] : []), `War Room: ${input.warRoomLink}`].join("\n"));
   return { subject, body: sections.join("\n\n") };
 }
