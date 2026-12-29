@@ -10,7 +10,7 @@ import { prospectChoices } from "@/lib/prospects/prefill";
 import { listProspects, type ProspectListItem } from "@/lib/prospects/server";
 import { loadNudgeOverview } from "@/lib/nudge-server";
 import type { PipelineItem } from "@/lib/pipeline/core";
-import { loadEstimates, loadPipelineItems, loadWelcomeAccess, loadWelcomeLog } from "@/lib/pipeline/server";
+import { loadEstimates, loadLinkedProspects, loadPipelineItems, loadWelcomeAccess, loadWelcomeLog } from "@/lib/pipeline/server";
 import type { Estimate, ProspectFacts } from "@/lib/pipeline/estimate";
 import { welcomeLines } from "@/lib/pipeline/welcome";
 import { createServiceClient } from "@/lib/supabase/admin";
@@ -57,12 +57,14 @@ export default async function AdminClientsPage() {
   const started = Date.now();
   const [clients, prospects, nudgeable, pipeline, estimates, paused] = await Promise.all([listClients(), loadProspects(), loadNudgeable(), loadItems(), loadConversionEstimates(), loadPaused()]);
   const inPipeline = pipelineClients(clients).map((client) => client.id);
-  // After the clients: only the people with the onboarding link are asked about.
+  // After the clients: only the prospects at Agreements (a clients row, not signed and paid) are asked about.
   let welcome: ReturnType<typeof welcomeLines> = {};
+  let linked: Record<string, string> = {};
   if (isServiceRoleConfigured()) {
     const supabase = createServiceClient();
-    const [log, access] = await Promise.all([loadWelcomeLog(supabase, inPipeline), loadWelcomeAccess(supabase, inPipeline)]);
+    const [log, access, links] = await Promise.all([loadWelcomeLog(supabase, inPipeline), loadWelcomeAccess(supabase, inPipeline), loadLinkedProspects(supabase, inPipeline)]);
     welcome = welcomeLines(log, access);
+    linked = links;
   }
   speedLog("admin/clients-list", started);
   const addClient = <AddClientButton choices={prospectChoices(prospects.prospects, Date.now())} />;
@@ -70,13 +72,14 @@ export default async function AdminClientsPage() {
   return (
     <>
       <h1 className="sr-only">Clients</h1>
-      <ClientTable clients={clients} nudgeable={nudgeable} inPipeline={inPipeline} paused={paused} actions={addClient}>
+      <ClientTable clients={clients} nudgeable={nudgeable} paused={paused} actions={addClient}>
         <Pipeline
           prospects={prospects.prospects}
           clients={clients}
           items={pipeline.items}
           nudgeable={nudgeable}
           welcome={welcome}
+          linked={linked}
           prospectError={prospects.error}
           itemsError={pipeline.error}
           estimates={estimates.estimates}

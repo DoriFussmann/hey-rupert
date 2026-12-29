@@ -10,7 +10,7 @@ import { panelTitle } from "@/app/admin/panel-title";
 import { nextActionText, nextTurn } from "@/lib/progress";
 import type { Client } from "@/lib/types";
 import { contactName } from "@/lib/match-only";
-import { isKickoffReady } from "@/lib/service-order";
+import { adminLists, relationshipOf } from "@/lib/relationship";
 
 function clientName(client: Client) {
   return contactName(
@@ -41,22 +41,21 @@ function matches(client: Client, needle: string) {
 
 /**
  * The clients on Clients & Prospects. Active Clients (Service Order signed and
- * Setup Fee paid) come first, in parts: Live, Rupert's Turn, Client's Turn and
- * Matching Only. `children` (Follow Up Today and Prospects) come next. Clients
- * not signed or paid are in Prospects (`inPipeline`); any left over (a test
- * pilot) are listed as Not Signed Yet. Archived is folded away at the bottom.
+ * Setup Fee paid: the rule in lib/relationship.ts) come first, in parts: Live,
+ * Rupert's Turn, Client's Turn and Matching Only. `children` (Prospects) come
+ * next: a clients row not signed and paid is a prospect at Agreements and is
+ * listed there, not here. Any left over (a test pilot) are listed as Not Signed
+ * Yet. Archived is folded away at the bottom.
  */
 export function ClientTable({
   clients,
   nudgeable = [],
-  inPipeline = [],
   paused = [],
   actions,
   children,
 }: {
   clients: Client[];
   nudgeable?: string[];
-  inPipeline?: string[];
   /** Clients whose campaign is paused now: a live one reads Paused, not Live. */
   paused?: string[];
   /** Shown beside the search: Add Client. */
@@ -67,18 +66,10 @@ export function ClientTable({
   const needle = query.trim().toLowerCase();
 
   const groups = useMemo(() => {
-    const shown = clients.filter((client) => matches(client, needle));
-    return {
-      active: shown.filter(
-        (client) => !client.archived_at && !client.is_match_only && isKickoffReady(client),
-      ),
-      prospects: shown.filter(
-        (client) => !client.archived_at && !client.is_match_only && !isKickoffReady(client) && !inPipeline.includes(client.id),
-      ),
-      matchOnly: shown.filter((client) => !client.archived_at && client.is_match_only),
-      archived: shown.filter((client) => Boolean(client.archived_at)),
-    };
-  }, [clients, needle, inPipeline]);
+    // Prospects at Agreements are left out here: the Prospects table lists them.
+    const lists = adminLists(clients.filter((client) => matches(client, needle)));
+    return { active: lists.active, prospects: lists.notSignedYet, matchOnly: lists.matchOnly, archived: lists.archived };
+  }, [clients, needle]);
 
   return (
     <div className="grid gap-lg">
@@ -120,13 +111,13 @@ export function ClientTable({
         >
           <summary className="flex cursor-pointer list-none items-center justify-between px-lg py-sm">
             <span className={panelTitle}>
-              Archived Clients <span className="text-muted">({groups.archived.length})</span>
+              Archived <span className="text-muted">({groups.archived.length})</span>
             </span>
             <span className="text-body-sm text-muted group-open:hidden">Show</span>
             <span className="hidden text-body-sm text-muted group-open:inline">Hide</span>
           </summary>
           <div className="border-t border-border">
-            {groups.archived.length === 0 ? <p className="px-lg py-md text-body-sm text-muted">No archived clients.</p> : <ClientRows clients={groups.archived} paused={paused} />}
+            {groups.archived.length === 0 ? <p className="px-lg py-md text-body-sm text-muted">Nothing archived.</p> : <ClientRows clients={groups.archived} paused={paused} />}
           </div>
         </details>
       ) : null}
@@ -258,6 +249,14 @@ const pill = "inline-flex whitespace-nowrap rounded-full px-sm py-xs text-body-s
  */
 function Status({ client, paused }: { client: Client; paused: boolean }) {
   if (client.is_match_only) return <span className="text-muted">–</span>;
+  // Only archived rows get here as prospects: open ones are in the Prospects table.
+  if (relationshipOf(client) === "prospect") {
+    return (
+      <span className="text-secondary" title={nextActionText(client)}>
+        Prospect · Agreements
+      </span>
+    );
+  }
   if (client.stage === "live") {
     return paused ? <span className={`${pill} bg-warning/10 text-warning`}>Paused</span> : <span className={`${pill} bg-success/10 text-success`}>Live</span>;
   }

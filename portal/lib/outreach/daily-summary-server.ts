@@ -17,7 +17,7 @@ import { loadWelcomeAccess, loadWelcomeLog } from "@/lib/pipeline/server";
 import { welcomeLines } from "@/lib/pipeline/welcome";
 import { unseenWelcomes, type Unseen } from "@/lib/pipeline/welcome-unseen";
 import { PORTAL_URL } from "@/lib/portal-url";
-import { isKickoffReady } from "@/lib/service-order";
+import { inAgreements } from "@/lib/relationship";
 
 // Rupert's evening email (CEO, 2026-12-11): one email a weekday (cron 00:45 UTC Tue–Sat, 4:45 pm
 // Pacific Mon–Fri) to ADMIN_NOTIFY_EMAIL for every live client, built by evening-email.ts. Each run
@@ -153,12 +153,12 @@ function softLaunchLine(d: WarRoomClientData, now: number): string | null {
   return null;
 }
 
-/** Prospects (onboarding link sent, not signed and paid) whose welcome email shows no sign of life. */
+/** Prospects at Agreements (lib/relationship.ts) whose welcome email shows no sign of life. */
 async function unseenWelcomeNews(supabase: ServiceClient, day: string, now: number): Promise<{ unseen: Unseen[]; error: string | null }> {
   const failed = { unseen: [], error: "the welcome emails' status" };
-  const { data, error } = await supabase.from("clients").select("id, company_name, email, archived_at, is_test_pilot, is_match_sandbox, service_order_agreed_at, payment_received_at");
+  const { data, error } = await supabase.from("clients").select("id, company_name, email, archived_at, is_test_pilot, is_match_only, is_match_sandbox, service_order_agreed_at, payment_received_at");
   if (error) return failed;
-  const open = (data ?? []).filter((c) => !c.archived_at && !c.is_test_pilot && !c.is_match_sandbox && !isKickoffReady(c));
+  const open = (data ?? []).filter((c) => inAgreements(c) && !c.is_match_sandbox);
   const ids = open.map((c) => String(c.id));
   const [log, access] = await Promise.all([loadWelcomeLog(supabase, ids, { strict: true }), loadWelcomeAccess(supabase, ids)]);
   if (!access) return failed;

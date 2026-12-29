@@ -3,6 +3,7 @@ import { PageHeader } from "@/components/page-header";
 import { adminDeskPath } from "@/lib/desk";
 import { portalOutputs } from "@/lib/desk-outputs";
 import { listClients } from "@/lib/data";
+import { inAgreements } from "@/lib/relationship";
 import { listWaitingOnUs } from "@/lib/desk-server";
 import { isServiceRoleConfigured } from "@/lib/env";
 import { createServiceClient } from "@/lib/supabase/admin";
@@ -22,7 +23,8 @@ export default async function AdminDeskInboxPage() {
     .filter((client) => !client.archived_at && !client.is_match_only)
     .map((client) => ({
       id: client.id,
-      name: [client.company_name, client.founder_name].filter(Boolean).join(" · ") || "Client",
+      // A prospect at Agreements has a portal login too, but isn't a client yet (lib/relationship.ts).
+      name: `${[client.company_name, client.founder_name].filter(Boolean).join(" · ") || "Client"}${inAgreements(client) ? " (Prospect)" : ""}`,
       outputs: portalOutputs(client.setup_steps, Boolean(client.intake_completed_at)),
     }))
     .sort((a, b) => a.name.localeCompare(b.name));

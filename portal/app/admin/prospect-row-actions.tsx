@@ -43,11 +43,12 @@ const coveredByAnother = () => typeof document !== "undefined" && document.query
 const dialog = "animate-slide-in max-h-[85vh] w-full overflow-auto rounded-card border border-border bg-surface px-lg py-md text-left shadow-lg";
 
 /**
- * A prospect's row in the Prospects table, with its Edit, Archive and Delete
- * buttons. Clicking the row opens its details (`details`, built by the table),
- * with the same buttons; without details it opens Edit.
+ * A prospect's row in the Prospects table, with its Details, Edit, Archive and
+ * Delete buttons. Clicking the row opens `href` (the prospect page) when given;
+ * otherwise it opens the details (`details`, built by the table), or Edit
+ * without details. Details opens the window with the same buttons.
  */
-export function ProspectRow({ prospect, details, children }: { prospect: RowProspect; details?: React.ReactNode; children: React.ReactNode }) {
+export function ProspectRow({ prospect, href, details, children }: { prospect: RowProspect; href?: string; details?: React.ReactNode; children: React.ReactNode }) {
   const router = useRouter();
   const titleId = useId();
   const [mode, setMode] = useState<"details" | "edit" | "delete" | null>(null);
@@ -138,20 +139,28 @@ export function ProspectRow({ prospect, details, children }: { prospect: RowPros
         className="cursor-pointer border-b border-border last:border-b-0 transition-colors duration-hover hover:bg-background"
         // Events from the modal bubble here through the portal; only the row's own count.
         onClick={(e) => {
-          if (e.currentTarget.contains(e.target as Node)) open(first);
+          if (!e.currentTarget.contains(e.target as Node)) return;
+          if (href) router.push(href);
+          else open(first);
         }}
         onKeyDown={(e) => {
           if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
             e.preventDefault();
-            open(first);
+            if (href) router.push(href);
+            else open(first);
           }
         }}
         tabIndex={0}
-        aria-label={`${details ? "Open" : "Edit"} ${prospect.name || prospect.email}`}
+        aria-label={`${href || details ? "Open" : "Edit"} ${prospect.name || prospect.email}`}
       >
         {children}
         <td className="whitespace-nowrap px-md py-sm text-right" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
           <span className="inline-flex flex-nowrap items-center gap-xs">
+            {href && details ? (
+              <button type="button" className={rowButton} onClick={() => open("details")} disabled={pending}>
+                Details
+              </button>
+            ) : null}
             <button type="button" className={rowButton} onClick={() => open("edit")} disabled={pending}>
               Edit
             </button>
@@ -321,11 +330,13 @@ export function ProspectRow({ prospect, details, children }: { prospect: RowPros
 }
 
 /**
- * A row of the Prospects table for someone who has the onboarding link (a
- * client not signed or paid yet). Clicking it opens the details; `actions`
- * (Nudge, Open) are in the row and in the window.
+ * A row of the Prospects table for a prospect at Agreements (a clients row,
+ * not signed and paid yet). Clicking it opens `href` (their prospect page, or
+ * the clients row's page when they have none); Details opens the window.
+ * `actions` (Nudge, Agreements) are in the row and in the window.
  */
-export function ClientRow({ who, details, actions, children }: { who: string; details: React.ReactNode; actions: React.ReactNode; children: React.ReactNode }) {
+export function ClientRow({ who, href, details, actions, children }: { who: string; href: string; details: React.ReactNode; actions: React.ReactNode; children: React.ReactNode }) {
+  const router = useRouter();
   const titleId = useId();
   const [open, setOpen] = useState(false);
 
@@ -344,12 +355,12 @@ export function ClientRow({ who, details, actions, children }: { who: string; de
         className="cursor-pointer border-b border-border last:border-b-0 transition-colors duration-hover hover:bg-background"
         // Events from the window bubble here through the portal; only the row's own count.
         onClick={(e) => {
-          if (e.currentTarget.contains(e.target as Node)) setOpen(true);
+          if (e.currentTarget.contains(e.target as Node)) router.push(href);
         }}
         onKeyDown={(e) => {
           if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
             e.preventDefault();
-            setOpen(true);
+            router.push(href);
           }
         }}
         tabIndex={0}
@@ -357,7 +368,12 @@ export function ClientRow({ who, details, actions, children }: { who: string; de
       >
         {children}
         <td className="whitespace-nowrap px-md py-sm text-right" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
-          <span className="inline-flex flex-nowrap items-center gap-xs">{actions}</span>
+          <span className="inline-flex flex-nowrap items-center gap-xs">
+            <button type="button" className={rowButton} onClick={() => setOpen(true)}>
+              Details
+            </button>
+            {actions}
+          </span>
         </td>
       </tr>
       {open && typeof document !== "undefined"

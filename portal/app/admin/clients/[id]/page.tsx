@@ -121,6 +121,8 @@ import { formatDate } from "@/lib/format";
 import { getOnboardingItems, materialsStatus } from "@/lib/onboarding";
 import { nextTurn } from "@/lib/progress";
 import { isKickoffReady, kickoffDate } from "@/lib/service-order";
+import { relationshipLabel } from "@/lib/relationship";
+import { loadLinkedProspects } from "@/lib/pipeline/server";
 import { getClientAccess } from "@/lib/password-setup";
 import { ViewersSection } from "@/app/admin/clients/[id]/viewers-section";
 import { listClientViewers } from "@/lib/viewers";
@@ -219,7 +221,7 @@ export default async function ClientDetailPage({
   const lookupRead = service && packageOf(client) === "signal_plus" ? early(loadLookupSummary(service, clientId)) : null;
   const setupReads = isSetupOpen(client.stage) ? early(startSetupReads()) : null;
 
-  const [sends, serviceOrderSends, ndaSends, access, interview, intake, emailPanel, matchProfile, feedback, viewerList] =
+  const [sends, serviceOrderSends, ndaSends, access, interview, intake, emailPanel, matchProfile, feedback, viewerList, linked] =
     await Promise.all([
       listSowSends(client.id),
       listServiceOrderSends(client.id),
@@ -231,7 +233,12 @@ export default async function ClientDetailPage({
       loadMatchProfile(client.id),
       isServiceRoleConfigured() ? loadClientFeedback(createServiceClient(), client.id) : Promise.resolve({ ok: true as const, value: [] }),
       listClientViewers(client.id),
+      // The prospect this row was made from, for the "Prospect page" link. Best effort.
+      service ? loadLinkedProspects(service, [client.id]) : Promise.resolve({} as Record<string, string>),
     ]);
+  const prospectId = linked[client.id] ?? null;
+  // Prospect or client (lib/relationship.ts): a client only once signed and paid. Null for a test pilot.
+  const relationship = relationshipLabel(client);
 
   const kickedOffAt = kickoffDate(client);
   const turn = nextTurn(client);
@@ -505,13 +512,21 @@ export default async function ClientDetailPage({
 
   return (
     <>
-      <p className="mb-md">
+      <p className="mb-md flex flex-wrap items-baseline gap-x-md">
         <Link prefetch={false}
           href="/admin"
           className="text-body-sm text-primary no-underline hover:text-primary-hover"
         >
-          Clients
+          Clients &amp; Prospects
         </Link>
+        {relationship ? (
+          <span className={`text-label uppercase tracking-label ${relationship === "Client" ? "text-secondary" : "text-warning"}`}>{relationship}</span>
+        ) : null}
+        {prospectId ? (
+          <Link prefetch={false} href={`/admin/prospects/${prospectId}`} className="text-body-sm text-primary no-underline hover:text-primary-hover">
+            Prospect page →
+          </Link>
+        ) : null}
       </p>
       <PageHeader
         title={client.company_name}
