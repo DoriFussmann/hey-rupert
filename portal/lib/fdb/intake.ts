@@ -594,9 +594,9 @@ function auditFirms(
       if (email && !seenEmail.has(email)) seenEmail.set(email, rec.row);
       // One record per person at a firm, whatever the email (as Add a Contact finds a person by name and firm).
       // Not asked of someone the database already knows by this email: two namesakes there are two people.
-      if (!byEmail && has(rec, "First Name") && has(rec, "Last Name")) {
+      if (has(rec, "First Name") && has(rec, "Last Name")) {
         const samePerson = `${existing?.id ?? groupKey}|${lower(rec.values["First Name"])}|${lower(rec.values["Last Name"])}`;
-        if (seenPerson.has(samePerson) && !problems.some((problem) => problem.key === "dup_email")) note(12, "dup_person", `Same person as row ${seenPerson.get(samePerson)}.`, { title: "The same person at a firm on more than one row", blocking: true, unit: "rows", how: "One row per person. Keep the row with the right email and remove the others (Remove keeps the first).", removable: true });
+        if (!byEmail && seenPerson.has(samePerson) && !problems.some((problem) => problem.key === "dup_email")) note(12, "dup_person", `Same person as row ${seenPerson.get(samePerson)}.`, { title: "The same person at a firm on more than one row", blocking: true, unit: "rows", how: "One row per person. Keep the row with the right email and remove the others (Remove keeps the first).", removable: true });
         else if (!seenPerson.has(samePerson)) seenPerson.set(samePerson, rec.row);
       }
       if (byEmail?.staged) note(22, "staged", "This person is staged, not yet published.", { title: "Firms waiting in Staged & Publish", blocking: true, unit: "rows", how: "Publish (or discard) what is staged, then audit again.", removable: false });
