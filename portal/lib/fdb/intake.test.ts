@@ -345,3 +345,17 @@ test("the comparison survives the fixes themselves: a website or FirmID added, p
   const d2 = sheetOf(["Company", "Round", "Date", "Investors"], [["Newco", "Seed", "2024-03", "A"]]);
   assert.equal(contentDiff(recs(d1), recs(d2), "deals").removed.count, 0);
 });
+
+test("contacts are asked of every firm from the first audit; new spellings are shown, not stopped", () => {
+  // A new firm missing a field is also counted as lacking a contact.
+  const noStage = run(sheetOf(FIRM, [acme.map((value, index) => (index === 3 ? null : value))]));
+  assert.deepEqual(noStage.result.rows[0].problems, ["missing:Stage", "contacts_min"]);
+  const lists = { Geography: ["Europe", "United Kingdom"], "Industry (self-declared)": ["Software", "Fintech"] };
+  const odd = acme.map((value, index) => (index === 5 ? "Europe; Global" : index === 7 ? "Softwear" : value));
+  const { result } = run(sheetOf(FIRM, [odd]), NOTHING_KNOWN, { ...DEFAULT_RULES, minContacts: 0 }, lists);
+  assert.equal(result.verdict.ready, true);
+  const geography = result.tasks.find((task) => task.key === "spelling:Geography")!;
+  assert.equal(geography.blocking, false);
+  assert.equal(geography.rows[0].note, "“Global”");
+  assert.equal(result.tasks.find((task) => task.key === "spelling:Industry (self-declared)")!.rows[0].note, "“Softwear”");
+});

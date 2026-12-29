@@ -5,7 +5,6 @@ import { callClaudeAgent } from "@/lib/anthropic";
 import { parseCsv } from "@/lib/csv";
 import {
   ALL_FIELDS,
-  CLOSED_LISTS,
   INTAKE_MAX_ROWS,
   aliasMapping,
   audit,
@@ -312,7 +311,16 @@ async function loadKnown(supabase: ServiceClient, keys: ReturnType<typeof keysOf
 
 async function closedLists(supabase: ServiceClient): Promise<Partial<Record<string, string[]>>> {
   const lists = await formLists(supabase);
-  const byField: Record<(typeof CLOSED_LISTS)[number], string[]> = { "Type of Firm": lists.type, Stage: lists.stage, Financing: lists.financing, Region: lists.region };
+  // The four closed lists, and the three where a new value is allowed but shown.
+  const byField: Record<string, string[]> = {
+    "Type of Firm": lists.type,
+    Stage: lists.stage,
+    Financing: lists.financing,
+    Region: lists.region,
+    Geography: lists.geography,
+    "Industry (self-declared)": lists.industry,
+    "Vertical (self-declared)": lists.vertical,
+  };
   // Facets can hold combined cells ("Seed; Series A"): the list is their parts.
   return Object.fromEntries(Object.entries(byField).map(([field, values]) => [field, Array.from(new Set(values.flatMap((value) => value.split(";").map((part) => part.trim())).filter(Boolean)))]));
 }
