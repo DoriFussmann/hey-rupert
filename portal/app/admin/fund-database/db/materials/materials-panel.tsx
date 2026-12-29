@@ -35,19 +35,23 @@ export function MaterialsPanel({ files }: { files: FileListItem[] }) {
   const [source, setSource] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [showArchived, setShowArchived] = useState(false);
 
   async function upload(list: FileList | null) {
     const picked = Array.from(list ?? []);
     if (!picked.length) return;
     setError(null);
+    setNotice(null);
     const problems: string[] = [];
+    const splits: string[] = [];
     let last: string | null = null;
     for (const [index, file] of Array.from(picked.entries())) {
       setBusy(`Uploading and scanning ${file.name} (${index + 1} of ${picked.length})…`);
       try {
         const result = await uploadMaterial(file, { source });
         if (!result.ok) problems.push(`${file.name}: ${result.error}`);
+        else if (result.split) splits.push(result.line);
         else last = result.fileId;
       } catch {
         problems.push(`${file.name}: that took too long or the connection dropped.`);
@@ -56,6 +60,7 @@ export function MaterialsPanel({ files }: { files: FileListItem[] }) {
     setBusy(null);
     if (input.current) input.current.value = "";
     if (problems.length) setError(problems.join(" "));
+    if (splits.length) setNotice(splits.join(" "));
     if (picked.length === 1 && last && !problems.length) router.push(`/admin/fund-database/db/materials/${last}`);
     else router.refresh();
   }
@@ -78,7 +83,7 @@ export function MaterialsPanel({ files }: { files: FileListItem[] }) {
           Drop a .xlsx or .csv here as you found it. It is stored, scanned, and given a to-do list; nothing reaches the database until the file passes its audit.
         </p>
         <p className="mt-xs max-w-prose text-body-sm text-muted">
-          Each file added here becomes its own material, with its own page, versions and to-do list. To continue a file you already added, open it and use Upload Version there.
+          Each file added here becomes its own material, with its own page, versions and to-do list. A workbook with several tabs of data is split: one material per tab. To continue a file you already added, open it and use Upload Version there.
         </p>
         <div className="mt-md flex flex-wrap items-end gap-sm">
           <label className="text-body-sm text-secondary">
@@ -91,6 +96,7 @@ export function MaterialsPanel({ files }: { files: FileListItem[] }) {
           </button>
         </div>
         {busy ? <p className="mt-sm text-body-sm text-secondary" role="status">{busy}</p> : null}
+        {notice ? <p className="mt-sm text-body-sm text-success" role="status">{notice}</p> : null}
         {error ? <p className="mt-sm text-body-sm text-error" role="alert">{error}</p> : null}
       </div>
 
