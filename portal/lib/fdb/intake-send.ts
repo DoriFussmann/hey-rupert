@@ -112,7 +112,33 @@ export type SendState = {
   version?: string | null;
   leftoverId?: string | null;
   error?: string | null;
+  /** A step is running since this time (one at a time; taken over after it must have ended). */
+  busyAt?: string | null;
+  /** The deal being staged when a step last began one: if it is still here on the next step, that step never finished. */
+  pending?: number | null;
 };
+
+/** The firms and people of a piece that turned up in the database after the plan was made: they must not be added again. */
+export function staleInPiece(
+  piece: Extract<PlanItem, { kind: "firm" }>[],
+  now: { firms: { name: string | null; domain: string | null }[]; contacts: { email: string }[] },
+): { firms: Set<number>; people: Set<number> } {
+  const domains = new Set(now.firms.map((firm) => (firm.domain ?? "").toLowerCase()).filter(Boolean));
+  const names = new Set(now.firms.map((firm) => (firm.name ?? "").trim().toLowerCase()).filter(Boolean));
+  const emails = new Set(now.contacts.map((contact) => contact.email.toLowerCase()));
+  const firms = new Set<number>();
+  const people = new Set<number>();
+  piece.forEach((item, index) => {
+    if (!item.firmId) {
+      const domain = item.fields.Website ? domainOf(item.fields.Website) : "";
+      const name = (item.fields["Firm Name"] ?? "").trim().toLowerCase();
+      // A name alone is no hit for a firm the file calls a different fund of that name.
+      if ((domain && domains.has(domain)) || (!item.confirmNew && name && names.has(name))) firms.add(index);
+    }
+    for (const person of item.people) if (!person.id && emails.has((person.fields["Work Email"] ?? "").toLowerCase())) people.add(person.row);
+  });
+  return { firms, people };
+}
 
 /** What a send did, in a sentence. */
 export function sendLine(counts: SendCounts, left: number): string {

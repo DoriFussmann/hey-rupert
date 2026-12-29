@@ -6,7 +6,7 @@ import { getAuthContext } from "@/lib/auth";
 import { isServiceRoleConfigured } from "@/lib/env";
 import { ALL_FIELDS, cleanRules, deltaLine, intakeFileProblem, verdictLine, type Mapping } from "@/lib/fdb/intake";
 import { cancelSend, sendStep, type SendProgress } from "@/lib/fdb/intake-send-server";
-import { DifferentFileError, INTAKE_FOLDER, addVersion, dropVersion, removeTaskRows, scanFile, splitTabs } from "@/lib/fdb/intake-server";
+import { BEING_SENT, DifferentFileError, INTAKE_FOLDER, addVersion, dropVersion, removeTaskRows, scanFile, splitTabs } from "@/lib/fdb/intake-server";
 import { errorText } from "@/lib/fdb/server";
 import { FUND_DB_BUCKET } from "@/lib/match/shared";
 import { createServiceClient } from "@/lib/supabase/admin";
@@ -123,6 +123,9 @@ export async function saveMaterialOptions(input: { fileId: string; title: string
   return run(input?.fileId, async ({ supabase, email }) => {
     const title = String(input.title ?? "").trim().slice(0, 200);
     if (!title) throw new Error("The file needs a name.");
+    const state = await supabase.from("fdb_intake_files").select("status, sent_result").eq("id", input.fileId).maybeSingle();
+    if (state.error || !state.data) throw new Error(state.error?.message ?? "Unknown file.");
+    if (state.data.status === "sent" || state.data.sent_result) throw new Error(state.data.status === "sent" ? "A file already in the database stays as it is." : BEING_SENT);
     const { error } = await supabase
       .from("fdb_intake_files")
       .update({ title, source: String(input.source ?? "").trim().slice(0, 300), note: String(input.note ?? "").trim().slice(0, 2000), rules: cleanRules(input.rules), updated_at: new Date().toISOString() })
@@ -156,9 +159,10 @@ export async function removeMaterialRows(input: { fileId: string; key: string })
 
 export async function archiveMaterial(input: { fileId: string; archived: boolean }): Promise<Result<object>> {
   return run(input?.fileId, async ({ supabase, email }) => {
-    const { data, error } = await supabase.from("fdb_intake_files").select("status").eq("id", input.fileId).maybeSingle();
+    const { data, error } = await supabase.from("fdb_intake_files").select("status, sent_result").eq("id", input.fileId).maybeSingle();
     if (error || !data) throw new Error(error?.message ?? "Unknown file.");
     if (data.status === "sent") throw new Error("A file already in the database stays as it is.");
+    if (data.sent_result) throw new Error(BEING_SENT);
     const update = await supabase.from("fdb_intake_files").update({ status: input.archived ? "archived" : "in_work", updated_at: new Date().toISOString() }).eq("id", input.fileId);
     if (update.error) throw new Error(update.error.message);
     if (!input.archived) await scanFile(supabase, input.fileId, email);

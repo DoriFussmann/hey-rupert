@@ -301,7 +301,7 @@ async function aiScan(supabase: ServiceClient, book: Book, actor: string): Promi
   };
 }
 
-async function loadKnown(supabase: ServiceClient, keys: ReturnType<typeof keysOf>): Promise<Known> {
+export async function loadKnown(supabase: ServiceClient, keys: ReturnType<typeof keysOf>): Promise<Known> {
   const data = (await supabaseRpc(supabase)("fdb_intake_match", {
     p_firm_ids: keys.firmIds,
     p_domains: keys.domains,

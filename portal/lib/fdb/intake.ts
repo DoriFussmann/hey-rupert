@@ -310,7 +310,7 @@ export type Verdict = {
 export type PlanPerson = { row: number; id: string | null; fields: Record<string, string> };
 /** What Send to Database does with the passing rows: one item per firm (with its people) or per round. */
 export type PlanItem =
-  | { kind: "firm"; rows: number[]; label: string; firmId: string | null; fields: Record<string, string>; people: PlanPerson[]; source?: string }
+  | { kind: "firm"; rows: number[]; label: string; firmId: string | null; fields: Record<string, string>; people: PlanPerson[]; source?: string; /** A new firm the file says is a different fund from one of the same name. */ confirmNew?: boolean }
   | { kind: "deal"; rows: number[]; label: string; record: Record<string, unknown>; source?: string };
 
 export type Audit = { verdict: Verdict; rows: RowVerdict[]; tasks: Task[]; plan: PlanItem[] };
@@ -468,6 +468,7 @@ function auditFirms(
   const peopleByName = new Map((known.people ?? []).map((person) => [`${person.firmId}|${person.key}`, person]));
   const newNames = new Map<string, number>();
   const seenEmail = new Map<string, number>();
+  const seenPerson = new Map<string, number>();
   let anyNewFirm = false;
 
   for (const [groupKey, group] of Array.from(groups.entries())) {
@@ -538,16 +539,20 @@ function auditFirms(
           removable: false,
         });
       }
-      for (const field of CLOSED_LISTS) {
-        const allowed = lists[field];
-        if (!allowed?.length || !fields[field]) continue;
-        const set = new Set(allowed.map(lower));
-        const odd = listOf(fields[field]).filter((value) => !set.has(lower(value)));
-        if (odd.length) flag(40, `value:${field}`, `${field}: ${odd.map((value) => `“${value}”`).join(", ")} not in the database's list.`, { title: `${field}: values the database doesn't use`, blocking: true, unit: "rows", how: `Use the database's spellings, separated by “; ”: ${allowed.join(", ")}.`, removable: false });
-      }
       for (const field of rules.extraFirm) {
         if (!fields[field]) flag(60, `extra:${field}`, `${field} missing.`, { title: `${field} missing (required for this file)`, blocking: true, unit: "rows", how: `You asked for ${field} on every new firm in this file. Fill it, or drop the requirement under Options.`, removable: false });
       }
+    }
+
+    // Closed lists hold for a firm already there too: its empty fields are filled from this row.
+    if (isNew || existing) {
+      for (const field of CLOSED_LISTS) {
+      const allowed = lists[field];
+      if (!allowed?.length || !fields[field]) continue;
+      const set = new Set(allowed.map(lower));
+      const odd = listOf(fields[field]).filter((value) => !set.has(lower(value)));
+      if (odd.length) flag(40, `value:${field}`, `${field}: ${odd.map((value) => `“${value}”`).join(", ")} not in the database's list.`, { title: `${field}: values the database doesn't use`, blocking: true, unit: "rows", how: `Use the database's spellings, separated by “; ”: ${allowed.join(", ")}.`, removable: false });
+    }
     }
 
     // Spellings the database doesn't have yet: allowed, but shown.
@@ -587,6 +592,12 @@ function auditFirms(
       if (email && !isEmail(email)) note(51, "bad_email", `“${rec.values["Work Email"]}” isn't an email address.`, { title: "Work Emails that aren't addresses", blocking: true, unit: "rows", how: "Correct the address, or remove the row.", removable: true });
       else if (email && seenEmail.has(email)) note(11, "dup_email", `Same email as row ${seenEmail.get(email)}.`, { title: "The same email on more than one row", blocking: true, unit: "rows", how: "One record per email. Remove keeps the first row and takes out the later ones: check the first is the complete one.", removable: true });
       if (email && !seenEmail.has(email)) seenEmail.set(email, rec.row);
+      // One record per person at a firm, whatever the email (as Add a Contact finds a person by name and firm).
+      if (has(rec, "First Name") && has(rec, "Last Name")) {
+        const samePerson = `${existing?.id ?? groupKey}|${lower(rec.values["First Name"])}|${lower(rec.values["Last Name"])}`;
+        if (seenPerson.has(samePerson) && !problems.some((problem) => problem.key === "dup_email")) note(12, "dup_person", `Same person as row ${seenPerson.get(samePerson)}.`, { title: "The same person at a firm on more than one row", blocking: true, unit: "rows", how: "One row per person. Keep the row with the right email and remove the others (Remove keeps the first).", removable: true });
+        else if (!seenPerson.has(samePerson)) seenPerson.set(samePerson, rec.row);
+      }
       if (byEmail?.staged) note(22, "staged", "This person is staged, not yet published.", { title: "Firms waiting in Staged & Publish", blocking: true, unit: "rows", how: "Publish (or discard) what is staged, then audit again.", removable: false });
       if (!inDb) {
         for (const field of CONTACT_REQUIRED) {
@@ -649,9 +660,15 @@ function auditFirms(
     }
     if (sendRows.length && (isNew || existing)) {
       // A firm already there that is only left out gives its fields to nobody: just its new people go in.
-      const firmFields = existing && rules.existing === "skip" ? {} : Object.fromEntries(Object.entries(fields).filter(([field]) => field !== "FirmID" && field !== "Different Fund"));
+      // List fields go in the database's form: parts joined by "; ", in its spelling where it has one.
+      const tidy = (field: string, value: string) => {
+        if (!LIST_FIELDS.has(field)) return value;
+        const spelt = new Map((lists[field] ?? []).map((entry) => [lower(entry), entry]));
+        return uniq(listOf(value).map((part) => spelt.get(lower(part)) ?? part)).join("; ");
+      };
+      const firmFields = existing && rules.existing === "skip" ? {} : Object.fromEntries(Object.entries(fields).filter(([field]) => field !== "FirmID" && field !== "Different Fund").map(([field, value]) => [field, tidy(field, value)]));
       const source = group.map((rec) => rec.values.Source).find(Boolean);
-      plan.push({ kind: "firm", rows: sendRows, label, firmId: existing?.id ?? null, fields: firmFields, people: sendPeople, ...(source ? { source } : {}) });
+      plan.push({ kind: "firm", rows: sendRows, label, firmId: existing?.id ?? null, fields: firmFields, people: sendPeople, ...(source ? { source } : {}), ...(isNew && different ? { confirmNew: true } : {}) });
     }
   }
 
@@ -702,6 +719,7 @@ function auditDeals(records: Rec[], mapped: Set<string>, known: Known, sectors: 
     const investors = uniq([...listOf(rec.values["Lead Investors"]), ...listOf(rec.values.Investors)]);
     if (!investors.length) flag(32, "no_investors", "No investors named.", "Deals with no investor named", "A deal needs at least one investor. Name them in an Investors column, separated by “;”. Or remove the rows.", true);
     const company = companies.get(`d:${rec.values["Company Website"] ? domainOf(rec.values["Company Website"]) : ""}`) ?? companies.get(`n:${lower(rec.values["Company Name"])}`) ?? null;
+    if (company?.staged) flag(22, "staged", `${company.name} is staged, not yet published.`, "Companies waiting in Staged & Publish", "Publish (or discard) what is staged, then audit again.");
     if (has(rec, "Company Name") && !company && !has(rec, "Company Vertical")) flag(44, "missing:Company Vertical", "New company without a vertical.", "New companies with no vertical", FIELD_HOW["Company Vertical"]);
     if (sectors && has(rec, "Company Vertical")) {
       const unknown = listValues(rec.values["Company Vertical"]).filter((text) => !matchVertical(text, sectors));

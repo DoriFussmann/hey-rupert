@@ -50,12 +50,12 @@ export function FileView({ file, versions, tasks }: { file: FileRow; versions: V
     setBusy(start ? "Auditing once more and preparing what goes in…" : "Picking up where it stopped…");
     try {
       let step = await sendMaterial({ fileId: file.id, start });
-      while (step.ok && step.state !== "published" && !step.error) {
+      while (step.ok && !step.error && (step.state !== "published" || step.leftoverDue)) {
         setBusy(`Sending to the database: ${step.line} Keep this page open.`);
         step = await sendMaterial({ fileId: file.id });
       }
       if (!step.ok) setError(step.error);
-      else if (step.error) setError(`Staged, but not published: ${step.error}`);
+      else if (step.error) setError(step.state === "published" ? step.error : `Staged, but not published: ${step.error}`);
       else setNotice(`In the database${step.version ? ` as version ${step.version}` : ""}. ${step.line}`);
     } catch {
       setError("That took too long or the connection dropped. Reload the page: what was staged is kept, and Continue Sending picks it up.");
@@ -187,7 +187,22 @@ export function FileView({ file, versions, tasks }: { file: FileRow; versions: V
                   </a>
                 </p>
               ) : null}
-              {send.notes.length ? <p className="mt-xs text-muted">Notes: {send.notes.slice(0, 6).join(" ")}</p> : null}
+              {send.left > 0 && !send.leftoverId ? (
+                <p className="mt-xs">
+                  <span className="text-warning">The leftover file with the {n(send.left)} rows that stayed behind has not been made yet. </span>
+                  <button type="button" className={buttonClass} disabled={!!busy} onClick={() => void runSend(false)}>
+                    Make the Leftover File
+                  </button>
+                </p>
+              ) : null}
+              {send.error ? <p className="mt-xs text-error">{send.error}</p> : null}
+              {send.notes.length ? (
+                <ul className="mt-xs list-disc pl-lg text-muted">
+                  {send.notes.slice(0, 12).map((note) => (
+                    <li key={note}>{note}</li>
+                  ))}
+                </ul>
+              ) : null}
             </div>
           ) : midSend && send ? (
             <div className="text-body-sm">
@@ -214,7 +229,7 @@ export function FileView({ file, versions, tasks }: { file: FileRow; versions: V
             </div>
           ) : (
             <div className="flex flex-wrap items-center gap-sm text-body-sm">
-              <button type="button" className={primaryClass} disabled={!!busy || !verdict || verdict.ok === 0 || file.status === "archived"} onClick={confirmSend}>
+              <button type="button" className={primaryClass} disabled={!!busy || !verdict || verdict.ok === 0 || file.status === "archived" || file.status === "sent"} onClick={confirmSend}>
                 Send to Database
               </button>
               <p className="max-w-prose text-muted">

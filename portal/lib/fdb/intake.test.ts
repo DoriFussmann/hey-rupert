@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { DEFAULT_RULES, NOTHING_KNOWN, aliasMapping, audit, cleanRules, contentDiff, contentWorthALook, deltaLine, keysOf, kindOf, headerOverlap, oneTodoMarkdown, readRecords, referenceLists, referenceMarkdown, sameReading, splitName, tabParts, tidySheet, todoMarkdown, verdictLine, versionDelta, withCheckColumn, withoutRows, type Known, type Mapping } from "./intake.ts";
-import { fillOnly, firmRows, sendLine, NO_COUNTS } from "./intake-send.ts";
+import { fillOnly, firmRows, sendLine, staleInPiece, NO_COUNTS } from "./intake-send.ts";
 import { readBook } from "./workbook.ts";
 import ExcelJS from "exceljs";
 import type { Sheet } from "./workbook.ts";
@@ -116,7 +116,7 @@ test("closed lists and file rules", () => {
   const rules = cleanRules({ minContacts: 0, extraFirm: ["LinkedIn", "Nonsense"], existing: "nope" });
   assert.deepEqual(rules, { minContacts: 0, extraFirm: ["LinkedIn"], extraContact: [], existing: "fill", conflicts: "keep" });
   const { result } = run(sheetOf(FIRM, [odd]), NOTHING_KNOWN, rules, { Stage: ["Pre-Seed", "Seed", "Series A"] });
-  assert.deepEqual(result.rows[0].problems, ["value:Stage", "extra:LinkedIn"]);
+  assert.deepEqual(result.rows[0].problems, ["extra:LinkedIn", "value:Stage"]);
   assert.equal(cleanRules(null).minContacts, 0);
 });
 
@@ -416,4 +416,30 @@ test("deals in the plan carry their investors, linked when the name is one firm"
   const deal = result.plan[0] as Extract<(typeof result.plan)[number], { kind: "deal" }>;
   assert.equal(deal.record["Company Name"], "Newco");
   assert.deepEqual(deal.record.Investors, [{ name: "Acme Ventures", firmId: "F1", lead: true }, { name: "Angel X", firmId: null, lead: false }]);
+});
+
+test("review fixes for sending: list values, the same person twice, a stale plan", () => {
+  const known: Known = { firms: [{ id: "F00001", name: "Acme Ventures", domain: "acme.vc", country: null, contacts: 1, staged: false }], contacts: [], companies: [] };
+  const lists = { Stage: ["Pre-Seed", "Seed", "Series A"] };
+  // A firm already there is held to the closed lists too: its empty fields would be filled.
+  const odd = run(sheetOf(FIRM, [acme.map((value, index) => (index === 3 ? "Early stage" : value))]), known, DEFAULT_RULES, lists);
+  assert.deepEqual(odd.result.rows[0].problems, ["value:Stage"]);
+  // List values go in with the database's separator and spelling.
+  const piped = run(sheetOf(FIRM, [["Beta", "beta.vc", acme[2], "seed | series a", ...acme.slice(4)]]), NOTHING_KNOWN, DEFAULT_RULES, lists);
+  assert.equal((piped.result.plan[0] as { fields: Record<string, string> }).fields.Stage, "Seed; Series A");
+  // The same person on two rows of a firm, with two emails.
+  const twice = run(sheetOf(["Firm Name", "Website", ...PERSON], [["Acme Ventures", "acme.vc", "Ann", "Lee", "GP", "ann@acme.vc"], ["Acme Ventures", "acme.vc", "Ann", "Lee", "GP", "a.lee@acme.vc"]]), known);
+  assert.deepEqual(twice.result.rows.map((row) => row.problems), [[], ["dup_person"]]);
+  assert.equal((twice.result.plan[0] as { people: unknown[] }).people.length, 1);
+  // A plan made earlier: what turned up in the database since is not added again.
+  const firm = (name: string, site: string, extra = {}) => ({ kind: "firm" as const, rows: [2], label: name, firmId: null, fields: { "Firm Name": name, Website: site }, people: [{ row: 2, id: null, fields: { "Work Email": `x@${site}` } }], ...extra });
+  const stale = staleInPiece([firm("Beta", "beta.vc"), firm("Gamma", "gamma.vc"), firm("Delta", "delta.vc", { confirmNew: true }), firm("Eps", "eps.vc")], { firms: [{ name: "Other", domain: "beta.vc" }, { name: "gamma", domain: "g.io" }, { name: "Delta", domain: "d.io" }], contacts: [{ email: "x@eps.vc" }] });
+  assert.deepEqual([Array.from(stale.firms), Array.from(stale.people)], [[0, 1], [2]]);
+});
+
+test("deals on a company that is staged wait for it", () => {
+  const known: Known = { firms: [], contacts: [], companies: [{ id: "CO9", name: "Newco", domain: null, variants: null, staged: true }] };
+  const { result } = run(sheetOf(["Company", "Round", "Date", "Investors"], [["Newco", "Seed", "2026", "A"]]), known);
+  assert.deepEqual(result.rows[0].problems, ["staged"]);
+  assert.equal(result.plan.length, 0);
 });
