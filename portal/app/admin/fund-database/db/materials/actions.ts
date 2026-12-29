@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { getAuthContext } from "@/lib/auth";
 import { isServiceRoleConfigured } from "@/lib/env";
 import { ALL_FIELDS, cleanRules, deltaLine, intakeFileProblem, verdictLine, type Mapping } from "@/lib/fdb/intake";
+import { cancelSend, sendStep, type SendProgress } from "@/lib/fdb/intake-send-server";
 import { DifferentFileError, INTAKE_FOLDER, addVersion, dropVersion, removeTaskRows, scanFile, splitTabs } from "@/lib/fdb/intake-server";
 import { errorText } from "@/lib/fdb/server";
 import { FUND_DB_BUCKET } from "@/lib/match/shared";
@@ -161,6 +162,23 @@ export async function archiveMaterial(input: { fileId: string; archived: boolean
     const update = await supabase.from("fdb_intake_files").update({ status: input.archived ? "archived" : "in_work", updated_at: new Date().toISOString() }).eq("id", input.fileId);
     if (update.error) throw new Error(update.error.message);
     if (!input.archived) await scanFile(supabase, input.fileId, email);
+    return {};
+  });
+}
+
+/**
+ * Send to Database, one step at a time: `start` audits afresh and fixes the
+ * plan; each later call stages the next piece, and the last one publishes it
+ * as its own version. The page calls it until the state is "published".
+ */
+export async function sendMaterial(input: { fileId: string; start?: boolean }): Promise<Result<SendProgress>> {
+  return run(input?.fileId, async ({ supabase, email }) => sendStep(supabase, input.fileId, email, !!input.start));
+}
+
+/** Discards what a send staged, before it is published. */
+export async function discardMaterialSend(input: { fileId: string }): Promise<Result<object>> {
+  return run(input?.fileId, async ({ supabase, email }) => {
+    await cancelSend(supabase, input.fileId, email);
     return {};
   });
 }

@@ -66,7 +66,10 @@ export function MaterialsPanel({ files }: { files: FileListItem[] }) {
   }
 
   const archived = files.filter((file) => file.status === "archived");
-  const shown = showArchived ? files : files.filter((file) => file.status !== "archived");
+  // Ready first, then what is being worked on, then what is already in the database.
+  const order: Record<FileStatus, number> = { ready: 0, in_work: 1, new: 2, sent: 3, archived: 4 };
+  const shown = (showArchived ? files : files.filter((file) => file.status !== "archived")).slice().sort((a, b) => order[a.status] - order[b.status]);
+  const ready = files.filter((file) => file.status === "ready").length;
 
   return (
     <>
@@ -103,6 +106,7 @@ export function MaterialsPanel({ files }: { files: FileListItem[] }) {
       <div className="mt-lg flex items-baseline justify-between gap-sm">
         <p className="text-body-sm text-muted">
           {n(shown.length)} material{shown.length === 1 ? "" : "s"}
+          {ready ? ` · ${n(ready)} ready to send to the database` : ""}
         </p>
         {archived.length ? (
           <button type="button" className={buttonClass} onClick={() => setShowArchived(!showArchived)}>

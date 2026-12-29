@@ -13,7 +13,7 @@ import { TABS, columnName } from "./tabs.ts";
 
 export type Found = { id: string; name: string; matchedBy: string; staged: boolean; [key: string]: unknown };
 export type FlowResult = { ok: true; batchId: string; ids: Record<string, string> } | { ok: false; error: string; found?: Found[] };
-type StagedRow = { tab: string; action: "insert" | "update" | "link" | "merge"; mode?: "fill" | "set" | "append"; target_key?: string; values: Record<string, string | null>; note?: string };
+export type StagedRow = { tab: string; action: "insert" | "update" | "link" | "merge"; mode?: "fill" | "set" | "append"; target_key?: string; values: Record<string, string | null>; note?: string };
 
 const clean = (value: unknown) => {
   const text = typeof value === "string" ? value.trim() : value == null ? "" : String(value).trim();
@@ -50,7 +50,7 @@ export function isPartnerTitle(title: string | null): boolean {
   return /\b(general partner|managing partner|founding partner|partner|managing director|co-?founder|founder|gp)\b/i.test(title) && !/\b(assistant|associate to|analyst)\b/i.test(title);
 }
 
-function valuesOf(headers: readonly string[], input: Record<string, string | null | undefined>): Record<string, string | null> {
+export function valuesOf(headers: readonly string[], input: Record<string, string | null | undefined>): Record<string, string | null> {
   const out: Record<string, string | null> = {};
   for (const header of headers) {
     const value = clean(input[header]);
