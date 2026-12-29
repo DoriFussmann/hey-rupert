@@ -831,3 +831,8 @@ The entry above was a misread. CEO: remove the filter; "action is the proof". A 
 ## 2026-12-28 · Materials: the audit ticks the to-dos it finds done (CEO)
 - **Decision (CEO):** when a new version is uploaded, the audit checks the boxes of the to-dos it finds completed and gives a short summary of what the version changed.
 - **Replaces** the 2026-12-27 rule that the tick is only the CEO's. Kept from it: a tick made by hand is never changed by the audit; the audit only takes back ticks it made itself.
+
+## 2026-12-28 · Materials: no contact needed to enter the database (CEO)
+- **Decision (CEO):** the default number of contacts a firm needs is 0. Complete fund data goes in without a contact; the firm can still be matched; the effort of finding a contact is spent only once a firm is matched.
+- **Replaces** the 2026-12-27 default of 1. In line with the 2026-12-18 rule (a firm with no contact goes to the Needs Contacts queue).
+- **Not built, by the same reasoning:** a "find the people" chat task and an email-finder step inside Materials.

@@ -52,7 +52,8 @@ export type Rules = {
   /** Rows already in the database: "fill" their empty fields, or "skip" them. */
   existing: "fill" | "skip";
 };
-export const DEFAULT_RULES: Rules = { minContacts: 1, extraFirm: [], extraContact: [], existing: "fill" };
+/** No contact is needed to go in (CEO, 2026-12-28): a firm can be matched without one and lands in Needs Contacts; contacts are found when a match makes it worth it. */
+export const DEFAULT_RULES: Rules = { minContacts: 0, extraFirm: [], extraContact: [], existing: "fill" };
 
 export function cleanRules(input: unknown): Rules {
   const raw = (input && typeof input === "object" ? input : {}) as Partial<Rules>;
