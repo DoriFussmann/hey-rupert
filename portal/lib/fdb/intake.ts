@@ -775,18 +775,20 @@ export type Delta = {
   from: number;
   pass: { before: number; after: number; total: number };
   cleared: string[];
+  /** No longer found, but only because the file is read differently now (a column lost its field, or the kind changed): not counted as done. */
+  unchecked: string[];
   down: { title: string; before: number; after: number }[];
   up: { title: string; before: number; after: number }[];
   added: { title: string; count: number }[];
   same: number;
 };
 
-export function versionDelta(from: number, before: { key: string; title: string; blocking: boolean; count: number }[], after: Task[], passBefore: number, verdict: Verdict): Delta {
+export function versionDelta(from: number, before: { key: string; title: string; blocking: boolean; count: number }[], after: Task[], passBefore: number, verdict: Verdict, sameReading = true): Delta {
   const now = new Map(after.filter((task) => task.blocking).map((task) => [task.key, task]));
-  const delta: Delta = { from, pass: { before: passBefore, after: verdict.ok, total: verdict.total }, cleared: [], down: [], up: [], added: [], same: 0 };
+  const delta: Delta = { from, pass: { before: passBefore, after: verdict.ok, total: verdict.total }, cleared: [], unchecked: [], down: [], up: [], added: [], same: 0 };
   for (const old of before.filter((task) => task.blocking && task.count > 0)) {
     const task = now.get(old.key);
-    if (!task) delta.cleared.push(old.title);
+    if (!task) (sameReading ? delta.cleared : delta.unchecked).push(old.title);
     else if (task.count < old.count) delta.down.push({ title: task.title, before: old.count, after: task.count });
     else if (task.count > old.count) delta.up.push({ title: task.title, before: old.count, after: task.count });
     else delta.same += 1;
@@ -801,12 +803,21 @@ export function deltaLine(delta: Delta): string {
   const parts = [`Rows passing: ${delta.pass.before} → ${delta.pass.after} of ${delta.pass.total}.`];
   const bits: string[] = [];
   if (delta.cleared.length) bits.push(`${delta.cleared.length} to-do${delta.cleared.length === 1 ? "" : "s"} cleared and ticked`);
+  if (delta.unchecked.length) bits.push(`${delta.unchecked.length} no longer checked (the columns are read differently)`);
   if (delta.down.length) bits.push(`${delta.down.length} smaller`);
   if (delta.up.length) bits.push(`${delta.up.length} larger`);
   if (delta.added.length) bits.push(`${delta.added.length} new`);
   if (delta.same) bits.push(`${delta.same} unchanged`);
   if (bits.length) parts.push(`${bits.join(", ")}.`);
   return parts.join(" ");
+}
+
+/** True when the file is read the same way as before: the same kind, and no field that had a column has lost it. Only then does a to-do that disappears count as done. */
+export function sameReading(before: Mapping | null, kindBefore: IntakeKind | null | undefined, now: Mapping): boolean {
+  const kind = kindOf(now.columns);
+  if (!kind || (kindBefore !== undefined && kindBefore !== kind)) return false;
+  const fields = new Set(Object.values(now.columns).filter(Boolean));
+  return Object.values(before?.columns ?? {}).every((field) => !field || fields.has(field));
 }
 
 export type FileStatus = "new" | "in_work" | "ready" | "sent" | "archived";

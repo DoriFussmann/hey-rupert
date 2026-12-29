@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DEFAULT_RULES, NOTHING_KNOWN, aliasMapping, audit, cleanRules, deltaLine, keysOf, kindOf, headerOverlap, oneTodoMarkdown, readRecords, splitName, tabParts, tidySheet, todoMarkdown, verdictLine, versionDelta, withCheckColumn, withoutRows, type Known, type Mapping } from "./intake.ts";
+import { DEFAULT_RULES, NOTHING_KNOWN, aliasMapping, audit, cleanRules, deltaLine, keysOf, kindOf, headerOverlap, oneTodoMarkdown, readRecords, sameReading, splitName, tabParts, tidySheet, todoMarkdown, verdictLine, versionDelta, withCheckColumn, withoutRows, type Known, type Mapping } from "./intake.ts";
 import { readBook } from "./workbook.ts";
 import ExcelJS from "exceljs";
 import type { Sheet } from "./workbook.ts";
@@ -261,6 +261,14 @@ test("what a new version changed: cleared, smaller, larger, new, unchanged", () 
   assert.deepEqual(delta.added, [{ title: "T value:Type of Firm", count: 3 }]);
   assert.equal(delta.same, 1);
   assert.equal(deltaLine(delta), "Rows passing: 127 → 144 of 219. 1 to-do cleared and ticked, 1 smaller, 1 larger, 1 new, 1 unchanged.");
+  // A to-do that vanishes because its column is no longer read is not "done".
+  const loose = versionDelta(1, before, after, 127, verdict, false);
+  assert.deepEqual([loose.cleared, loose.unchecked], [[], ["Same name"]]);
+  const was: Mapping = { sheet: "s", columns: { Firm: "Firm Name", Email: "Work Email" } };
+  assert.equal(sameReading(was, "contacts", { sheet: "s", columns: { Firm: "Firm Name", Email: "Work Email", Stage: "Stage" } }), true);
+  assert.equal(sameReading(was, "contacts", { sheet: "s", columns: { Firm: "Firm Name", "Mail X": null } }), false);
+  assert.equal(sameReading(was, "contacts", { sheet: "s", columns: { Foo: null } }), false);
+  assert.equal(sameReading(null, undefined, { sheet: "s", columns: { Firm: "Firm Name" } }), true);
 });
 
 test("a missing closed-list field names the database's own values", () => {

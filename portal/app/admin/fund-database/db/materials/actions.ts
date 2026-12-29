@@ -137,7 +137,8 @@ export async function tickMaterialTask(input: { fileId: string; taskId: number; 
     const done = !!input.done;
     const { error } = await supabase
       .from("fdb_intake_tasks")
-      .update({ done, done_at: done ? new Date().toISOString() : null, done_by: done ? email : null })
+      // done_by is kept on an untick: it marks the box as the admin's, so the audit doesn't tick it again.
+      .update({ done, done_at: done ? new Date().toISOString() : null, done_by: email })
       .eq("id", Number(input.taskId))
       .eq("file_id", input.fileId);
     if (error) throw new Error(error.message);

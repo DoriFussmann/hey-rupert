@@ -155,6 +155,11 @@ export function FileView({ file, versions, tasks }: { file: FileRow; versions: V
                   Done: {title}
                 </li>
               ))}
+              {(delta.unchecked ?? []).map((title) => (
+                <li key={`x-${title}`} className="text-warning">
+                  No longer checked (a column is read differently, see Columns): {title}
+                </li>
+              ))}
               {delta.down.map((item) => (
                 <li key={`d-${item.title}`} className="text-heading">
                   Partly done: {item.title} ({n(item.before)} → {n(item.after)} left)

@@ -19,6 +19,7 @@ import {
   kindOf,
   profileOf,
   readRecords,
+  sameReading,
   tabParts,
   versionDelta,
   tidySheet,
@@ -373,8 +374,10 @@ export async function scanFile(
   const at = new Date().toISOString();
   // The first audit of a new version says what it changed; later audits of the same version keep that.
   const fresh = !version.scan && version.n > 1 && !!versions[1]?.scan;
+  // A to-do that disappears is done only if the file is still read the same way.
+  const trusted = sameReading(file.mapping, (version.scan ?? versions[1]?.scan)?.verdict.kind, audited.mapping);
   const delta = fresh
-    ? versionDelta(versions[1].n, tasks.map((task) => ({ key: task.key, title: task.title, blocking: task.blocking, count: task.openCount })), audited.result.tasks, versions[1].scan!.verdict.ok, audited.result.verdict)
+    ? versionDelta(versions[1].n, tasks.map((task) => ({ key: task.key, title: task.title, blocking: task.blocking, count: task.openCount })), audited.result.tasks, versions[1].scan!.verdict.ok, audited.result.verdict, trusted)
     : (version.scan?.delta ?? null);
   const scan: Scan = { profile: audited.profile, verdict: audited.result.verdict, at, ...(delta ? { delta } : {}) };
   const saved = await supabase.from("fdb_intake_versions").update({ scan }).eq("id", version.id);
@@ -408,14 +411,15 @@ export async function scanFile(
     if (update.error) fail(update.error.message);
   }
   // The audit ticks what it finds done, and takes its own tick back if the problem returns. A tick made by hand is never changed.
-  const tick = gone.filter((task) => task.blocking && !task.done).map((task) => task.id);
+  // A box the admin unticked by hand (done_by kept) is left alone.
+  const tick = trusted ? gone.filter((task) => task.blocking && !task.done && !task.doneBy).map((task) => task.id) : [];
   if (tick.length) {
-    const update = await supabase.from("fdb_intake_tasks").update({ done: true, done_at: at, done_by: AUDIT }).in("id", tick);
+    const update = await supabase.from("fdb_intake_tasks").update({ done: true, done_at: at, done_by: AUDIT }).in("id", tick).eq("done", false).is("done_by", null);
     if (update.error) fail(update.error.message);
   }
   const untick = tasks.filter((task) => task.done && task.doneBy === AUDIT && found.some((entry) => entry.key === task.key && entry.count > 0)).map((task) => task.id);
   if (untick.length) {
-    const update = await supabase.from("fdb_intake_tasks").update({ done: false, done_at: null, done_by: null }).in("id", untick);
+    const update = await supabase.from("fdb_intake_tasks").update({ done: false, done_at: null, done_by: null }).in("id", untick).eq("done_by", AUDIT);
     if (update.error) fail(update.error.message);
   }
   const worked = version.n > 1 || tasks.some((task) => task.done);
