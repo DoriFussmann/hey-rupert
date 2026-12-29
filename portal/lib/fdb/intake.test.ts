@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DEFAULT_RULES, NOTHING_KNOWN, aliasMapping, audit, cleanRules, deltaLine, keysOf, kindOf, headerOverlap, oneTodoMarkdown, readRecords, sameReading, splitName, tabParts, tidySheet, todoMarkdown, verdictLine, versionDelta, withCheckColumn, withoutRows, type Known, type Mapping } from "./intake.ts";
+import { DEFAULT_RULES, NOTHING_KNOWN, aliasMapping, audit, cleanRules, deltaLine, keysOf, kindOf, headerOverlap, oneTodoMarkdown, readRecords, referenceLists, referenceMarkdown, sameReading, splitName, tabParts, tidySheet, todoMarkdown, verdictLine, versionDelta, withCheckColumn, withoutRows, type Known, type Mapping } from "./intake.ts";
 import { readBook } from "./workbook.ts";
 import ExcelJS from "exceljs";
 import type { Sheet } from "./workbook.ts";
@@ -274,4 +274,25 @@ test("what a new version changed: cleared, smaller, larger, new, unchanged", () 
 test("a missing closed-list field names the database's own values", () => {
   const { result } = run(sheetOf(FIRM.filter((h) => h !== "Type of Firm"), [acme.filter((_, i) => i !== 2)]), NOTHING_KNOWN, { ...DEFAULT_RULES, minContacts: 0 }, { "Type of Firm": ["Venture Capital Investment Firm", "Individual Angel"] });
   assert.match(result.tasks.find((entry) => entry.key === "missing:Type of Firm")!.how, /Use the database's spellings: Venture Capital Investment Firm, Individual Angel\./);
+});
+
+test("the reference in every to-do download: the database's own values, strays left out", () => {
+  const firm = (type: string, stage: string) => ({ type_of_firm: type, stage, financing: "Equity", geography: "Europe; United Kingdom", hq_country: "United Kingdom", industry_self_declared: "Software", vertical_self_declared: null });
+  const firms = [...Array.from({ length: 7 }, () => firm("Venture Capital Investment Firm", "Seed; Series A")), ...Array.from({ length: 6 }, () => firm("Individual Angel", "Seed")), firm("Angel group", "seed")];
+  const lists = referenceLists(firms);
+  assert.deepEqual(lists["Type of Firm"], ["Venture Capital Investment Firm", "Individual Angel"]);
+  assert.deepEqual(lists.Stage, ["Seed", "Series A"]);
+  assert.deepEqual(lists.Vertical, []);
+  const text = referenceMarkdown("firms", lists, null);
+  assert.match(text, /### Type of Firm\n\n[^\n]+\n\nVenture Capital Investment Firm \| Individual Angel\n/);
+  assert.match(text, /Where the firm INVESTS/);
+  assert.doesNotMatch(text, /Angel group/);
+  assert.doesNotMatch(text, /### Contacts/);
+  assert.match(referenceMarkdown("contacts", lists, null), /### Contacts/);
+  const deals = referenceMarkdown("deals", {}, { sectors: [{ id: "s", label: "Financial Services" }], verticals: [{ id: "v", label: "Fintech", sector: "Financial Services", sectorId: "s", status: "active", aliases: [] }] } as never);
+  assert.match(deals, /Company Sector:\*\* Financial Services/);
+  assert.match(deals, /Company Vertical\*\* \(a new company needs one\): Fintech/);
+  const doc = { title: "T", source: "", version: 1, fileName: "t.xlsx", audited: "now", verdict: "v" };
+  assert.match(todoMarkdown(doc, [], text), /## Reference: The Database's Values/);
+  assert.match(oneTodoMarkdown(doc, { task: { key: "k", title: "K", blocking: true, unit: "rows", count: 1, how: "h" }, done: false, rows: [] }, text), /## Reference/);
 });

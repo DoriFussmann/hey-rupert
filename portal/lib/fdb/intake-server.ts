@@ -18,7 +18,10 @@ import {
   keysOf,
   kindOf,
   profileOf,
+  REFERENCE_FIELDS,
   readRecords,
+  referenceLists,
+  referenceMarkdown,
   sameReading,
   tabParts,
   versionDelta,
@@ -432,6 +435,25 @@ export async function scanFile(
 /** A new version that doesn't look like the material it was uploaded to. */
 export class DifferentFileError extends FdbError {}
 
+/** The reference appended to every to-do download: the database's own values, read at download time. */
+async function referenceFor(supabase: ServiceClient, kind: Verdict["kind"]): Promise<string> {
+  try {
+    if (kind === "deals") return referenceMarkdown(kind, {}, (await supabaseRpc(supabase)("fdb_sector_lists", { p_for: "company" })) as SectorLists);
+    const firms: Record<string, string | null>[] = [];
+    const columns = REFERENCE_FIELDS.map((field) => field.column).join(", ");
+    for (let from = 0; ; from += 1000) {
+      const page = await supabase.from("fdb_firms").select(columns).order("row_order").range(from, from + 999);
+      if (page.error) throw new Error(page.error.message);
+      firms.push(...((page.data ?? []) as unknown as Record<string, string | null>[]));
+      if ((page.data ?? []).length < 1000) break;
+    }
+    return referenceMarkdown(kind, referenceLists(firms), null);
+  } catch {
+    // The to-dos are still worth having without it.
+    return "";
+  }
+}
+
 /** The to-do list of one material as Markdown, from a fresh audit of its latest version: every row, not the first 200. `key`: one to-do only. */
 export async function todoFile(supabase: ServiceClient, fileId: string, key: string | null): Promise<{ text: string; name: string } | null> {
   const loaded = await loadFile(supabase, fileId);
@@ -458,11 +480,12 @@ export async function todoFile(supabase: ServiceClient, fileId: string, key: str
   };
   const safe = (text: string) => text.replace(/[^A-Za-z0-9 ._()-]/g, "").replace(/\s+/g, " ").trim().slice(0, 80);
   const title = safe(loaded.file.title) || "Material";
-  if (key === null) return { text: todoMarkdown(doc, items), name: `${title} - To Do (v${version.n}).md` };
+  const reference = await referenceFor(supabase, audited.result.verdict.kind);
+  if (key === null) return { text: todoMarkdown(doc, items, reference), name: `${title} - To Do (v${version.n}).md` };
   const index = items.filter((item) => item.task.blocking).findIndex((item) => item.task.key === key);
   const item = items.find((entry) => entry.task.key === key);
   if (!item) return null;
-  return { text: oneTodoMarkdown(doc, item), name: `${title} - To Do ${index >= 0 ? `${index + 1} ` : ""}- ${safe(item.task.title) || "To-Do"}.md` };
+  return { text: oneTodoMarkdown(doc, item, reference), name: `${title} - To Do ${index >= 0 ? `${index + 1} ` : ""}- ${safe(item.task.title) || "To-Do"}.md` };
 }
 
 /** Registers an uploaded object as the file's next version (and the file itself when new). */

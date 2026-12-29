@@ -743,13 +743,57 @@ function docHeader(doc: TodoDoc): string[] {
   return [`- Material: ${doc.title}`, `- File: ${doc.fileName} (version ${doc.version})`, ...(doc.source ? [`- Source: ${doc.source}`] : []), `- Audited: ${doc.audited}`, `- ${doc.verdict}`];
 }
 
-/** One to-do of one material, as a file of its own. */
-export function oneTodoMarkdown(doc: TodoDoc, item: TodoItem): string {
-  return [taskMarkdown(item), "", "---", "", ...docHeader(doc), ""].join("\n");
+/** The firm columns whose values the reference lists, with the workbook header and what the field means. */
+export const REFERENCE_FIELDS: { column: string; header: string; means: string }[] = [
+  { column: "type_of_firm", header: "Type of Firm", means: "One value. A corporate venture arm is a Venture Capital Investment Firm." },
+  { column: "stage", header: "Stage", means: "The rounds it invests in, one or more. “Early-stage” with no round named = Pre-Seed; Seed; Series A." },
+  { column: "financing", header: "Financing", means: "What it provides, one or more." },
+  { column: "geography", header: "Geography", means: "Where the firm INVESTS (not where it is based: that is HQ Country), one or more regions or countries. Never “Global”: list North America; Europe; Asia; Middle East; Africa; Latin America." },
+  { column: "hq_country", header: "HQ Country", means: "The one country the firm is based in, by its plain English name." },
+  { column: "industry_self_declared", header: "Industry", means: "Broad sector, one or more. A sector-agnostic fund is Diversified. A firm needs at least one of Industry and Vertical." },
+  { column: "vertical_self_declared", header: "Vertical", means: "Theme, one or more." },
+];
+
+/** The values each reference field uses in the database, most used first. A value on fewer than `min` firms is a stray spelling and is left out. */
+export function referenceLists(firms: Record<string, string | null>[], min = 6): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const { column, header } of REFERENCE_FIELDS) {
+    const counts = new Map<string, number>();
+    for (const firm of firms) for (const value of uniq(String(firm[column] ?? "").split(";").map((part) => part.trim()))) counts.set(value, (counts.get(value) ?? 0) + 1);
+    out[header] = Array.from(counts.entries()).filter(([, count]) => count >= min).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([value]) => value);
+  }
+  return out;
+}
+
+/**
+ * What whoever works on the file needs besides the to-dos: the database's
+ * own values and what each field means, so nothing has to be asked or guessed.
+ */
+export function referenceMarkdown(kind: IntakeKind | null, lists: Record<string, string[]>, sectors: SectorLists | null): string {
+  const lines = ["## Reference: The Database's Values", "", "Use these exact spellings. Several values in one cell are separated by “; ”. If a value can't be found, leave the cell empty: do not guess.", ""];
+  if (kind === "deals") {
+    lines.push("- **Date:** YYYY-MM-DD, YYYY-MM or YYYY (at least the year).", "- **Amount:** a plain number; the currency goes in its own Currency column as an ISO code (USD, EUR, GBP).", "- **Investors:** one cell, names separated by “;”. Use the database's firm names where you know them.");
+    if (sectors?.sectors.length) lines.push(`- **Company Sector:** ${sectors.sectors.map((entry) => entry.label).join(" | ")}`);
+    if (sectors?.verticals.length) lines.push(`- **Company Vertical** (a new company needs one): ${sectors.verticals.filter((entry) => entry.status === "active").map((entry) => entry.label).join(" | ")}`);
+    return lines.join("\n");
+  }
+  for (const { header, means } of REFERENCE_FIELDS) {
+    const values = lists[header] ?? [];
+    // Country lists are long and obvious: the meaning and a few examples are enough.
+    const shown = header === "HQ Country" ? values.slice(0, 12) : values;
+    lines.push(`### ${header}`, "", means, "", shown.length ? `${shown.join(" | ")}${shown.length < values.length ? " | …" : ""}` : "(no list available)", "");
+  }
+  if (kind === "contacts") lines.push("### Contacts", "", "Each person needs First Name, Last Name, Title and their own Work Email (not info@ or a colleague's). One row per person; one record per email.", "");
+  return lines.join("\n");
+}
+
+/** One to-do of one material, as a file of its own. `reference`: the database's values, appended. */
+export function oneTodoMarkdown(doc: TodoDoc, item: TodoItem, reference = ""): string {
+  return [taskMarkdown(item), "", "---", "", ...docHeader(doc), "", ...(reference ? [reference, ""] : [])].join("\n");
 }
 
 /** The material's whole to-do list, in order: required first, then what is only worth knowing. */
-export function todoMarkdown(doc: TodoDoc, items: TodoItem[]): string {
+export function todoMarkdown(doc: TodoDoc, items: TodoItem[], reference = ""): string {
   const required = items.filter((item) => item.task.blocking);
   const optional = items.filter((item) => !item.task.blocking);
   const lines = [`# To Do: ${doc.title}`, "", ...docHeader(doc), ""];
@@ -757,6 +801,7 @@ export function todoMarkdown(doc: TodoDoc, items: TodoItem[]): string {
   else lines.push("Nothing left to do: every row passes.", "");
   required.forEach((item, index) => lines.push(taskMarkdown({ ...item, task: { ...item.task, title: `${index + 1}. ${item.task.title}` } }, "##"), ""));
   if (optional.length) lines.push("## Worth Knowing", "", ...optional.flatMap((item) => [taskMarkdown(item, "###"), ""]));
+  if (reference) lines.push(reference, "");
   return lines.join("\n");
 }
 
