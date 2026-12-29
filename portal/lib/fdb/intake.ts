@@ -743,20 +743,90 @@ function docHeader(doc: TodoDoc): string[] {
   return [`- Material: ${doc.title}`, `- File: ${doc.fileName} (version ${doc.version})`, ...(doc.source ? [`- Source: ${doc.source}`] : []), `- Audited: ${doc.audited}`, `- ${doc.verdict}`];
 }
 
-/** One to-do of one material, as a file of its own. */
-export function oneTodoMarkdown(doc: TodoDoc, item: TodoItem): string {
-  return [taskMarkdown(item), "", "---", "", ...docHeader(doc), ""].join("\n");
+/** The firm columns whose values the reference lists, with the workbook header and what the field means. */
+export const REFERENCE_FIELDS: { column: string; header: string; means: string }[] = [
+  { column: "type_of_firm", header: "Type of Firm", means: "One value. A corporate venture arm is a Venture Capital Investment Firm." },
+  { column: "stage", header: "Stage", means: "The rounds it invests in, one or more. “Early-stage” with no round named = Pre-Seed; Seed; Series A." },
+  { column: "financing", header: "Financing", means: "What it provides, one or more." },
+  { column: "geography", header: "Geography", means: "Where the firm INVESTS (not where it is based: that is HQ Country), one or more regions or countries. Never “Global”: list North America; Europe; Asia; Middle East; Africa; Latin America." },
+  { column: "hq_country", header: "HQ Country", means: "The one country the firm is based in, by its plain English name." },
+  { column: "industry_self_declared", header: "Industry", means: "Broad sector, one or more. A sector-agnostic fund is Diversified. A firm needs at least one of Industry and Vertical." },
+  { column: "vertical_self_declared", header: "Vertical", means: "Theme, one or more." },
+];
+
+/** The values each reference field uses in the database, most used first. A value on fewer than `min` firms is a stray spelling and is left out. */
+export function referenceLists(firms: Record<string, string | null>[], min = 6): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const { column, header } of REFERENCE_FIELDS) {
+    const counts = new Map<string, number>();
+    for (const firm of firms) for (const value of uniq(String(firm[column] ?? "").split(";").map((part) => part.trim()))) counts.set(value, (counts.get(value) ?? 0) + 1);
+    out[header] = Array.from(counts.entries()).filter(([, count]) => count >= min).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([value]) => value);
+  }
+  return out;
+}
+
+/**
+ * What whoever works on the file needs besides the to-dos: the database's
+ * own values and what each field means, so nothing has to be asked or guessed.
+ */
+export function referenceMarkdown(kind: IntakeKind | null, lists: Record<string, string[]>, sectors: SectorLists | null): string {
+  const lines = ["## Reference: The Database's Values", "", "Use these exact spellings. Several values in one cell are separated by “; ”. If a value can't be found, leave the cell empty: do not guess.", ""];
+  if (kind === "deals") {
+    lines.push("- **Date:** YYYY-MM-DD, YYYY-MM or YYYY (at least the year).", "- **Amount:** a plain number; the currency goes in its own Currency column as an ISO code (USD, EUR, GBP).", "- **Investors:** one cell, names separated by “;”. Use the database's firm names where you know them.");
+    if (sectors?.sectors.length) lines.push(`- **Company Sector:** ${sectors.sectors.map((entry) => entry.label).join(" | ")}`);
+    if (sectors?.verticals.length) lines.push(`- **Company Vertical** (a new company needs one): ${sectors.verticals.filter((entry) => entry.status === "active").map((entry) => entry.label).join(" | ")}`);
+    return lines.join("\n");
+  }
+  for (const { header, means } of REFERENCE_FIELDS) {
+    const values = lists[header] ?? [];
+    // Country lists are long and obvious: the meaning and a few examples are enough.
+    const shown = header === "HQ Country" ? values.slice(0, 12) : values;
+    lines.push(`### ${header}`, "", means, "", shown.length ? `${shown.join(" | ")}${shown.length < values.length ? " | …" : ""}` : "(no list available)", "");
+  }
+  if (kind === "contacts") lines.push("### Contacts", "", "Each person needs First Name, Last Name, Title and their own Work Email (not info@ or a colleague's). One row per person; one record per email.", "");
+  return lines.join("\n");
+}
+
+/**
+ * The brief that opens every to-do download: what the attached file is, what
+ * the reader is asked to do and how to hand it back. The files are given to
+ * another chat together with the latest version of the data, with no other
+ * explanation.
+ */
+export function briefMarkdown(doc: TodoDoc, kind: IntakeKind | null, tasks: number, hasReference = true): string {
+  const holds = kind === "deals" ? "funding rounds and their investors" : kind === "contacts" ? "investor firms and the people at them" : "investor firms (funds and investors)";
+  return [
+    "## Brief",
+    "",
+    `You are helping clean a data file for Rupert's Funds Database, a database of ${holds}. The spreadsheet given to you with this note is **version ${doc.version}** of “${doc.title}” (${doc.fileName}). It is being cleaned in steps: the database audits each version and lists what still stops its rows from going in. ${tasks === 0 ? "Nothing is left that stops its rows; what follows is for reference." : tasks === 1 ? "You have been given one of those tasks, below." : "You have been given those tasks, below: do them in order."}`,
+    "",
+    "How to work:",
+    "",
+    "- Do what the task asks and nothing else. Keep every other row, column and value, and the row order, as they are. Remove a row only when a task says to.",
+    "- Keep the header names. Add a column only when a task asks for one, named exactly as the task names it.",
+    `- ${hasReference ? "Use the exact values under Reference at the end. " : ""}When a fact can't be established, leave the cell empty and say so: do not guess.`,
+    "- “Row” in the tables is the row in the spreadsheet (the header is row 1). If the file has a first column “Rupert Check”, it holds the audit's note for each row: use it, leave it as it is.",
+    "- Hand back the whole file as .xlsx (every row, not only the changed ones). Then list: what you changed, with a count per column; the rows you could not fix and why; anything that looked wrong but was outside the task.",
+    "",
+    `Audit of this version: ${doc.verdict}`,
+  ].join("\n");
+}
+
+/** One to-do of one material, as a file of its own. `reference`: the database's values, appended. */
+export function oneTodoMarkdown(doc: TodoDoc, item: TodoItem, reference = "", kind: IntakeKind | null = null): string {
+  return [`# Task for “${doc.title}”, version ${doc.version}`, "", briefMarkdown(doc, kind, 1, !!reference), "", taskMarkdown(item, "##"), "", ...(reference ? [reference, ""] : []), "---", "", ...docHeader(doc), ""].join("\n");
 }
 
 /** The material's whole to-do list, in order: required first, then what is only worth knowing. */
-export function todoMarkdown(doc: TodoDoc, items: TodoItem[]): string {
+export function todoMarkdown(doc: TodoDoc, items: TodoItem[], reference = "", kind: IntakeKind | null = null): string {
   const required = items.filter((item) => item.task.blocking);
   const optional = items.filter((item) => !item.task.blocking);
-  const lines = [`# To Do: ${doc.title}`, "", ...docHeader(doc), ""];
+  const lines = [`# To Do: ${doc.title}`, "", ...docHeader(doc), "", briefMarkdown(doc, kind, required.length, !!reference), ""];
   if (required.length) lines.push("## Checklist", "", ...required.map((item, index) => `${index + 1}. [${item.done ? "x" : " "}] ${item.task.title} (${item.task.count})`), "");
   else lines.push("Nothing left to do: every row passes.", "");
   required.forEach((item, index) => lines.push(taskMarkdown({ ...item, task: { ...item.task, title: `${index + 1}. ${item.task.title}` } }, "##"), ""));
   if (optional.length) lines.push("## Worth Knowing", "", ...optional.flatMap((item) => [taskMarkdown(item, "###"), ""]));
+  if (reference) lines.push(reference, "");
   return lines.join("\n");
 }
 
@@ -781,7 +851,110 @@ export type Delta = {
   up: { title: string; before: number; after: number }[];
   added: { title: string; count: number }[];
   same: number;
+  /** What else differs between the two files, whatever the to-dos asked. */
+  content?: ContentDiff;
 };
+
+export type ContentDiff = {
+  rows: { before: number; after: number };
+  /** Records of the version before that the new one no longer has. */
+  removed: { count: number; sample: string[] };
+  added: number;
+  /** Cells that held a value and now hold another, per field. */
+  changed: { field: string; count: number; sample: string }[];
+  /** Cells that held a value and are now empty, per field. */
+  emptied: { field: string; count: number }[];
+};
+
+/** The ways two rows can be the same record, strongest first: a fix may change one of them (a website added, an email corrected). */
+function recordKeys(rec: Rec, level: "firm" | "person" | "deal"): string[] {
+  const name = lower(rec.values["Firm Name"]);
+  const firm = [clean(rec.values.FirmID) && `id:${clean(rec.values.FirmID)}`, rec.values.Website && domainOf(rec.values.Website) && `d:${domainOf(rec.values.Website)}`, name && `n:${name}`];
+  if (level === "deal") {
+    const round = rec.values["Company Name"] ? `${lower(rec.values["Company Name"])}|${lower(rec.values["Round Type"])}` : "";
+    return [round && rec.values.Date ? `${round}|${lower(rec.values.Date)}` : "", round];
+  }
+  if (level === "firm") return firm.map((key) => key || "");
+  const person = rec.values["Last Name"] ? `${lower(rec.values["First Name"])} ${lower(rec.values["Last Name"])}` : "";
+  return [lower(rec.values["Work Email"]) && `e:${lower(rec.values["Work Email"])}`, person && name ? `p:${person}|${name}` : "", person ? `p:${person}` : ""];
+}
+
+/** One record per firm: the firm's fields from all its rows (a firm's fields may sit on any of them). */
+function firmView(list: Rec[]): Rec[] {
+  const groups = new Map<string, Rec>();
+  for (const rec of list) {
+    const key = lower(rec.values["Firm Name"]) || (rec.values.Website ? domainOf(rec.values.Website) : "") || clean(rec.values.FirmID) || `row:${rec.row}`;
+    const group = groups.get(key) ?? { row: rec.row, values: {} };
+    for (const field of FIRM_FIELDS) if (!group.values[field] && rec.values[field]) group.values[field] = rec.values[field];
+    groups.set(key, group);
+  }
+  return Array.from(groups.values());
+}
+
+/**
+ * Compares two versions record by record in the columns the database reads:
+ * records gone or new, values replaced, values emptied. Filling an empty cell
+ * is the work itself and is not listed. Records are paired in passes (firms
+ * by FirmID, then website, then name; people by email, then name; rounds by
+ * company, type and date, then company and type), so a fix to one of those
+ * doesn't make a record look gone. When either version has no people, the
+ * firms are compared.
+ */
+export function contentDiff(before: Rec[], after: Rec[], kind: IntakeKind | null): ContentDiff {
+  const live = (list: Rec[]) => list.filter((rec) => !rec.blank && Object.keys(rec.values).length > 0);
+  const hasPeople = (list: Rec[]) => list.some((rec) => rec.values["Work Email"] || rec.values["Last Name"]);
+  const level = kind === "deals" ? "deal" : hasPeople(before) && hasPeople(after) ? "person" : "firm";
+  const was = level === "firm" ? firmView(live(before)) : live(before);
+  const now = level === "firm" ? firmView(live(after)) : live(after);
+  const label = (rec: Rec) => (level === "deal" ? [rec.values["Company Name"], rec.values["Round Type"]].filter(Boolean).join(" · ") : level === "person" ? `${personLabel(rec)} · ${firmLabel(rec)}` : firmLabel(rec));
+  const pairs: [Rec, Rec][] = [];
+  let left = was;
+  let right = now;
+  for (let pass = 0; pass < 3; pass += 1) {
+    const open = new Map<string, Rec>();
+    for (const rec of right) {
+      const key = recordKeys(rec, level)[pass];
+      if (key && !open.has(key)) open.set(key, rec);
+    }
+    const taken = new Set<Rec>();
+    const rest: Rec[] = [];
+    for (const rec of left) {
+      const key = recordKeys(rec, level)[pass];
+      const match = key ? open.get(key) : undefined;
+      if (match && !taken.has(match)) {
+        taken.add(match);
+        pairs.push([rec, match]);
+      } else rest.push(rec);
+    }
+    left = rest;
+    right = right.filter((rec) => !taken.has(rec));
+  }
+  const changed = new Map<string, { count: number; sample: string }>();
+  const emptied = new Map<string, number>();
+  for (const [old, rec] of pairs) {
+    for (const [field, value] of Object.entries(old.values)) {
+      const next = rec.values[field] ?? "";
+      if (!next) emptied.set(field, (emptied.get(field) ?? 0) + 1);
+      else if (next !== value) {
+        const entry = changed.get(field) ?? { count: 0, sample: `${label(old)}: “${value.slice(0, 60)}” → “${next.slice(0, 60)}”` };
+        entry.count += 1;
+        changed.set(field, entry);
+      }
+    }
+  }
+  return {
+    rows: { before: live(before).length, after: live(after).length },
+    removed: { count: left.length, sample: left.slice(0, 8).map(label) },
+    added: right.length,
+    changed: Array.from(changed.entries()).map(([field, entry]) => ({ field, ...entry })).sort((a, b) => b.count - a.count),
+    emptied: Array.from(emptied.entries()).map(([field, count]) => ({ field, count })).sort((a, b) => b.count - a.count),
+  };
+}
+
+/** True when the diff holds something a person should look at. */
+export function contentWorthALook(diff: ContentDiff | undefined): boolean {
+  return !!diff && (diff.removed.count > 0 || diff.changed.length > 0 || diff.emptied.length > 0);
+}
 
 export function versionDelta(from: number, before: { key: string; title: string; blocking: boolean; count: number }[], after: Task[], passBefore: number, verdict: Verdict, sameReading = true): Delta {
   const now = new Map(after.filter((task) => task.blocking).map((task) => [task.key, task]));
@@ -809,6 +982,16 @@ export function deltaLine(delta: Delta): string {
   if (delta.added.length) bits.push(`${delta.added.length} new`);
   if (delta.same) bits.push(`${delta.same} unchanged`);
   if (bits.length) parts.push(`${bits.join(", ")}.`);
+  const content = delta.content;
+  if (content && contentWorthALook(content)) {
+    const also: string[] = [];
+    if (content.removed.count) also.push(`${content.removed.count} record${content.removed.count === 1 ? "" : "s"} gone`);
+    const replaced = content.changed.reduce((sum, entry) => sum + entry.count, 0);
+    if (replaced) also.push(`${replaced} existing value${replaced === 1 ? "" : "s"} replaced`);
+    const blank = content.emptied.reduce((sum, entry) => sum + entry.count, 0);
+    if (blank) also.push(`${blank} emptied`);
+    parts.push(`Also changed in the file: ${also.join(", ")} (see What This Version Changed).`);
+  }
   return parts.join(" ");
 }
 

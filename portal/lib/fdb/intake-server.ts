@@ -10,6 +10,7 @@ import {
   aliasMapping,
   audit,
   cleanRules,
+  contentDiff,
   MAX_TABS,
   headerOverlap,
   oneTodoMarkdown,
@@ -18,7 +19,10 @@ import {
   keysOf,
   kindOf,
   profileOf,
+  REFERENCE_FIELDS,
   readRecords,
+  referenceLists,
+  referenceMarkdown,
   sameReading,
   tabParts,
   versionDelta,
@@ -31,6 +35,7 @@ import {
   type Known,
   type Mapping,
   type Profile,
+  type Rec,
   type Rules,
   type Task,
   type TodoItem,
@@ -319,7 +324,7 @@ export async function auditVersion(
   version: Pick<VersionRow, "path" | "fileName">,
   mappingOverride?: Mapping,
   rowsKept?: number,
-): Promise<{ book: Book; sheet: Sheet; mapping: Mapping; profile: Profile; result: Audit }> {
+): Promise<{ book: Book; sheet: Sheet; mapping: Mapping; profile: Profile; result: Audit; records: Rec[] }> {
   const book = await readStored(supabase, version);
   const picked = pickSheet(book, (mappingOverride ?? file.mapping)?.sheet);
   if (!picked) throw new FdbError("The file has no rows to read (a header row and at least one row are needed).");
@@ -334,7 +339,7 @@ export async function auditVersion(
   ]);
   const result = audit(records, mapping, known, file.rules, lists, sectors, rowsKept);
   const others = sheetNames(book).filter((entry) => entry.name !== picked.name);
-  return { book, sheet: picked.sheet, mapping, profile: profileOf(picked.name, picked.sheet, mapping, others), result };
+  return { book, sheet: picked.sheet, mapping, profile: profileOf(picked.name, picked.sheet, mapping, others), result, records };
 }
 
 /**
@@ -379,6 +384,16 @@ export async function scanFile(
   const delta = fresh
     ? versionDelta(versions[1].n, tasks.map((task) => ({ key: task.key, title: task.title, blocking: task.blocking, count: task.openCount })), audited.result.tasks, versions[1].scan!.verdict.ok, audited.result.verdict, trusted)
     : (version.scan?.delta ?? null);
+  // And what else differs from the file before it, whatever the to-dos asked: rows gone, values replaced or emptied.
+  if (fresh && delta) {
+    try {
+      const earlierBook = await readStored(supabase, versions[1]);
+      const earlierSheet = pickSheet(earlierBook, file.mapping?.sheet);
+      if (earlierSheet) delta.content = contentDiff(readRecords(earlierSheet.sheet, mappingFor(earlierSheet.name, earlierSheet.sheet, file.mapping)), audited.records, audited.result.verdict.kind);
+    } catch {
+      // The comparison is extra: the audit stands without it.
+    }
+  }
   const scan: Scan = { profile: audited.profile, verdict: audited.result.verdict, at, ...(delta ? { delta } : {}) };
   const saved = await supabase.from("fdb_intake_versions").update({ scan }).eq("id", version.id);
   if (saved.error) fail(saved.error.message);
@@ -432,6 +447,25 @@ export async function scanFile(
 /** A new version that doesn't look like the material it was uploaded to. */
 export class DifferentFileError extends FdbError {}
 
+/** The reference appended to every to-do download: the database's own values, read at download time. */
+async function referenceFor(supabase: ServiceClient, kind: Verdict["kind"]): Promise<string> {
+  try {
+    if (kind === "deals") return referenceMarkdown(kind, {}, (await supabaseRpc(supabase)("fdb_sector_lists", { p_for: "company" })) as SectorLists);
+    const firms: Record<string, string | null>[] = [];
+    const columns = REFERENCE_FIELDS.map((field) => field.column).join(", ");
+    for (let from = 0; ; from += 1000) {
+      const page = await supabase.from("fdb_firms").select(columns).order("row_order").range(from, from + 999);
+      if (page.error) throw new Error(page.error.message);
+      firms.push(...((page.data ?? []) as unknown as Record<string, string | null>[]));
+      if ((page.data ?? []).length < 1000) break;
+    }
+    return referenceMarkdown(kind, referenceLists(firms), null);
+  } catch {
+    // The to-dos are still worth having without it.
+    return "";
+  }
+}
+
 /** The to-do list of one material as Markdown, from a fresh audit of its latest version: every row, not the first 200. `key`: one to-do only. */
 export async function todoFile(supabase: ServiceClient, fileId: string, key: string | null): Promise<{ text: string; name: string } | null> {
   const loaded = await loadFile(supabase, fileId);
@@ -458,11 +492,12 @@ export async function todoFile(supabase: ServiceClient, fileId: string, key: str
   };
   const safe = (text: string) => text.replace(/[^A-Za-z0-9 ._()-]/g, "").replace(/\s+/g, " ").trim().slice(0, 80);
   const title = safe(loaded.file.title) || "Material";
-  if (key === null) return { text: todoMarkdown(doc, items), name: `${title} - To Do (v${version.n}).md` };
+  const reference = await referenceFor(supabase, audited.result.verdict.kind);
+  if (key === null) return { text: todoMarkdown(doc, items, reference, audited.result.verdict.kind), name: `${title} - To Do (v${version.n}).md` };
   const index = items.filter((item) => item.task.blocking).findIndex((item) => item.task.key === key);
   const item = items.find((entry) => entry.task.key === key);
   if (!item) return null;
-  return { text: oneTodoMarkdown(doc, item), name: `${title} - To Do ${index >= 0 ? `${index + 1} ` : ""}- ${safe(item.task.title) || "To-Do"}.md` };
+  return { text: oneTodoMarkdown(doc, item, reference, audited.result.verdict.kind), name: `${title} - To Do ${index >= 0 ? `${index + 1} ` : ""}- ${safe(item.task.title) || "To-Do"}.md` };
 }
 
 /** Registers an uploaded object as the file's next version (and the file itself when new). */
