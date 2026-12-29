@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DEFAULT_RULES, NOTHING_KNOWN, aliasMapping, audit, cleanRules, deltaLine, keysOf, kindOf, headerOverlap, oneTodoMarkdown, readRecords, referenceLists, referenceMarkdown, sameReading, splitName, tabParts, tidySheet, todoMarkdown, verdictLine, versionDelta, withCheckColumn, withoutRows, type Known, type Mapping } from "./intake.ts";
+import { DEFAULT_RULES, NOTHING_KNOWN, aliasMapping, audit, cleanRules, contentDiff, contentWorthALook, deltaLine, keysOf, kindOf, headerOverlap, oneTodoMarkdown, readRecords, referenceLists, referenceMarkdown, sameReading, splitName, tabParts, tidySheet, todoMarkdown, verdictLine, versionDelta, withCheckColumn, withoutRows, type Known, type Mapping } from "./intake.ts";
 import { readBook } from "./workbook.ts";
 import ExcelJS from "exceljs";
 import type { Sheet } from "./workbook.ts";
@@ -219,12 +219,17 @@ test("to-dos as Markdown: one file per to-do, or the whole list in order", () =>
   const stage = { task: { key: "missing:Stage", title: "Stage missing on new firms", blocking: true, unit: "firms" as const, count: 2, how: "Fill it." }, done: true, rows: [{ row: 3, label: "A | B Capital", note: "Stage\nmissing." }] };
   const extra = { task: { key: "enrich", title: "Enrichment: fields worth adding", blocking: false, unit: "columns" as const, count: 1, how: "Optional." }, done: false, rows: [] };
   const one = oneTodoMarkdown(doc, stage);
-  assert.ok(one.startsWith("# Stage missing on new firms\n"));
+  assert.ok(one.startsWith("# Task for “VCs List”, version 2\n\n## Brief\n"));
+  assert.match(one, /\n## Stage missing on new firms\n/);
+  assert.match(one, /is \*\*version 2\*\* of “VCs List” \(vcs\.xlsx\)/);
+  assert.match(one, /You have been given one of those tasks/);
   assert.match(one, /ticked as done; the audit still finds 2 firms/);
   assert.match(one, /\| 3 \| A \\\| B Capital \| Stage missing\. \|/);
   assert.match(one, /- Material: VCs List\n- File: vcs\.xlsx \(version 2\)\n- Source: OpenVC/);
   const all = todoMarkdown(doc, [stage, extra]);
   assert.ok(all.startsWith("# To Do: VCs List\n"));
+  assert.match(all, /## Brief\n\nYou are helping clean a data file/);
+  assert.match(todoMarkdown(doc, [stage, { ...stage, task: { ...stage.task, key: "k2" } }]), /do them in order/);
   assert.match(all, /## Checklist\n\n1\. \[x\] Stage missing on new firms \(2\)/);
   assert.match(all, /## 1\. Stage missing on new firms/);
   assert.match(all, /## Worth Knowing\n\n### Enrichment/);
@@ -295,4 +300,24 @@ test("the reference in every to-do download: the database's own values, strays l
   const doc = { title: "T", source: "", version: 1, fileName: "t.xlsx", audited: "now", verdict: "v" };
   assert.match(todoMarkdown(doc, [], text), /## Reference: The Database's Values/);
   assert.match(oneTodoMarkdown(doc, { task: { key: "k", title: "K", blocking: true, unit: "rows", count: 1, how: "h" }, done: false, rows: [] }, text), /## Reference/);
+});
+
+test("what else a version changed: records gone, values replaced or emptied; filling blanks is not listed", () => {
+  const header = [...FIRM, "Notes"];
+  const before = sheetOf(header, [[...acme, "keep"], ["Beta", "beta.vc", null, "Seed", null, null, null, null, "note"], ["Gone Fund", "gone.vc", null, null, null, null, null, null, null]]);
+  const after = sheetOf(header, [["Acme Ventures", "acme.vc", acme[2], "Series B", ...acme.slice(4), null], ["Beta", "beta.vc", "Individual Angel", "Seed", "Equity", null, null, null, "note"], ["New Fund", "new.vc", null, null, null, null, null, null, null]]);
+  const recs = (sheet: Sheet) => readRecords(sheet, { sheet: "s", columns: aliasMapping(sheet.header) });
+  const diff = contentDiff(recs(before), recs(after), "firms");
+  assert.deepEqual(diff.rows, { before: 3, after: 3 });
+  assert.deepEqual(diff.removed, { count: 1, sample: ["Gone Fund"] });
+  assert.equal(diff.added, 1);
+  assert.deepEqual(diff.changed, [{ field: "Stage", count: 1, sample: "Acme Ventures: “Seed” → “Series B”" }]);
+  assert.deepEqual(diff.emptied, [{ field: "Notes", count: 1 }]);
+  assert.equal(contentWorthALook(diff), true);
+  assert.equal(contentWorthALook(contentDiff(recs(before), recs(before), "firms")), false);
+  const people = sheetOf(["Firm Name", ...PERSON], [["Acme", "Jo", "Bloggs", "GP", "jo@acme.vc"], ["Acme", "Al", "Ko", "GP", "al@acme.vc"]]);
+  const fewer = sheetOf(["Firm Name", ...PERSON], [["Acme", "Jo", "Bloggs", "Partner", "jo@acme.vc"]]);
+  const contacts = contentDiff(recs(people), recs(fewer), "contacts");
+  assert.deepEqual(contacts.removed, { count: 1, sample: ["Al Ko · Acme"] });
+  assert.equal(contacts.changed[0].field, "Title");
 });

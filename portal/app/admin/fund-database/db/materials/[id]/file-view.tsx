@@ -6,7 +6,7 @@ import { archiveMaterial, auditMaterial, removeMaterialRows, saveMaterialMapping
 import { StatusPill, day } from "@/app/admin/fund-database/db/materials/materials-panel";
 import { uploadMaterial } from "@/app/admin/fund-database/db/materials/upload";
 import { Section, buttonClass, card, inputClass, n, primaryClass, td, th } from "@/app/admin/fund-database/db/ui";
-import { ALL_FIELDS, CONTACT_ENRICH, FIRM_ENRICH, verdictLine, type Rules } from "@/lib/fdb/intake";
+import { ALL_FIELDS, CONTACT_ENRICH, FIRM_ENRICH, contentWorthALook, verdictLine, type Rules } from "@/lib/fdb/intake";
 import type { FileRow, TaskRow, VersionRow } from "@/lib/fdb/intake-server";
 
 // One material. The page shows what the last scan stored; every button that
@@ -179,6 +179,32 @@ export function FileView({ file, versions, tasks }: { file: FileRow; versions: V
             </ul>
             {delta.up.length || delta.added.length ? (
               <p className="mt-sm max-w-prose text-muted">A to-do can grow or appear after a fix: a firm that was stopped at an earlier step (for example, the same name as a firm in the database) is now checked for everything a new firm needs.</p>
+            ) : null}
+            {delta.content && contentWorthALook(delta.content) ? (
+              <div className="mt-md border-t border-border pt-md">
+                <p className="font-medium text-heading">Also Changed in the File</p>
+                <p className="mt-xs max-w-prose text-muted">
+                  Compared record by record with version {delta.from}, in the columns the database reads, whatever the to-dos asked. Check these were meant. Rows: {n(delta.content.rows.before)} → {n(delta.content.rows.after)}.
+                </p>
+                <ul className="mt-sm space-y-xs">
+                  {delta.content.removed.count ? (
+                    <li className="text-warning">
+                      {n(delta.content.removed.count)} record{delta.content.removed.count === 1 ? "" : "s"} no longer in the file: {delta.content.removed.sample.join(", ")}
+                      {delta.content.removed.count > delta.content.removed.sample.length ? ", …" : ""}
+                    </li>
+                  ) : null}
+                  {delta.content.changed.map((entry) => (
+                    <li key={`v-${entry.field}`} className="text-warning">
+                      {entry.field}: {n(entry.count)} existing value{entry.count === 1 ? "" : "s"} replaced (e.g. {entry.sample})
+                    </li>
+                  ))}
+                  {delta.content.emptied.map((entry) => (
+                    <li key={`e-${entry.field}`} className="text-warning">
+                      {entry.field}: {n(entry.count)} value{entry.count === 1 ? "" : "s"} emptied
+                    </li>
+                  ))}
+                </ul>
+              </div>
             ) : null}
           </div>
         </Section>

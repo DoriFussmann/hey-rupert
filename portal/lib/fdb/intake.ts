@@ -787,16 +787,41 @@ export function referenceMarkdown(kind: IntakeKind | null, lists: Record<string,
   return lines.join("\n");
 }
 
+/**
+ * The brief that opens every to-do download: what the attached file is, what
+ * the reader is asked to do and how to hand it back. The files are given to
+ * another chat together with the latest version of the data, with no other
+ * explanation.
+ */
+export function briefMarkdown(doc: TodoDoc, kind: IntakeKind | null, tasks: number): string {
+  const holds = kind === "deals" ? "funding rounds and their investors" : kind === "contacts" ? "investor firms and the people at them" : "investor firms (funds and investors)";
+  return [
+    "## Brief",
+    "",
+    `You are helping clean a data file for Rupert's Funds Database, a database of ${holds}. The spreadsheet given to you with this note is **version ${doc.version}** of “${doc.title}” (${doc.fileName}). It is being cleaned in steps: the database audits each version and lists what still stops its rows from going in. ${tasks === 1 ? "You have been given one of those tasks, below." : "You have been given those tasks, below: do them in order."}`,
+    "",
+    "How to work:",
+    "",
+    "- Do what the task asks and nothing else. Keep every other row, column and value, and the row order, as they are. Remove a row only when a task says to.",
+    "- Keep the header names. Add a column only when a task asks for one, named exactly as the task names it.",
+    "- Use the exact values under Reference at the end. When a fact can't be established, leave the cell empty and say so: do not guess.",
+    "- “Row” in the tables is the row in the spreadsheet (the header is row 1). If the file has a first column “Rupert Check”, it holds the audit's note for each row: use it, leave it as it is.",
+    "- Hand back the whole file as .xlsx (every row, not only the changed ones). Then list: what you changed, with a count per column; the rows you could not fix and why; anything that looked wrong but was outside the task.",
+    "",
+    `Audit of this version: ${doc.verdict}`,
+  ].join("\n");
+}
+
 /** One to-do of one material, as a file of its own. `reference`: the database's values, appended. */
-export function oneTodoMarkdown(doc: TodoDoc, item: TodoItem, reference = ""): string {
-  return [taskMarkdown(item), "", "---", "", ...docHeader(doc), "", ...(reference ? [reference, ""] : [])].join("\n");
+export function oneTodoMarkdown(doc: TodoDoc, item: TodoItem, reference = "", kind: IntakeKind | null = null): string {
+  return [`# Task for “${doc.title}”, version ${doc.version}`, "", briefMarkdown(doc, kind, 1), "", taskMarkdown(item, "##"), "", ...(reference ? [reference, ""] : []), "---", "", ...docHeader(doc), ""].join("\n");
 }
 
 /** The material's whole to-do list, in order: required first, then what is only worth knowing. */
-export function todoMarkdown(doc: TodoDoc, items: TodoItem[], reference = ""): string {
+export function todoMarkdown(doc: TodoDoc, items: TodoItem[], reference = "", kind: IntakeKind | null = null): string {
   const required = items.filter((item) => item.task.blocking);
   const optional = items.filter((item) => !item.task.blocking);
-  const lines = [`# To Do: ${doc.title}`, "", ...docHeader(doc), ""];
+  const lines = [`# To Do: ${doc.title}`, "", ...docHeader(doc), "", briefMarkdown(doc, kind, required.length), ""];
   if (required.length) lines.push("## Checklist", "", ...required.map((item, index) => `${index + 1}. [${item.done ? "x" : " "}] ${item.task.title} (${item.task.count})`), "");
   else lines.push("Nothing left to do: every row passes.", "");
   required.forEach((item, index) => lines.push(taskMarkdown({ ...item, task: { ...item.task, title: `${index + 1}. ${item.task.title}` } }, "##"), ""));
@@ -826,7 +851,79 @@ export type Delta = {
   up: { title: string; before: number; after: number }[];
   added: { title: string; count: number }[];
   same: number;
+  /** What else differs between the two files, whatever the to-dos asked. */
+  content?: ContentDiff;
 };
+
+export type ContentDiff = {
+  rows: { before: number; after: number };
+  /** Records of the version before that the new one no longer has. */
+  removed: { count: number; sample: string[] };
+  added: number;
+  /** Cells that held a value and now hold another, per field. */
+  changed: { field: string; count: number; sample: string }[];
+  /** Cells that held a value and are now empty, per field. */
+  emptied: { field: string; count: number }[];
+};
+
+function recordKey(rec: Rec, kind: IntakeKind | null): string {
+  const firm = clean(rec.values.FirmID) || (rec.values.Website ? domainOf(rec.values.Website) : "") || lower(rec.values["Firm Name"]);
+  if (kind === "deals") return rec.values["Company Name"] ? `${lower(rec.values["Company Name"])}|${lower(rec.values["Round Type"])}|${lower(rec.values.Date)}` : "";
+  if (kind === "contacts") {
+    const person = lower(rec.values["Work Email"]) || (rec.values["Last Name"] ? `${lower(rec.values["First Name"])} ${lower(rec.values["Last Name"])}` : "");
+    return person ? `${person}|${firm}` : firm;
+  }
+  return firm;
+}
+
+/**
+ * Compares two versions record by record (firms by FirmID, website or name;
+ * people by email; rounds by company, type and date) in the columns the
+ * database reads: records gone or new, values replaced, values emptied.
+ * Filling an empty cell is the work itself and is not listed.
+ */
+export function contentDiff(before: Rec[], after: Rec[], kind: IntakeKind | null): ContentDiff {
+  const live = (list: Rec[]) => list.filter((rec) => !rec.blank);
+  const index = (list: Rec[]) => {
+    const map = new Map<string, Rec>();
+    for (const rec of list) {
+      const key = recordKey(rec, kind);
+      if (key && !map.has(key)) map.set(key, rec);
+    }
+    return map;
+  };
+  const was = index(live(before));
+  const now = index(live(after));
+  const label = (rec: Rec) => (kind === "deals" ? [rec.values["Company Name"], rec.values["Round Type"]].filter(Boolean).join(" · ") : kind === "contacts" ? `${personLabel(rec)} · ${firmLabel(rec)}` : firmLabel(rec));
+  const removed = Array.from(was.entries()).filter(([key]) => !now.has(key)).map(([, rec]) => label(rec));
+  const changed = new Map<string, { count: number; sample: string }>();
+  const emptied = new Map<string, number>();
+  for (const [key, old] of Array.from(was.entries())) {
+    const rec = now.get(key);
+    if (!rec) continue;
+    for (const [field, value] of Object.entries(old.values)) {
+      const next = rec.values[field] ?? "";
+      if (!next) emptied.set(field, (emptied.get(field) ?? 0) + 1);
+      else if (next !== value) {
+        const entry = changed.get(field) ?? { count: 0, sample: `${label(old)}: “${value.slice(0, 60)}” → “${next.slice(0, 60)}”` };
+        entry.count += 1;
+        changed.set(field, entry);
+      }
+    }
+  }
+  return {
+    rows: { before: live(before).length, after: live(after).length },
+    removed: { count: removed.length, sample: removed.slice(0, 8) },
+    added: Array.from(now.keys()).filter((key) => !was.has(key)).length,
+    changed: Array.from(changed.entries()).map(([field, entry]) => ({ field, ...entry })).sort((a, b) => b.count - a.count),
+    emptied: Array.from(emptied.entries()).map(([field, count]) => ({ field, count })).sort((a, b) => b.count - a.count),
+  };
+}
+
+/** True when the diff holds something a person should look at. */
+export function contentWorthALook(diff: ContentDiff | undefined): boolean {
+  return !!diff && (diff.removed.count > 0 || diff.changed.length > 0 || diff.emptied.length > 0);
+}
 
 export function versionDelta(from: number, before: { key: string; title: string; blocking: boolean; count: number }[], after: Task[], passBefore: number, verdict: Verdict, sameReading = true): Delta {
   const now = new Map(after.filter((task) => task.blocking).map((task) => [task.key, task]));
@@ -854,6 +951,16 @@ export function deltaLine(delta: Delta): string {
   if (delta.added.length) bits.push(`${delta.added.length} new`);
   if (delta.same) bits.push(`${delta.same} unchanged`);
   if (bits.length) parts.push(`${bits.join(", ")}.`);
+  const content = delta.content;
+  if (content && contentWorthALook(content)) {
+    const also: string[] = [];
+    if (content.removed.count) also.push(`${content.removed.count} record${content.removed.count === 1 ? "" : "s"} gone`);
+    const replaced = content.changed.reduce((sum, entry) => sum + entry.count, 0);
+    if (replaced) also.push(`${replaced} existing value${replaced === 1 ? "" : "s"} replaced`);
+    const blank = content.emptied.reduce((sum, entry) => sum + entry.count, 0);
+    if (blank) also.push(`${blank} emptied`);
+    parts.push(`Also changed in the file: ${also.join(", ")} (see What This Version Changed).`);
+  }
   return parts.join(" ");
 }
 
