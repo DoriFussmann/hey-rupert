@@ -31,6 +31,9 @@ export function FileView({ file, versions, tasks }: { file: FileRow; versions: V
   const [notice, setNotice] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [versionNote, setVersionNote] = useState("");
+  // To-dos picked for one combined download (not the done ticks).
+  const [picked, setPicked] = useState<string[]>([]);
+  const pick = (key: string) => setPicked((list) => (list.includes(key) ? list.filter((entry) => entry !== key) : [...list, key]));
   const latest = versions[0] ?? null;
   const scan = latest?.scan ?? null;
   const verdict = scan?.verdict ?? null;
@@ -269,15 +272,20 @@ export function FileView({ file, versions, tasks }: { file: FileRow; versions: V
               <a className={buttonClass} href={`/admin/fund-database/db/materials/todo?file=${file.id}`}>
                 2. All To-Dos as .md
               </a>
+              {picked.length ? (
+                <a className={primaryClass} href={`/admin/fund-database/db/materials/todo?file=${file.id}${picked.map((key) => `&task=${encodeURIComponent(key)}`).join("")}`}>
+                  or the {picked.length} Picked as One .md
+                </a>
+              ) : null}
             </span>
           ) : undefined
         }
-        note={`For ${file.title}, version ${latest?.n ?? 1}, and for no other file. What stands between it and the database, in the order to do it. With every new version the audit ticks what it finds done and updates each count; you can also tick a box yourself. Click a to-do's title for its rows and how to fix it.`}
+        note={`For ${file.title}, version ${latest?.n ?? 1}, and for no other file. What stands between it and the database, in the order to do it. With every new version the audit ticks what it finds done and updates each count; you can also tick a box yourself. Click a to-do's title for its rows and how to fix it. To hand a chat only some of them, tick Pick on those and download them as one file.`}
       >
         {blocking.length ? (
           <ul className={`${card} divide-y divide-border`}>
             {blocking.map((task) => (
-              <TaskItem key={task.id} task={task} fileId={file.id} open={open === task.key} onToggle={() => setOpen(open === task.key ? null : task.key)} busy={!!busy || locked} act={act} />
+              <TaskItem key={task.id} task={task} fileId={file.id} open={open === task.key} onToggle={() => setOpen(open === task.key ? null : task.key)} busy={!!busy || locked} act={act} picked={picked.includes(task.key)} onPick={() => pick(task.key)} />
             ))}
           </ul>
         ) : (
@@ -289,7 +297,7 @@ export function FileView({ file, versions, tasks }: { file: FileRow; versions: V
             <h3 className="mb-sm mt-lg text-body-sm font-medium text-heading">Worth Knowing (Nothing Here Stops the File)</h3>
             <ul className={`${card} divide-y divide-border`}>
               {optional.map((task) => (
-                <TaskItem key={task.id} task={task} fileId={file.id} open={open === task.key} onToggle={() => setOpen(open === task.key ? null : task.key)} busy={!!busy || locked} act={act} />
+                <TaskItem key={task.id} task={task} fileId={file.id} open={open === task.key} onToggle={() => setOpen(open === task.key ? null : task.key)} busy={!!busy || locked} act={act} picked={picked.includes(task.key)} onPick={() => pick(task.key)} />
               ))}
             </ul>
           </>
@@ -337,7 +345,7 @@ export function FileView({ file, versions, tasks }: { file: FileRow; versions: V
 
 type Act = <T extends { ok: boolean; error?: string }>(label: string, work: () => Promise<T>, done?: (result: Extract<T, { ok: true }>) => string | null) => Promise<void>;
 
-function TaskItem({ task, fileId, open, onToggle, busy, act }: { task: TaskRow; fileId: string; open: boolean; onToggle: () => void; busy: boolean; act: Act }) {
+function TaskItem({ task, fileId, open, onToggle, busy, act, picked, onPick }: { task: TaskRow; fileId: string; open: boolean; onToggle: () => void; busy: boolean; act: Act; picked: boolean; onPick: () => void }) {
   const stillOpen = task.openCount > 0;
   return (
     <li className="p-md">
@@ -363,6 +371,12 @@ function TaskItem({ task, fileId, open, onToggle, busy, act }: { task: TaskRow; 
             {task.done && !stillOpen && task.doneBy === "audit" ? " · ticked by the audit" : ""}
           </p>
         </div>
+        {stillOpen ? (
+          <label className="flex items-center gap-xs whitespace-nowrap text-body-sm text-muted">
+            <input type="checkbox" checked={picked} onChange={onPick} aria-label={`Pick for a combined download: ${task.title}`} />
+            Pick
+          </label>
+        ) : null}
         <a className={`${buttonClass} whitespace-nowrap`} href={`/admin/fund-database/db/materials/todo?file=${fileId}&task=${encodeURIComponent(task.key)}`} aria-label={`Download as .md: ${task.title}`}>
           Download .md
         </a>

@@ -467,7 +467,8 @@ async function referenceFor(supabase: ServiceClient, kind: Verdict["kind"]): Pro
 }
 
 /** The to-do list of one material as Markdown, from a fresh audit of its latest version: every row, not the first 200. `key`: one to-do only. */
-export async function todoFile(supabase: ServiceClient, fileId: string, key: string | null): Promise<{ text: string; name: string } | null> {
+export async function todoFile(supabase: ServiceClient, fileId: string, keys: string[] | null): Promise<{ text: string; name: string } | null> {
+  const key = keys?.length === 1 ? keys[0] : null;
   const loaded = await loadFile(supabase, fileId);
   const version = loaded?.versions[0];
   if (!loaded || !version) return null;
@@ -493,6 +494,14 @@ export async function todoFile(supabase: ServiceClient, fileId: string, key: str
   const safe = (text: string) => text.replace(/[^A-Za-z0-9 ._()-]/g, "").replace(/\s+/g, " ").trim().slice(0, 80);
   const title = safe(loaded.file.title) || "Material";
   const reference = await referenceFor(supabase, audited.result.verdict.kind);
+  const openTotal = items.filter((entry) => entry.task.blocking && entry.task.count > 0).length;
+  // Several chosen to-dos: one file holding just those, in the audit's order.
+  if (keys && keys.length > 1) {
+    const chosen = items.filter((entry) => keys.includes(entry.task.key));
+    if (!chosen.length) return null;
+    const openChosen = chosen.filter((entry) => entry.task.blocking && entry.task.count > 0).length;
+    return { text: todoMarkdown(doc, chosen, reference, audited.result.verdict.kind, Math.max(openTotal, openChosen)), name: `${title} - To Do (v${version.n}, ${chosen.length} of ${items.length}).md` };
+  }
   if (key === null) return { text: todoMarkdown(doc, items, reference, audited.result.verdict.kind), name: `${title} - To Do (v${version.n}).md` };
   const index = items.filter((item) => item.task.blocking).findIndex((item) => item.task.key === key);
   const item = items.find((entry) => entry.task.key === key);

@@ -14,9 +14,10 @@ export async function GET(request: NextRequest) {
   const { user, role } = await getAuthContext();
   if (!user || role !== "admin") return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
   if (!isServiceRoleConfigured()) return NextResponse.json({ error: "Service role key is not configured." }, { status: 500 });
-  const task = request.nextUrl.searchParams.get("task");
+  // No task = the whole list; one = that to-do; several = one file with just those.
+  const tasks = request.nextUrl.searchParams.getAll("task").map((key) => key.slice(0, 200)).slice(0, 60);
   try {
-    const file = await todoFile(createServiceClient(), request.nextUrl.searchParams.get("file") ?? "", task ? task.slice(0, 200) : null);
+    const file = await todoFile(createServiceClient(), request.nextUrl.searchParams.get("file") ?? "", tasks.length ? tasks : null);
     if (!file) return NextResponse.json({ error: "To-do not found: it may have been cleared by a newer version." }, { status: 404 });
     return new NextResponse(file.text, {
       headers: { "Content-Type": "text/markdown; charset=utf-8", "Content-Disposition": `attachment; filename="${file.name}"`, "Cache-Control": "no-store" },

@@ -828,10 +828,10 @@ export function oneTodoMarkdown(doc: TodoDoc, item: TodoItem, reference = "", ki
 }
 
 /** The material's whole to-do list, in order: required first, then what is only worth knowing. */
-export function todoMarkdown(doc: TodoDoc, items: TodoItem[], reference = "", kind: IntakeKind | null = null): string {
+export function todoMarkdown(doc: TodoDoc, items: TodoItem[], reference = "", kind: IntakeKind | null = null, openTotal?: number): string {
   const required = items.filter((item) => item.task.blocking);
   const optional = items.filter((item) => !item.task.blocking);
-  const lines = [`# To Do: ${doc.title}`, "", ...docHeader(doc), "", briefMarkdown(doc, kind, required.filter((item) => item.task.count > 0).length, !!reference), ""];
+  const lines = [`# To Do: ${doc.title}`, "", ...docHeader(doc), "", briefMarkdown(doc, kind, required.filter((item) => item.task.count > 0).length, !!reference, openTotal), ""];
   if (required.length) lines.push("## Checklist", "", ...required.map((item, index) => `${index + 1}. [${item.done ? "x" : " "}] ${item.task.title} (${item.task.count})`), "");
   else lines.push("Nothing left to do: every row passes.", "");
   required.forEach((item, index) => lines.push(taskMarkdown({ ...item, task: { ...item.task, title: `${index + 1}. ${item.task.title}` } }, "##"), ""));
