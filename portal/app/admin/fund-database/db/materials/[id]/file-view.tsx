@@ -2,11 +2,12 @@
 
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { archiveMaterial, auditMaterial, removeMaterialRows, saveMaterialMapping, saveMaterialOptions, tickMaterialTask } from "@/app/admin/fund-database/db/materials/actions";
+import { archiveMaterial, auditMaterial, discardMaterialSend, removeMaterialRows, saveMaterialMapping, saveMaterialOptions, sendMaterial, tickMaterialTask } from "@/app/admin/fund-database/db/materials/actions";
 import { StatusPill, day } from "@/app/admin/fund-database/db/materials/materials-panel";
 import { uploadMaterial } from "@/app/admin/fund-database/db/materials/upload";
 import { Section, buttonClass, card, inputClass, n, primaryClass, td, th } from "@/app/admin/fund-database/db/ui";
 import { ALL_FIELDS, CONTACT_ENRICH, FIRM_ENRICH, contentWorthALook, verdictLine, type Rules } from "@/lib/fdb/intake";
+import { sendLine } from "@/lib/fdb/intake-send";
 import type { FileRow, TaskRow, VersionRow } from "@/lib/fdb/intake-server";
 
 // One material. The page shows what the last scan stored; every button that
@@ -37,7 +38,41 @@ export function FileView({ file, versions, tasks }: { file: FileRow; versions: V
   const latest = versions[0] ?? null;
   const scan = latest?.scan ?? null;
   const verdict = scan?.verdict ?? null;
-  const locked = file.status === "sent";
+  const send = file.send;
+  // Being sent (staged, not yet published): the file must not change under it.
+  const midSend = send?.state === "staging" || send?.state === "staged";
+  const locked = file.status === "sent" || midSend;
+
+  /** Runs the send step by step until it is published or stops with an error. */
+  async function runSend(start: boolean) {
+    setError(null);
+    setNotice(null);
+    setBusy(start ? "Auditing once more and preparing what goes in…" : "Picking up where it stopped…");
+    try {
+      let step = await sendMaterial({ fileId: file.id, start });
+      while (step.ok && !step.error && (step.state !== "published" || step.leftoverDue)) {
+        setBusy(`Sending to the database: ${step.line} Keep this page open.`);
+        step = await sendMaterial({ fileId: file.id });
+      }
+      if (!step.ok) setError(step.error);
+      else if (step.error) setError(step.state === "published" ? step.error : `Staged, but not published: ${step.error}`);
+      else setNotice(`In the database${step.version ? ` as version ${step.version}` : ""}. ${step.line}`);
+    } catch {
+      setError("That took too long or the connection dropped. Reload the page: what was staged is kept, and Continue Sending picks it up.");
+    }
+    setBusy(null);
+    router.refresh();
+  }
+
+  function confirmSend() {
+    if (!verdict) return;
+    const parts = [
+      verdict.kind === "deals" ? `${n(verdict.deals.new + verdict.deals.existing)} rounds` : `${n(verdict.firms.new)} new firms, ${n(verdict.firms.existing)} firms already in the database (only their empty fields are filled${file.rules.conflicts === "review" ? "; values that differ go to Review" : "; where the file differs, the database's value is kept"})`,
+      verdict.kind === "contacts" ? `${n(verdict.contacts.new)} new contacts, ${n(verdict.contacts.existing)} already there` : "",
+      verdict.fail ? `${n(verdict.fail)} rows that don't pass stay behind as a leftover material` : "every row passes",
+    ].filter(Boolean);
+    if (window.confirm(`Send “${file.title}” version ${latest?.n} to the database?\n\n${parts.join("\n")}\n\nIt is staged and published as its own database version. Records can't be deleted from the database afterwards.`)) void runSend(true);
+  }
 
   async function act<T extends { ok: boolean; error?: string }>(label: string, work: () => Promise<T>, done?: (result: Extract<T, { ok: true }>) => string | null) {
     setBusy(label);
@@ -138,9 +173,75 @@ export function FileView({ file, versions, tasks }: { file: FileRow; versions: V
             <p className="basis-full text-muted">A different file goes under Materials › Add a Material and gets its own page and to-do list.</p>
           </div>
         ) : null}
-        <p className="mt-md text-body-sm text-muted">
-          {verdict?.ready ? "Every row passes. " : ""}Send to Database (stage and publish in one click, rows that still fail kept as a leftover file) is the next part of this build; until it ships, a file that passes can go in through Add › From a File or Text.
-        </p>
+        <div className="mt-md border-t border-border pt-md">
+          {file.status === "sent" && send ? (
+            <div className="text-body-sm">
+              <p className="font-medium text-success">In the Database{send.version ? ` · version ${send.version}` : ""}</p>
+              <p className="mt-xs text-secondary">
+                Version {send.n} of this file was sent. {sendLine(send.counts, send.left)}
+              </p>
+              {send.leftoverId ? (
+                <p className="mt-xs">
+                  <a className="text-primary hover:underline" href={`/admin/fund-database/db/materials/${send.leftoverId}`}>
+                    Open the leftover material
+                  </a>
+                </p>
+              ) : null}
+              {send.left > 0 && !send.leftoverReady ? (
+                <p className="mt-xs">
+                  <span className="text-warning">The leftover file with the {n(send.left)} rows that stayed behind has not been made yet. </span>
+                  <button type="button" className={buttonClass} disabled={!!busy} onClick={() => void runSend(false)}>
+                    Make the Leftover File
+                  </button>
+                </p>
+              ) : null}
+              {send.error ? <p className="mt-xs text-error">{send.error}</p> : null}
+              {send.notes.length ? (
+                <ul className="mt-xs list-disc pl-lg text-muted">
+                  {send.notes.slice(0, 12).map((note) => (
+                    <li key={note}>{note}</li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
+          ) : midSend && send ? (
+            <div className="text-body-sm">
+              <p className="font-medium text-warning">
+                {send.state === "staged" ? "Staged, Not Yet Published" : `Sending Stopped Part Way: ${n(send.next)} of ${n(send.total)} Staged`}
+              </p>
+              {send.error ? <p className="mt-xs text-error">{send.error}</p> : null}
+              <p className="mt-xs max-w-prose text-muted">Nothing is in the database until it is published. The file is locked meanwhile. Discarding drops what was staged and unlocks it.</p>
+              <div className="mt-sm flex flex-wrap gap-sm">
+                <button type="button" className={primaryClass} disabled={!!busy} onClick={() => void runSend(false)}>
+                  {send.state === "staged" ? "Publish Again" : "Continue Sending"}
+                </button>
+                <button
+                  type="button"
+                  className={buttonClass}
+                  disabled={!!busy}
+                  onClick={() => {
+                    if (window.confirm("Discard what was staged for this file? Nothing was published; the file goes back to its to-do list.")) void act("Discarding what was staged…", () => discardMaterialSend({ fileId: file.id }), (result) => `Discarded. The file is unlocked.${result.warning ? ` ${result.warning}` : ""}`);
+                  }}
+                >
+                  Discard What Was Staged
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-sm text-body-sm">
+              <button type="button" className={primaryClass} disabled={!!busy || !verdict || verdict.ok === 0 || file.status === "archived" || file.status === "sent"} onClick={confirmSend}>
+                Send to Database
+              </button>
+              <p className="max-w-prose text-muted">
+                {!verdict || verdict.ok === 0
+                  ? "No row passes yet."
+                  : verdict.ready
+                    ? `Ready: all ${n(verdict.ok)} rows go in, staged and published as one database version.`
+                    : `${n(verdict.ok)} rows pass and can go in now; the ${n(verdict.fail)} that don't stay behind as a leftover material with their own to-do list.`}
+              </p>
+            </div>
+          )}
+        </div>
         {busy ? <p className="mt-sm text-body-sm text-secondary" role="status">{busy}</p> : null}
         {notice ? <p className="mt-sm text-body-sm text-success" role="status">{notice}</p> : null}
         {error ? <p className="mt-sm text-body-sm text-error" role="alert">{error}</p> : null}
@@ -465,6 +566,13 @@ function OptionsForm({ file, disabled, act }: { file: FileRow; disabled: boolean
           <select className={inputClass} value={rules.existing} onChange={(event) => setRules({ ...rules, existing: event.target.value === "skip" ? "skip" : "fill" })}>
             <option value="fill">Fill their empty fields</option>
             <option value="skip">Leave out</option>
+          </select>
+        </label>
+        <label className="text-secondary">
+          <span className="mb-xs block">Where the file and the database disagree</span>
+          <select className={inputClass} value={rules.conflicts} onChange={(event) => setRules({ ...rules, conflicts: event.target.value === "review" ? "review" : "keep" })}>
+            <option value="keep">Keep the database&apos;s value</option>
+            <option value="review">Send the file&apos;s value to Review</option>
           </select>
         </label>
         <fieldset className="md:col-span-2">

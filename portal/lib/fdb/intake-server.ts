@@ -41,6 +41,7 @@ import {
   type Verdict,
 } from "@/lib/fdb/intake";
 import type { SectorLists } from "@/lib/fdb/lists";
+import type { SendState } from "@/lib/fdb/intake-send";
 import { formLists } from "@/lib/fdb/read-server";
 import { FdbError, storageFiles, supabaseRpc, type ServiceClient } from "@/lib/fdb/server";
 import { FUND_DB_BUCKET } from "@/lib/match/shared";
@@ -57,6 +58,12 @@ export const AUDIT = "audit";
 export const INTAKE_SQL_NOTE = "Materials is not set up yet: run supabase/fdb_intake.sql.";
 const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
+export const BEING_SENT = "This file is being sent to the database: finish or discard that first.";
+/** True while a send is under way (rows staged, not yet published): the file must not change under it. */
+export function sending(file: { send: SendState | null }): boolean {
+  return file.send?.state === "staging" || file.send?.state === "staged";
+}
+
 export type Summary = { what: string; fits: string; notes: string[] };
 export type Scan = { profile: Profile; verdict: Verdict; at: string; delta?: Delta };
 export type FileRow = {
@@ -70,6 +77,8 @@ export type FileRow = {
   summary: Summary | null;
   latest: number;
   sentVersion: string | null;
+  /** A send to the database, running or done. */
+  send: SendState | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -92,6 +101,7 @@ function fileOf(row: Record<string, unknown>): FileRow {
     summary: (row.summary as Summary | null) ?? null,
     latest: Number(row.latest ?? 0),
     sentVersion: (row.sent_version as string | null) ?? null,
+    send: (row.sent_result as SendState | null) ?? null,
     createdAt: String(row.created_at ?? ""),
     updatedAt: String(row.updated_at ?? ""),
   };
@@ -291,7 +301,7 @@ async function aiScan(supabase: ServiceClient, book: Book, actor: string): Promi
   };
 }
 
-async function loadKnown(supabase: ServiceClient, keys: ReturnType<typeof keysOf>): Promise<Known> {
+export async function loadKnown(supabase: ServiceClient, keys: ReturnType<typeof keysOf>): Promise<Known> {
   const data = (await supabaseRpc(supabase)("fdb_intake_match", {
     p_firm_ids: keys.firmIds,
     p_domains: keys.domains,
@@ -366,6 +376,7 @@ export async function scanFile(
   const { file, versions, tasks } = loaded;
   const version = versions[0];
   if (!version) throw new FdbError("The file has no version yet.");
+  if (sending(file)) throw new FdbError(BEING_SENT);
   let mapping = options.mapping;
   let summary = file.summary;
   let aiNote: string | null = null;
@@ -524,9 +535,10 @@ export async function addVersion(
   actor: string,
   input: { fileId: string; path: string; name: string; size: number; note?: string; title?: string; source?: string },
 ): Promise<{ n: number }> {
-  const existing = await supabase.from("fdb_intake_files").select("id, latest, status").eq("id", input.fileId).maybeSingle();
+  const existing = await supabase.from("fdb_intake_files").select("id, latest, status, sent_result").eq("id", input.fileId).maybeSingle();
   if (existing.error) fail(existing.error.message);
   if (existing.data?.status === "sent") throw new FdbError("This file is already in the database: upload it as a new material instead.");
+  if (existing.data && sending({ send: existing.data.sent_result as SendState | null })) throw new FdbError(BEING_SENT);
   const n = Number(existing.data?.latest ?? 0) + 1;
   if (!existing.data) {
     const created = await supabase.from("fdb_intake_files").insert({

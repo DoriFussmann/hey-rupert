@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { DEFAULT_RULES, NOTHING_KNOWN, aliasMapping, audit, cleanRules, contentDiff, contentWorthALook, deltaLine, keysOf, kindOf, headerOverlap, oneTodoMarkdown, readRecords, referenceLists, referenceMarkdown, sameReading, splitName, tabParts, tidySheet, todoMarkdown, verdictLine, versionDelta, withCheckColumn, withoutRows, type Known, type Mapping } from "./intake.ts";
+import { fillOnly, firmRows, sendLine, staleInPiece, NO_COUNTS } from "./intake-send.ts";
 import { readBook } from "./workbook.ts";
 import ExcelJS from "exceljs";
 import type { Sheet } from "./workbook.ts";
@@ -113,9 +114,9 @@ test("closed lists and file rules", () => {
   const odd = [...acme];
   odd[3] = "Seed; Early";
   const rules = cleanRules({ minContacts: 0, extraFirm: ["LinkedIn", "Nonsense"], existing: "nope" });
-  assert.deepEqual(rules, { minContacts: 0, extraFirm: ["LinkedIn"], extraContact: [], existing: "fill" });
+  assert.deepEqual(rules, { minContacts: 0, extraFirm: ["LinkedIn"], extraContact: [], existing: "fill", conflicts: "keep" });
   const { result } = run(sheetOf(FIRM, [odd]), NOTHING_KNOWN, rules, { Stage: ["Pre-Seed", "Seed", "Series A"] });
-  assert.deepEqual(result.rows[0].problems, ["value:Stage", "extra:LinkedIn"]);
+  assert.deepEqual(result.rows[0].problems, ["extra:LinkedIn", "value:Stage"]);
   assert.equal(cleanRules(null).minContacts, 0);
 });
 
@@ -360,4 +361,85 @@ test("contacts are asked of every firm from the first audit; new spellings are s
   assert.equal(geography.blocking, false);
   assert.equal(geography.rows[0].note, "“Global”");
   assert.equal(result.tasks.find((task) => task.key === "spelling:Industry (self-declared)")!.rows[0].note, "“Softwear”");
+});
+
+test("the send plan: one item per passing firm with its people; failing rows are not in it", () => {
+  const known: Known = {
+    firms: [{ id: "F00001", name: "Acme Ventures", domain: "acme.vc", country: null, contacts: 1, staged: false }],
+    contacts: [{ id: "C1", email: "jo@acme.vc", firmId: "F00001", staged: false }],
+    companies: [],
+  };
+  const header = [...FIRM, "Different Fund", "Source", ...PERSON];
+  const beta = ["Beta Fund", "beta.vc", ...acme.slice(2)];
+  const { result } = run(sheetOf(header, [
+    [...acme, null, null, "Jo", "Bloggs", "GP", "jo@acme.vc"],
+    [...acme, null, null, "Al", "Ko", "Partner", "al@acme.vc"],
+    [...beta, null, "Deck", "Bo", "Li", "Principal", "bo@beta.vc"],
+    ["Gamma", null, ...acme.slice(2), null, null, null, null, null, null],
+    ["Beta Fund", null, null, null, null, null, null, null, null, null, "Cy", "Xu", null, "not an email"],
+  ]), known);
+  assert.deepEqual(result.rows.map((row) => row.state), ["ok", "ok", "ok", "fail", "fail"]);
+  assert.equal(result.plan.length, 2);
+  const [first, second] = result.plan as Extract<(typeof result.plan)[number], { kind: "firm" }>[];
+  assert.deepEqual([first.firmId, first.rows, first.people.map((person) => person.id)], ["F00001", [2, 3], ["C1", null]]);
+  assert.equal(first.fields.FirmID, undefined);
+  assert.deepEqual([second.firmId, second.rows, second.source, second.people.length], [null, [4], "Deck", 1]);
+  assert.deepEqual(second.people[0].fields, { "First Name": "Bo", "Last Name": "Li", Title: "Principal", "Work Email": "bo@beta.vc" });
+  // Left out: an existing firm gives no fields, only its new people.
+  const skipped = run(sheetOf(header, [[...acme, null, null, "Al", "Ko", "Partner", "al@acme.vc"]]), known, { ...DEFAULT_RULES, existing: "skip" });
+  assert.deepEqual((skipped.result.plan[0] as typeof first).fields, {});
+});
+
+test("staged rows: a new firm is inserted with its people; one already there only gets its empty fields", () => {
+  const item = { kind: "firm" as const, rows: [2], label: "Beta Fund", firmId: null, fields: { "Firm Name": "Beta Fund", Website: "https://www.beta.vc/", Stage: "Seed", "Cheque Min": "100k", "Cheque Currency": "USD" }, people: [{ row: 2, id: null, fields: { "First Name": "Bo", "Last Name": "Li", Title: "General Partner", "Work Email": "Bo@Beta.vc" } }] };
+  const made = firmRows(item, { firm: "F09999", contacts: ["P000123"] }, "Deck", { firm: null, contacts: {} }, "keep", { USD: 0.79 });
+  assert.deepEqual(made.rows[0], { tab: "fdb_firms", action: "insert", values: { firm_name: "Beta Fund", stage: "Seed", website: "https://www.beta.vc/", cheque_min_gbp: "79000", website_domain: "beta.vc", firm_id: "F09999", source: "Deck" } });
+  assert.deepEqual(made.rows[1].values, { first_name: "Bo", last_name: "Li", title: "General Partner", work_email: "bo@beta.vc", contact_id: "P000123", firm_id: "F09999", source: "Deck", is_partner: "Yes" });
+  assert.deepEqual(made.counts, { ...NO_COUNTS, newFirms: 1, newContacts: 1 });
+  const there = { ...item, firmId: "F00001", people: [{ row: 2, id: "C1", fields: { "First Name": "Jo", Title: "Partner" } }] };
+  const current = { firm: { firm_name: "beta fund", stage: "Series A", website: null }, contacts: { C1: { first_name: "Jo", title: null } } };
+  const filled = firmRows(there, { firm: null, contacts: [null] }, "Deck", current, "keep", { USD: 0.79 });
+  assert.deepEqual(filled.rows.map((row) => [row.tab, row.action, row.mode, row.target_key, Object.keys(row.values)]), [
+    ["fdb_firms", "update", "fill", "F00001", ["website", "cheque_min_gbp", "website_domain"]],
+    ["fdb_contacts", "update", "fill", "C1", ["title"]],
+  ]);
+  assert.deepEqual(filled.counts, { ...NO_COUNTS, filledFirms: 1, filledContacts: 1, kept: 1 });
+  assert.equal(firmRows(there, { firm: null, contacts: [null] }, "Deck", current, "review", {}).rows[0].values.stage, "Seed");
+  assert.deepEqual(fillOnly({ a: "x", b: "Y", c: "z" }, { a: "", b: " y ", c: "q" }, "keep"), { values: { a: "x" }, kept: 1 });
+  assert.equal(sendLine(filled.counts, 3), "1 firm already there enriched, 1 contact enriched. 1 value differed from the database and were left as the database has them; 3 rows stayed behind as a leftover material.");
+  assert.equal(sendLine(NO_COUNTS, 0), "Nothing new: every value was already in the database.");
+});
+
+test("deals in the plan carry their investors, linked when the name is one firm", () => {
+  const known: Known = { firms: [{ id: "F1", name: "Acme Ventures", domain: null, country: null, contacts: 0, staged: false }], contacts: [], companies: [] };
+  const { result } = run(sheetOf(["Company", "Round", "Date", "Investors", "Lead Investors", "Company Vertical"], [["Newco", "Seed", "2026-03", "Acme Ventures; Angel X", "Acme Ventures", "Fintech"]]), known);
+  const deal = result.plan[0] as Extract<(typeof result.plan)[number], { kind: "deal" }>;
+  assert.equal(deal.record["Company Name"], "Newco");
+  assert.deepEqual(deal.record.Investors, [{ name: "Acme Ventures", firmId: "F1", lead: true }, { name: "Angel X", firmId: null, lead: false }]);
+});
+
+test("review fixes for sending: list values, the same person twice, a stale plan", () => {
+  const known: Known = { firms: [{ id: "F00001", name: "Acme Ventures", domain: "acme.vc", country: null, contacts: 1, staged: false }], contacts: [], companies: [] };
+  const lists = { Stage: ["Pre-Seed", "Seed", "Series A"] };
+  // A firm already there is held to the closed lists too: its empty fields would be filled.
+  const odd = run(sheetOf(FIRM, [acme.map((value, index) => (index === 3 ? "Early stage" : value))]), known, DEFAULT_RULES, lists);
+  assert.deepEqual(odd.result.rows[0].problems, ["value:Stage"]);
+  // List values go in with the database's separator and spelling.
+  const piped = run(sheetOf(FIRM, [["Beta", "beta.vc", acme[2], "seed | series a", ...acme.slice(4)]]), NOTHING_KNOWN, DEFAULT_RULES, lists);
+  assert.equal((piped.result.plan[0] as { fields: Record<string, string> }).fields.Stage, "Seed; Series A");
+  // The same person on two rows of a firm, with two emails.
+  const twice = run(sheetOf(["Firm Name", "Website", ...PERSON], [["Acme Ventures", "acme.vc", "Ann", "Lee", "GP", "ann@acme.vc"], ["Acme Ventures", "acme.vc", "Ann", "Lee", "GP", "a.lee@acme.vc"]]), known);
+  assert.deepEqual(twice.result.rows.map((row) => row.problems), [[], ["dup_person"]]);
+  assert.equal((twice.result.plan[0] as { people: unknown[] }).people.length, 1);
+  // A plan made earlier: what turned up in the database since is not added again.
+  const firm = (name: string, site: string, extra = {}) => ({ kind: "firm" as const, rows: [2], label: name, firmId: null, fields: { "Firm Name": name, Website: site }, people: [{ row: 2, id: null, fields: { "Work Email": `x@${site}` } }], ...extra });
+  const stale = staleInPiece([firm("Beta", "beta.vc"), firm("Gamma", "gamma.vc"), firm("Delta", "delta.vc", { confirmNew: true }), firm("Eps", "eps.vc")], { firms: [{ name: "Other", domain: "beta.vc" }, { name: "gamma", domain: "g.io" }, { name: "Delta", domain: "d.io" }], contacts: [{ email: "x@eps.vc" }] });
+  assert.deepEqual([Array.from(stale.firms), Array.from(stale.people)], [[0, 1], [2]]);
+});
+
+test("deals on a company that is staged wait for it", () => {
+  const known: Known = { firms: [], contacts: [], companies: [{ id: "CO9", name: "Newco", domain: null, variants: null, staged: true }] };
+  const { result } = run(sheetOf(["Company", "Round", "Date", "Investors"], [["Newco", "Seed", "2026", "A"]]), known);
+  assert.deepEqual(result.rows[0].problems, ["staged"]);
+  assert.equal(result.plan.length, 0);
 });

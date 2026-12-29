@@ -82,7 +82,7 @@ const busy = (err: unknown) => /already running|duplicate key/i.test(String((err
  * Publish. Rows Publish had to skip (a parent firm or company staged by
  * someone else and not published yet) come back as warnings.
  */
-export async function publishOwnBatches(rpc: Rpc, by: string, batchIds: string[], options: { waitMs?: number } = {}): Promise<AutoPublishResult> {
+export async function publishOwnBatches(rpc: Rpc, by: string, batchIds: string[], options: { waitMs?: number; label?: string } = {}): Promise<AutoPublishResult> {
   const deadline = Date.now() + (options.waitMs ?? 120_000);
   const mark = (state: Partial<PublishState> & Record<string, unknown>) =>
     rpc("fdb_set_publish_details", { p_version: state.version, p_details: { ...state, auto: true, at: new Date().toISOString() } });
@@ -121,7 +121,7 @@ export async function publishOwnBatches(rpc: Rpc, by: string, batchIds: string[]
       await mark(state);
       state = await checkStep(rpc, state);
       const failed = (state.integrity ?? []).filter((check) => !check.ok).map((check) => check.check);
-      const what = `Auto (matching): ${describe(state)}`;
+      const what = `${options.label ?? "Auto (matching)"}: ${describe(state)}`;
       if (failed.length) {
         await mark({ ...state, step: "failed", what });
         return { ok: false, error: "The integrity checks failed: the version stays open for a person to fix and finish.", version, failed };

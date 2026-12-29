@@ -137,6 +137,7 @@ export const KIND_LABEL: Record<string, string> = {
   link: "links",
   ai_fill: "AI fills",
   client_run: "client runs",
+  material: "materials",
 };
 
 /** One line for the Changelog: what the version merged. */

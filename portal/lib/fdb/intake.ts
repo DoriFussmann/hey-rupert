@@ -51,9 +51,11 @@ export type Rules = {
   extraContact: string[];
   /** Rows already in the database: "fill" their empty fields, or "skip" them. */
   existing: "fill" | "skip";
+  /** Where the file and the database disagree on a filled field: "keep" the database's value, or send the file's to "review". */
+  conflicts: "keep" | "review";
 };
 /** No contact is needed to go in (CEO, 2026-12-28): a firm can be matched without one and lands in Needs Contacts; contacts are found when a match makes it worth it. */
-export const DEFAULT_RULES: Rules = { minContacts: 0, extraFirm: [], extraContact: [], existing: "fill" };
+export const DEFAULT_RULES: Rules = { minContacts: 0, extraFirm: [], extraContact: [], existing: "fill", conflicts: "keep" };
 
 export function cleanRules(input: unknown): Rules {
   const raw = (input && typeof input === "object" ? input : {}) as Partial<Rules>;
@@ -64,6 +66,7 @@ export function cleanRules(input: unknown): Rules {
     extraFirm: pick(raw.extraFirm, FIRM_ENRICH),
     extraContact: pick(raw.extraContact, CONTACT_ENRICH),
     existing: raw.existing === "skip" ? "skip" : "fill",
+    conflicts: raw.conflicts === "review" ? "review" : "keep",
   };
 }
 
@@ -303,7 +306,14 @@ export type Verdict = {
   deals: { new: number; existing: number };
 };
 
-export type Audit = { verdict: Verdict; rows: RowVerdict[]; tasks: Task[] };
+/** A person of a passing row: `id` = the contact already in the database (its empty fields are filled), null = new. */
+export type PlanPerson = { row: number; id: string | null; fields: Record<string, string> };
+/** What Send to Database does with the passing rows: one item per firm (with its people) or per round. */
+export type PlanItem =
+  | { kind: "firm"; rows: number[]; label: string; firmId: string | null; fields: Record<string, string>; people: PlanPerson[]; source?: string; /** A new firm the file says is a different fund from one of the same name. */ confirmNew?: boolean }
+  | { kind: "deal"; rows: number[]; label: string; record: Record<string, unknown>; source?: string };
+
+export type Audit = { verdict: Verdict; rows: RowVerdict[]; tasks: Task[]; plan: PlanItem[] };
 
 type Problem = { key: string; note: string };
 const ROWS_KEPT = 200;
@@ -371,6 +381,7 @@ export function audit(allRecords: Rec[], mapping: Mapping, known: Known, rules: 
   const tasks = new TaskList();
   tasks.limit = rowsKept;
   const rows: RowVerdict[] = [];
+  const plan: PlanItem[] = [];
   const mapped = new Set(Object.values(mapping.columns).filter(Boolean) as string[]);
   const counts = { firms: { new: 0, existing: 0 }, contacts: { new: 0, existing: 0 }, deals: { new: 0, existing: 0 } };
   const live = records.filter((rec) => Object.keys(rec.values).length > 0);
@@ -400,15 +411,15 @@ export function audit(allRecords: Rec[], mapping: Mapping, known: Known, rules: 
     rows.push({ row: rec.row, label: "(empty row)", state: "fail", problems: ["empty"], note: "Nothing in the columns read." });
   }
 
-  if (kind === "deals") auditDeals(live, mapped, known, sectors, tasks, rows, counts);
-  else if (kind) auditFirms(kind, live, mapped, known, rules, lists, tasks, rows, counts);
+  if (kind === "deals") auditDeals(live, mapped, known, sectors, tasks, rows, counts, plan);
+  else if (kind) auditFirms(kind, live, mapped, known, rules, lists, tasks, rows, counts, plan);
   else for (const rec of live) rows.push({ row: rec.row, label: firmLabel(rec), state: "fail", problems: ["structure"], note: "Columns not recognised." });
 
   rows.sort((a, b) => a.row - b.row);
   const ok = rows.filter((row) => row.state === "ok").length;
   const fail = rows.filter((row) => row.state === "fail").length;
   const skip = rows.filter((row) => row.state === "skip").length;
-  return { verdict: { kind, total: rows.length, ok, fail, skip, ready: fail === 0 && ok > 0, ...counts }, rows, tasks: tasks.list() };
+  return { verdict: { kind, total: rows.length, ok, fail, skip, ready: fail === 0 && ok > 0, ...counts }, rows, tasks: tasks.list(), plan };
 }
 
 type Counts = { firms: { new: number; existing: number }; contacts: { new: number; existing: number }; deals: { new: number; existing: number } };
@@ -423,6 +434,7 @@ function auditFirms(
   tasks: TaskList,
   rows: RowVerdict[],
   counts: Counts,
+  plan: PlanItem[],
 ) {
   const byId = new Map(known.firms.map((firm) => [firm.id, firm]));
   const byDomain = new Map<string, Known["firms"]>();
@@ -456,6 +468,7 @@ function auditFirms(
   const peopleByName = new Map((known.people ?? []).map((person) => [`${person.firmId}|${person.key}`, person]));
   const newNames = new Map<string, number>();
   const seenEmail = new Map<string, number>();
+  const seenPerson = new Map<string, number>();
   let anyNewFirm = false;
 
   for (const [groupKey, group] of Array.from(groups.entries())) {
@@ -526,16 +539,20 @@ function auditFirms(
           removable: false,
         });
       }
-      for (const field of CLOSED_LISTS) {
-        const allowed = lists[field];
-        if (!allowed?.length || !fields[field]) continue;
-        const set = new Set(allowed.map(lower));
-        const odd = listOf(fields[field]).filter((value) => !set.has(lower(value)));
-        if (odd.length) flag(40, `value:${field}`, `${field}: ${odd.map((value) => `“${value}”`).join(", ")} not in the database's list.`, { title: `${field}: values the database doesn't use`, blocking: true, unit: "rows", how: `Use the database's spellings, separated by “; ”: ${allowed.join(", ")}.`, removable: false });
-      }
       for (const field of rules.extraFirm) {
         if (!fields[field]) flag(60, `extra:${field}`, `${field} missing.`, { title: `${field} missing (required for this file)`, blocking: true, unit: "rows", how: `You asked for ${field} on every new firm in this file. Fill it, or drop the requirement under Options.`, removable: false });
       }
+    }
+
+    // Closed lists hold for a firm already there too, when its empty fields are filled from this row (not when it is left out).
+    if (isNew || (existing && rules.existing !== "skip")) {
+      for (const field of CLOSED_LISTS) {
+      const allowed = lists[field];
+      if (!allowed?.length || !fields[field]) continue;
+      const set = new Set(allowed.map(lower));
+      const odd = listOf(fields[field]).filter((value) => !set.has(lower(value)));
+      if (odd.length) flag(40, `value:${field}`, `${field}: ${odd.map((value) => `“${value}”`).join(", ")} not in the database's list.`, { title: `${field}: values the database doesn't use`, blocking: true, unit: "rows", how: `Use the database's spellings, separated by “; ”: ${allowed.join(", ")}.`, removable: false });
+    }
     }
 
     // Spellings the database doesn't have yet: allowed, but shown.
@@ -556,6 +573,7 @@ function auditFirms(
     const people = hasContactColumns ? group.filter((rec) => CONTACT_FIELDS.some((field) => has(rec, field))) : [];
     const personProblems = new Map<number, Problem[]>();
     const personNew = new Map<number, boolean>();
+    const personId = new Map<number, string | null>();
     let usable = 0;
     for (const rec of people) {
       const problems: Problem[] = [];
@@ -574,6 +592,13 @@ function auditFirms(
       if (email && !isEmail(email)) note(51, "bad_email", `“${rec.values["Work Email"]}” isn't an email address.`, { title: "Work Emails that aren't addresses", blocking: true, unit: "rows", how: "Correct the address, or remove the row.", removable: true });
       else if (email && seenEmail.has(email)) note(11, "dup_email", `Same email as row ${seenEmail.get(email)}.`, { title: "The same email on more than one row", blocking: true, unit: "rows", how: "One record per email. Remove keeps the first row and takes out the later ones: check the first is the complete one.", removable: true });
       if (email && !seenEmail.has(email)) seenEmail.set(email, rec.row);
+      // One record per person at a firm, whatever the email (as Add a Contact finds a person by name and firm).
+      // Not asked of someone the database already knows by this email: two namesakes there are two people.
+      if (has(rec, "First Name") && has(rec, "Last Name")) {
+        const samePerson = `${existing?.id ?? groupKey}|${lower(rec.values["First Name"])}|${lower(rec.values["Last Name"])}`;
+        if (!byEmail && seenPerson.has(samePerson) && !problems.some((problem) => problem.key === "dup_email")) note(12, "dup_person", `Same person as row ${seenPerson.get(samePerson)}.`, { title: "The same person at a firm on more than one row", blocking: true, unit: "rows", how: "One row per person. Keep the row with the right email and remove the others (Remove keeps the first).", removable: true });
+        else if (!seenPerson.has(samePerson)) seenPerson.set(samePerson, rec.row);
+      }
       if (byEmail?.staged) note(22, "staged", "This person is staged, not yet published.", { title: "Firms waiting in Staged & Publish", blocking: true, unit: "rows", how: "Publish (or discard) what is staged, then audit again.", removable: false });
       if (!inDb) {
         for (const field of CONTACT_REQUIRED) {
@@ -587,6 +612,7 @@ function auditFirms(
       }
       personProblems.set(rec.row, problems);
       personNew.set(rec.row, !inDb);
+      personId.set(rec.row, inDb?.id ?? null);
       // People already in the database are in the firm's own count.
       if (!problems.length && !inDb) usable += 1;
     }
@@ -608,6 +634,8 @@ function auditFirms(
       if (isNew) counts.firms.new += 1;
       else if (existing) counts.firms.existing += 1;
     }
+    const sendRows: number[] = [];
+    const sendPeople: PlanPerson[] = [];
     for (const rec of group) {
       const own = personProblems.get(rec.row) ?? [];
       const all = [...firmProblems, ...own];
@@ -627,7 +655,21 @@ function auditFirms(
       const firmPart = isNew ? "New firm" : `${existing?.name ?? label} (${existing?.id}) is in the database: its empty fields are filled`;
       const personPart = !isPerson ? "" : newPerson ? "; new contact" : "; contact already there: empty fields filled";
       rows.push({ row: rec.row, label: rowLabel, state: "ok", problems: [], note: `${firmPart}${personPart}.`, ...(nothingNew ? { info: ["in_db"] } : {}) });
+      sendRows.push(rec.row);
+      if (isPerson) sendPeople.push({ row: rec.row, id: personId.get(rec.row) ?? null, fields: Object.fromEntries(CONTACT_FIELDS.filter((field) => field !== "Full Name" && rec.values[field]).map((field) => [field, rec.values[field]])) });
       if (nothingNew) tasks.add(95, "in_db", rec.row, rowLabel, { title: "Rows already in the database", blocking: false, unit: "rows", how: "Nothing is added twice: these rows only fill fields that are empty in the database, and a different value goes to Review. Set Options › Already in the database to Leave Out to skip them instead.", removable: true });
+    }
+    if (sendRows.length && (isNew || existing)) {
+      // A firm already there that is only left out gives its fields to nobody: just its new people go in.
+      // List fields go in the database's form: parts joined by "; ", in its spelling where it has one.
+      const tidy = (field: string, value: string) => {
+        if (!LIST_FIELDS.has(field) && !(CLOSED_LISTS as readonly string[]).includes(field)) return value;
+        const spelt = new Map((lists[field] ?? []).map((entry) => [lower(entry), entry]));
+        return uniq(listOf(value).map((part) => spelt.get(lower(part)) ?? part)).join("; ");
+      };
+      const firmFields = existing && rules.existing === "skip" ? {} : Object.fromEntries(Object.entries(fields).filter(([field]) => field !== "FirmID" && field !== "Different Fund").map(([field, value]) => [field, tidy(field, value)]));
+      const source = group.map((rec) => rec.values.Source).find(Boolean);
+      plan.push({ kind: "firm", rows: sendRows, label, firmId: existing?.id ?? null, fields: firmFields, people: sendPeople, ...(source ? { source } : {}), ...(isNew && different ? { confirmNew: true } : {}) });
     }
   }
 
@@ -647,7 +689,7 @@ function auditFirms(
   }
 }
 
-function auditDeals(records: Rec[], mapped: Set<string>, known: Known, sectors: SectorLists | null, tasks: TaskList, rows: RowVerdict[], counts: Counts) {
+function auditDeals(records: Rec[], mapped: Set<string>, known: Known, sectors: SectorLists | null, tasks: TaskList, rows: RowVerdict[], counts: Counts, plan: PlanItem[]) {
   const companies = new Map<string, Known["companies"][number]>();
   for (const company of known.companies) {
     if (company.domain) companies.set(`d:${company.domain.toLowerCase()}`, company);
@@ -655,6 +697,7 @@ function auditDeals(records: Rec[], mapped: Set<string>, known: Known, sectors: 
   }
   const firmNames = new Map<string, number>();
   for (const firm of known.firms) if (firm.name && !firm.staged) firmNames.set(lower(firm.name), (firmNames.get(lower(firm.name)) ?? 0) + 1);
+  const firmIdOf = new Map(known.firms.filter((firm) => firm.name && !firm.staged).map((firm) => [lower(firm.name), firm.id]));
   const seen = new Map<string, number>();
   let nameOnly = 0;
   let linked = 0;
@@ -677,6 +720,7 @@ function auditDeals(records: Rec[], mapped: Set<string>, known: Known, sectors: 
     const investors = uniq([...listOf(rec.values["Lead Investors"]), ...listOf(rec.values.Investors)]);
     if (!investors.length) flag(32, "no_investors", "No investors named.", "Deals with no investor named", "A deal needs at least one investor. Name them in an Investors column, separated by “;”. Or remove the rows.", true);
     const company = companies.get(`d:${rec.values["Company Website"] ? domainOf(rec.values["Company Website"]) : ""}`) ?? companies.get(`n:${lower(rec.values["Company Name"])}`) ?? null;
+    if (company?.staged) flag(22, "staged", `${company.name} is staged, not yet published.`, "Companies waiting in Staged & Publish", "Publish (or discard) what is staged, then audit again.");
     if (has(rec, "Company Name") && !company && !has(rec, "Company Vertical")) flag(44, "missing:Company Vertical", "New company without a vertical.", "New companies with no vertical", FIELD_HOW["Company Vertical"]);
     if (sectors && has(rec, "Company Vertical")) {
       const unknown = listValues(rec.values["Company Vertical"]).filter((text) => !matchVertical(text, sectors));
@@ -698,6 +742,17 @@ function auditDeals(records: Rec[], mapped: Set<string>, known: Known, sectors: 
     linked += known_;
     nameOnly += investors.length - known_;
     counts.deals[company ? "existing" : "new"] += 1;
+    const leads = new Set(listOf(rec.values["Lead Investors"]).map(lower));
+    plan.push({
+      kind: "deal",
+      rows: [rec.row],
+      label,
+      record: {
+        ...Object.fromEntries(DEAL_FIELDS.filter((field) => field !== "Investors" && field !== "Lead Investors" && rec.values[field]).map((field) => [field, rec.values[field]])),
+        Investors: investors.map((name) => ({ name, firmId: firmNames.get(lower(name)) === 1 ? (firmIdOf.get(lower(name)) ?? null) : null, lead: leads.has(lower(name)) })),
+      },
+      ...(rec.values.Source ? { source: rec.values.Source } : {}),
+    });
     rows.push({ row: rec.row, label, state: "ok", problems: [], note: `${company ? `${company.name} (${company.id}) is in the database` : "New company"}; ${known_} of ${investors.length} investors found in the database, the rest stay name only.` });
   }
   if (nameOnly) {
