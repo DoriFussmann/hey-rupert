@@ -210,3 +210,13 @@ test("per investor: follow-ups don't count, a bounce counts against the day of t
   assert.deepEqual(bounceTrend(events, "America/New_York"), { days: 3, recent: { firsts: 30, bounced: 2 }, before: { firsts: 12, bounced: 1 } });
   assert.equal(bounceTrend(day("2026-12-07", 30, "a"), "America/New_York"), null);
 });
+
+test("welcome emails not seen: their own section and count; a new one breaks the quiet", () => {
+  const unseen = [{ text: "Acme · a@acme.com: no click or sign-in since Dec 16.", isNew: true }];
+  const e = eveningEmail(input([client()], { unseen, prospectsLink: "https://x/admin" }));
+  assert.match(e.subject, /1 welcome not seen$/);
+  assert.match(e.body, /WELCOME NOT SEEN\n- Acme · a@acme\.com/);
+  assert.match(e.body, /Prospects: https:\/\/x\/admin\n/);
+  assert.equal(quietReason(input([paused()], { day: "2026-12-22", unseen })), null);
+  assert.ok(quietReason(input([paused()], { day: "2026-12-22", unseen: [{ ...unseen[0], isNew: false }] })));
+});

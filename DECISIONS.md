@@ -842,3 +842,7 @@ The entry above was a misread. CEO: remove the filter; "action is the proof". A 
 - **How:** one rule (`lib/relationship.ts`, on `kickoffDate`). The clients row stays the vehicle for the agreements; only labels, lists and links follow the rule. Prospects at Agreements are listed once, under Prospects, and lead to their prospect page.
 - **Rejected:** a new status or table for "Agreements" (no schema change needed: signed and paid is already stored); creating the clients row only at signing (the agreements, the login and Stripe all hang on it).
 - **Left as before, for the CEO:** test pilots, Matching Only and the sandbox (outside the rule).
+
+## 2026-12-29: Welcome email visibility
+- **CEO:** build honest status plus the "not seen" flag; sender stays dori@heyrupert.com.
+- **Claude:** proof of receipt is a click, a password set or a sign-in; opens don't count. No age limit on the flag (archive the prospect to clear it).

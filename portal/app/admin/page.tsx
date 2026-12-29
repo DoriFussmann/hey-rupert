@@ -10,7 +10,7 @@ import { prospectChoices } from "@/lib/prospects/prefill";
 import { listProspects, type ProspectListItem } from "@/lib/prospects/server";
 import { loadNudgeOverview } from "@/lib/nudge-server";
 import type { PipelineItem } from "@/lib/pipeline/core";
-import { loadEstimates, loadLinkedProspects, loadPipelineItems, loadWelcomeLog } from "@/lib/pipeline/server";
+import { loadEstimates, loadLinkedProspects, loadPipelineItems, loadWelcomeAccess, loadWelcomeLog } from "@/lib/pipeline/server";
 import type { Estimate, ProspectFacts } from "@/lib/pipeline/estimate";
 import { welcomeLines } from "@/lib/pipeline/welcome";
 import { createServiceClient } from "@/lib/supabase/admin";
@@ -58,10 +58,14 @@ export default async function AdminClientsPage() {
   const [clients, prospects, nudgeable, pipeline, estimates, paused] = await Promise.all([listClients(), loadProspects(), loadNudgeable(), loadItems(), loadConversionEstimates(), loadPaused()]);
   const inPipeline = pipelineClients(clients).map((client) => client.id);
   // After the clients: only the prospects at Agreements (a clients row, not signed and paid) are asked about.
-  const [welcomeLog, linked] = isServiceRoleConfigured()
-    ? await Promise.all([loadWelcomeLog(createServiceClient(), inPipeline), loadLinkedProspects(createServiceClient(), inPipeline)])
-    : [null, {}];
-  const welcome = welcomeLog ? welcomeLines(welcomeLog) : {};
+  let welcome: ReturnType<typeof welcomeLines> = {};
+  let linked: Record<string, string> = {};
+  if (isServiceRoleConfigured()) {
+    const supabase = createServiceClient();
+    const [log, access, links] = await Promise.all([loadWelcomeLog(supabase, inPipeline), loadWelcomeAccess(supabase, inPipeline), loadLinkedProspects(supabase, inPipeline)]);
+    welcome = welcomeLines(log, access);
+    linked = links;
+  }
   speedLog("admin/clients-list", started);
   const addClient = <AddClientButton choices={prospectChoices(prospects.prospects, Date.now())} />;
 

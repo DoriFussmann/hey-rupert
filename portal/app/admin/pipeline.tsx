@@ -221,7 +221,10 @@ function Mark({ done, label }: { done: boolean; label: string }) {
   );
 }
 
-/** The welcome email per person: Delivered, Opened, Clicked, each with a check once it happened. Opens are approximate; clicks are exact. */
+/**
+ * The welcome email per person, each step with a check once it happened. "Accepted" is their mail
+ * server only (it may sit in spam); opens are approximate; a password set or a sign-in is proof.
+ */
 function WelcomeStatus({ lines }: { lines: WelcomeLine[] }) {
   if (lines.length === 0) return <p className="mt-xs text-body-sm text-muted">Welcome email: not sent from the portal</p>;
   return (
@@ -233,10 +236,21 @@ function WelcomeStatus({ lines }: { lines: WelcomeLine[] }) {
             <span className="text-error">Bounced</span>
           ) : (
             <span className="flex flex-wrap gap-x-sm">
-              <Mark done={line.delivered} label="Delivered" />
+              <Mark done={line.delivered} label="Accepted by their server" />
               <Mark done={line.opened} label={line.opens > 1 ? `Opened ${line.opens}×` : "Opened"} />
               <Mark done={line.clicked} label="Clicked" />
             </span>
+          )}
+          {line.access ? (
+            <span className="flex flex-wrap gap-x-sm">
+              <Mark done={Boolean(line.access.passwordSet)} label="Password set" />
+              <Mark
+                done={Boolean(line.access.lastSignIn)}
+                label={line.access.lastSignIn ? `Last signed in ${shortDay.format(new Date(line.access.lastSignIn))}` : "Never signed in"}
+              />
+            </span>
+          ) : (
+            <span className="block text-muted">Sign-in status couldn&apos;t be read</span>
           )}
         </li>
       ))}
