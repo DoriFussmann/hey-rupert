@@ -862,3 +862,10 @@ The entry above was a misread. CEO: remove the filter; "action is the proof". A 
 - **Rejected:** a separate list of dedicated funds outside Firms (two sources of truth); a bulk AI run over all firms (paid, still needs the 20-fund cost test and a yes); letting research stage on its own.
 - **Ideas offered, not decided:** load the rest of the 22 Dec seed research; a Dedicated badge on Firms; a "last verified" date per mandate.
 
+
+## 2026-12-29 · Demo client for sales calls
+- **Decided (CEO):** a demo inside the real portal, for founders on a sales call, driven by the CEO only (no leave-behind link); real fund names shown; the company, emails, sends, opens, replies and meetings are mock; the mock company is Tallybird; the real setup is run for it (competitors, comparables, matching on the new engine), about $34, without paid contact checks; demo volumes at the size real clients run. Yes to merging #446 and applying `demo_client.sql`.
+- **Decided (Claude):** a demo client inside the portal instead of a separate mock page (a mock drifts from the product); a flag of its own on top of test pilot, because test pilots can go live and the nightly jobs include them; two layers of protection (campaign id prefix in `lib/instantly.ts`, and exclusion in every job and sender); a failed read of the flag never holds up a real client (the campaign row decides); demo research may add new investment facts to shared matching data but never change an existing row; seeded rates stay inside what real clients have reached (65% opened, 6% replied).
+- **Rejected:** a standalone clickable mock; invented replies under real partners' names (people are shown by role, with a Sample data tag); rates above any real client's; relying on `is_test_pilot` alone.
+- **Ideas offered:** a prospect's own top 10 before the call (Matching Only); a demo checklist in the Call Guide; store investor research per fund and reuse it across clients (investor research is about $31 a client at $0.13 a call).
+- **Open:** whether Tallybird's New Engine run may publish its researched rounds into the live Funds Database (permanent).
