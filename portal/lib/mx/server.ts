@@ -10,6 +10,7 @@ import { supabaseRpc, type ServiceClient } from "@/lib/fdb/server";
 import { addDeal, companiesOf, findCompany, findFirm, firmsByIds, publishOwnBatches, roundsOf, sectorLists } from "@/lib/fdb/matching";
 import { applyFofExceptions, taxonomyResolvers, toFund, toRound } from "@/lib/mx/adapt";
 import { assignContacts, build, profileMatch, type Candidate, type Comparable, type Fund } from "@/lib/mx/core";
+import type { LegacyComparison } from "@/lib/mx/planner";
 import { buildPlan, DEFAULT_PLAN, planSize, weekdays } from "@/lib/mx/plan";
 import { estimateAtCut, type BuildSettings, type BuildSummary } from "@/lib/mx/planner";
 import { similarityInputs } from "@/lib/fdb/publish";
@@ -490,7 +491,79 @@ export function buildSettings(run: Pick<RunRow, "steps" | "config">, asked: Part
   const range = SCORING.lookalikeRange;
   const raw = Number(asked.lookalikeCut ?? saved?.lookalikeCut ?? SCORING.lookalikeCut);
   const cut = Number.isFinite(raw) ? Math.min(range.max, Math.max(range.min, Math.round(raw * 100) / 100)) : SCORING.lookalikeCut;
-  return { lookalikeCut: cut, profile: asked.profile ?? saved?.profile ?? true };
+  return { lookalikeCut: cut, profile: asked.profile ?? saved?.profile ?? true, legacy: asked.legacy ?? saved?.legacy ?? true };
+}
+
+type Legacy = { planned: { firmId: string; rank: number }[]; planAt: string | null; roster: string[]; contacted: Set<string> };
+
+/**
+ * The client's current list and what its live campaign has done with it: the
+ * confirmed legacy plan (the funds chosen for sending), the wider roster, and
+ * every fund already emailed or queued in Instantly. Read only. A read that
+ * fails stops the build: a list built without it could email a fund twice.
+ */
+async function legacyFor(supabase: ServiceClient, clientId: string): Promise<Result<Legacy>> {
+  const plan = await supabase.from("match_plans").select("fund_ids, funds, confirmed_at").eq("client_id", clientId).is("cleared_at", null).order("confirmed_at", { ascending: false }).limit(1).maybeSingle<{ fund_ids: string[] | null; funds: { firmId?: string; rank?: number }[] | null; confirmed_at: string | null }>();
+  if (plan.error) return { ok: false, error: `The client's current plan could not be read (${plan.error.message}).` };
+  const roster = await supabase.from("final_rosters").select("fund_ids").eq("client_id", clientId).is("cleared_at", null).order("confirmed_at", { ascending: false }).limit(1).maybeSingle<{ fund_ids: string[] | null }>();
+  if (roster.error) return { ok: false, error: `The client's current roster could not be read (${roster.error.message}).` };
+  const sent = await selectAll<{ firm_id: string | null; pushed_at: string | null; sent_at: string | null; first_sent_at: string | null }>((from, to) =>
+    supabase.from("outreach_messages").select("firm_id, pushed_at, sent_at, first_sent_at").eq("client_id", clientId).order("id").range(from, to),
+  );
+  if (!sent.ok) return { ok: false, error: `The client's sent emails could not be read (${sent.error}).` };
+  // The plan's own order where it has one; else the order of its ids.
+  const ranked = (plan.data?.funds ?? []).filter((f): f is { firmId: string; rank?: number } => typeof f?.firmId === "string" && f.firmId !== "");
+  const planned = ranked.length
+    ? ranked.map((f, i) => ({ firmId: f.firmId, rank: Number.isFinite(Number(f.rank)) ? Number(f.rank) : i + 1 }))
+    : (plan.data?.fund_ids ?? []).map((firmId, i) => ({ firmId: String(firmId), rank: i + 1 }));
+  const seen = new Set<string>();
+  return {
+    ok: true,
+    value: {
+      planned: planned.filter((f) => !seen.has(f.firmId) && seen.add(f.firmId)),
+      planAt: plan.data?.confirmed_at ?? null,
+      roster: Array.from(new Set((roster.data?.fund_ids ?? []).map(String))),
+      // Queued in Instantly counts: the live campaign will send it.
+      contacted: new Set(sent.rows.filter((m) => m.firm_id && (m.first_sent_at || m.sent_at || m.pushed_at)).map((m) => String(m.firm_id))),
+    },
+  };
+}
+
+/** The current plan against a build's result (lib/mx/planner.ts LegacyComparison). */
+function compareLegacy(legacy: Legacy, result: ReturnType<typeof build>): LegacyComparison | null {
+  if (!legacy.planned.length) return null;
+  const engineFound = (x: Candidate) => x.ways.some((w) => w.how !== "legacy");
+  const good = new Map<string, Candidate>();
+  for (const x of [...result.list, ...result.alreadyContacted, ...result.removedByClient]) if (engineFound(x)) good.set(x.firmId, x);
+  const out = new Map<string, Candidate>();
+  for (const x of [...result.filteredOut, ...result.removedConflicts]) if (engineFound(x)) out.set(x.firmId, x);
+  const split = () => ({ emailed: 0, notEmailed: 0 });
+  const found = split();
+  const leftOut = split();
+  const notFound = split();
+  const reasons = new Map<string, number>();
+  for (const f of legacy.planned) {
+    const key = legacy.contacted.has(f.firmId) ? "emailed" : "notEmailed";
+    if (good.has(f.firmId)) found[key] += 1;
+    else if (out.has(f.firmId)) {
+      leftOut[key] += 1;
+      const x = out.get(f.firmId)!;
+      const why = x.conflict?.kind === "removed" && !x.excludedBy && x.filter?.passed ? "Led a round or sits on the board at a direct competitor" : (x.excludedBy ?? (x.filter?.failedBy ? `Filter: ${x.filter.failedBy.replace(/_/g, " ")}` : "Left out"));
+      reasons.set(why, (reasons.get(why) ?? 0) + 1);
+    } else notFound[key] += 1;
+  }
+  const emailedCount = legacy.planned.filter((f) => legacy.contacted.has(f.firmId)).length;
+  return {
+    planned: legacy.planned.length,
+    emailed: emailedCount,
+    notEmailed: legacy.planned.length - emailedCount,
+    found,
+    leftOut: { ...leftOut, reasons: Array.from(reasons, ([reason, funds]) => ({ reason, funds })).sort((a, b) => b.funds - a.funds || a.reason.localeCompare(b.reason)) },
+    notFound,
+    carriedOnly: result.counts.viaLegacy ?? 0,
+    roster: legacy.roster.length ? { total: legacy.roster.length, found: legacy.roster.filter((id) => good.has(id)).length } : null,
+    planAt: legacy.planAt,
+  };
 }
 
 /** The columns the profile pre-selection reads (no contacts, no text): what toFund needs for the filters. */
@@ -588,6 +661,16 @@ export async function buildRun(supabase: ServiceClient, runId: string, actor: st
     }
     await load(profileFunds);
   }
+  // The client's current plan and live campaign: funds already emailed are kept off the list,
+  // and (with the setting on) the planned funds not emailed yet are carried over.
+  let legacy: Legacy = { planned: [], planAt: null, roster: [], contacted: new Set() };
+  if (run.value.client_id) {
+    const read = await legacyFor(supabase, run.value.client_id);
+    if (!read.ok) return read;
+    legacy = read.value;
+  }
+  const carried = settings.legacy ? legacy.planned.filter((f) => !legacy.contacted.has(f.firmId)) : [];
+  await load(carried.map((f) => f.firmId));
   // Mandate Match: every fund whose mandate holds a box the client ticked (or the umbrella), loaded like the others.
   const ticked = prof.value.mandates ?? [];
   if (ticked.length) {
@@ -640,6 +723,8 @@ export async function buildRun(supabase: ServiceClient, runId: string, actor: st
     lookalikes,
     lookalikeCut: settings.lookalikeCut,
     profileFunds,
+    contacted: legacy.contacted,
+    carried,
   });
   const { noContact } = assignContacts(result.list, funds);
   // The plan counts every fund on the list: one with no contact yet gets one found before its sending day.
@@ -674,6 +759,7 @@ export async function buildRun(supabase: ServiceClient, runId: string, actor: st
     size: { all: planSize(plan), contactsOnly: planSize(buildPlan(planFunds, planSettings, { contactsOnly: true })) },
     noContact: noContact.length,
     ladder,
+    legacy: compareLegacy(legacy, result),
     start: planSettings.start,
     at: new Date().toISOString(),
   };
@@ -689,7 +775,7 @@ export async function buildRun(supabase: ServiceClient, runId: string, actor: st
     // The run now holds a list built under today's rules: its stored config says so.
     const kept = await saveSteps(supabase, runId, { ...fresh.value.steps, "4": { ...(fresh.value.steps["4"] ?? {}), status: "open", settings, summary } }, { config, config_version: CONFIG_VERSION });
     if (!kept.ok) return kept;
-    await log(supabase, runId, 4, "build", { ...result.counts, noContact: noContact.length, planEmails: plan.emails.length, months: plan.months.length, sendingDays: plan.sendingDays, lookalikeCut: settings.lookalikeCut, profile: settings.profile ? 1 : 0 }, actor);
+    await log(supabase, runId, 4, "build", { ...result.counts, noContact: noContact.length, planEmails: plan.emails.length, months: plan.months.length, sendingDays: plan.sendingDays, lookalikeCut: settings.lookalikeCut, profile: settings.profile ? 1 : 0, legacy: settings.legacy ? 1 : 0 }, actor);
   }
   return { ok: true, value: { ...result, plan, noContact, summary } };
 }
@@ -719,7 +805,7 @@ function candidateRow(runId: string, x: Candidate) {
     found: x.ways.map((w) => ({ how: w.how, score: w.score, source_firm_id: w.sourceFirmId ?? null, rounds: w.rounds?.map((r) => r.roundId) ?? null, shared: w.sharedRounds ?? null, similarity: w.similarity ?? null, mandates: w.mandates ?? null, strength: w.strength ?? null })),
     parts: { base: x.base, adjustments: x.adjustments, ways: x.ways },
     filters: x.filter?.checks ?? {},
-    flags: [...(x.filter?.unknown.map((u) => `unknown_${u}`) ?? []), ...(x.mandateMismatch ? ["mandate_mismatch"] : [])],
+    flags: [...(x.filter?.unknown.map((u) => `unknown_${u}`) ?? []), ...(x.mandateMismatch ? ["mandate_mismatch"] : []), ...(x.carried ? ["carried_over"] : [])],
     excluded_by: x.excludedBy ?? x.filter?.failedBy ?? null,
     conflict: x.conflict,
     brought_back: x.broughtBack,
@@ -741,7 +827,7 @@ async function saveBuilt(supabase: ServiceClient, runId: string, result: ReturnT
   // builds that are no longer met. A failed write leaves the earlier rows, and
   // the client's choices with them, in place.
   const stamp = new Date().toISOString();
-  const all = [...result.list, ...result.removedConflicts, ...result.filteredOut, ...result.removedByClient].map((x) => ({ ...candidateRow(runId, x), updated_at: stamp }));
+  const all = [...result.list, ...result.removedConflicts, ...result.filteredOut, ...result.removedByClient, ...result.alreadyContacted].map((x) => ({ ...candidateRow(runId, x), updated_at: stamp }));
   for (let i = 0; i < all.length; i += 500) {
     const { error } = await supabase.from("mx_candidates").upsert(all.slice(i, i + 500), { onConflict: "run_id,firm_id" });
     if (error) return { ok: false, error: error.message };

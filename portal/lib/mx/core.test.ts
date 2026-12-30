@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { assignContacts, build, conflictsOf, filterFund, megaList, profileMatch, type BuildInput, type Comparable, type DealRound, type Fund, type Resolvers } from "./core.ts";
+import { ALREADY_EMAILED, CARRIED_OVER, assignContacts, build, conflictsOf, filterFund, megaList, profileMatch, type BuildInput, type Comparable, type DealRound, type Fund, type Resolvers } from "./core.ts";
 import { buildPlan, monthOfSendingDay, planSize, sizeForFunds, softLaunchOrder, weekdays } from "./plan.ts";
 import { cutForMonths, estimateAtCut, ladderRows, type BuildSummary } from "./planner.ts";
 import { SCORING } from "./scoring.ts";
@@ -267,11 +267,12 @@ test("planner: other settings are sized against the built list; a target in mont
 
   const size = (funds: number) => sizeForFunds(funds, "2027-01-04");
   const summary: BuildSummary = {
-    settings: { lookalikeCut: 0.5, profile: true },
+    settings: { lookalikeCut: 0.5, profile: true, legacy: true },
     counts: { onList: 300, viaLookalike: 100 },
     size: { all: size(300), contactsOnly: size(200) },
     noContact: 100,
     ladder: [{ cut: 0.7, funds: 20, estimate: 210 }, { cut: 0.6, funds: 80, estimate: 240 }, { cut: 0.5, funds: 200, estimate: 300 }, { cut: 0.4, funds: 900, estimate: 650 }],
+    legacy: null,
     start: "2027-01-04",
     at: "2026-12-30T00:00:00Z",
   };
@@ -319,6 +320,54 @@ test("inactive or merged funds are never on a list; a fund the client named is n
   assert.ok(!named.ways.some((w) => w.how === "profile"));
   assert.equal(r.counts.viaNamedOnly, 1);
   assert.equal(r.counts.viaProfile, 1);
+});
+
+test("the live campaign: an emailed fund is kept off the list but stays a source; funds on the current plan are carried over", () => {
+  // FOL was emailed already. Its co-investor CO must still be found through it.
+  const emailed = build(input({ clientNamed: [], contacted: new Set(["FOL"]) }));
+  assert.ok(!emailed.list.some((x) => x.firmId === "FOL"));
+  assert.deepEqual(emailed.alreadyContacted.map((x) => x.firmId), ["FOL"]);
+  assert.equal(emailed.alreadyContacted[0].excludedBy, ALREADY_EMAILED);
+  assert.ok(emailed.list.some((x) => x.firmId === "CO"));
+  assert.equal(emailed.counts.alreadyContacted, 1);
+  // A fund the client named is not emailed twice either; one that fails a filter is reported as filtered, not as emailed.
+  assert.deepEqual(build(input({ contacted: new Set(["NAMED", "A"]) })).alreadyContacted.map((x) => x.firmId), ["NAMED"]);
+
+  // The current plan, in its own order: OLD2, CO (the engine finds it too), OLD1, OLDX (wrong stage), LEAD (conflict), GONE (emailed), PM.
+  const base = input({
+    clientNamed: [],
+    contacted: new Set(["GONE"]),
+    carried: [{ firmId: "OLD2", rank: 1 }, { firmId: "CO", rank: 2 }, { firmId: "OLD1", rank: 3 }, { firmId: "OLDX", rank: 4 }, { firmId: "LEAD", rank: 5 }, { firmId: "GONE", rank: 6 }, { firmId: "PM", rank: 7 }, { firmId: "NOTINDB", rank: 8 }],
+    profileFunds: ["PM", "PM2"],
+  });
+  for (const id of ["OLD1", "OLD2", "GONE", "PM", "PM2"]) base.funds.set(id, fund(id));
+  base.funds.set("OLDX", fund("OLDX", { stages: ["Series C"], geography: ["Europe"] }));
+  const r = build(base);
+  const ids = r.list.map((x) => x.firmId);
+  // Carried-only funds follow the ranked funds in the old plan's order, ahead of the profile matches; the old plan's
+  // choice stands where this engine's stage and geography filters would say no.
+  assert.deepEqual(ids.slice(-5), ["OLD2", "OLD1", "OLDX", "PM", "PM2"]);
+  assert.deepEqual(r.list.filter((x) => ["OLD2", "OLD1", "OLDX", "PM"].includes(x.firmId)).map((x) => x.wave), [3, 3, 3, 3]);
+  assert.equal(r.list.find((x) => x.firmId === "PM2")!.wave, 4);
+  // One the engine found too keeps its own rank and reason, and is marked.
+  const co = r.list.find((x) => x.firmId === "CO")!;
+  assert.ok(co.carried && co.ways.some((w) => w.how === "coinvestor") && !co.ways.some((w) => w.how === "legacy"));
+  assert.ok(co.rank < r.list.find((x) => x.firmId === "OLD2")!.rank);
+  assert.ok(co.reasons.includes(CARRIED_OVER));
+  // A conflict with a direct competitor still removes a carried fund; an emailed one is not carried; one missing from the database is skipped.
+  assert.ok(r.removedConflicts.some((x) => x.firmId === "LEAD"));
+  assert.ok(!ids.includes("GONE") && !ids.includes("NOTINDB"));
+  // A carried-only fund is not a source: nothing is found through OLD1 or OLD2.
+  assert.ok(r.list.every((x) => !x.ways.some((w) => w.sourceFirmId === "OLD1" || w.sourceFirmId === "OLD2")));
+  assert.equal(r.counts.viaLegacy, 4);
+  assert.equal(r.counts.carried, 5);
+  assert.equal(r.counts.wave4, 1);
+  assert.deepEqual(r.list.map((x) => x.rank), r.list.map((_, i) => i + 1));
+  assert.equal(r.counts.onList, r.counts.viaDeal + r.counts.viaLookalike + r.counts.viaCoinvestor + r.counts.viaMandate + r.counts.viaLegacy + r.counts.viaProfile + r.counts.viaNamedOnly);
+  // An exclusion still keeps a carried fund out.
+  assert.ok(!build({ ...base, exclusions: { firmIds: new Map([["OLD1", "Existing investor"]]), blockedDomains: new Set() } }).list.some((x) => x.firmId === "OLD1"));
+  // With no carry-over the old plan's funds are not added.
+  assert.equal(build({ ...base, carried: [] }).counts.viaLegacy, 0);
 });
 
 test("shown scores never pass 100, the client-named section included", () => {

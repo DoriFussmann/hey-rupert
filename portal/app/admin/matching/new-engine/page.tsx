@@ -7,6 +7,7 @@ import { isServiceRoleConfigured } from "@/lib/env";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { buildSettings, engineFor, latestRun, type RunRow } from "@/lib/mx/server";
 import { SCORING } from "@/lib/mx/scoring";
+import { ALREADY_EMAILED } from "@/lib/mx/core";
 import { Planner } from "./planner";
 import { missingRequired } from "@/lib/mx/profile";
 import { flow, type FlowStep } from "@/lib/mx/flow";
@@ -204,7 +205,9 @@ export default async function NewEnginePage({ searchParams }: { searchParams: Pa
   const onList = candidates.filter((c) => c.rank);
   // Removed for a conflict = passed the filters and exclusions (bring back would put it on the list).
   const removed = candidates.filter((c) => !c.rank && c.conflict?.kind === "removed" && !c.excluded_by && !c.brought_back && !c.removed_by_client);
-  const filtered = candidates.filter((c) => !c.rank && !c.removed_by_client && !removed.includes(c));
+  // Would be on the list, but the client's live campaign has emailed or queued them already.
+  const emailed = candidates.filter((c) => !c.rank && !c.removed_by_client && c.excluded_by === ALREADY_EMAILED);
+  const filtered = candidates.filter((c) => !c.rank && !c.removed_by_client && !removed.includes(c) && !emailed.includes(c));
   const byClient = candidates.filter((c) => c.removed_by_client);
 
   const s1 = run?.steps["1"];
@@ -228,7 +231,7 @@ export default async function NewEnginePage({ searchParams }: { searchParams: Pa
   const flagText = (c: CandidateRow) =>
     [
       c.conflict?.kind === "follower" ? "invested in a competitor (not as lead)" : c.conflict?.kind === "removed" ? "led / board at a competitor" : null,
-      ...c.flags.map((x) => (x === "mandate_mismatch" ? "mandate: check" : x.startsWith("unknown_") ? `${x.slice(8)} unknown` : x)),
+      ...c.flags.map((x) => (x === "mandate_mismatch" ? "mandate: check" : x === "carried_over" ? "from the current plan" : x.startsWith("unknown_") ? `${x.slice(8)} unknown` : x)),
     ]
       .filter(Boolean)
       .join(", ");
@@ -459,7 +462,7 @@ export default async function NewEnginePage({ searchParams }: { searchParams: Pa
                       ["Wave 2", onList.filter((c) => c.wave === 2).length],
                       ["Wave 3", onList.filter((c) => c.wave === 3).length],
                       ["Wave 4", onList.filter((c) => c.wave === 4).length],
-                      ["Left out", removed.length + filtered.length + byClient.length],
+                      ["Left out", removed.length + filtered.length + byClient.length + emailed.length],
                     ] as [string, number][]
                   ).map(([label, n]) => (
                     <div key={label} className="rounded-md border border-border p-sm">
@@ -520,6 +523,23 @@ export default async function NewEnginePage({ searchParams }: { searchParams: Pa
                             <td className={td}><Link className="underline" href={`/admin/fund-database/db/firm/${c.firm_id}`}>{names.get(c.firm_id) ?? c.firm_id}</Link></td>
                             <td className={td}>Removed by hand</td>
                             <td className={td}><ChoiceButton runId={run!.id} firmId={c.firm_id} choice="undo_remove" label="put back" /></td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </details>
+                )}
+
+                {emailed.length > 0 && (
+                  <details className="mt-md">
+                    <summary className={fold}>Already emailed ({emailed.length}): kept off this list, the live campaign has emailed them or has them queued</summary>
+                    <table className="mt-sm w-full">
+                      <thead><tr><th className={th}>Fund</th><th className={th}>Why the New Engine Found It</th></tr></thead>
+                      <tbody>
+                        {emailed.map((c) => (
+                          <tr key={c.firm_id} className="border-t border-border">
+                            <td className={td}><Link className="underline" href={`/admin/fund-database/db/firm/${c.firm_id}`}>{names.get(c.firm_id) ?? c.firm_id}</Link></td>
+                            <td className={td}>{c.reasons.join(" · ")}</td>
                           </tr>
                         ))}
                       </tbody>

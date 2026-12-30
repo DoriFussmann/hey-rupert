@@ -201,7 +201,12 @@ export function excludedBy(fund: Fund, ex: Exclusions): string | null {
 // ---------------------------------------------------------------------------
 // The candidate list
 
-export type FoundHow = "deal" | "sibling" | "coinvestor" | "client_named" | "mandate" | "profile";
+export type FoundHow = "deal" | "sibling" | "coinvestor" | "client_named" | "mandate" | "legacy" | "profile";
+
+/** Why a fund that would be on the list is off it: the client's live campaign has emailed it, or has it queued to send. */
+export const ALREADY_EMAILED = "Already emailed in the current campaign";
+/** The note on a fund carried over from the client's current plan. */
+export const CARRIED_OVER = "On the current plan, not emailed yet";
 
 export type Way = {
   how: FoundHow;
@@ -234,6 +239,8 @@ export type Candidate = {
   clientNamed: boolean;
   /** The fund invests only in founders or businesses the client did not tick: kept, flagged for a look. */
   mandateMismatch: boolean;
+  /** On the client's current (legacy) plan and not emailed yet: carried over, whether or not this engine found it too. */
+  carried: boolean;
   /** Before adjustments: best way + 0.1 × the others. */
   base: number;
   score: number;
@@ -258,6 +265,7 @@ function candidate(firmId: string, name: string): Candidate {
     removedByClient: false,
     clientNamed: false,
     mandateMismatch: false,
+    carried: false,
     base: 0,
     score: 0,
     adjustments: { lead: 1, unknown: 1 },
@@ -380,6 +388,19 @@ export type BuildInput = {
   lookalikeCut?: number;
   /** Funds pre-selected as fitting the client's profile on paper; tried as profile matches (Wave 4). */
   profileFunds?: string[];
+  /**
+   * Funds the client's live campaign has already emailed or queued. They stay
+   * sources for lookalikes and co-investors (the evidence holds), but are kept
+   * off the list: nobody is emailed twice as if new.
+   */
+  contacted?: Set<string>;
+  /**
+   * Funds on the client's current (legacy) plan that were not emailed yet, in
+   * that plan's order. They are carried over: one this engine also found keeps
+   * its own rank; one only the old plan had goes after Wave 3's ranked funds
+   * and before the profile matches.
+   */
+  carried?: { firmId: string; rank: number }[];
   /** Board seats at direct competitors found outside the rounds (SEC Form D, Companies House). */
   boardSeats?: KnownBoardSeat[];
   /** The client's choices from the review screen. */
@@ -400,6 +421,8 @@ export type BuildResult = {
   filteredOut: Candidate[];
   /** Removed by the client on the review screen. */
   removedByClient: Candidate[];
+  /** Would be on the list, but the live campaign has emailed or queued them already. */
+  alreadyContacted: Candidate[];
   nameOnly: MegaList["nameOnly"];
   /** FirmIDs referenced but not in `funds` (the server must load or add them). */
   missingFunds: string[];
@@ -553,6 +576,19 @@ export function build(input: BuildInput): BuildResult {
       });
   }
 
+  // Carried over from the client's current plan (CEO, 2026-12-30): added after the sibling and co-investor
+  // steps, so a fund only the old plan had is not a source for them.
+  const carriedRank = new Map((input.carried ?? []).map((k) => [k.firmId, k.rank]));
+  carriedRank.forEach((_, firmId) => {
+    if (!funds.get(firmId) || input.clientNamed.includes(firmId) || input.contacted?.has(firmId)) return;
+    const x = get(firmId);
+    x.carried = true;
+    if (x.ways.length === 0) {
+      x.ways.push({ how: "legacy", score: 0 });
+      check(x);
+    }
+  });
+
   // Profile match (CEO, 2026-12-30): a fund with no link to a comparable whose
   // stated stage, sector and geography all fit the client. Positive evidence
   // only: an unknown stage or sector, or a blank geography, is not a match.
@@ -582,6 +618,7 @@ export function build(input: BuildInput): BuildResult {
       if (w.how === "coinvestor") x.reasons.push(`Co-invested with ${w.sourceName} in ${w.sharedRounds} round${w.sharedRounds === 1 ? "" : "s"}`);
       if (w.how === "mandate") x.reasons.push(`Mandate Match: ${(w.mandates ?? []).join(", ")} (${w.strength === "Exclusive" ? "invests only in them" : "a priority"})`);
     }
+    if (x.carried) x.reasons.push(CARRIED_OVER);
     const conf = conflicts.get(x.firmId);
     if (conf && !x.conflict) x.conflict = conf;
     if (x.conflict?.kind === "follower") x.reasons.push(`Follower of ${x.conflict.competitors.join(", ")}`);
@@ -632,11 +669,22 @@ export function build(input: BuildInput): BuildResult {
   const removedConflicts: Candidate[] = [];
   const filteredOut: Candidate[] = [];
   const removedByClient: Candidate[] = [];
+  const alreadyContacted: Candidate[] = [];
+  // Only the old plan had it: legacy matching chose it, so this engine's stage and geography filters are not
+  // applied a second time. Exclusions and conflicts with direct competitors are.
+  const legacyOnly = (x: Candidate) => x.ways.length > 0 && x.ways.every((w) => w.how === "legacy");
+  const emailed = (x: Candidate) => {
+    if (!input.contacted?.has(x.firmId)) return false;
+    x.excludedBy = ALREADY_EMAILED;
+    alreadyContacted.push(x);
+    return true;
+  };
   cands.forEach((x) => {
     if (x.removedByClient) return removedByClient.push(x);
     // Funds the client named stay on the list (marked), whatever the filters say; exclusions still apply.
-    if (x.clientNamed) return x.excludedBy ? filteredOut.push(x) : list.push(x);
-    if (!passes(x)) return filteredOut.push(x);
+    if (x.clientNamed) return x.excludedBy ? filteredOut.push(x) : emailed(x) || list.push(x);
+    if (legacyOnly(x) ? Boolean(x.excludedBy) : !passes(x)) return filteredOut.push(x);
+    if (emailed(x)) return;
     if (x.conflict?.kind === "removed" && !x.broughtBack) return removedConflicts.push(x);
     list.push(x);
   });
@@ -645,7 +693,9 @@ export function build(input: BuildInput): BuildResult {
   const namedSection = list.filter((x) => named.has(x.firmId)).sort(byScore);
   // Profile matches (no other way onto the list) always come after everything else, as Wave 4.
   const profileOnly = (x: Candidate) => x.ways.length > 0 && x.ways.every((w) => w.how === "profile");
-  const ranked = list.filter((x) => !named.has(x.firmId) && !profileOnly(x)).sort(byScore);
+  const ranked = list.filter((x) => !named.has(x.firmId) && !profileOnly(x) && !legacyOnly(x)).sort(byScore);
+  // Carried over and found no other way: after Wave 3's ranked funds, in the old plan's order.
+  const carriedTail = list.filter((x) => !named.has(x.firmId) && legacyOnly(x)).sort((a, b) => (carriedRank.get(a.firmId) ?? 0) - (carriedRank.get(b.firmId) ?? 0) || a.firmId.localeCompare(b.firmId));
   const tail = list.filter((x) => !named.has(x.firmId) && profileOnly(x)).sort(byScore);
   // Scaled to the run's top fund, the client-named section included, so no score passes 100.
   const top = Math.max(0, ...namedSection.map((x) => x.score), ...ranked.map((x) => x.score), ...tail.map((x) => x.score));
@@ -659,15 +709,21 @@ export function build(input: BuildInput): BuildResult {
     x.wave = waveOf(i, ranked.length, c);
     x.shown = shownScore(x.score, top);
   });
-  tail.forEach((x, i) => {
+  carriedTail.forEach((x, i) => {
     x.rank = namedSection.length + ranked.length + i + 1;
+    x.wave = 3;
+    x.shown = 0;
+  });
+  tail.forEach((x, i) => {
+    x.rank = namedSection.length + ranked.length + carriedTail.length + i + 1;
     x.wave = 4;
     x.shown = shownScore(x.score, top);
   });
-  [...removedConflicts, ...filteredOut, ...removedByClient].forEach((x) => (x.shown = shownScore(x.score, top)));
+  [...removedConflicts, ...filteredOut, ...removedByClient, ...alreadyContacted].forEach((x) => (x.shown = shownScore(x.score, top)));
   // How each fund on the list got there, one way per fund (the strongest kind of evidence it has).
-  const mainWay = (x: Candidate): FoundHow => (["deal", "sibling", "coinvestor", "mandate", "profile"] as FoundHow[]).find((how) => x.ways.some((w) => w.how === how)) ?? "client_named";
-  const via = (how: FoundHow) => [...namedSection, ...ranked, ...tail].filter((x) => mainWay(x) === how).length;
+  const mainWay = (x: Candidate): FoundHow => (["deal", "sibling", "coinvestor", "mandate", "legacy", "profile"] as FoundHow[]).find((how) => x.ways.some((w) => w.how === how)) ?? "client_named";
+  const onList = [...namedSection, ...ranked, ...carriedTail, ...tail];
+  const via = (how: FoundHow) => onList.filter((x) => mainWay(x) === how).length;
   for (const x of removedConflicts) {
     const conf = x.conflict as Extract<Conflict, { kind: "removed" }>;
     x.reasons.unshift(
@@ -678,16 +734,20 @@ export function build(input: BuildInput): BuildResult {
   }
 
   return {
-    list: [...namedSection, ...ranked, ...tail],
+    list: onList,
     removedConflicts: removedConflicts.sort(byScore),
     filteredOut: filteredOut.sort(byScore),
     removedByClient: removedByClient.sort(byScore),
+    alreadyContacted: alreadyContacted.sort(byScore),
     nameOnly: mega.nameOnly,
     missingFunds: Array.from(missing).sort(),
     counts: {
       megaList: mega.evidence.size,
       nameOnly: mega.nameOnly.length,
-      onList: namedSection.length + ranked.length + tail.length,
+      onList: onList.length,
+      viaLegacy: via("legacy"),
+      carried: onList.filter((x) => x.carried).length,
+      alreadyContacted: alreadyContacted.length,
       viaDeal: via("deal"),
       viaLookalike: via("sibling"),
       viaCoinvestor: via("coinvestor"),
@@ -702,7 +762,7 @@ export function build(input: BuildInput): BuildResult {
       removedByClient: removedByClient.length,
       wave1: ranked.filter((x) => x.wave === 1).length + namedSection.length,
       wave2: ranked.filter((x) => x.wave === 2).length,
-      wave3: ranked.filter((x) => x.wave === 3).length,
+      wave3: ranked.filter((x) => x.wave === 3).length + carriedTail.length,
       wave4: tail.length,
     },
   };

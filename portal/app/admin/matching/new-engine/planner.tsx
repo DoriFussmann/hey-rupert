@@ -2,7 +2,7 @@
 
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { cutForMonths, ladderRows, type BuildSettings, type BuildSummary } from "@/lib/mx/planner";
+import { cutForMonths, ladderRows, type BuildSettings, type BuildSummary, type LegacyComparison } from "@/lib/mx/planner";
 import type { PlanSize } from "@/lib/mx/plan";
 import { buildAction, previewBuildAction } from "./actions";
 import { btn, primary, Note } from "./controls";
@@ -31,6 +31,49 @@ function SizeLine({ label, size, strong }: { label: string; size: PlanSize; stro
   );
 }
 
+/** The client's current plan against this list: how much of it the new engine found by itself. */
+function Compared({ legacy, carrying }: { legacy: LegacyComparison; carrying: boolean }) {
+  const rows: [string, { emailed: number; notEmailed: number }][] = [
+    ["On the current plan", { emailed: legacy.emailed, notEmailed: legacy.notEmailed }],
+    ["Found by the new engine too", legacy.found],
+    ["Found, but left out by a filter or a conflict", legacy.leftOut],
+    ["Not found by the new engine", legacy.notFound],
+  ];
+  const share = legacy.planned ? Math.round(((legacy.found.emailed + legacy.found.notEmailed) / legacy.planned) * 100) : 0;
+  return (
+    <div className="mt-lg">
+      <h3 className="text-body font-medium text-heading">Compared With the Current Plan</h3>
+      <p className="mt-xs max-w-prose text-body-sm text-secondary">
+        The current plan is the list legacy matching chose for sending{legacy.planAt ? `, confirmed ${day(legacy.planAt.slice(0, 10))}` : ""}. The new engine found {share}% of it by itself. Funds already emailed (or queued to send) are always kept off the new list.
+      </p>
+      <div className="overflow-x-auto">
+        <table className="mt-sm w-full">
+          <thead><tr><th className={th} /><th className={th}>Funds</th><th className={th}>Already Emailed</th><th className={th}>Not Emailed Yet</th></tr></thead>
+          <tbody>
+            {rows.map(([label, split], i) => (
+              <tr key={label} className="border-t border-border">
+                <td className={`${td} ${i === 0 ? "font-medium text-heading" : "text-secondary"}`}>{label}</td>
+                <td className={td}>{n(split.emailed + split.notEmailed)}</td>
+                <td className={td}>{n(split.emailed)}</td>
+                <td className={td}>{n(split.notEmailed)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {legacy.leftOut.reasons.length > 0 && (
+        <p className="mt-xs max-w-prose text-body-sm text-muted">Left out by: {legacy.leftOut.reasons.map((r) => `${r.reason} (${n(r.funds)})`).join(" · ")}.</p>
+      )}
+      <p className="mt-xs max-w-prose text-body-sm text-muted">
+        {carrying
+          ? `${n(legacy.carriedOnly)} of the funds not emailed yet are on the new list only because they are carried over from the current plan (after Wave 3, before the profile matches).`
+          : `The funds not emailed yet that the new engine did not put on its list (${n(legacy.leftOut.notEmailed + legacy.notFound.notEmailed)}) are dropped: tick the box above to keep them.`}
+        {legacy.roster ? ` Of the ${n(legacy.roster.total)} funds on the wider legacy roster, the new engine found ${n(legacy.roster.found)}.` : ""}
+      </p>
+    </div>
+  );
+}
+
 /** The numbers of one build: how long the client is live, and where the funds came from. */
 function Summary({ summary }: { summary: BuildSummary }) {
   const c = summary.counts;
@@ -39,6 +82,7 @@ function Summary({ summary }: { summary: BuildSummary }) {
     ["Lookalikes", c.viaLookalike ?? 0],
     ["Co-investors", c.viaCoinvestor ?? 0],
     ["Mandate match", c.viaMandate ?? 0],
+    ["Carried over only", c.viaLegacy ?? 0],
     ["Profile matches (Wave 4)", c.viaProfile ?? 0],
     ["Named by the client only", c.viaNamedOnly ?? 0],
   ];
@@ -71,8 +115,15 @@ function Summary({ summary }: { summary: BuildSummary }) {
           <div className="text-h3 text-heading">{n(summary.noContact)}</div>
           <div className="text-label uppercase text-secondary">Contact to find</div>
         </div>
+        {(c.alreadyContacted ?? 0) > 0 && (
+          <div className="rounded-md border border-border p-sm">
+            <div className="text-h3 text-heading">{n(c.alreadyContacted)}</div>
+            <div className="text-label uppercase text-secondary">Already emailed, kept off</div>
+          </div>
+        )}
       </div>
       <p className="mt-xs text-body-sm text-muted">Each fund is counted once, under the strongest reason it is on the list.</p>
+      {summary.legacy && <Compared legacy={summary.legacy} carrying={summary.settings.legacy} />}
     </div>
   );
 }
@@ -82,6 +133,7 @@ export function Planner({ runId, built, saved, defaults, range }: { runId: strin
   const start = saved?.settings ?? defaults;
   const [cut, setCut] = useState(start.lookalikeCut);
   const [profile, setProfile] = useState(start.profile);
+  const [legacy, setLegacy] = useState(start.legacy);
   const [target, setTarget] = useState("");
   const [preview, setPreview] = useState<BuildSummary | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -89,11 +141,13 @@ export function Planner({ runId, built, saved, defaults, range }: { runId: strin
   const [, startTransition] = useTransition();
 
   const shown = preview ?? saved;
-  const sameAsShown = !!shown && shown.settings.lookalikeCut === cut && shown.settings.profile === profile;
+  const sameAsShown = !!shown && shown.settings.lookalikeCut === cut && shown.settings.profile === profile && shown.settings.legacy === legacy;
+  // Offered until a build has shown the client has no current plan.
+  const hasLegacy = !shown || shown.legacy !== null;
   const rows = useMemo(() => (shown ? ladderRows(shown) : []), [shown]);
   const months = Number(target);
   const suggestion = shown && months > 0 ? cutForMonths(rows, months) : null;
-  const settings = { lookalikeCut: cut, profile };
+  const settings = { lookalikeCut: cut, profile, legacy };
 
   const stopped = "The request stopped before it answered. Reload the page to see what was saved, then press again if needed.";
   const recalculate = async () => {
@@ -151,6 +205,12 @@ export function Planner({ runId, built, saved, defaults, range }: { runId: strin
             <input type="checkbox" checked={profile} onChange={(e) => setProfile(e.target.checked)} />
             Add profile matches as Wave 4
           </label>
+          {hasLegacy && (
+            <label className="flex items-center gap-xs text-body-sm text-heading">
+              <input type="checkbox" checked={legacy} onChange={(e) => setLegacy(e.target.checked)} />
+              Keep funds from the current plan not emailed yet
+            </label>
+          )}
         </div>
         <p className="mt-xs max-w-prose text-body-sm text-muted">
           A profile match is a fund whose stated stage, sector and geography fit the client, with no link to a comparable. Always sent last, after Waves 1 to 3.
@@ -167,9 +227,9 @@ export function Planner({ runId, built, saved, defaults, range }: { runId: strin
         <div className="mt-lg">
           <h3 className="text-body font-medium text-heading">{preview ? "What This Setting Would Give" : "The Plan"}</h3>
           <p className="mt-xs text-body-sm text-secondary">
-            Lookalikes at similarity {cutText(shown.settings.lookalikeCut)} or more{shown.settings.profile ? ", with profile matches" : ", without profile matches"}.
+            Lookalikes at similarity {cutText(shown.settings.lookalikeCut)} or more{shown.settings.profile ? ", with profile matches" : ", without profile matches"}{shown.legacy ? (shown.settings.legacy ? ", current plan carried over" : ", current plan not carried over") : ""}.
           </p>
-          {preview && <p className="mt-xs text-body-sm text-warning" role="status">Not saved. Press {built ? "Rebuild" : "Build"} the List to keep it{sameAsShown ? "" : " (the slider has moved since: Recalculate again to see the new setting)"}.</p>}
+          {preview && <p className="mt-xs text-body-sm text-warning" role="status">Not saved. Press {built ? "Rebuild" : "Build"} the List to keep it{sameAsShown ? "" : " (the settings have changed since: Recalculate again to see them)"}.</p>}
           {!preview && !sameAsShown && <p className="mt-xs text-body-sm text-warning" role="status">The setting above differs from the saved list. Press Recalculate to see what it would give.</p>}
           <div className="mt-sm"><Summary summary={shown} /></div>
 

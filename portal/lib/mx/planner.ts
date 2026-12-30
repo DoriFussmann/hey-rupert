@@ -14,6 +14,32 @@ export type BuildSettings = {
   lookalikeCut: number;
   /** Add funds that fit the client's profile with no link to a comparable, as Wave 4. */
   profile: boolean;
+  /** Keep the funds on the client's current (legacy) plan that were not emailed yet. */
+  legacy: boolean;
+};
+
+/**
+ * The client's current plan (legacy matching) against this list: is the new
+ * list a superset, or a different list? Counted for the engine's own findings,
+ * so it reads the same whether or not the old plan's funds are carried over.
+ */
+export type LegacyComparison = {
+  /** Funds on the current plan; of them, emailed (or queued) by the live campaign, and not yet. */
+  planned: number;
+  emailed: number;
+  notEmailed: number;
+  /** Found by this engine and good for the list (an emailed one is kept off it, but was found). */
+  found: { emailed: number; notEmailed: number };
+  /** Found by this engine and left out by a filter, an exclusion or a conflict. */
+  leftOut: { emailed: number; notEmailed: number; reasons: { reason: string; funds: number }[] };
+  /** Not met by this engine at all. */
+  notFound: { emailed: number; notEmailed: number };
+  /** On the list only because the old plan had them (0 when the carry-over is off). */
+  carriedOnly: number;
+  /** The wider legacy roster (every fund legacy matching kept), and how many of it this engine found too. */
+  roster: { total: number; found: number } | null;
+  /** When the current plan was confirmed. */
+  planAt: string | null;
 };
 
 /** What a build (or a Recalculate, which saves nothing) came to. */
@@ -30,6 +56,8 @@ export type BuildSummary = {
    * funds on the list at that setting (exact for the built one).
    */
   ladder: { cut: number; funds: number; estimate: number }[];
+  /** Against the client's current plan; null when the client has none. */
+  legacy: LegacyComparison | null;
   /** The first sending day the plan assumed. */
   start: string;
   at: string;
