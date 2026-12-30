@@ -12,10 +12,10 @@ const read = (path: string) => readFileSync(join(portal, path), "utf8").replace(
 const row = (slug: string, content: string | null, version: number | null): PromptRow => ({ slug, content, active_version: version });
 const slug = (key: Parameters<typeof promptDefinition>[0]) => promptDefinition(key).slug;
 
-test("the registry: 63 prompts, each stored once, each starting text usable", () => {
-  assert.equal(PROMPTS.length, 63);
-  assert.equal(new Set(PROMPTS.map((p) => p.key)).size, 63);
-  assert.equal(new Set(PROMPTS.map((p) => p.slug)).size, 63);
+test("the registry: 64 prompts, each stored once, each starting text usable", () => {
+  assert.equal(PROMPTS.length, 64);
+  assert.equal(new Set(PROMPTS.map((p) => p.key)).size, 64);
+  assert.equal(new Set(PROMPTS.map((p) => p.slug)).size, 64);
   for (const prompt of PROMPTS) {
     // The database only accepts these slugs as prompts.
     assert.ok(prompt.slug === "intake_prompt" || prompt.slug.startsWith("agent_prompt:"), prompt.slug);
@@ -192,6 +192,13 @@ test("the Core migration starts both Core prompts from exactly the registry's te
     assert.ok(sql.includes(`'${prompt.slug}'`), prompt.slug);
     assert.ok(sql.includes(`$rupert_prompt$${prompt.defaultText}$rupert_prompt$`), `${key}: text differs from the registry`);
   }
+});
+
+test("the Dedicated Funds migration starts the mandate research prompt from exactly the registry's text", () => {
+  const sql = read("supabase/dedicated_funds.sql");
+  const prompt = PROMPTS.find((item) => item.key === "fdb_mandate_research")!;
+  assert.ok(sql.includes(`'${prompt.slug}'`), prompt.slug);
+  assert.ok(sql.includes(`$rupert_prompt$${prompt.defaultText}$rupert_prompt$`), "text differs from the registry");
 });
 
 test("the campaign migration starts the warm intro prompt from exactly the registry's text", () => {

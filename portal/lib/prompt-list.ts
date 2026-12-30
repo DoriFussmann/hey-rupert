@@ -55,6 +55,7 @@ export const PROMPT_LIST = [
   { key: "fdb_import_read", title: "Funds Database: Read an Import", group: "Fund Database" },
   { key: "fdb_intake_scan", title: "Funds Database: Scan a Material", group: "Fund Database" },
   { key: "fdb_deal_research", title: "Funds Database: Research a Deal", group: "Fund Database" },
+  { key: "fdb_mandate_research", title: "Funds Database: Research a Mandate", group: "Fund Database" },
   { key: "mx_profile_draft", title: "New Matching: Draft the Profile (Step 1)", group: "Matching" },
   { key: "mx_comparables", title: "New Matching: Find Comparables (Step 2)", group: "Matching" },
   { key: "mx_company_rounds", title: "New Matching: Research a Comparable's Rounds (Step 3)", group: "Matching" },
