@@ -9,6 +9,9 @@ import { FDB_SQL_NOTE, errorText } from "@/lib/fdb/server";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { AddPanel } from "@/app/admin/fund-database/db/add-panel";
 import { CarryPanel } from "@/app/admin/fund-database/db/carry-panel";
+import { DedicatedPanel } from "@/app/admin/fund-database/db/dedicated-panel";
+import { addFirmPrefill } from "@/lib/fdb/dedicated";
+import { loadDedicated } from "@/lib/fdb/dedicated-server";
 import { loadCarryClients, loadCarryItems } from "@/lib/fdb/carry-server";
 import { listFiles } from "@/lib/fdb/intake-server";
 import { MaterialsPanel } from "@/app/admin/fund-database/db/materials/materials-panel";
@@ -328,8 +331,11 @@ export default async function FundsDatabasePage({ searchParams }: { searchParams
             <Pager total={result.total} page={page} size={PAGE_SIZE} href={(next) => hrefWith(searchParams, { page: String(next) })} />
           </>
         );
+      } else if (tab === "dedicated") {
+        const dedicated = await loadDedicated(supabase);
+        body = <DedicatedPanel funds={dedicated.funds} staged={dedicated.staged} initialGroup={one(searchParams, "group")} />;
       } else if (tab === "add") {
-        body = <AddPanel kind={one(searchParams, "kind")} lists={await formLists(supabase)} />;
+        body = <AddPanel kind={one(searchParams, "kind")} lists={await formLists(supabase)} prefill={addFirmPrefill(searchParams)} />;
       } else if (tab === "materials") {
         body = <MaterialsPanel files={await listFiles(supabase)} />;
       } else if (tab === "carry") {

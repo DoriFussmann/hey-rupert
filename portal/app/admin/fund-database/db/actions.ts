@@ -14,6 +14,8 @@ import { createServiceClient } from "@/lib/supabase/admin";
 import { createNode } from "@/lib/taxonomy/server";
 import type { VerticalProposal } from "@/lib/fdb/read-server";
 import { CARRY_SINCE, findMissing, prepareCarry, sendReady, type CarryOutcome, type CarrySummary } from "@/lib/fdb/carry-server";
+import { findFunds, loadMandatePrompt, researchFund, type CheckedCandidate, type ResearchMeta } from "@/lib/fdb/dedicated-server";
+import type { MandateProposal } from "@/lib/fdb/dedicated";
 import { fillCompany, fillFirm, loadFillPrompt, loadFormPrompt, suggestContact, suggestDeal, suggestFirm, valueLists, type DealSuggestion, type FillOutcome } from "@/lib/fdb/ai-server";
 
 // Add, edit, merge, link, review and publish for the Funds Database tables.
@@ -612,4 +614,37 @@ export async function carrySend(clientId: string): Promise<Result<{ outcomes: Ca
   if (!result.ok) return result;
   revalidatePath(PATH);
   return { ok: true, ...result.value };
+}
+
+// ---------------------------------------------------------------------------
+// Dedicated Funds tab: research proposes, a person stages (stageUpdateFirm / Add a Firm).
+
+export async function dedicatedResearchFund(firmId: string): Promise<Result<{ proposal: MandateProposal; meta: ResearchMeta }>> {
+  const access = await admin();
+  if (!access.ok) return access;
+  try {
+    const { data, error } = await access.supabase.from("fdb_firms").select("firm_name, website, website_domain, mandate, mandate_strength").eq("firm_id", String(firmId ?? "").slice(0, 40)).maybeSingle();
+    if (error) return { ok: false, error: error.message };
+    if (!data) return { ok: false, error: "Firm not found (a staged firm can be researched once it is published)." };
+    const row = data as Record<string, string | null>;
+    const current = [row.mandate, row.mandate_strength].filter(Boolean).join(" · ");
+    const prompt = await loadMandatePrompt(access.supabase, "Funds Database: research a fund's mandate", access.email);
+    if (!prompt.ok) return prompt;
+    return await researchFund(prompt.value, { name: String(row.firm_name), website: row.website || row.website_domain, current });
+  } catch (err) {
+    return { ok: false, error: errorText(err) };
+  }
+}
+
+export async function dedicatedFindFunds(input: { label: string; known: string[] }): Promise<Result<{ candidates: CheckedCandidate[]; meta: ResearchMeta }>> {
+  const access = await admin();
+  if (!access.ok) return access;
+  try {
+    const known = (Array.isArray(input?.known) ? input.known : []).map((name) => String(name ?? "").slice(0, 120)).filter(Boolean);
+    const prompt = await loadMandatePrompt(access.supabase, "Funds Database: find funds dedicated to a group", access.email);
+    if (!prompt.ok) return prompt;
+    return await findFunds(prompt.value, access.rpc, String(input?.label ?? ""), known);
+  } catch (err) {
+    return { ok: false, error: errorText(err) };
+  }
 }

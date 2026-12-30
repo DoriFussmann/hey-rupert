@@ -53,7 +53,8 @@ function unique(values: string[]) {
   });
 }
 
-export function AddPanel({ kind, lists }: { kind: string; lists: FormLists }) {
+/** `prefill`: what a link already knows about a firm (Dedicated Funds › Add a Firm). */
+export function AddPanel({ kind, lists, prefill }: { kind: string; lists: FormLists; prefill?: { fields: Record<string, string>; source: string } }) {
   const active = (KINDS.some(([key]) => key === kind) ? kind : "firm") as "firm" | "contact" | "deal";
   return (
     <>
@@ -69,7 +70,7 @@ export function AddPanel({ kind, lists }: { kind: string; lists: FormLists }) {
         written to the database until Publish.
       </p>
       <ImportBox kind={active} />
-      {active === "firm" ? <AddFirm lists={lists} /> : active === "contact" ? <AddContact /> : <AddDeal lists={lists} />}
+      {active === "firm" ? <AddFirm lists={lists} prefill={prefill} /> : active === "contact" ? <AddContact /> : <AddDeal lists={lists} />}
       {active !== "contact" ? (
         <details className={`${card} mt-lg p-md`}>
           <summary className="cursor-pointer text-body-sm text-heading">
@@ -212,8 +213,8 @@ function AiButton({ busy, onClick, note }: { busy: boolean; onClick: () => void;
   );
 }
 
-function useAiFields() {
-  const [fields, setFields] = useState<Record<string, string>>({});
+function useAiFields(initial: Record<string, string> = {}) {
+  const [fields, setFields] = useState<Record<string, string>>(initial);
   const [aiFields, setAiFields] = useState<Set<string>>(new Set());
   const set = (key: string) => (value: string) => {
     setFields((current) => ({ ...current, [key]: value }));
@@ -237,12 +238,12 @@ function useAiFields() {
   return { fields, get: (key: string) => fields[key] ?? "", set, ai: (key: string) => aiFields.has(key), fillEmpty, reset };
 }
 
-function AddFirm({ lists }: { lists: FormLists }) {
-  const form = useAiFields();
+function AddFirm({ lists, prefill }: { lists: FormLists; prefill?: { fields: Record<string, string>; source: string } }) {
+  const form = useAiFields(prefill?.fields);
   const { get, set, ai } = form;
   const [aiNote, setAiNote] = useState<string | null>(null);
   const [aiBusy, setAiBusy] = useState(false);
-  const [source, setSource] = useState("");
+  const [source, setSource] = useState(prefill?.source ?? "");
   const [nameOnly, setNameOnly] = useState<{ id: number; name: string; company: string; type: string; date: string | null }[]>([]);
   const [link, setLink] = useState<number[]>([]);
   const [result, setResult] = useState<Outcomes>(null);
