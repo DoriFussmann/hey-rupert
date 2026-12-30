@@ -1,4 +1,5 @@
 import "server-only";
+import { demoClientIds } from "@/lib/demo-server";
 import type { createServiceClient } from "@/lib/supabase/admin";
 import { sendAdminEmail } from "@/lib/email";
 import { plainEmailHtml } from "@/lib/email-html";
@@ -594,7 +595,9 @@ export async function runSoftLaunch(supabase: ServiceClient, now = Date.now()): 
   if (error) return { clients: 0, sent: [], errors: [error.message] };
   const sent: string[] = [];
   const errors: string[] = [];
-  const ids = ((data ?? []) as Row[]).map((r) => String(r.client_id));
+  // Test Pilots are filtered per client (softLaunchFor); the demo client never gets that far.
+  const demo = await demoClientIds(supabase);
+  const ids = ((data ?? []) as Row[]).map((r) => String(r.client_id)).filter((id) => !demo.has(id));
   for (const id of ids) {
     try {
       const one = await softLaunchFor(supabase, id, now);

@@ -1,4 +1,5 @@
 import "server-only";
+import { demoClientIds, demoRefusal } from "@/lib/demo-server";
 import { callClaudeAgent, isClaudeConfigured, webSearchTool, type ClaudeUsage } from "@/lib/anthropic";
 import { isHunterConfigured, verifyEmail } from "@/lib/hunter";
 import { loadDecisions } from "@/lib/match/corrections-server";
@@ -774,8 +775,10 @@ export async function checkPresend(
   const { data, error } = await query;
   if (error) return { campaigns: [], delivered: delivered.marked, error: error.message };
 
+  const demo = await demoClientIds(supabase);
   const rows: Record<string, unknown>[] = [];
   for (const row of data ?? []) {
+    if (demo.has(String(row.client_id))) continue;
     if (!options.clientId && !row.live_at) continue;
     if (row.paused_at && !options.clientId) continue;
     if (await isTestPilot(supabase, String(row.client_id))) continue;
@@ -812,6 +815,8 @@ export async function checkPresendAhead(
     .maybeSingle();
   if (error) return { ok: false, error: error.message };
   if (!data) return { ok: false, error: "No campaign for this client." };
+  const refused = await demoRefusal(supabase, clientId);
+  if (refused) return refused;
   if (await isTestPilot(supabase, clientId)) return { ok: false, error: "Test Pilot clients aren't checked." };
   let prompt: ActivePrompt | null = null;
   if (isClaudeConfigured()) {

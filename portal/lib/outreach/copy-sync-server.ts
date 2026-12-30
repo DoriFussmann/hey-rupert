@@ -5,6 +5,7 @@ import "server-only";
 // back, and anything not identical is named. Pure rules: copy-sync.ts, copy-diff.ts, email-html.ts.
 
 import { createHash } from "node:crypto";
+import { demoClientIds, demoRefusal } from "@/lib/demo-server";
 import { getCampaign, isInstantlyConfigured } from "@/lib/instantly";
 import { loadGroupCopy } from "@/lib/outreach/campaign-server";
 import { compareCampaignCopy } from "@/lib/outreach/copy-diff";
@@ -26,6 +27,8 @@ type Result<T> = { ok: true; value: T } | { ok: false; error: string };
  * (CEO, 2026-12-23: the comparison is of what you see in the portal's editor with Instantly).
  */
 export async function readCopySync(supabase: ServiceClient, clientId: string, editor?: SourceCopy): Promise<Result<CopySyncState>> {
+  const demo = await demoRefusal(supabase, clientId);
+  if (demo) return demo;
   if (!isInstantlyConfigured()) return { ok: false, error: "Instantly isn't set up (INSTANTLY_API_KEY)." };
   const step = await loadSetupStep(supabase, clientId, "email_copy");
   if (!step.ok) return step;
@@ -204,6 +207,8 @@ export async function pushCopyToInstantly(supabase: ServiceClient, clientId: str
  * nothing changes in Instantly. The admin reviews it in the editor and saves it like any edit.
  */
 export async function importCopyFromInstantly(supabase: ServiceClient, clientId: string, actor: string | null): Promise<Result<ImportedCopy>> {
+  const demo = await demoRefusal(supabase, clientId);
+  if (demo) return demo;
   if (!isInstantlyConfigured()) return { ok: false, error: "Instantly isn't set up (INSTANTLY_API_KEY)." };
   const row = await loadLiveRow(supabase, clientId);
   if (!row.ok) return row;
@@ -234,9 +239,11 @@ export async function runCopyChecks(supabase: ServiceClient): Promise<{ checked:
   if (!isInstantlyConfigured()) return out;
   const { data, error } = await supabase.from("outreach_campaigns").select("client_id, group_campaigns").not("live_at", "is", null);
   if (error) return { ...out, errors: [error.message] };
+  const demo = await demoClientIds(supabase);
   for (const row of data ?? []) {
     if (!row.group_campaigns || typeof row.group_campaigns !== "object" || Object.keys(row.group_campaigns as object).length === 0) continue;
     const clientId = String(row.client_id);
+    if (demo.has(clientId)) continue;
     const { data: client } = await supabase.from("clients").select("is_test_pilot, archived_at, company_name").eq("id", clientId).maybeSingle();
     if (!client || client.is_test_pilot || client.archived_at) continue;
     const checked = await checkCopySync(supabase, clientId, "daily check");

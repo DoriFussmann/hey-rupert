@@ -530,7 +530,7 @@ export default async function ClientDetailPage({
       </p>
       <PageHeader
         title={client.company_name}
-        description={`${client.is_test_pilot ? "Test pilot. " : ""}${client.archived_at ? "Archived. " : ""}Opened ${formatDate(client.created_at)}. Last activity ${formatDate(client.last_activity_at)}.`}
+        description={`${client.is_demo ? "Demo client. " : client.is_test_pilot ? "Test pilot. " : ""}${client.archived_at ? "Archived. " : ""}Opened ${formatDate(client.created_at)}. Last activity ${formatDate(client.last_activity_at)}.`}
         actions={
           <div className="flex flex-wrap items-end gap-sm">
             {showWelcome ? <WelcomeEmailButton clientId={client.id} /> : null}

@@ -3,6 +3,7 @@
 import { getAuthContext } from "@/lib/auth";
 import { isServiceRoleConfigured } from "@/lib/env";
 import { isClaudeConfigured } from "@/lib/anthropic";
+import { demoRefusal } from "@/lib/demo-server";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { loadTaxonomy } from "@/lib/taxonomy/server";
 import { lockedError } from "@/lib/match/summary/server";
@@ -91,6 +92,8 @@ export async function huntManualEmails(clientId: string, id: string): Promise<Re
   const a = await access(clientId);
   if (!a.ok) return a;
   if (!isId(id)) return { ok: false, error: "Unknown fund." };
+  const demo = await demoRefusal(a.supabase, a.clientId);
+  if (demo) return demo;
   try {
     const done = await findManualEmails(a.supabase, a.clientId, id);
     return done.ok ? { ok: true, ...done.value } : { ok: false, error: done.error };

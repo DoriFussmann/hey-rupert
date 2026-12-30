@@ -1,4 +1,5 @@
 import "server-only";
+import { demoClientIds, idList } from "@/lib/demo-server";
 import { recordDeliveryEvent } from "@/lib/outreach/presend-server";
 import { recoverBounce } from "@/lib/outreach/bounce-server";
 import { needsRecovery } from "@/lib/outreach/bounce";
@@ -358,18 +359,20 @@ export type ReplyQueue = {
 /**
  * Rupert's queue. `pending`: waiting for him. `passed`: in a client's portal (Investor Inbox or Other
  * Replies). `all`: everything, withheld mail included. Optionally one client's, or one reply (the
- * link in the alert email).
+ * link in the alert email). The demo client's replies are listed only when asked for by client or reply.
  */
 export async function listAdminReplies(
   supabase: ServiceClient,
   options: { filter: ReplyFilter; clientId?: string | null; replyId?: string | null },
 ): Promise<Result<ReplyQueue>> {
+  const demo = await demoClientIds(supabase);
   let query = supabase.from("outreach_replies").select("*").order("received_at", { ascending: false }).limit(300);
   if (options.replyId) query = query.eq("id", options.replyId);
   else {
     if (options.filter === "pending") query = query.eq("visibility", "pending");
     if (options.filter === "passed") query = query.in("visibility", ["released", "other"]);
     if (options.clientId) query = query.eq("client_id", options.clientId);
+    else if (demo.size) query = query.not("client_id", "in", idList(demo));
   }
   const [{ data, error }, counts] = await Promise.all([
     query,
@@ -379,6 +382,7 @@ export async function listAdminReplies(
 
   const tally = new Map<string, { pending: number; total: number }>();
   for (const row of counts.ok ? counts.rows : []) {
+    if (demo.has(String(row.client_id))) continue;
     const entry = tally.get(String(row.client_id)) ?? { pending: 0, total: 0 };
     entry.total += 1;
     if (row.visibility === "pending") entry.pending += 1;
@@ -406,6 +410,15 @@ export async function listAdminReplies(
         .sort((a, b) => b.pending - a.pending || a.name.localeCompare(b.name)),
     },
   };
+}
+
+/** How many replies wait for Rupert, across clients (not the demo client). 0 when they can't be read. */
+export async function countPendingReplies(supabase: ServiceClient): Promise<number> {
+  const demo = await demoClientIds(supabase).catch(() => null);
+  if (!demo) return 0;
+  const pending = supabase.from("outreach_replies").select("id", { count: "exact", head: true }).eq("visibility", "pending");
+  const { count, error } = await (demo.size ? pending.not("client_id", "in", idList(demo)) : pending);
+  return error ? 0 : (count ?? 0);
 }
 
 /** One reply as Rupert sees it (after a redraft). */
@@ -464,10 +477,9 @@ export async function decideReply(
 
 /** Contacts that bounced or said they left, per client: candidates for a reserve. */
 export async function bouncedContacts(supabase: ServiceClient) {
-  const { data } = await supabase
-    .from("outreach_messages")
-    .select("client_id, fund_name, firm_id, person, bounced_at")
-    .not("bounced_at", "is", null)
+  const demo = await demoClientIds(supabase);
+  const bounced = supabase.from("outreach_messages").select("client_id, fund_name, firm_id, person, bounced_at").not("bounced_at", "is", null);
+  const { data } = await (demo.size ? bounced.not("client_id", "in", idList(demo)) : bounced)
     .order("bounced_at", { ascending: false })
     .limit(100);
   return (data ?? []).map((row) => ({

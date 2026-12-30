@@ -1,5 +1,6 @@
 import "server-only";
 import type { createServiceClient } from "@/lib/supabase/admin";
+import { demoRefusal } from "@/lib/demo-server";
 import { loadEmailSettings } from "@/lib/email-settings";
 import {
   REMINDER_STEPS,
@@ -211,7 +212,8 @@ type ReminderPlan = {
 /**
  * Works out, for every active client (or one), which reminders are due now,
  * from each step's schedule in Forms → Emails (first reminder, repeat
- * interval, maximum). Clients with automatic emails paused are left out.
+ * interval, maximum). Clients with automatic emails paused are left out, and
+ * so is the demo client.
  */
 async function planReminders(supabase: ServiceClient, now: Date, onlyClientId?: string) {
   const errors: string[] = [];
@@ -225,7 +227,7 @@ async function planReminders(supabase: ServiceClient, now: Date, onlyClientId?: 
     return { plans, errors, settings: null };
   }
 
-  const active = (clients ?? []).filter((client) => client.emails_paused !== true);
+  const active = (clients ?? []).filter((client) => client.emails_paused !== true && client.is_demo !== true);
   const settings = await loadEmailSettings(supabase);
   if (settings.error) errors.push(`Email settings: ${settings.error}`);
   if (active.length === 0) return { plans, errors, settings };
@@ -402,6 +404,8 @@ export async function settleReadyNudge(
   decision: "send" | "skip",
   now = new Date(),
 ): Promise<{ ok: true } | { ok: false; error: string }> {
+  const refused = await demoRefusal(supabase, clientId);
+  if (refused) return refused;
   const planned = await planReminders(supabase, now, clientId);
   const plan = planned.plans[0];
   if (!plan || plan.due.length === 0 || !planned.settings) {

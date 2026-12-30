@@ -1,6 +1,7 @@
 import { WarRoomTabs } from "@/app/admin/war-room/tabs";
 import { requireAdmin } from "@/lib/auth";
 import { isServiceRoleConfigured } from "@/lib/env";
+import { countPendingReplies } from "@/lib/outreach/replies-server";
 import { createServiceClient } from "@/lib/supabase/admin";
 
 // The War Room is where the live campaigns are run from. Each part is a tab: the overview of every
@@ -13,8 +14,7 @@ async function repliesWaiting() {
   if (!isServiceRoleConfigured()) return 0;
   await requireAdmin();
   try {
-    const { count, error } = await createServiceClient().from("outreach_replies").select("id", { count: "exact", head: true }).eq("visibility", "pending");
-    return error ? 0 : (count ?? 0);
+    return await countPendingReplies(createServiceClient());
   } catch {
     return 0;
   }

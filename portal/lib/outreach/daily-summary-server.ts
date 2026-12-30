@@ -1,4 +1,5 @@
 import "server-only";
+import { demoClientIds } from "@/lib/demo-server";
 import type { createServiceClient } from "@/lib/supabase/admin";
 import { sendAdminEmail } from "@/lib/email";
 import type { CampaignData } from "@/lib/outreach/analytics-server";
@@ -195,7 +196,8 @@ async function sendingDay(supabase: ServiceClient, day: string): Promise<{ go: b
   if (checkDay(day).isToday) return { go: true, holidaySending: false };
   if (isWeekendDay(day) || !federalHolidayOn(day)) return { go: false, holidaySending: false };
   const { data } = await supabase.from("outreach_campaigns").select("client_id").not("live_at", "is", null);
-  const ids = ((data ?? []) as { client_id: unknown }[]).map((r) => String(r.client_id));
+  const demo = await demoClientIds(supabase);
+  const ids = ((data ?? []) as { client_id: unknown }[]).map((r) => String(r.client_id)).filter((id) => !demo.has(id));
   if (!ids.length) return { go: false, holidaySending: false };
   const choices = await loadDayChoices(supabase, [day], ids);
   const any = Array.from(choices.values()).some((m) => m.get(day) === true);

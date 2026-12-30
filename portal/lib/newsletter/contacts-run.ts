@@ -81,8 +81,8 @@ export async function syncContactsRun(db: Db, newToken: () => string): Promise<R
     name: [text(row.first_name), text(row.last_name)].filter(Boolean).join(" ") || text(row.founder_name) || null,
     stage: typeof row.stage === "string" ? row.stage : null,
     archived: Boolean(row.archived_at),
-    // The Match Sandbox and test pilots are internal, not people.
-    internal: row.is_match_sandbox === true || row.is_test_pilot === true,
+    // The Match Sandbox, test pilots and the demo client are internal, not people.
+    internal: row.is_match_sandbox === true || row.is_test_pilot === true || row.is_demo === true,
   }));
   const prospects = prospectsRes.rows.map((row) => ({
     email: text(row.email),

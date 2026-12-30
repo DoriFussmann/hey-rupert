@@ -1,4 +1,5 @@
 import "server-only";
+import { demoClientIds } from "@/lib/demo-server";
 import { adminAddresses } from "@/lib/email";
 import type { createServiceClient } from "@/lib/supabase/admin";
 import { sendAdminEmail } from "@/lib/email";
@@ -160,14 +161,15 @@ const s = (value: unknown) => (value == null || value === "" ? null : String(val
  * target week is live by then too.
  */
 export async function readinessScope(supabase: ServiceClient): Promise<{ clients: ScopeClient[]; error: string | null }> {
-  const [clientsRes, campaignsRes] = await Promise.all([
+  const [demo, clientsRes, campaignsRes] = await Promise.all([
+    demoClientIds(supabase),
     supabase.from("clients").select("id, company_name, archived_at, is_test_pilot").is("archived_at", null),
     supabase.from("outreach_campaigns").select("*"),
   ]);
   const error = clientsRes.error?.message ?? campaignsRes.error?.message ?? null;
   const campaigns = new Map(((campaignsRes.data ?? []) as Row[]).map((row) => [String(row.client_id), row]));
   const clients = ((clientsRes.data ?? []) as Row[])
-    .filter((c) => !c.is_test_pilot && campaigns.get(String(c.id))?.live_at)
+    .filter((c) => !demo.has(String(c.id)) && !c.is_test_pilot && campaigns.get(String(c.id))?.live_at)
     .map((c) => ({ id: String(c.id), company: String(c.company_name ?? "Client"), campaign: campaigns.get(String(c.id))! }))
     .sort((a, b) => a.company.localeCompare(b.company));
   return { clients, error };
@@ -208,8 +210,8 @@ async function weekScopeOf(supabase: ServiceClient, weekStart: string, week: Pic
     });
   };
   const rows: ScopeRow[] = ((clientsRes.data ?? []) as Row[])
-    // Matching Only companies never send: they have no row at all.
-    .filter((c) => c.is_match_only !== true)
+    // Matching Only companies and the demo client never send: they have no row at all.
+    .filter((c) => c.is_match_only !== true && c.is_demo !== true)
     .map((c) => {
       const id = String(c.id);
       const testPilot = c.is_test_pilot === true;

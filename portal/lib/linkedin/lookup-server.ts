@@ -1,4 +1,6 @@
 import "server-only";
+import { DEMO_REFUSAL } from "@/lib/demo";
+import { demoClientIds } from "@/lib/demo-server";
 import { selectAll } from "@/lib/match/db-server";
 import { isApproved } from "@/lib/outreach/core";
 import { loadOutreachMessages } from "@/lib/outreach/core-server";
@@ -127,22 +129,25 @@ export type LookupRun = {
 
 /**
  * One run: every Signal+ client, or one (`clientId`; a client on another package has nothing to
- * do). With no Signal+ client it reads the clients table and stops there.
+ * do). The demo client is never looked up. With no Signal+ client it reads the clients table and stops there.
  */
 export async function runLinkedinLookup(supabase: ServiceClient, options: { clientId?: string; budgetMs?: number } = {}): Promise<LookupRun> {
   const started = Date.now();
   const outOfTime = () => Date.now() - started > (options.budgetMs ?? JOB_BUDGET_MS);
   const run: LookupRun = { clients: 0, results: {}, checked: 0, held: 0, sites: 0, pages: 0, waiting: 0, changed: 0, errors: [] };
 
+  const demo = await demoClientIds(supabase);
+  if (options.clientId && demo.has(options.clientId)) return { ...run, errors: [DEMO_REFUSAL] };
   let query = supabase.from("clients").select("id").eq("package", "signal_plus").is("archived_at", null).order("id");
   if (options.clientId) query = query.eq("id", options.clientId);
   const clients = await query;
   if (clients.error) return { ...run, errors: [`The clients could not be read: ${clients.error.message}`] };
-  run.clients = clients.data?.length ?? 0;
+  const signalPlus = (clients.data ?? []).filter(({ id }) => !demo.has(String(id)));
+  run.clients = signalPlus.length;
   if (!run.clients) return run;
 
   const lists: Target[][] = [];
-  for (const { id } of clients.data ?? []) {
+  for (const { id } of signalPlus) {
     const clientId = String(id);
     const stored = await loadStored(supabase, clientId);
     if (!stored.ok) {

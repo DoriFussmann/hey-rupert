@@ -1,4 +1,5 @@
 import "server-only";
+import { demoClientIds, idList, notTheseClients } from "@/lib/demo-server";
 import { deleteLead, isInstantlyConfigured } from "@/lib/instantly";
 import { selectAll } from "@/lib/match/db-server";
 import { domainOf } from "@/lib/outreach/bounce";
@@ -89,15 +90,14 @@ async function checksOf(supabase: ServiceClient, keys: string[]): Promise<CheckF
  * whether the bounce was on a follow-up (the record's follow_up, or the contact's last_step > 1 for
  * records written before follow_up existed).
  */
-async function bounceRecords(supabase: ServiceClient): Promise<Result<BounceRecordFact[]>> {
-  const rows = await selectAll<Record<string, unknown>>((from, to) =>
-    supabase
+async function bounceRecords(supabase: ServiceClient, demo: ReadonlySet<string>): Promise<Result<BounceRecordFact[]>> {
+  const rows = await selectAll<Record<string, unknown>>((from, to) => {
+    const query = supabase
       .from("outreach_messages")
       .select("id, last_step, email:bounce->>email, action:bounce->>action, reason:bounce->>reason, follow_up:bounce->>follow_up")
-      .not("bounce", "is", null)
-      .order("id")
-      .range(from, to) as never,
-  );
+      .not("bounce", "is", null);
+    return (demo.size ? query.not("client_id", "in", idList(demo)) : query).order("id").range(from, to) as never;
+  });
   if (!rows.ok) return { ok: false, error: `bounce records not read: ${rows.error}` };
   return {
     ok: true,
@@ -135,14 +135,15 @@ async function overrides(supabase: ServiceClient): Promise<Map<string, BlockOver
 }
 
 /** Instantly's bounce_reason per address, from the webhook log (before the delivery row kept it). */
-async function eventReasons(supabase: ServiceClient, keys: string[]): Promise<Result<Map<string, string>>> {
+async function eventReasons(supabase: ServiceClient, keys: string[], demo: ReadonlySet<string>): Promise<Result<Map<string, string>>> {
   const out = new Map<string, string>();
   for (let i = 0; i < keys.length; i += BATCH) {
-    const { data, error } = await supabase
+    const query = supabase
       .from("outreach_events")
       .select("lead_email, reason:payload->>bounce_reason")
       .eq("event_type", "email_bounced")
       .in("lead_email", keys.slice(i, i + BATCH));
+    const { data, error } = await (demo.size ? query.or(notTheseClients(demo)) : query);
     if (error) return { ok: false, error: `bounce events not read: ${error.message}` };
     for (const r of (data ?? []) as Record<string, unknown>[]) {
       const reason = str(r.reason)?.trim();
@@ -161,6 +162,9 @@ export async function loadFirmBlocks(
   options: { fresh?: boolean; extra?: { email: string; at: string; reason?: string | null; followUp?: boolean }[] } = {},
 ): Promise<Result<Map<string, FirmBlock>>> {
   if (!options.fresh && !options.extra?.length && cache && Date.now() - cache.at < CACHE_MS) return { ok: true, value: cache.value };
+  // The demo client's made-up bounces are no evidence about a real domain.
+  const demoIds = await demoClientIds(supabase).catch(() => null);
+  if (!demoIds) return { ok: false, error: "the demo client not read" };
   const bounced = await bouncedRows(supabase);
   if (!bounced.ok) return bounced;
   const rows = bounced.value;
@@ -175,8 +179,8 @@ export async function loadFirmBlocks(
   const [delivered, checks, records, reasons, corrected, manual] = await Promise.all([
     deliveredAt(supabase, domains),
     checksOf(supabase, keys),
-    bounceRecords(supabase),
-    eventReasons(supabase, keys),
+    bounceRecords(supabase, demoIds),
+    eventReasons(supabase, keys, demoIds),
     correctedKeys(supabase, keys),
     overrides(supabase),
   ]);
@@ -204,11 +208,11 @@ export async function loadBlockedDomains(supabase: ServiceClient, options: { fre
 }
 
 /**
- * Clients the block never acts on: Test Pilot clients and campaigns sending to the test inbox
+ * Clients the block never acts on: the demo client, Test Pilot clients and campaigns sending to the test inbox
  * (their leads are not real sends). Throws when it can't be read: then nothing is acted on.
  */
 async function excludedClients(supabase: ServiceClient): Promise<Set<string>> {
-  const out = new Set<string>();
+  const out = await demoClientIds(supabase);
   const [pilots, campaigns] = await Promise.all([
     supabase.from("clients").select("id").eq("is_test_pilot", true),
     supabase.from("outreach_campaigns").select("client_id, settings"),

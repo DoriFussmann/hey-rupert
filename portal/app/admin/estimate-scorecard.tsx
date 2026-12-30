@@ -31,9 +31,9 @@ export function EstimateScorecard({
   items?: PipelineItem[];
   error?: string;
 }) {
-  // Test pilots and match sandboxes are not sales.
+  // Test pilots, match sandboxes and the demo client are not sales.
   const clientFacts: ClientFacts[] = clients
-    .filter((client) => !client.is_test_pilot && !client.is_match_sandbox)
+    .filter((client) => !client.is_test_pilot && !client.is_match_sandbox && !client.is_demo)
     .map((client) => ({
       id: client.id,
       name: clientName(client),

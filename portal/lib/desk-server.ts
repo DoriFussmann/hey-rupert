@@ -1,4 +1,6 @@
 import "server-only";
+import { isDemoClient } from "@/lib/demo";
+import { demoClientIds, idList } from "@/lib/demo-server";
 import type { createServiceClient } from "@/lib/supabase/admin";
 import {
   asAttachments,
@@ -182,13 +184,12 @@ export async function countWaitingOnClient(supabase: ServiceClient, clientId: st
   }
 }
 
-/** How many items wait on us, across clients. 0 when the Desk can't be read. */
+/** How many items wait on us, across clients (not the demo client). 0 when the Desk can't be read. */
 export async function countWaitingOnUs(supabase: ServiceClient) {
   try {
-    const { count, error } = await supabase
-      .from("desk_items")
-      .select("id", { count: "exact", head: true })
-      .eq("status", "waiting_us");
+    const demo = await demoClientIds(supabase);
+    const waiting = supabase.from("desk_items").select("id", { count: "exact", head: true }).eq("status", "waiting_us");
+    const { count, error } = await (demo.size ? waiting.not("client_id", "in", idList(demo)) : waiting);
     return error ? 0 : (count ?? 0);
   } catch {
     return 0;
@@ -197,7 +198,7 @@ export async function countWaitingOnUs(supabase: ServiceClient) {
 
 export type InboxItem = DeskItem & { company: string; person: string };
 
-/** The cross-client inbox: every open item waiting on us, newest first. */
+/** The cross-client inbox: every open item waiting on us (not the demo client's), newest first. */
 export async function listWaitingOnUs(supabase: ServiceClient): Promise<DeskResult<InboxItem[]>> {
   const { data, error } = await supabase
     .from("desk_items")
@@ -218,7 +219,7 @@ export async function listWaitingOnUs(supabase: ServiceClient): Promise<DeskResu
   const byId = new Map((clients.data ?? []).map((row) => [String(row.id), row as Record<string, unknown>]));
   return {
     ok: true,
-    value: items.map((item) => {
+    value: items.filter((item) => !isDemoClient(byId.get(item.clientId))).map((item) => {
       const row = byId.get(item.clientId) ?? {};
       return {
         ...item,

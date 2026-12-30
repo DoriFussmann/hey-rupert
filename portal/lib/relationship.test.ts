@@ -78,3 +78,14 @@ test("Clients & Prospects: every row is in exactly one list", () => {
   assert.equal(all.length, rows.length);
   assert.equal(new Set(ids(all)).size, rows.length);
 });
+
+test("the demo client is never a client or a prospect: only in the test pilots' panel, though signed, paid and live", () => {
+  const demo = row("demo", { is_demo: true, is_test_pilot: true, service_order_agreed_at: SIGNED, payment_received_at: PAID });
+  assert.equal(relationshipOf(demo), null);
+  assert.equal(relationshipLabel(demo), null);
+  assert.equal(inAgreements({ is_demo: true, statement_of_work_content: "SoW" }), false);
+  const lists = adminLists([demo, row("real", { service_order_agreed_at: SIGNED, payment_received_at: PAID })]);
+  assert.deepEqual(lists.active.map((c) => c.id), ["real"]);
+  assert.deepEqual(lists.notSignedYet.map((c) => c.id), ["demo"]);
+  assert.equal(lists.agreements.length + lists.matchOnly.length + lists.archived.length, 0);
+});

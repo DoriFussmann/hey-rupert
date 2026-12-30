@@ -1,4 +1,5 @@
 import "server-only";
+import { demoClientIds, notTheseClients } from "@/lib/demo-server";
 import { speedLog } from "@/lib/speed-log";
 import type { createServiceClient } from "@/lib/supabase/admin";
 import { getAccount, getCampaignsAnalytics, getWarmupAnalytics, isInstantlyConfigured, type WarmupAggregate } from "@/lib/instantly";
@@ -416,22 +417,28 @@ export async function loadWarRoom(
   only?: string,
   /**
    * `testPilots`: include Test Pilot clients (the Soft Launch tab); the War Room itself leaves them out.
+   * The demo client is never loaded, whatever is asked.
    * `slim`: read the contacts without their email text (the overview page: it shows no email). Not
    * with `keep`: what is kept has the text, for the callers that write emails from it.
    */
   options: { testPilots?: boolean; slim?: boolean } = {},
 ): Promise<WarRoom> {
   const errors: string[] = [];
-  const [clientsRes, campaignsRes, stepsRes, cronRes, eventRes] = await Promise.all([
+  const demoIds = demoClientIds(supabase);
+  const [demo, clientsRes, campaignsRes, stepsRes, cronRes, eventRes] = await Promise.all([
+    demoIds,
     supabase.from("clients").select("id, company_name, stage, archived_at, is_test_pilot").is("archived_at", null),
     supabase.from("outreach_campaigns").select("*"),
     supabase.from("setup_steps").select("client_id, step, status, version").eq("step", "email_copy"),
     supabase.from("cron_runs").select("job, started_at, ok").order("started_at", { ascending: false }).limit(200),
-    supabase.from("outreach_events").select("received_at").order("received_at", { ascending: false }).limit(1),
+    demoIds.then((ids) => {
+      const events = supabase.from("outreach_events").select("received_at");
+      return (ids.size ? events.or(notTheseClients(ids)) : events).order("received_at", { ascending: false }).limit(1);
+    }),
   ]);
   for (const res of [clientsRes, campaignsRes, stepsRes, cronRes, eventRes]) if (res.error) errors.push(res.error.message);
 
-  const clients = ((clientsRes.data ?? []) as Row[]).filter((c) => (options.testPilots || !c.is_test_pilot) && (!only || String(c.id) === only));
+  const clients = ((clientsRes.data ?? []) as Row[]).filter((c) => !demo.has(String(c.id)) && (options.testPilots || !c.is_test_pilot) && (!only || String(c.id) === only));
   const campaigns = new Map(((campaignsRes.data ?? []) as Row[]).map((row) => [String(row.client_id), row]));
   const copyStatus = new Map(((stepsRes.data ?? []) as Row[]).map((row) => [String(row.client_id), s(row.status)]));
   const copyVersion = new Map(((stepsRes.data ?? []) as Row[]).map((row) => [String(row.client_id), row.version == null ? null : Number(row.version)]));

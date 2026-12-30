@@ -15,6 +15,7 @@ import { isServiceRoleConfigured } from "@/lib/env";
 import { addDays, breakDayText } from "@/lib/outreach/live";
 import type { WeekDay } from "@/lib/outreach/war-room";
 import { currentClearedKeys } from "@/lib/outreach/war-room-cleared-server";
+import { countPendingReplies } from "@/lib/outreach/replies-server";
 import { loadWarRoom, type WarRoomClient } from "@/lib/outreach/war-room-server";
 import { nextTurn } from "@/lib/progress";
 import { inAgreements } from "@/lib/relationship";
@@ -83,15 +84,15 @@ export default async function WarRoomPage({ searchParams }: { searchParams?: { c
     countWaitingOnUs(supabase),
     countUnreadNotifications(),
     listClients(),
-    supabase.from("outreach_replies").select("id", { count: "exact", head: true }).eq("visibility", "pending"),
+    countPendingReplies(supabase),
   ]);
   speedLog("admin/war-room", started);
   // Everything that waits on Rupert across the admin, each with its page.
   const waiting: Waiting[] = [
-    { label: "Replies to review", count: pendingReplies.error ? 0 : (pendingReplies.count ?? 0), href: "/admin/war-room/replies" },
+    { label: "Replies to review", count: pendingReplies, href: "/admin/war-room/replies" },
     { label: "Desk items on you", count: deskCount, href: "/admin/desk" },
     // Prospects at Agreements (a clients row, not signed and paid) are not clients: counted on their own line (lib/relationship.ts).
-    { label: "Clients on your turn", count: allClients.filter((c) => !c.archived_at && !inAgreements(c) && nextTurn(c).owner === "admin").length, href: "/admin" },
+    { label: "Clients on your turn", count: allClients.filter((c) => !c.archived_at && !c.is_demo && !inAgreements(c) && nextTurn(c).owner === "admin").length, href: "/admin" },
     { label: "Prospects' agreements on your turn", count: allClients.filter((c) => inAgreements(c) && nextTurn(c).owner === "admin").length, href: "/admin" },
     { label: "Unread notifications", count: unread, href: "/admin/notifications" },
   ];

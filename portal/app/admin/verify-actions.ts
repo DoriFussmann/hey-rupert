@@ -28,6 +28,7 @@ import {
   type VerifyMode,
   type VerifyOverview,
 } from "@/lib/match/verify";
+import { demoRefusal } from "@/lib/demo-server";
 import { createServiceClient } from "@/lib/supabase/admin";
 
 type Result<T> = ({ ok: true } & T) | { ok: false; error: string };
@@ -73,6 +74,8 @@ export async function startVerification(
 ): Promise<Result<{ run: RunState }>> {
   const access = await requireAdmin();
   if (!access.ok) return access;
+  const demo = await demoRefusal(access.supabase, String(clientId));
+  if (demo) return demo;
   const cleanLimits = cleanTierLimits(limits);
   if (!cleanLimits) return { ok: false, error: "Each tier needs a whole number, or blank for all." };
   try {
@@ -100,6 +103,8 @@ export async function runVerifyStep(
 ): Promise<Result<{ results: ContactResult[] }>> {
   const access = await requireAdmin();
   if (!access.ok) return access;
+  const demo = await demoRefusal(access.supabase, String(clientId));
+  if (demo) return demo;
   if (!VERIFY_STEPS.includes(step)) return { ok: false, error: "Unknown step." };
   try {
     const done = await runVerificationStep(access.supabase, String(clientId), String(runId), Number(batch), step);

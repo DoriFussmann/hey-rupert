@@ -1,4 +1,5 @@
 import "server-only";
+import { demoClientIds } from "@/lib/demo-server";
 
 import { suggestDeal, suggestFirm, valueLists } from "@/lib/fdb/ai-server";
 import {
@@ -450,11 +451,13 @@ function dealLabel(record: DealRecord, found: DealFound): string {
 
 export type CarryClient = { clientId: string; name: string; finalizedAt: string; firms: Record<CarryStatus, number>; deals: Record<CarryStatus, number>; checked: boolean };
 
-/** Clients whose live matching was finalized since the v13 load, with where their records stand. */
+/** Clients (not the demo client) whose live matching was finalized since the v13 load, with where their records stand. */
 export async function loadCarryClients(supabase: ServiceClient): Promise<Result<CarryClient[]>> {
   const finals = await supabase.from("match_finalizations").select("client_id, finalized_at").is("cleared_at", null).gte("finalized_at", CARRY_SINCE).order("finalized_at", { ascending: false });
   if (finals.error) return { ok: false, error: finals.error.message };
-  const ids = Array.from(new Set((finals.data ?? []).map((row) => String(row.client_id))));
+  const demo = await demoClientIds(supabase);
+  const real = (finals.data ?? []).filter((row) => !demo.has(String(row.client_id)));
+  const ids = Array.from(new Set(real.map((row) => String(row.client_id))));
   if (!ids.length) return { ok: true, value: [] };
   const [clients, items] = await Promise.all([
     supabase.from("clients").select("id, company_name").in("id", ids),
@@ -463,7 +466,7 @@ export async function loadCarryClients(supabase: ServiceClient): Promise<Result<
   if (!items.ok) return { ok: false, error: tableError(items.error, items.code) };
   const names = new Map((clients.data ?? []).map((client) => [String(client.id), String(client.company_name ?? "Client")]));
   const out = new Map<string, CarryClient>();
-  for (const row of finals.data ?? []) {
+  for (const row of real) {
     const id = String(row.client_id);
     if (!out.has(id)) out.set(id, { clientId: id, name: names.get(id) ?? "Client", finalizedAt: String(row.finalized_at), firms: emptyCounts(), deals: emptyCounts(), checked: false });
   }

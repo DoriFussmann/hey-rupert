@@ -1,4 +1,5 @@
 import "server-only";
+import { demoRefusal } from "@/lib/demo-server";
 import type { createServiceClient } from "@/lib/supabase/admin";
 import { callClaudeAgent, isClaudeConfigured, webSearchTool, type ClaudeTool } from "@/lib/anthropic";
 import { getEmail, isInstantlyConfigured } from "@/lib/instantly";
@@ -62,6 +63,8 @@ export type ReplyBrief = { fund_brief: string; contact_brief: string; recommenda
 export async function briefReply(supabase: ServiceClient, id: string, options: { force?: boolean } = {}): Promise<Result<ReplyBrief>> {
   const { data: reply, error } = await supabase.from("outreach_replies").select("*").eq("id", id).maybeSingle();
   if (error || !reply) return { ok: false, error: error?.message ?? "Reply not found." };
+  const refused = await demoRefusal(supabase, String(reply.client_id));
+  if (refused) return refused;
   if (reply.briefed_at && !options.force) {
     return { ok: true, value: { fund_brief: str(reply.fund_brief), contact_brief: str(reply.contact_brief), recommendation: str(reply.recommendation), suggested_reply: str(reply.suggested_reply) } };
   }
@@ -162,6 +165,8 @@ async function fail(supabase: ServiceClient, id: string, reason: string): Promis
 export async function prepareReply(supabase: ServiceClient, id: string): Promise<Result<{ labelled: boolean; briefed: boolean }>> {
   const { data: reply, error } = await supabase.from("outreach_replies").select("*").eq("id", id).maybeSingle();
   if (error || !reply) return { ok: false, error: error?.message ?? "Reply not found." };
+  const refused = await demoRefusal(supabase, String(reply.client_id));
+  if (refused) return refused;
   if (reply.auto_reply || reply.not_investor) return { ok: true, value: { labelled: false, briefed: false } };
 
   // Who wrote it, when not yet known (a reply saved before the sender was recorded, or a failed lookup).

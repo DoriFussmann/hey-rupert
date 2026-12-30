@@ -1,5 +1,6 @@
 import "server-only";
 import type { createServiceClient } from "@/lib/supabase/admin";
+import { demoClientIds, demoRefusal } from "@/lib/demo-server";
 import { sendAdminEmail } from "@/lib/email";
 import { notifyAdmin, notifyClient } from "@/lib/notify";
 import { inboxDown, inboxState, inboxSummary, shouldEmailClient, type InboxLine } from "@/lib/outreach/inbox-health";
@@ -20,6 +21,8 @@ export async function alertInboxDown(
   clientId: string,
   { adminEmail = true }: { adminEmail?: boolean } = {},
 ): Promise<{ emailed: boolean; reason?: string }> {
+  const refused = await demoRefusal(supabase, clientId);
+  if (refused) return { emailed: false, reason: refused.error };
   const { data: row } = await supabase
     .from("outreach_campaigns")
     .select("inbox_email, inbox_status, inbox_connected_at, live_at")
@@ -76,6 +79,7 @@ async function summaryWentToday(supabase: ServiceClient) {
 export async function runInboxCheck(supabase: ServiceClient) {
   const { data, error } = await supabase.from("outreach_campaigns").select("client_id, inbox_email").not("inbox_email", "is", null);
   if (error) return { checked: 0, down: [] as string[], emailed: [] as string[], errors: [error.message], adminEmailed: false };
+  const demo = await demoClientIds(supabase);
   const down: string[] = [];
   const emailed: string[] = [];
   const errors: string[] = [];
@@ -83,6 +87,7 @@ export async function runInboxCheck(supabase: ServiceClient) {
   let checked = 0;
   for (const row of data ?? []) {
     const clientId = String(row.client_id);
+    if (demo.has(clientId)) continue;
     const inbox = String(row.inbox_email);
     const { data: client } = await supabase.from("clients").select("is_test_pilot, archived_at, company_name").eq("id", clientId).maybeSingle();
     if (!client || client.is_test_pilot || client.archived_at) continue;

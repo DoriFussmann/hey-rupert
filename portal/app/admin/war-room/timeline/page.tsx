@@ -10,7 +10,7 @@ import {
 } from "@/lib/timeline";
 
 export default async function TimelinePage() {
-  const clients = (await listClients()).filter((client) => !client.archived_at && !client.is_match_only && relationshipOf(client) !== "prospect");
+  const clients = (await listClients()).filter((client) => !client.archived_at && !client.is_match_only && !client.is_demo && relationshipOf(client) !== "prospect");
   const now = new Date();
 
   const rows = clients

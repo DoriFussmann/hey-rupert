@@ -1,4 +1,5 @@
 import "server-only";
+import { demoRefusal } from "@/lib/demo-server";
 import { sendAdminEmail } from "@/lib/email";
 import { checkPresend, summarySubject, summaryText, type CampaignOutcome, type PushSummary } from "@/lib/outreach/presend-server";
 import { PORTAL_URL } from "@/lib/portal-url";
@@ -20,6 +21,9 @@ export async function runPresendChecks(
     after?: () => Promise<PushSummary>;
   } = {},
 ): Promise<{ campaigns: CampaignOutcome[]; delivered: number; emailed: boolean; error: string | null }> {
+  // One client (the admin button, or the check after an approval): the demo client is never checked.
+  const refused = options.clientId ? await demoRefusal(supabase, options.clientId) : null;
+  if (refused) return { campaigns: [], delivered: 0, emailed: false, error: refused.error };
   const result = await checkPresend(supabase, { clientId: options.clientId, now: options.now });
   const push = options.after
     ? await options.after().catch((err: unknown): PushSummary => ({ added: 0, clients: 0, problems: [`Push to Instantly failed: ${err instanceof Error ? err.message : "unknown error"}`] }))

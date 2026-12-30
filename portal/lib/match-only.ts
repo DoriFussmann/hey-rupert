@@ -4,6 +4,8 @@
 // (is_test_pilot, emails_paused), so every screen and job that leaves test
 // pilots out leaves these out too. Pure module (server, browser and tests).
 
+import { DEMO_LABEL, isDemoClient } from "./demo.ts";
+
 export const MATCH_ONLY_LABEL = "Matching Only";
 
 export const MATCH_ONLY_MIGRATION_MISSING =
@@ -14,14 +16,15 @@ export function isMatchOnlyColumnError(message: string) {
   return /is_match_only/.test(message);
 }
 
-type Flags = { is_match_only?: unknown; is_test_pilot?: unknown };
+type Flags = { is_match_only?: unknown; is_test_pilot?: unknown; is_demo?: unknown };
 
 export function isMatchOnly(client: Flags | null | undefined) {
   return client?.is_match_only === true;
 }
 
-/** The badge beside a client's name: Matching Only wins over the test pilot one. */
-export function clientBadge(client: Flags | null | undefined): "Matching Only" | "Test" | null {
+/** The badge beside a client's name: Demo, else Matching Only, which wins over the test pilot one. */
+export function clientBadge(client: Flags | null | undefined): "Demo" | "Matching Only" | "Test" | null {
+  if (isDemoClient(client)) return DEMO_LABEL;
   if (isMatchOnly(client)) return MATCH_ONLY_LABEL;
   return client?.is_test_pilot === true ? "Test" : null;
 }

@@ -1,5 +1,7 @@
 import "server-only";
 import type { createServiceClient } from "@/lib/supabase/admin";
+import { DEMO_REFUSAL } from "@/lib/demo";
+import { isDemoClientId } from "@/lib/demo-server";
 import { sendAdminEmail, type EmailResult } from "@/lib/email";
 import { sendClientEmail } from "@/lib/email-log";
 import { loadEmailSettings } from "@/lib/email-settings";
@@ -83,6 +85,7 @@ export async function notifyAdminOnce(
  * Best effort: callers have already saved the change, so failures here are
  * logged and never block them. Call it after any stage change (kick-off) so
  * the next step it reports is current.
+ * What happens on the demo client (a click on a sales call) is no news: nothing is recorded or emailed.
  */
 export async function notifyAdmin(
   supabase: ServiceClient,
@@ -90,6 +93,7 @@ export async function notifyAdmin(
   type: string,
   { email, details, link }: { email: boolean; details?: string; link?: string },
 ) {
+  if (await isDemoClientId(supabase, clientId).catch(() => false)) return;
   const { error } = await supabase
     .from("notifications")
     .insert({ client_id: clientId, type });
@@ -200,6 +204,7 @@ export async function renderClientTurnEmail(
   if (!address) {
     return { ok: false, reason: "This client has no email address." };
   }
+  if (row.is_demo === true) return { ok: false, reason: DEMO_REFUSAL };
   if (row.emails_paused === true) {
     return { ok: false, reason: PAUSED_REASON };
   }

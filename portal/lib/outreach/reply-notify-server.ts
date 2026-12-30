@@ -1,4 +1,5 @@
 import "server-only";
+import { demoClientIds, demoRefusal } from "@/lib/demo-server";
 import type { createServiceClient } from "@/lib/supabase/admin";
 import { sendAdminEmail } from "@/lib/email";
 import { sendClientEmail } from "@/lib/email-log";
@@ -70,12 +71,12 @@ export async function isDigestEnabled(supabase: ServiceClient) {
   return settings.templates[INVESTOR_REPLIES_KEY].enabled;
 }
 
-/** Every client with something waiting or something to tell: what Rupert sees on Replies. */
+/** Every client with something waiting or something to tell (never the demo client): what Rupert sees on Replies, and what both daily emails go by. */
 export async function digestOverview(supabase: ServiceClient): Promise<Result<{ enabled: boolean; clients: ClientDigest[] }>> {
-  const [rows, enabled] = await Promise.all([loadRows(supabase), isDigestEnabled(supabase)]);
+  const [rows, enabled, demo] = await Promise.all([loadRows(supabase), isDigestEnabled(supabase), demoClientIds(supabase)]);
   if (!rows.ok) return rows;
   const byClient = new Map<string, ReplyRow[]>();
-  for (const row of rows.value) byClient.set(row.client_id, [...(byClient.get(row.client_id) ?? []), row]);
+  for (const row of rows.value) if (!demo.has(row.client_id)) byClient.set(row.client_id, [...(byClient.get(row.client_id) ?? []), row]);
   const ids = Array.from(byClient.keys());
   const names = new Map<string, string>();
   const lastSent = new Map<string, string>();
@@ -144,6 +145,8 @@ export async function renderDigest(supabase: ServiceClient, clientId: string): P
  * the same moment never put a reply in two emails.
  */
 export async function sendDigest(supabase: ServiceClient, clientId: string): Promise<Result<{ sent: boolean; reason?: string }>> {
+  const refused = await demoRefusal(supabase, clientId);
+  if (refused) return { ok: true, value: { sent: false, reason: refused.error } };
   if (!(await isDigestEnabled(supabase))) return { ok: true, value: { sent: false, reason: "The client email is switched off (Forms → Emails, New in Your Investor Inbox)." } };
   const { data: client } = await supabase.from("clients").select("emails_paused").eq("id", clientId).maybeSingle();
   if (client?.emails_paused === true) return { ok: true, value: { sent: false, reason: PAUSED_REASON } };
