@@ -11,6 +11,7 @@ import {
 } from "@/lib/material-fields";
 import { advanceStage } from "@/lib/kickoff";
 import { attachMaterialFile, safeFileName } from "@/lib/materials-server";
+import { clientFailure } from "@/lib/demo";
 import { notifyAdmin, notifyAdminOnce } from "@/lib/notify";
 import {
   recordMaterialFile,
@@ -905,7 +906,7 @@ export async function startInboxConnectAction(provider: string): Promise<{ ok: t
   const access = await requirePortalService();
   if (!access.ok) return access;
   const started = await startInboxConnect(access.supabase, access.user.id, provider === "microsoft" ? "microsoft" : "google");
-  return started.ok ? { ok: true, authUrl: started.value.authUrl } : started;
+  return started.ok ? { ok: true, authUrl: started.value.authUrl } : clientFailure(started);
 }
 
 /** Connects the inbox with a Google app password, when Google blocked the sign-in. The password is passed on, never stored. */
@@ -917,7 +918,7 @@ export async function connectInboxAppPasswordAction(input: { email: string; name
     name: String(input?.name ?? ""),
     password: String(input?.password ?? ""),
   });
-  if (!connected.ok) return connected;
+  if (!connected.ok) return clientFailure(connected);
   await notifyInboxConnected(access.supabase, access.user.id, access.user.email ?? null, "app-password");
   revalidatePath("/portal/setup/go-live");
   return { ok: true, email: connected.value.email };
@@ -929,7 +930,7 @@ export async function pollInboxConnectAction(wantedInbox?: string): Promise<
   const access = await requirePortalService();
   if (!access.ok) return access;
   const polled = await pollInboxConnect(access.supabase, access.user.id, typeof wantedInbox === "string" ? wantedInbox : undefined);
-  if (!polled.ok) return polled;
+  if (!polled.ok) return clientFailure(polled);
   if (polled.value.justConnected) await notifyInboxConnected(access.supabase, access.user.id, access.user.email ?? null, "sign-in");
   if (polled.value.state === "connected") revalidatePath("/portal/setup/go-live");
   return { ok: true, state: polled.value.state, ...(polled.value.message ? { message: polled.value.message } : {}) };
@@ -943,7 +944,7 @@ export async function setInboxWarmupAction(on: boolean): Promise<{ ok: true; war
   const access = await requirePortalService();
   if (!access.ok) return access;
   const set = await setInboxWarmup(access.supabase, access.user.id, Boolean(on));
-  if (!set.ok) return set;
+  if (!set.ok) return clientFailure(set);
   // Emailed too: the warm-up changes the sending pace Rupert plans for.
   await notifyGoLive(access.supabase, access.user.id, set.value.warmup ? "warmup_on" : "warmup_off", {
     email: true,
@@ -995,7 +996,7 @@ export async function approveLaunchAction(consent: boolean, postalAddress: strin
     ip: origin.get("x-forwarded-for")?.split(",")[0]?.trim() || origin.get("x-real-ip"),
     userAgent: origin.get("user-agent")?.slice(0, 500) || null,
   });
-  if (!requested.ok) return requested;
+  if (!requested.ok) return clientFailure(requested);
   if (!requested.value.already) {
     await confirmGoLiveStep(access.supabase, access.user.id, access.user.email ?? null);
     await notifyGoLive(access.supabase, access.user.id, "launch_requested", {
@@ -1024,7 +1025,7 @@ export async function sendMeTestAction(): Promise<{ ok: true; to: string; fund: 
     return { ok: false, error: "A test went out a few minutes ago. Check your inbox; you can send another in ten minutes." };
   }
   const sent = await sendTest(access.supabase, access.user.id, to);
-  if (!sent.ok) return sent;
+  if (!sent.ok) return clientFailure(sent);
   revalidatePath("/portal/setup/go-live");
   return { ok: true, to, fund: sent.value.fund };
 }

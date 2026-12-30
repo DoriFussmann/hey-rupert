@@ -15,6 +15,14 @@ export const DEMO_REFUSAL = "This is the demo client: nothing is sent.";
 
 export const DEMO_CAMPAIGN_REFUSAL = "Demo campaign: nothing is sent to Instantly.";
 
+/** What the client-facing portal says instead: a client never reads about a demo client. */
+export const CLIENT_FAILURE = "Something went wrong. Nothing was changed; try again.";
+
+/** A failure as a client may read it: neutral when it speaks of the demo client, else as it is. */
+export function clientFailure(failure: { ok: false; error: string }): { ok: false; error: string } {
+  return /\bdemo (client|campaign)\b/i.test(failure.error) ? { ok: false, error: CLIENT_FAILURE } : failure;
+}
+
 export function isDemoCampaignId(id: unknown): boolean {
   return typeof id === "string" && id.trim().toLowerCase().startsWith(DEMO_CAMPAIGN_PREFIX);
 }

@@ -322,7 +322,6 @@ export async function recordInvestmentsInDb(clientId: string, kind?: unknown): P
   if (!a.ok) return a;
   try {
     // The demo company's research adds true facts to the shared table, but never changes one already there.
-    // Unread, this throws: nothing is written on a guess.
     const onlyNew = await isDemoClientId(a.supabase, a.clientId);
     const done = await recordInvestments(a.supabase, a.clientId, a.email, asLandscapeKind(kind), { onlyNew });
     if (!done.ok) return { ok: false, error: done.error };

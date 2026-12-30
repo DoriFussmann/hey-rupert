@@ -5,8 +5,8 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-// The real job code, run while the demo client's flag can't be read: real
-// clients must be served as before, the demo client never. The database is a
+// The real job code, with the demo client's flag readable, unreadable or not in
+// the database yet: real clients are always served, the demo client never. The database is a
 // fake that answers per table; every network call is recorded and refused.
 // The hooks load the app's modules the way Next does ("@/…", JSON, no extension).
 
@@ -27,10 +27,12 @@ registerHooks({
 });
 
 const { runPresendChecks } = await import("./outreach/presend-report-server.ts");
-const { runDueWaves } = await import("./outreach/live-server.ts");
+const { runDueWaves, setPaused, stopCampaign } = await import("./outreach/live-server.ts");
 const { runInboxCheck } = await import("./outreach/inbox-health-server.ts");
-const { applyAddressCorrections, recoverBounce } = await import("./outreach/bounce-server.ts");
+const { recoverBounce } = await import("./outreach/bounce-server.ts");
 const { sendClientEmail } = await import("./email-log.ts");
+const { DEMO_REFUSAL } = await import("./demo.ts");
+const { resultHadErrors } = await import("./outreach/scheduled-jobs.ts");
 
 type Db = Parameters<typeof runPresendChecks>[0];
 type Call = { table: string; steps: [string, unknown[]][] };
@@ -42,15 +44,26 @@ const campaigns = [
   { client_id: REAL, live_at: LIVE_AT, settings: {}, inbox_email: "real@example.com", instantly_campaign_id: "real-1", instantly_campaign_ids: ["real-1"], group_campaigns: {} },
 ];
 
-/** The database with the demo flag unreadable; every other read answers. */
-function database() {
+type Flag = "readable" | "unread" | "no column";
+const demoRow = (text: string) => text.includes(DEMO);
+
+/** The database, with the demo flag as given; every other read answers. */
+function database(flag: Flag = "unread") {
   const calls: Call[] = [];
   const answer = (call: Call) => {
     const text = JSON.stringify(call.steps);
-    if (text.includes("is_demo")) return { data: null, error: { message: "connection reset" } };
     const one = text.includes("maybeSingle");
-    if (call.table === "outreach_campaigns" && !/"(update|upsert)"/.test(text)) return { data: one ? campaigns[1] : campaigns, error: null };
-    if (call.table === "clients" && one) return { data: { id: REAL, company_name: "Real Co", is_test_pilot: false, archived_at: null }, error: null };
+    if (text.includes('"is_demo')) {
+      if (flag === "unread") return { data: null, error: { message: "connection reset" } };
+      if (flag === "no column") return { data: null, error: { message: "column clients.is_demo does not exist", code: "42703" } };
+      return { data: one ? { is_demo: demoRow(text) } : [{ id: DEMO }], error: null };
+    }
+    if (call.table === "outreach_campaigns" && !/"(update|upsert)"/.test(text)) {
+      // Before the column there is no demo client, so no demo campaign either.
+      const rows = (flag === "no column" ? campaigns.slice(1) : campaigns).filter((row) => !text.includes('"eq",["client_id"') || text.includes(row.client_id));
+      return { data: one ? (rows[0] ?? null) : rows, error: null };
+    }
+    if (call.table === "clients" && one) return { data: { id: demoRow(text) ? DEMO : REAL, company_name: demoRow(text) ? "Demo Co" : "Real Co", is_test_pilot: false, archived_at: null }, error: null };
     return { data: one ? null : [], error: null, count: 0 };
   };
   const from = (table: string) => {
@@ -76,13 +89,38 @@ globalThis.fetch = (async (url: unknown, init?: { body?: unknown }) => {
 process.env.INSTANTLY_API_KEY = "test";
 Object.assign(process.env, { RESEND_API_KEY: "test", EMAIL_FROM: "a@example.com", ADMIN_NOTIFY_EMAIL: "b@example.com" });
 
-test("the nightly check: an unread demo flag stops the check, never the push after it", async () => {
-  let pushed = 0;
-  const result = await runPresendChecks(database().supabase, { after: async () => ((pushed += 1), { added: 3, clients: 1, problems: [] }) });
-  assert.equal(pushed, 1);
-  assert.match(result.error ?? "", NOTE);
-  assert.deepEqual(result.campaigns, []);
-});
+for (const flag of ["readable", "unread", "no column"] as const) {
+  test(`the nightly check, flag ${flag}: the real client is checked, the demo one never, and the push runs`, async () => {
+    requests.length = 0;
+    let pushed = 0;
+    const result = await runPresendChecks(database(flag).supabase, { after: async () => ((pushed += 1), { added: 3, clients: 1, problems: [] }) });
+    assert.deepEqual(result.campaigns.map((c) => c.clientId), [REAL]);
+    assert.equal(pushed, 1);
+    assert.equal(result.emailed, true);
+    const summary = requests.find((r) => r.includes("api.resend.com")) ?? "";
+    assert.ok(summary.includes("Real Co") && !summary.includes("Demo Co"));
+    // Reported where the job list and the summary look for it; nothing extra on a normal night.
+    assert.equal(resultHadErrors(result), flag === "unread");
+    assert.equal(NOTE.test(summary), flag === "unread");
+    if (flag === "unread") assert.match(result.errors![0], NOTE);
+    else assert.equal("errors" in result, false);
+    assert.deepEqual(result.campaigns[0].errors, []);
+  });
+
+  test(`an email, flag ${flag}: sent and logged for the real client, refused for the demo one`, async () => {
+    const send = async (clientId: string) => {
+      requests.length = 0;
+      const { supabase, calls } = database(flag);
+      const sent = await sendClientEmail(supabase, { clientId, kind: "manual", to: ["c@example.com"], subject: "Hi", text: "Hi" });
+      return { sent, requests: requests.length, logged: calls.some((c) => c.table === "email_log" && JSON.stringify(c.steps).includes(clientId)) };
+    };
+    const real = await send(REAL);
+    assert.deepEqual([real.sent.ok, real.requests, real.logged], [true, 1, true]);
+    if (flag === "no column") return;
+    const demo = await send(DEMO);
+    assert.deepEqual([demo.sent, demo.requests, demo.logged], [{ ok: false, reason: DEMO_REFUSAL }, 0, false]);
+  });
+}
 
 test("the evening push: the real client goes on, the demo campaign is skipped, the failure is reported", async () => {
   requests.length = 0;
@@ -105,14 +143,29 @@ test("the daily inbox check: the real inbox is still checked, the demo one never
   assert.ok(!requests.some((r) => r.includes("demo%40example.com")));
 });
 
-test("one client: an email, a bounce and an address correction report the failure instead of passing quietly", async () => {
+test("stop and pause: the real campaign is paused in Instantly without asking for the flag; the demo one is refused", async () => {
+  const input = { reason: "other", note: "A reason" };
+  const { supabase, calls } = database();
   requests.length = 0;
-  const { supabase } = database();
-  const sent = await sendClientEmail(supabase, { clientId: REAL, kind: "manual", to: ["c@example.com"], subject: "Hi", text: "Hi" });
-  assert.equal(sent.ok, false);
-  assert.match(sent.ok ? "" : sent.reason, NOTE);
+  const stopped = await stopCampaign(supabase, REAL, "admin", input);
+  assert.equal(stopped.ok, true, JSON.stringify(stopped));
+  assert.ok(requests.some((r) => r.includes("/campaigns/real-1/pause")));
+  requests.length = 0;
+  assert.deepEqual(await setPaused(supabase, REAL, true), { ok: true, value: null });
+  assert.ok(requests.some((r) => r.includes("/campaigns/real-1/pause")));
+  requests.length = 0;
+  assert.deepEqual(await stopCampaign(supabase, DEMO, "admin", input), { ok: false, error: DEMO_REFUSAL });
+  assert.deepEqual(await setPaused(supabase, DEMO, true), { ok: false, error: DEMO_REFUSAL });
   assert.equal(requests.length, 0);
-  await assert.rejects(recoverBounce(supabase, REAL, {} as never, [], LIVE_AT), NOTE);
-  await assert.rejects(applyAddressCorrections(supabase, { clientId: REAL }), NOTE);
-  assert.equal(await applyAddressCorrections(supabase, { clientId: DEMO }), 0);
+  assert.ok(!calls.some((c) => JSON.stringify(c.steps).includes("is_demo")));
+});
+
+test("a bounce, flag unread: the real client's is claimed and handled, the demo one's never touched", async () => {
+  const message = { id: "m1", firm_id: "F1", fund_name: "Fund", person: { name: "Ann", email: "ann@fund.vc" }, bounced_at: LIVE_AT, bounce: null } as never;
+  const real = database();
+  await recoverBounce(real.supabase, REAL, message, [], LIVE_AT);
+  assert.ok(real.calls.some((c) => c.table === "outreach_messages" && JSON.stringify(c.steps).includes('"update"')));
+  const demo = database();
+  assert.equal(await recoverBounce(demo.supabase, DEMO, message, [], LIVE_AT), null);
+  assert.ok(!demo.calls.some((c) => c.table === "outreach_messages"));
 });

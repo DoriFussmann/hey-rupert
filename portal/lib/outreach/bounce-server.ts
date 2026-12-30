@@ -1,6 +1,5 @@
 import "server-only";
-import { DEMO_REFUSAL } from "@/lib/demo";
-import { demoClients, demoRefusal, idList } from "@/lib/demo-server";
+import { demoClients, idList, isDemoClientId } from "@/lib/demo-server";
 import { sendAdminEmail } from "@/lib/email";
 import { findEmail, isHunterConfigured, verifyEmail } from "@/lib/hunter";
 import { emailKey, type CheckSteps } from "@/lib/match/verify";
@@ -62,18 +61,11 @@ export async function hunterAddress(person: { name: string; first_name?: string 
  * Puts the fund database's corrected addresses into unsent campaign contacts: one client's
  * (`clientId`) or every client's at the given funds (`firmIds`). Each one is checked again
  * before it goes out. Returns how many contacts changed. The demo client's contacts are seeded
- * and stay as they are; when its flag can't be read the real ones are still corrected, and a
- * one-client run then throws the reason, which its caller reports.
+ * and stay as they are: a one-client run is only ever asked for a real client (the pre-send
+ * check, which has left the demo client out), a by-fund run leaves them out here.
  */
 export async function applyAddressCorrections(supabase: ServiceClient, scope: { clientId?: string; firmIds?: string[] }): Promise<number> {
-  const demo = await demoClients(supabase);
-  if (scope.clientId && demo.ids.has(scope.clientId)) return 0;
-  const changed = await correctContacts(supabase, scope, demo.ids);
-  if (demo.note && scope.clientId) throw new Error(demo.note);
-  return changed;
-}
-
-async function correctContacts(supabase: ServiceClient, scope: { clientId?: string; firmIds?: string[] }, demo: ReadonlySet<string>): Promise<number> {
+  const demo = scope.clientId ? new Set<string>() : (await demoClients(supabase)).ids;
   const rows = await selectAll<Record<string, unknown>>((from, to) => {
     let query = supabase.from("outreach_messages").select("id, firm_id, person").is("pushed_at", null);
     if (demo.size) query = query.not("client_id", "in", idList(demo));
@@ -216,10 +208,7 @@ export async function recoverBounce(
   at: string,
   options: { retryStale?: boolean } = {},
 ): Promise<BounceRecord | null> {
-  const refused = await demoRefusal(supabase, clientId);
-  if (refused?.error === DEMO_REFUSAL) return null;
-  // Every caller reports a throw; the bounce stays unhandled and the next nightly run takes it.
-  if (refused) throw new Error(refused.error);
+  if (await isDemoClientId(supabase, clientId)) return null;
   if (!needsRecovery({ bounced_at: message.bounced_at ?? at, bounce: message.bounce, person: message.person }, options)) return null;
   const bounced = message.person.email.trim();
   const stale = message.bounce?.note === CLAIM_NOTE;

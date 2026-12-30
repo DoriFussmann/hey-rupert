@@ -1,5 +1,4 @@
 import "server-only";
-import { DEMO_REFUSAL } from "@/lib/demo";
 import { demoClients, demoRefusal } from "@/lib/demo-server";
 import type { createServiceClient } from "@/lib/supabase/admin";
 import { sendAdminEmail } from "@/lib/email";
@@ -147,8 +146,7 @@ export async function renderDigest(supabase: ServiceClient, clientId: string): P
  */
 export async function sendDigest(supabase: ServiceClient, clientId: string): Promise<Result<{ sent: boolean; reason?: string }>> {
   const refused = await demoRefusal(supabase, clientId);
-  // Unread is a failure to report, not a quiet "nothing sent".
-  if (refused) return refused.error === DEMO_REFUSAL ? { ok: true, value: { sent: false, reason: refused.error } } : refused;
+  if (refused) return { ok: true, value: { sent: false, reason: refused.error } };
   if (!(await isDigestEnabled(supabase))) return { ok: true, value: { sent: false, reason: "The client email is switched off (Forms → Emails, New in Your Investor Inbox)." } };
   const { data: client } = await supabase.from("clients").select("emails_paused").eq("id", clientId).maybeSingle();
   if (client?.emails_paused === true) return { ok: true, value: { sent: false, reason: PAUSED_REASON } };

@@ -1,5 +1,5 @@
 import "server-only";
-import { isDemoCampaignRow } from "@/lib/demo";
+import { DEMO_REFUSAL, isDemoCampaignRow } from "@/lib/demo";
 import { demoClients, demoRefusal } from "@/lib/demo-server";
 import { withSharedReads } from "@/lib/shared-reads";
 import { SAME_DAY_SWAP_BOUNCE_LIMIT } from "@/lib/outreach/bounce";
@@ -1887,10 +1887,10 @@ async function limitOnResume(supabase: ServiceClient, clientId: string, row: Liv
 }
 
 export async function setPaused(supabase: ServiceClient, clientId: string, paused: boolean): Promise<Result<null>> {
-  const demo = await demoRefusal(supabase, clientId);
-  if (demo) return demo;
   const row = await loadLiveRow(supabase, clientId);
   if (!row.ok) return row;
+  // By the campaign's own ids: pausing never waits on, or fails over, another read.
+  if (isDemoCampaignRow(row.value)) return { ok: false, error: DEMO_REFUSAL };
   const ids = activeCampaignIdsOf(row.value);
   if (!row.value.live_at || ids.length === 0) return { ok: false, error: "The campaign isn't live." };
   if (!paused) {
@@ -1916,12 +1916,12 @@ export async function stopCampaign(
   by: StoppedBy,
   input: { reason: unknown; note: unknown },
 ): Promise<Result<{ reason: StopReason; note: string; at: string }>> {
-  const demo = await demoRefusal(supabase, clientId);
-  if (demo) return demo;
   const checked = checkStop(input, by);
   if (!checked.ok) return checked;
   const row = await loadLiveRow(supabase, clientId);
   if (!row.ok) return row;
+  // By the campaign's own ids: stopping never waits on, or fails over, another read.
+  if (isDemoCampaignRow(row.value)) return { ok: false, error: DEMO_REFUSAL };
   const ids = activeCampaignIdsOf(row.value);
   if (!campaignRunning({ liveAt: row.value.live_at, pausedAt: row.value.paused_at }) || ids.length === 0) {
     return { ok: false, error: row.value.paused_at ? "The campaign is already stopped." : "The campaign isn't live." };
