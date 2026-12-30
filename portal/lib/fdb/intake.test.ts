@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DEFAULT_RULES, NOTHING_KNOWN, aliasMapping, audit, cleanRules, contentDiff, contentWorthALook, deltaLine, keysOf, kindOf, headerOverlap, oneTodoMarkdown, readRecords, referenceLists, referenceMarkdown, sameReading, splitName, tabParts, tidySheet, todoMarkdown, verdictLine, versionDelta, withCheckColumn, withoutRows, type Known, type Mapping } from "./intake.ts";
+import { DEFAULT_RULES, NOTHING_KNOWN, aliasMapping, audit, cleanRules, contentDiff, contentWorthALook, deltaLine, keysOf, kindOf, nameCore, nameVariants, namesClose, headerOverlap, oneTodoMarkdown, readRecords, referenceLists, referenceMarkdown, sameReading, splitName, tabParts, tidySheet, todoMarkdown, verdictLine, versionDelta, withCheckColumn, withoutRows, type Known, type Mapping } from "./intake.ts";
 import { fillOnly, firmRows, sendLine, staleInPiece, NO_COUNTS } from "./intake-send.ts";
 import { readBook } from "./workbook.ts";
 import ExcelJS from "exceljs";
@@ -35,7 +35,8 @@ test("records: full names are split, list columns joined, row numbers are the fi
   const records = readRecords(sheet, { sheet: "s", columns: { Firm: "Firm Name", Name: "Full Name", Stage: "Stage", Stages: "Stage" } });
   assert.deepEqual(records[0], { row: 2, values: { "Firm Name": "Acme", "First Name": "Jo", "Last Name": "Bloggs", Stage: "Seed; Series A" } });
   assert.deepEqual(records[1], { row: 3, values: {}, blank: true });
-  assert.deepEqual(keysOf(records).names, ["acme"]);
+  assert.equal(keysOf(records).names[0], "acme");
+  assert.ok(keysOf(records).names.includes("acme capital"));
 });
 
 test("a complete new firm with one contact passes; without a contact it needs one", () => {
@@ -442,4 +443,27 @@ test("deals on a company that is staged wait for it", () => {
   const { result } = run(sheetOf(["Company", "Round", "Date", "Investors"], [["Newco", "Seed", "2026", "A"]]), known);
   assert.deepEqual(result.rows[0].problems, ["staged"]);
   assert.equal(result.plan.length, 0);
+});
+
+test("a new firm with a name close to one in the database is pointed out, not stopped", () => {
+  assert.equal(nameCore("Alumni Ventures Group, LLC"), "alumni ventures");
+  assert.equal(namesClose("Alumni Ventures Group", "Alumni Ventures"), true);
+  assert.equal(namesClose("Sequoia", "Sequoia Capital"), true);
+  assert.equal(namesClose("Atlas Venture", "Atlas Capital"), false);
+  assert.equal(namesClose("Acme Ventures", "acme ventures"), false);
+  assert.equal(namesClose("Blue Fund", "Green Fund"), false);
+  assert.ok(nameVariants("Alumni Ventures Group").includes("alumni ventures"));
+  assert.ok(nameVariants("Sequoia").includes("sequoia capital"));
+  const known: Known = { firms: [{ id: "F00468", name: "Alumni Ventures", domain: "av.vc", country: "United States", contacts: 5, staged: false }], contacts: [], companies: [] };
+  const sheet = sheetOf(FIRM, [["Alumni Ventures Group", "avgfunds.com", ...acme.slice(2)]]);
+  const { result, records } = run(sheet, known);
+  assert.ok(keysOf(records).names.includes("alumni ventures"));
+  assert.equal(result.verdict.ready, true);
+  const task = result.tasks.find((entry) => entry.key === "possible_dup")!;
+  assert.equal(task.blocking, false);
+  assert.equal(task.rows[0].note, "Close to Alumni Ventures (F00468, av.vc).");
+  // With the FirmID given it is that firm, and nothing is pointed out.
+  const fixed = run(sheetOf([...FIRM, "FirmID"], [["Alumni Ventures Group", "avgfunds.com", ...acme.slice(2), "F00468"]]), known);
+  assert.equal(fixed.result.tasks.some((entry) => entry.key === "possible_dup"), false);
+  assert.equal((fixed.result.plan[0] as { firmId: string | null }).firmId, "F00468");
 });
