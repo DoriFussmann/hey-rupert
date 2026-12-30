@@ -5,7 +5,6 @@ import { useRouter } from "next/navigation";
 import { askConfirm } from "@/components/confirm-dialog";
 import { Select } from "@/components/select";
 import {
-  buildAction,
   clientChoiceAction,
   confirmComparablesAction,
   proposeComparablesAction,
@@ -237,19 +236,6 @@ export function ResearchRounds({ runId, total, left, onRunning }: { runId: strin
       </div>
       {running && !msg && <p className="mt-sm text-body-sm text-secondary">The first answer takes 1 to 3 minutes. The count above moves as companies finish.</p>}
       <Note msg={msg} />
-    </div>
-  );
-}
-
-export function BuildButton({ runId, built }: { runId: string; built: boolean }) {
-  const a = useAction();
-  return (
-    <div>
-      <button className={built ? btn : primary} disabled={a.pending} onClick={() => a.run(() => buildAction(runId))}>
-        {a.pending ? "Building… up to a minute" : built ? "Rebuild the List" : "Build the List"}
-      </button>
-      {built && !a.pending && <span className="ml-sm text-body-sm text-muted">Rebuild after changing the profile or the Funds Database. Removals and bring-backs are kept.</span>}
-      {a.note}
     </div>
   );
 }

@@ -13,7 +13,6 @@ import {
   siblingScore,
   stageCloseness,
   stageRung,
-  topPerSource,
   verticalFit,
   waveCuts,
   waveOf,
@@ -68,12 +67,14 @@ test("vertical fit", () => {
   assert.equal(verticalFit({ verticals: [], sectors: [] }, client), 0.7);
 });
 
-test("siblings, co-investors, top per source", () => {
+test("siblings and co-investors", () => {
   close(siblingScore(0.5, 2, 0.7), 0.7);
   close(coinvestorScore(1, 3, 1), 1);
   close(coinvestorScore(6, 3, 1), 3);
-  const top = topPerSource([1, 5, 3, 9, 7, 2, 8].map((score, i) => ({ firmId: `F${i}`, score })));
-  assert.deepEqual(top.map((t) => t.score), [9, 8, 7, 5, 3]);
+  // Lookalikes and co-investors come in by strength, never by count (CEO, 2026-12-30).
+  assert.equal(SCORING.lookalikeCut, 0.5);
+  assert.equal(SCORING.coinvestorMinShared, 2);
+  assert.equal("perSource" in SCORING, false);
 });
 
 test("several ways: best + 0.1 × the rest", () => {
@@ -102,7 +103,6 @@ test("waves: 20% / 30% / rest", () => {
   assert.equal(waveOf(0, 100), 1);
   assert.equal(waveOf(20, 100), 2);
   assert.equal(waveOf(50, 100), 3);
-  assert.equal(SCORING.perSource, 5);
 });
 
 test("stage rungs read taxonomy ids", () => {

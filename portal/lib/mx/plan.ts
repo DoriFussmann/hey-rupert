@@ -10,8 +10,14 @@
 // - each day, due follow-ups first, then new first emails in send order;
 // - send order: the Soft Launch starts at the top of Wave 2, then the plan
 //   goes back to the top of the list (CEO-approved proposal, 18 Dec 2026).
+// - a fund with no contact yet is planned like any other (CEO, 2026-12-28 and
+//   2026-12-30): contacts are found when a match makes it worth it, before the
+//   fund's sending day, so the plan assumes one will be found. `toFind` lists
+//   them; `contactsOnly` gives the same plan without them.
 
-export type PlanFund = { firmId: string; contactId: string | null; wave: 1 | 2 | 3; rank: number };
+export type Wave = 1 | 2 | 3 | 4;
+
+export type PlanFund = { firmId: string; contactId: string | null; wave: Wave; rank: number };
 
 export type PlanSettings = {
   start: string; // YYYY-MM-DD, the first possible sending day
@@ -25,11 +31,32 @@ export type PlanSettings = {
 
 export const DEFAULT_PLAN = { softLaunchDays: 10, softLaunchCap: 15, fullCap: 30, followUpDays: 7 } as const;
 
-export type PlannedEmail = { firmId: string; contactId: string | null; kind: "first" | "follow_up"; day: string; month: number; wave: 1 | 2 | 3 };
+export type PlannedEmail = { firmId: string; contactId: string | null; kind: "first" | "follow_up"; day: string; month: number; wave: Wave };
 
-export type MonthRow = { month: number; label: string; firstEmails: number; followUps: number; funds: { wave1: number; wave2: number; wave3: number } };
+export type MonthRow = { month: number; label: string; from: string; to: string; firstEmails: number; followUps: number; funds: { wave1: number; wave2: number; wave3: number; wave4: number } };
 
-export type Plan = { emails: PlannedEmail[]; months: MonthRow[]; lastDay: string | null; sendingDays: number; leftOut: string[] };
+export type Plan = {
+  emails: PlannedEmail[];
+  months: MonthRow[];
+  lastDay: string | null;
+  sendingDays: number;
+  /** Funds planned with no contact yet: one has to be found before their sending day. */
+  toFind: string[];
+};
+
+/** How long a plan keeps a client live, in the units the service is run in. */
+export type PlanSize = { funds: number; emails: number; sendingDays: number; weeks: number; months: number; lastDay: string | null };
+
+export const DAYS_PER_WEEK = 5;
+export const WEEKS_PER_MONTH = 4.3;
+
+const round1 = (n: number) => Math.round(n * 10) / 10;
+
+/** Sending days → weeks (5 sending days) and months (4.3 weeks), to one decimal. */
+export function planSize(plan: Plan): PlanSize {
+  const weeks = plan.sendingDays / DAYS_PER_WEEK;
+  return { funds: plan.emails.filter((e) => e.kind === "first").length, emails: plan.emails.length, sendingDays: plan.sendingDays, weeks: round1(weeks), months: round1(weeks / WEEKS_PER_MONTH), lastDay: plan.lastDay };
+}
 
 function addDays(day: string, n: number) {
   const d = new Date(`${day}T12:00:00Z`);
@@ -37,14 +64,14 @@ function addDays(day: string, n: number) {
   return d.toISOString().slice(0, 10);
 }
 
-/** Month number from the start: the start's calendar month is month 1. */
-export function monthOf(day: string, start: string) {
-  const [y1, m1] = start.split("-").map(Number);
-  const [y2, m2] = day.split("-").map(Number);
-  return (y2 - y1) * 12 + (m2 - m1) + 1;
+/**
+ * Month of the service, counted in sending days: 5 a week, 4.3 weeks a month
+ * (21.5 sending days), so "Month 1" is the first month the client is live,
+ * whatever day of the calendar month sending starts on.
+ */
+export function monthOfSendingDay(sendingDay: number) {
+  return Math.floor((sendingDay - 1) / (DAYS_PER_WEEK * WEEKS_PER_MONTH)) + 1;
 }
-
-const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
 /** The send order: Soft Launch from the top of Wave 2 (Wave 1 after the rest); then from the top. */
 export function softLaunchOrder(funds: PlanFund[]) {
@@ -52,23 +79,24 @@ export function softLaunchOrder(funds: PlanFund[]) {
   return [...byRank.filter((f) => f.wave !== 1), ...byRank.filter((f) => f.wave === 1)];
 }
 
-export function buildPlan(fundsIn: PlanFund[], s: PlanSettings): Plan {
-  const leftOut = fundsIn.filter((f) => !f.contactId).map((f) => f.firmId);
-  const funds = fundsIn.filter((f) => f.contactId);
+export function buildPlan(fundsIn: PlanFund[], s: PlanSettings, options: { contactsOnly?: boolean } = {}): Plan {
+  const funds = options.contactsOnly ? fundsIn.filter((f) => f.contactId) : fundsIn;
+  const toFind = funds.filter((f) => !f.contactId).map((f) => f.firmId);
   const byRank = [...funds].sort((a, b) => a.rank - b.rank);
   const soft = softLaunchOrder(funds);
   const sent = new Set<string>();
-  const dueFollow: { firmId: string; contactId: string | null; wave: 1 | 2 | 3; due: string }[] = [];
+  const dueFollow: { firmId: string; contactId: string | null; wave: Wave; due: string }[] = [];
   const emails: PlannedEmail[] = [];
   let day = s.start;
   let sendingDay = 0;
   let lastDay: string | null = null;
+  let lastSendingDay = 0;
   // Stops when every fund has both emails; guard against an empty calendar.
   for (let guard = 0; guard < 365 * 5 && (sent.size < funds.length || dueFollow.length > 0); guard += 1, day = addDays(day, 1)) {
     if (!s.isSendingDay(day)) continue;
     sendingDay += 1;
     let room = sendingDay <= s.softLaunchDays ? s.softLaunchCap : s.fullCap;
-    const month = monthOf(day, s.start);
+    const month = monthOfSendingDay(sendingDay);
     // Follow-ups due today first.
     dueFollow.sort((a, b) => a.due.localeCompare(b.due));
     while (room > 0 && dueFollow.length > 0 && dueFollow[0].due <= day) {
@@ -86,7 +114,10 @@ export function buildPlan(fundsIn: PlanFund[], s: PlanSettings): Plan {
       dueFollow.push({ firmId: f.firmId, contactId: f.contactId, wave: f.wave, due: addDays(day, s.followUpDays) });
       room -= 1;
     }
-    if (emails.length && emails[emails.length - 1].day === day) lastDay = day;
+    if (emails.length && emails[emails.length - 1].day === day) {
+      lastDay = day;
+      lastSendingDay = sendingDay;
+    }
   }
 
   const months = new Map<number, MonthRow>();
@@ -94,23 +125,27 @@ export function buildPlan(fundsIn: PlanFund[], s: PlanSettings): Plan {
     const row =
       months.get(e.month) ??
       (() => {
-        const [y, m] = addMonths(s.start, e.month - 1);
-        const r: MonthRow = { month: e.month, label: `Month ${e.month} · ${MONTHS[m - 1]} ${y}`, firstEmails: 0, followUps: 0, funds: { wave1: 0, wave2: 0, wave3: 0 } };
+        const r: MonthRow = { month: e.month, label: `Month ${e.month}`, from: e.day, to: e.day, firstEmails: 0, followUps: 0, funds: { wave1: 0, wave2: 0, wave3: 0, wave4: 0 } };
         months.set(e.month, r);
         return r;
       })();
+    if (e.day < row.from) row.from = e.day;
+    if (e.day > row.to) row.to = e.day;
     if (e.kind === "first") {
       row.firstEmails += 1;
-      row.funds[`wave${e.wave}` as "wave1" | "wave2" | "wave3"] += 1;
+      row.funds[`wave${e.wave}` as "wave1" | "wave2" | "wave3" | "wave4"] += 1;
     } else row.followUps += 1;
   }
-  return { emails, months: Array.from(months.values()).sort((a, b) => a.month - b.month), lastDay, sendingDays: sendingDay, leftOut };
+  return { emails, months: Array.from(months.values()).sort((a, b) => a.month - b.month), lastDay, sendingDays: lastSendingDay, toFind };
 }
 
-function addMonths(start: string, n: number): [number, number] {
-  const [y, m] = start.split("-").map(Number);
-  const total = y * 12 + (m - 1) + n;
-  return [Math.floor(total / 12), (total % 12) + 1];
+/**
+ * How long a list of `funds` funds keeps a client live (every fund with a
+ * contact): the planner's estimate for a setting it has not built yet.
+ */
+export function sizeForFunds(funds: number, start: string, settings: Omit<PlanSettings, "start" | "isSendingDay"> = DEFAULT_PLAN): PlanSize {
+  const list = Array.from({ length: Math.max(0, Math.round(funds)) }, (_, i) => ({ firmId: String(i), contactId: "x", wave: 3 as Wave, rank: i + 1 }));
+  return planSize(buildPlan(list, { start, ...settings, isSendingDay: weekdays }));
 }
 
 /** Weekdays only: the default when the live Send Days are not loaded (tests, backtest). */

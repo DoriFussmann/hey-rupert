@@ -9,8 +9,11 @@ import { loadBlockedDomains } from "@/lib/outreach/firm-block-server";
 import { supabaseRpc, type ServiceClient } from "@/lib/fdb/server";
 import { addDeal, companiesOf, findCompany, findFirm, firmsByIds, publishOwnBatches, roundsOf, sectorLists } from "@/lib/fdb/matching";
 import { applyFofExceptions, taxonomyResolvers, toFund, toRound } from "@/lib/mx/adapt";
-import { assignContacts, build, type Candidate, type Comparable, type Fund } from "@/lib/mx/core";
-import { buildPlan, DEFAULT_PLAN, weekdays } from "@/lib/mx/plan";
+import { assignContacts, build, profileMatch, type Candidate, type Comparable, type Fund } from "@/lib/mx/core";
+import { buildPlan, DEFAULT_PLAN, planSize, weekdays } from "@/lib/mx/plan";
+import type { BuildSettings, BuildSummary } from "@/lib/mx/planner";
+import { similarityInputs } from "@/lib/fdb/publish";
+import { buildModel, lookalikesAbove } from "@/lib/fdb/similarity";
 import { engineProfile, nearestVerticals, snapshotFromCompanyProfile, type RunProfile } from "@/lib/mx/profile";
 import { findComparables, researchRounds } from "@/lib/mx/research-server";
 import { techeuRoundsFor } from "@/lib/mx/sources/techeu-server";
@@ -39,10 +42,24 @@ import { suggestMandates } from "@/lib/mx/mandate-suggest";
 
 type Result<T> = { ok: true; value: T } | { ok: false; error: string };
 export type Engine = "current" | "shadow" | "new";
+export type { BuildSettings, BuildSummary } from "@/lib/mx/planner";
 export type StepKey = "1" | "2" | "3" | "4" | "8";
 /** Board seats found outside the rounds for one direct competitor (SEC Form D …). */
 export type CompanyBoards = { companyKey: string; company: string; seats: BoardSeat[]; filing: string | null; note?: string };
-export type StepState = { status: "open" | "confirmed"; confirmedBy?: string; confirmedAt?: string; batchIds?: string[]; publishedVersion?: string | null; proposed?: unknown; usd?: number; researched?: string[]; boards?: CompanyBoards[] };
+export type StepState = {
+  status: "open" | "confirmed";
+  confirmedBy?: string;
+  confirmedAt?: string;
+  batchIds?: string[];
+  publishedVersion?: string | null;
+  proposed?: unknown;
+  usd?: number;
+  researched?: string[];
+  boards?: CompanyBoards[];
+  /** Step 4 only. */
+  settings?: BuildSettings;
+  summary?: BuildSummary;
+};
 
 const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" });
 
@@ -465,7 +482,19 @@ async function exclusionsFor(
   return { ok: true, value: { firmIds, blockedDomains: blocked.blocked } };
 }
 
-export type BuiltRun = ReturnType<typeof build> & { plan: ReturnType<typeof buildPlan>; noContact: string[] };
+export type BuiltRun = ReturnType<typeof build> & { plan: ReturnType<typeof buildPlan>; noContact: string[]; summary: BuildSummary };
+
+/** The settings a build uses: what was asked now, else what the run last used, else the config's defaults. Kept inside the slider's range. */
+export function buildSettings(run: Pick<RunRow, "steps" | "config">, asked: Partial<BuildSettings> = {}): BuildSettings {
+  const saved = run.steps["4"]?.settings;
+  const range = SCORING.lookalikeRange;
+  const raw = Number(asked.lookalikeCut ?? saved?.lookalikeCut ?? SCORING.lookalikeCut);
+  const cut = Number.isFinite(raw) ? Math.min(range.max, Math.max(range.min, Math.round(raw * 100) / 100)) : SCORING.lookalikeCut;
+  return { lookalikeCut: cut, profile: asked.profile ?? saved?.profile ?? true };
+}
+
+/** The columns the profile pre-selection reads (no contacts, no text): what toFund needs for the filters. */
+const PROFILE_COLUMNS = "firm_id, firm_name, geography, stage, sectors_from_deals, verticals_from_deals, industry_self_declared, vertical_self_declared, financing_type, invests_in_funds, cheque_min_gbp, cheque_max_gbp, website_domain, activity_status, status_note, mandate, mandate_strength, mandate_sectors";
 
 /**
  * Steps 4–9 in one pass (deterministic; re-run whenever the client's choices
@@ -473,9 +502,11 @@ export type BuiltRun = ReturnType<typeof build> & { plan: ReturnType<typeof buil
  * siblings, co-investors, then any fund they named), then saves the list and
  * the plan to mx_candidates and mx_plan.
  */
-export async function buildRun(supabase: ServiceClient, runId: string, actor: string, options: { save?: boolean; start?: string } = {}): Promise<Result<BuiltRun>> {
+export async function buildRun(supabase: ServiceClient, runId: string, actor: string, options: { save?: boolean; start?: string; settings?: Partial<BuildSettings> } = {}): Promise<Result<BuiltRun>> {
   const run = await loadRun(supabase, runId);
   if (!run.ok) return run;
+  const settings = buildSettings(run.value, options.settings);
+  const config = { ...SCORING, ...(run.value.config ?? {}) };
   const prof = engineProfile(run.value.profile);
   if (!prof.ok) return prof;
   const comps = await loadComparables(supabase, runId);
@@ -488,10 +519,38 @@ export async function buildRun(supabase: ServiceClient, runId: string, actor: st
   const load = async (firmIds: string[]) => {
     const want = Array.from(new Set(firmIds)).filter((id) => !funds.has(id));
     if (!want.length) return;
-    for (const row of await firmsByIds(rpc, want, 10)) funds.set(String(row.firm.firm_id), toFund(row));
+    // Stored siblings are not read: lookalikes are computed live below, with no count limit.
+    for (const row of await firmsByIds(rpc, want, 0)) funds.set(String(row.firm.firm_id), toFund(row));
   };
   await load(rounds.flatMap((r) => r.investors.map((i) => i.firmId).filter((v): v is string => Boolean(v))));
-  await load(Array.from(funds.values()).flatMap((f) => f.siblings.map((s) => s.firmId)));
+
+  // Lookalikes of every fund in the comparables' rounds, scored against the whole database now
+  // (a few seconds), so neither the stored top 20 nor any count caps the list (CEO, 2026-12-30).
+  // Scored once down to the lowest setting the planner sizes, then cut at this build's setting.
+  const directIds = Array.from(funds.keys());
+  const direct = new Set(directIds);
+  const ladderCuts = SCORING.lookalikeRange.ladder;
+  const floor = Math.min(settings.lookalikeCut, ...ladderCuts);
+  let lookalikes: Map<string, { firmId: string; score: number }[]>;
+  let ladder: BuildSummary["ladder"];
+  try {
+    const inputs = await similarityInputs(rpc);
+    const model = buildModel(inputs.firms, inputs.investments);
+    const wide = new Map(directIds.map((id) => [id, lookalikesAbove(model, id, floor)]));
+    lookalikes = new Map(Array.from(wide, ([id, list]) => [id, list.filter((s) => s.score >= settings.lookalikeCut)]));
+    ladder = Array.from(new Set([...ladderCuts, settings.lookalikeCut]))
+      .sort((a, b) => b - a)
+      .map((cut) => {
+        const seen = new Set<string>();
+        wide.forEach((list) => {
+          for (const s of list) if (s.score >= cut && !direct.has(s.firmId)) seen.add(s.firmId);
+        });
+        return { cut, funds: seen.size };
+      });
+  } catch (err) {
+    return { ok: false, error: `Lookalikes could not be computed from the Funds Database (${(err as Error)?.message ?? err}).` };
+  }
+  await load(Array.from(lookalikes.values()).flatMap((list) => list.map((s) => s.firmId)));
   const coRounds = (await roundsOf(rpc, { firmIds: Array.from(funds.keys()) })).map(toRound);
   await load(coRounds.flatMap((r) => r.investors.map((i) => i.firmId).filter((v): v is string => Boolean(v))));
 
@@ -515,6 +574,21 @@ export async function buildRun(supabase: ServiceClient, runId: string, actor: st
     }
   }
   await load(namedIds);
+  const taxonomyChecks = taxonomyResolvers(taxonomy.value);
+  // Profile matches: every active fund whose stated stage, sector and geography fit the client.
+  // Read light (no contacts) for the whole database, checked with the engine's own rule, and only the fits are loaded.
+  const profileFunds: string[] = [];
+  if (settings.profile) {
+    const light = await selectAll<Record<string, string | null>>((from, to) => supabase.from("fdb_firms").select(PROFILE_COLUMNS).order("firm_id").range(from, to));
+    if (!light.ok) return { ok: false, error: `Profile matches could not be read from the Funds Database (${light.error}).` };
+    for (const row of light.rows) {
+      const id = String(row.firm_id);
+      if (funds.has(id)) continue;
+      if (/^inactive$/i.test((row.activity_status ?? "").trim()) || /^Merged into /.test(row.status_note ?? "")) continue;
+      if (profileMatch(toFund({ firm: row, contacts: [], siblings: [] }), prof.value, taxonomyChecks, config)) profileFunds.push(id);
+    }
+    await load(profileFunds);
+  }
   // Mandate Match: every fund whose mandate holds a box the client ticked (or the umbrella), loaded like the others.
   const ticked = prof.value.mandates ?? [];
   if (ticked.length) {
@@ -561,22 +635,37 @@ export async function buildRun(supabase: ServiceClient, runId: string, actor: st
     broughtBack: new Set(priorRows.filter((r) => r.brought_back).map((r) => r.firm_id)),
     removedByClient: new Set(priorRows.filter((r) => r.removed_by_client).map((r) => r.firm_id)),
     exclusions,
-    resolvers: taxonomyResolvers(taxonomy.value),
+    resolvers: taxonomyChecks,
     asOf: today(),
-    config: run.value.config ?? SCORING,
+    config,
+    lookalikes,
+    lookalikeCut: settings.lookalikeCut,
+    profileFunds,
   });
   const { noContact } = assignContacts(result.list, funds);
-  const plan = buildPlan(
-    result.list.map((x) => ({ firmId: x.firmId, contactId: x.contact?.id ?? null, wave: x.wave ?? 3, rank: x.rank })),
-    { start: options.start ?? nextWeekday(today()), ...DEFAULT_PLAN, isSendingDay: weekdays },
-  );
+  // The plan counts every fund on the list: one with no contact yet gets one found before its sending day.
+  const planFunds = result.list.map((x) => ({ firmId: x.firmId, contactId: x.contact?.id ?? null, wave: x.wave ?? 3, rank: x.rank }));
+  const planSettings = { start: options.start ?? nextWeekday(today()), ...DEFAULT_PLAN, isSendingDay: weekdays };
+  const plan = buildPlan(planFunds, planSettings);
+  const summary: BuildSummary = {
+    settings,
+    counts: result.counts,
+    size: { all: planSize(plan), contactsOnly: planSize(buildPlan(planFunds, planSettings, { contactsOnly: true })) },
+    noContact: noContact.length,
+    ladder,
+    start: planSettings.start,
+    at: new Date().toISOString(),
+  };
 
   if (options.save !== false) {
     const saved = await saveBuilt(supabase, runId, result, plan);
     if (!saved.ok) return saved;
-    await log(supabase, runId, 4, "build", { ...result.counts, noContact: noContact.length, planEmails: plan.emails.length, months: plan.months.length }, actor);
+    // The settings and the numbers stay with the run: a rebuild (a fund removed or brought back) uses the same settings.
+    const kept = await saveSteps(supabase, runId, { ...run.value.steps, "4": { ...(run.value.steps["4"] ?? {}), status: "open", settings, summary } });
+    if (!kept.ok) return kept;
+    await log(supabase, runId, 4, "build", { ...result.counts, noContact: noContact.length, planEmails: plan.emails.length, months: plan.months.length, sendingDays: plan.sendingDays, lookalikeCut: settings.lookalikeCut, profile: settings.profile ? 1 : 0 }, actor);
   }
-  return { ok: true, value: { ...result, plan, noContact } };
+  return { ok: true, value: { ...result, plan, noContact, summary } };
 }
 
 function matchNamedFunds(names: string[], funds: Map<string, Fund>) {

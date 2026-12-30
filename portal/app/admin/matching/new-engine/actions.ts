@@ -15,6 +15,8 @@ import {
   setClientChoice,
   setEngine,
   startRun,
+  type BuildSettings,
+  type BuildSummary,
   type Engine,
   type ProposedDeal,
 } from "@/lib/mx/server";
@@ -131,17 +133,36 @@ export async function confirmDealsAction(runId: string, json: string): Promise<O
   return done(r.value.batches ? `Rounds confirmed: ${r.value.batches} added to the Funds Database, published as v${r.value.version}.${notes}` : `Rounds confirmed: nothing new to add to the Funds Database.${notes}`);
 }
 
-export async function buildAction(runId: string): Promise<Out> {
-  const a = await admin();
-  if (!a.ok) return a;
+const sizeText = (s: BuildSummary) => `${s.counts.onList} funds, ${s.size.all.sendingDays} sending days (about ${s.size.all.months} months)`;
+
+async function readyToBuild(a: { supabase: ReturnType<typeof createServiceClient> }, runId: string): Promise<Out | null> {
   // The list is built from the confirmed comparables' rounds: before Step 3 it would be empty or partial.
   const run = await loadRun(a.supabase, runId);
   if (!run.ok) return run;
   for (const step of ["1", "2", "3"] as const) {
     if (run.value.steps[step]?.status !== "confirmed") return { ok: false, error: `Confirm Step ${step} first.` };
   }
-  const r = await buildRun(a.supabase, runId, a.actor);
-  return r.ok ? done(`List built: ${r.value.counts.onList} funds, ${r.value.counts.removedConflicts} removed for conflicts, ${r.value.plan.months.length} months planned.`) : r;
+  return null;
+}
+
+/** Builds and saves the list and the plan with the planner's settings (absent = the run's last settings). */
+export async function buildAction(runId: string, settings?: Partial<BuildSettings>): Promise<Out> {
+  const a = await admin();
+  if (!a.ok) return a;
+  const refused = await readyToBuild(a, runId);
+  if (refused) return refused;
+  const r = await buildRun(a.supabase, runId, a.actor, { settings });
+  return r.ok ? done(`List built: ${sizeText(r.value.summary)}, ${r.value.counts.removedConflicts} removed for conflicts.`) : r;
+}
+
+/** Recalculate: the same build with other settings, saving nothing. Answers how many funds and how long the client would be live. */
+export async function previewBuildAction(runId: string, settings: Partial<BuildSettings>): Promise<{ ok: true; summary: BuildSummary } | { ok: false; error: string }> {
+  const a = await admin();
+  if (!a.ok) return a;
+  const refused = await readyToBuild(a, runId);
+  if (refused && !refused.ok) return refused;
+  const r = await buildRun(a.supabase, runId, a.actor, { save: false, settings });
+  return r.ok ? { ok: true, summary: r.value.summary } : r;
 }
 
 export async function clientChoiceAction(runId: string, firmId: string, choice: "bring_back" | "undo_bring_back" | "remove" | "undo_remove"): Promise<Out> {

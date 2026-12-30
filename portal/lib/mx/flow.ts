@@ -40,7 +40,7 @@ export const FLOW_TITLES: Record<FlowStepId, { title: string; purpose: string }>
   1: { title: "Profile", purpose: "What the engine knows about the client. Check it, fix it, confirm it." },
   2: { title: "Comparables", purpose: "Companies like the client. Their investors are where the list starts." },
   3: { title: "Rounds", purpose: "Who funded each comparable, and who led or took a board seat." },
-  4: { title: "List and Plan", purpose: "The ranked fund list in three waves, and the sending plan by month." },
+  4: { title: "List and Plan", purpose: "The ranked fund list in waves, sized against the sending plan: how many funds, and how long the client is live." },
 };
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -82,7 +82,7 @@ export function flow(input: FlowInput): Flow {
     else if (input.rounds === 0) next = "The research found no new rounds. Press Confirm: No Rounds to Add; the list is then built from the rounds already in the Funds Database.";
     else next = `Review the ${plural(input.rounds, "round")} found, then press Confirm Rounds. That adds them to the Funds Database.`;
   } else if (current === 4) {
-    next = "Press Build the List.";
+    next = "Set the lookalike similarity, press Recalculate to see how many funds and months it gives, then Build the List.";
   } else {
     next = `The list is built: ${plural(input.onList, "fund")}. Review it below. Nothing is sent, and the client doesn't see it.`;
   }

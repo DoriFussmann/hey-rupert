@@ -6,7 +6,7 @@
 // Rules fixed by the brief: weight only ranks, it never removes a fund; a
 // fund's evidence is the sum over its distinct rounds; adjustments multiply.
 
-export const CONFIG_VERSION = "mx-2";
+export const CONFIG_VERSION = "mx-3";
 
 export const SCORING = {
   /** Comparable tier → weight (1 direct, 2 adjacent, 3 analog, 4 up/downstream). */
@@ -25,8 +25,23 @@ export const SCORING = {
   leadBoost: 1.1,
   /** Per filter whose value was unknown (kept, flagged). */
   unknownPenalty: 0.95,
-  /** Siblings and co-investors kept per source fund. */
-  perSource: 5,
+  /**
+   * Lookalikes (siblings) are taken by score, never by count (CEO, 2026-12-30):
+   * every lookalike of a source fund at or above this similarity comes in, so a
+   * busy vertical brings many and a quiet one few. The build step's slider
+   * overrides it per run.
+   */
+  lookalikeCut: 0.5,
+  /** The slider's range, and the settings the build step sizes in advance. */
+  lookalikeRange: { min: 0.3, max: 0.8, ladder: [0.7, 0.6, 0.5, 0.4] },
+  /** Co-investors: every fund that shared at least this many other rounds with a source fund (no count cap). */
+  coinvestorMinShared: 2,
+  /**
+   * Profile match (CEO, 2026-12-30): a fund whose stage, sector and geography
+   * fit the client, with no link to a comparable. Always the last wave (4).
+   * Scored by vertical fit only, so the order inside the wave is meaningful.
+   */
+  profile: { vertical: 0.05, sectorOnly: 0.03 },
   /** Wave cuts as shares of the ranked list (after the client-named section). */
   waves: { first: 0.2, second: 0.3 },
   /**
@@ -147,13 +162,14 @@ export function siblingScore(similarity: number, sourceScore: number, fit: numbe
   return Math.max(0, similarity) * sourceScore * fit;
 }
 
-export function coinvestorScore(sharedRounds: number, sourceScore: number, fit: number, c: ScoringConfig = SCORING) {
-  return Math.min(1, sharedRounds / c.coinvestorShared) * sourceScore * fit;
+/** Profile match: its sector fits already (a filter); a fit on the client's vertical too scores higher. */
+export function profileScore(verticalFits: boolean, c: ScoringConfig = SCORING): number {
+  const p = c.profile ?? SCORING.profile;
+  return verticalFits ? p.vertical : p.sectorOnly;
 }
 
-/** Keeps the `perSource` strongest per source fund. Ties: lower FirmID first. */
-export function topPerSource<T extends { firmId: string; score: number }>(items: T[], c: ScoringConfig = SCORING): T[] {
-  return [...items].sort((a, b) => b.score - a.score || a.firmId.localeCompare(b.firmId)).slice(0, c.perSource);
+export function coinvestorScore(sharedRounds: number, sourceScore: number, fit: number, c: ScoringConfig = SCORING) {
+  return Math.min(1, sharedRounds / c.coinvestorShared) * sourceScore * fit;
 }
 
 // ---------------------------------------------------------------------------
@@ -214,6 +230,7 @@ export function waveCuts(count: number, c: ScoringConfig = SCORING) {
   return { first, second };
 }
 
+/** Wave 1 / 2 / 3 by share of the ranked list. Wave 4 (profile matches) is set by the build, not here. */
 export function waveOf(index: number, count: number, c: ScoringConfig = SCORING): 1 | 2 | 3 {
   const cuts = waveCuts(count, c);
   return index < cuts.first ? 1 : index < cuts.second ? 2 : 3;

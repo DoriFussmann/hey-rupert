@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { assignContacts, build, conflictsOf, filterFund, megaList, type BuildInput, type Comparable, type DealRound, type Fund, type Resolvers } from "./core.ts";
-import { buildPlan, softLaunchOrder, weekdays } from "./plan.ts";
+import { assignContacts, build, conflictsOf, filterFund, megaList, profileMatch, type BuildInput, type Comparable, type DealRound, type Fund, type Resolvers } from "./core.ts";
+import { buildPlan, monthOfSendingDay, planSize, sizeForFunds, softLaunchOrder, weekdays } from "./plan.ts";
+import { cutForMonths, ladderRows, type BuildSummary } from "./planner.ts";
 import { SCORING } from "./scoring.ts";
 
 const client = { sector: "Fintech", vertical: "Payments", stage: "Seed", markets: ["United States"], financing: "equity" as const, roundSizeGbp: null, needsLead: null, startup: true };
@@ -57,16 +58,25 @@ function input(extra: Partial<BuildInput> = {}): BuildInput {
     ["A", fund("A", { geography: ["Europe"] })],
     ["SIB", fund("SIB")],
     ["CO", fund("CO")],
+    ["ONCE", fund("ONCE")],
     ["NAMED", fund("NAMED", { stages: ["Series B"] })],
   ]);
   return {
     client,
     comparables: comps,
     rounds,
-    coRounds: [{ roundId: "R9", companyId: "C9", roundType: "Seed", date: "2025-01-01", investors: [
-      { firmId: "FOL", name: "Follower", lead: false, boardSeat: false },
-      { firmId: "CO", name: "Co", lead: false, boardSeat: false },
-    ] }],
+    // CO shared two other rounds with FOL (a co-investor needs two); ONCE shared one.
+    coRounds: [
+      { roundId: "R9", companyId: "C9", roundType: "Seed", date: "2025-01-01", investors: [
+        { firmId: "FOL", name: "Follower", lead: false, boardSeat: false },
+        { firmId: "CO", name: "Co", lead: false, boardSeat: false },
+        { firmId: "ONCE", name: "Once", lead: false, boardSeat: false },
+      ] },
+      { roundId: "R10", companyId: "C10", roundType: "Seed", date: "2025-03-01", investors: [
+        { firmId: "FOL", name: "Follower", lead: false, boardSeat: false },
+        { firmId: "CO", name: "Co", lead: false, boardSeat: false },
+      ] },
+    ],
     funds,
     clientNamed: ["NAMED"],
     broughtBack: new Set(),
@@ -112,7 +122,8 @@ test("build: removed, filtered, siblings of a conflicted fund, co-investors, cli
   const ids = r.list.map((x) => x.firmId);
   assert.equal(ids[0], "NAMED"); // client-named section first, even though its stage doesn't fit
   assert.ok(ids.includes("SIB")); // sibling of a removed fund
-  assert.ok(ids.includes("CO")); // co-invested with FOL
+  assert.ok(ids.includes("CO")); // co-invested with FOL twice
+  assert.ok(!ids.includes("ONCE")); // one shared round is not enough
   const fol = r.list.find((x) => x.firmId === "FOL")!;
   assert.ok(fol.reasons.some((s) => s.startsWith("Follower of DirectCo")));
   assert.equal(r.list.find((x) => x.firmId !== "NAMED")!.shown, 100);
@@ -156,11 +167,115 @@ test("plan: 15 a day for 10 sending days then 30, follow-ups first, Soft Launch 
   assert.deepEqual(softLaunchOrder([{ firmId: "a", contactId: "x", wave: 1, rank: 1 }, { firmId: "b", contactId: "x", wave: 2, rank: 2 }]).map((f) => f.firmId), ["b", "a"]);
 });
 
-test("plan: a fund without a contact is left out", () => {
-  const plan = buildPlan([{ firmId: "A", contactId: null, wave: 1, rank: 1 }, { firmId: "B", contactId: "P", wave: 2, rank: 2 }], { start: "2027-01-04", ...{ softLaunchDays: 10, softLaunchCap: 15, fullCap: 30, followUpDays: 7 }, isSendingDay: weekdays });
-  assert.deepEqual(plan.leftOut, ["A"]);
-  assert.equal(plan.emails.length, 2);
-  assert.equal(plan.emails[1].day, "2027-01-11");
+const planOn = { start: "2027-01-04", softLaunchDays: 10, softLaunchCap: 15, fullCap: 30, followUpDays: 7, isSendingDay: weekdays };
+
+test("plan: a fund without a contact is planned (one is found before its day); contactsOnly leaves it out", () => {
+  const two = [{ firmId: "A", contactId: null, wave: 1 as const, rank: 1 }, { firmId: "B", contactId: "P", wave: 2 as const, rank: 2 }];
+  const plan = buildPlan(two, planOn);
+  assert.deepEqual(plan.toFind, ["A"]);
+  assert.equal(plan.emails.length, 4);
+  const only = buildPlan(two, planOn, { contactsOnly: true });
+  assert.deepEqual(only.toFind, []);
+  assert.equal(only.emails.length, 2);
+  assert.equal(only.emails[1].day, "2027-01-11");
+});
+
+test("plan size: sending days, weeks of 5 days, months of 4.3 weeks; months are months of service", () => {
+  // 150 emails fill the 10 Soft Launch days exactly: 75 funds, first emails and follow-ups.
+  const funds = Array.from({ length: 400 }, (_, i) => ({ firmId: `F${i}`, contactId: i % 3 ? `P${i}` : null, wave: (i < 300 ? 3 : 4) as 3 | 4, rank: i + 1 }));
+  const plan = buildPlan(funds, planOn);
+  const size = planSize(plan);
+  assert.equal(size.funds, 400);
+  assert.equal(size.emails, 800);
+  // 150 emails in the first 10 days, 650 at 30 a day = 22 more days at least.
+  assert.ok(size.sendingDays >= 32 && size.sendingDays <= 37, String(size.sendingDays)); // the last follow-ups go a week after the last first emails
+  assert.equal(size.weeks, Math.round((size.sendingDays / 5) * 10) / 10);
+  assert.equal(size.months, Math.round((size.sendingDays / 5 / 4.3) * 10) / 10);
+  assert.equal(size.lastDay, plan.emails[plan.emails.length - 1].day);
+  assert.deepEqual(sizeForFunds(400, planOn.start), size);
+  assert.deepEqual(sizeForFunds(0, planOn.start), { funds: 0, emails: 0, sendingDays: 0, weeks: 0, months: 0, lastDay: null });
+  // Month 1 is the first 21.5 sending days, whatever the calendar says.
+  assert.equal(monthOfSendingDay(1), 1);
+  assert.equal(monthOfSendingDay(22), 1);
+  assert.equal(monthOfSendingDay(23), 2);
+  assert.equal(monthOfSendingDay(44), 3);
+  assert.deepEqual(plan.months.map((m) => m.month), [1, 2]);
+  assert.equal(plan.months[0].from, "2027-01-04");
+  assert.equal(plan.months.reduce((sum, m) => sum + m.funds.wave4, 0), 100);
+});
+
+test("lookalikes come in by score, never by count; live lists replace the stored ones", () => {
+  // Twelve lookalikes of FOL at 0.5 or more, three below.
+  const many = Array.from({ length: 15 }, (_, i) => ({ firmId: `L${i}`, score: i < 4 ? 0.8 : i < 12 ? 0.5 : 0.45 }));
+  const base = input({ clientNamed: [] });
+  for (const s of many) base.funds.set(s.firmId, fund(s.firmId));
+  base.funds.set("FOL", fund("FOL", { siblings: many }));
+  const onList = (r: ReturnType<typeof build>) => r.list.filter((x) => x.firmId.startsWith("L")).map((x) => x.firmId);
+  assert.equal(onList(build(base)).length, 12); // default cut 0.5: more than any old cap of 5
+  assert.equal(onList(build({ ...base, lookalikeCut: 0.8 })).length, 4);
+  assert.equal(onList(build({ ...base, lookalikeCut: 0.4 })).length, 15);
+  // A live list for the source is used in place of its stored siblings.
+  const live = build({ ...base, lookalikes: new Map([["FOL", [{ firmId: "L14", score: 0.9 }]]]) });
+  assert.deepEqual(onList(live), ["L14"]);
+  // A lookalike that fails a filter stays out, whatever its score.
+  base.funds.set("L0", fund("L0", { geography: ["Europe"] }));
+  assert.ok(!onList(build(base)).includes("L0"));
+  assert.equal(build(base).counts.viaLookalike, 12); // 11 from FOL + SIB from LEAD
+});
+
+test("profile matches: stated stage, sector and geography all fit; always Wave 4, after everything else", () => {
+  assert.ok(profileMatch(fund("X"), client, resolvers));
+  assert.equal(profileMatch(fund("X", { stages: [] }), client, resolvers), null); // unknown stage is not a match
+  assert.equal(profileMatch(fund("X", { sectors: [], verticals: [] }), client, resolvers), null);
+  assert.equal(profileMatch(fund("X", { geography: [] }), client, resolvers), null); // blank geography is not positive evidence
+  assert.equal(profileMatch(fund("X", { geography: ["Europe"] }), client, resolvers), null);
+  assert.ok(profileMatch(fund("X"), client, resolvers)!.score > profileMatch(fund("X", { verticals: ["Lending"] }), client, resolvers)!.score); // vertical beats sector only
+
+  const base = input({ clientNamed: [], profileFunds: ["PM1", "PM2", "PMX", "SIB"] });
+  base.funds.set("PM1", fund("PM1", { verticals: ["Lending"] }));
+  base.funds.set("PM2", fund("PM2"));
+  base.funds.set("PMX", fund("PMX", { stages: ["Series B"] }));
+  const r = build(base);
+  const ids = r.list.map((x) => x.firmId);
+  assert.deepEqual(ids.slice(-2), ["PM2", "PM1"]); // last, the vertical fit first
+  assert.ok(!ids.includes("PMX"));
+  assert.deepEqual(r.list.filter((x) => x.wave === 4).map((x) => x.firmId), ["PM2", "PM1"]);
+  // A fund already on the list another way is not a profile match, and keeps its wave.
+  const sib = r.list.find((x) => x.firmId === "SIB")!;
+  assert.ok(sib.wave !== 4 && !sib.ways.some((w) => w.how === "profile"));
+  assert.equal(r.counts.viaProfile, 2);
+  assert.equal(r.counts.wave4, 2);
+  assert.equal(r.counts.onList, r.counts.viaDeal + r.counts.viaLookalike + r.counts.viaCoinvestor + r.counts.viaMandate + r.counts.viaProfile + r.counts.viaNamedOnly);
+  assert.ok(r.list.find((x) => x.firmId === "PM2")!.reasons[0].startsWith("Profile match: invests at Seed in Payments"));
+  // Without the pre-selection there is no Wave 4.
+  assert.equal(build(input()).counts.wave4, 0);
+  // Excluded funds are not profile matches.
+  assert.ok(!build({ ...base, exclusions: { firmIds: new Map([["PM2", "Existing investor"]]), blockedDomains: new Set() } }).list.some((x) => x.firmId === "PM2"));
+});
+
+test("planner: other settings are sized from the built one; a target in months picks the tightest setting that reaches it", () => {
+  const size = (funds: number) => sizeForFunds(funds, "2027-01-04");
+  const summary: BuildSummary = {
+    settings: { lookalikeCut: 0.5, profile: false },
+    counts: { onList: 300, viaLookalike: 100 },
+    size: { all: size(300), contactsOnly: size(200) },
+    noContact: 100,
+    ladder: [{ cut: 0.7, funds: 20 }, { cut: 0.6, funds: 80 }, { cut: 0.5, funds: 200 }, { cut: 0.4, funds: 900 }],
+    start: "2027-01-04",
+    at: "2026-12-30T00:00:00Z",
+  };
+  const rows = ladderRows(summary);
+  assert.deepEqual(rows.map((r) => r.cut), [0.7, 0.6, 0.5, 0.4]);
+  // Half the lookalikes passed at 0.5, so 0.4 adds 450 to the 200 other funds.
+  assert.deepEqual(rows.map((r) => r.funds), [210, 240, 300, 650]);
+  assert.deepEqual(rows.map((r) => r.built), [false, false, true, false]);
+  assert.deepEqual(rows[2].size, summary.size.all);
+  assert.deepEqual(rows[3].size, size(650));
+  assert.equal(cutForMonths(rows, rows[2].size.months)!.cut, 0.5);
+  assert.equal(cutForMonths(rows, rows[2].size.months + 0.1)!.cut, 0.4);
+  assert.equal(cutForMonths(rows, 0.1)!.cut, 0.7);
+  assert.equal(cutForMonths(rows, 99), null);
+  assert.equal(cutForMonths(rows, 0), null);
 });
 
 test("shown scores never pass 100, the client-named section included", () => {

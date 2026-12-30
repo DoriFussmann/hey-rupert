@@ -5,8 +5,8 @@
 // Funds Database and the live profile, and saves the result in mx_*.
 //
 // Words: "tier" = a comparable's tier (1 direct … 4 up/downstream) only.
-// "wave" = the list's Wave 1 / 2 / 3 (shares of the ranked list), not
-// outreach's first/second contact.
+// "wave" = the list's Wave 1 / 2 / 3 (shares of the ranked list) and Wave 4
+// (profile matches, always last), not outreach's first/second contact.
 
 import {
   SCORING,
@@ -16,9 +16,9 @@ import {
   fundEvidence,
   fundLeads,
   mandateScore,
+  profileScore,
   shownScore,
   siblingScore,
-  topPerSource,
   verticalFit,
   waveOf,
   type EvidenceRound,
@@ -174,6 +174,20 @@ export function filterFund(fund: Fund, client: ClientProfile, r: Resolvers, opti
   return { passed: failedBy === null, failedBy, checks, unknown };
 }
 
+/**
+ * Profile match (CEO, 2026-12-30): the fund's stated stage, sector and
+ * geography all fit the client, and it fits the client's vertical or sector.
+ * Positive evidence only: an unknown stage or sector, or a blank geography, is
+ * not a match. Returns the way's score (higher when the vertical fits too), or null.
+ */
+export function profileMatch(fund: Fund, client: ClientProfile, r: Resolvers, c: ScoringConfig = SCORING): { score: number; fit: number } | null {
+  if (fund.geography.length === 0) return null;
+  const filter = filterFund(fund, client, r);
+  if (!filter.passed || filter.checks.stage !== "pass" || filter.checks.sector !== "pass" || filter.checks.geography !== "pass") return null;
+  const fit = verticalFit({ verticals: fund.verticals, sectors: fund.sectors }, { vertical: client.vertical, sector: client.sectorLabel ?? client.sector }, c);
+  return { score: profileScore(fit >= c.verticalFit.vertical, c), fit };
+}
+
 export function excludedBy(fund: Fund, ex: Exclusions): string | null {
   const reason = ex.firmIds.get(fund.firmId);
   if (reason) return reason;
@@ -184,7 +198,7 @@ export function excludedBy(fund: Fund, ex: Exclusions): string | null {
 // ---------------------------------------------------------------------------
 // The candidate list
 
-export type FoundHow = "deal" | "sibling" | "coinvestor" | "client_named" | "mandate";
+export type FoundHow = "deal" | "sibling" | "coinvestor" | "client_named" | "mandate" | "profile";
 
 export type Way = {
   how: FoundHow;
@@ -225,7 +239,7 @@ export type Candidate = {
   /** Shown to the client, 0–100. */
   shown: number;
   rank: number;
-  wave: 1 | 2 | 3 | null;
+  wave: 1 | 2 | 3 | 4 | null;
   contact: Fund["contacts"][number] | null;
 };
 
@@ -353,6 +367,16 @@ export type BuildInput = {
   funds: Map<string, Fund>;
   /** FirmIDs of funds the client named (added last, step 7B). */
   clientNamed: string[];
+  /**
+   * Each source fund's lookalikes, computed live with no count limit (server).
+   * Absent for a fund = its stored siblings. Either way only those at or above
+   * `lookalikeCut` come in.
+   */
+  lookalikes?: Map<string, { firmId: string; score: number }[]>;
+  /** The similarity at or above which a lookalike comes in (the build step's slider). Default: the config's. */
+  lookalikeCut?: number;
+  /** Funds pre-selected as fitting the client's profile on paper; tried as profile matches (Wave 4). */
+  profileFunds?: string[];
   /** Board seats at direct competitors found outside the rounds (SEC Form D, Companies House). */
   boardSeats?: KnownBoardSeat[];
   /** The client's choices from the review screen. */
@@ -436,25 +460,26 @@ export function build(input: BuildInput): BuildResult {
 
   // The step 4 sources' scores (deal evidence), for siblings and co-investors.
   const dealScore = (x: Candidate) => x.ways.find((w) => w.how === "deal")?.score ?? 0;
-  // Step 6: siblings of every step 4 fund that passed the filters, including conflicted ones.
+  // Step 6: siblings (lookalikes) of every step 4 fund that passed the filters, including conflicted ones.
+  const lookalikeCut = input.lookalikeCut ?? c.lookalikeCut ?? SCORING.lookalikeCut;
   const step4Sources = Array.from(cands.values()).filter(passes);
   const fitOf = (f: Fund | undefined) => (f ? verticalFit({ verticals: f.verticals, sectors: f.sectors }, { vertical: client.vertical, sector: client.sectorLabel ?? client.sector }, c) : c.verticalFit.unknown);
   for (const src of step4Sources) {
     const f = funds.get(src.firmId);
     if (!f) continue;
-    const scored = f.siblings
-      .filter((s) => s.firmId !== src.firmId)
+    const scored = (input.lookalikes?.get(src.firmId) ?? f.siblings)
+      .filter((s) => s.firmId !== src.firmId && s.score >= lookalikeCut)
       .map((s) => {
         const fit = fitOf(funds.get(s.firmId));
         if (!funds.get(s.firmId)) missing.add(s.firmId);
         return { firmId: s.firmId, similarity: s.score, fit, score: siblingScore(s.score, dealScore(src), fit) };
       });
-    // Siblings must pass the filters and exclusions before the top 5 are taken.
+    // Every lookalike at or above the cut that passes the filters and exclusions: taken by score, never by count.
     const eligible = scored.filter((s) => {
       const sf = funds.get(s.firmId);
       return sf && filterFund(sf, client, input.resolvers).passed && !excludedBy(sf, input.exclusions);
     });
-    for (const s of topPerSource(eligible, c)) {
+    for (const s of eligible) {
       const x = get(s.firmId);
       x.ways.push({ how: "sibling", score: s.score, sourceFirmId: src.firmId, sourceName: src.name, similarity: s.similarity, fit: s.fit });
     }
@@ -491,11 +516,13 @@ export function build(input: BuildInput): BuildResult {
       if (!funds.get(firmId)) missing.add(firmId);
       return { firmId, sharedRounds: n, fit, score: coinvestorScore(n, srcScore, fit, c) };
     });
+    // Co-investors by strength (shared rounds), never by count.
+    const minShared = c.coinvestorMinShared ?? SCORING.coinvestorMinShared;
     const eligible = scored.filter((s) => {
       const sf = funds.get(s.firmId);
-      return sf && filterFund(sf, client, input.resolvers).passed && !excludedBy(sf, input.exclusions);
+      return s.sharedRounds >= minShared && sf && filterFund(sf, client, input.resolvers).passed && !excludedBy(sf, input.exclusions);
     });
-    for (const s of topPerSource(eligible, c)) {
+    for (const s of eligible) {
       coWays.push({ firmId: s.firmId, way: { how: "coinvestor", score: s.score, sourceFirmId: src.firmId, sourceName: src.name, sharedRounds: s.sharedRounds, fit: s.fit } });
     }
   }
@@ -523,6 +550,20 @@ export function build(input: BuildInput): BuildResult {
       });
   }
 
+  // Profile match (CEO, 2026-12-30): a fund with no link to a comparable whose
+  // stated stage, sector and geography all fit the client. Positive evidence
+  // only: an unknown stage or sector, or a blank geography, is not a match.
+  // It is not a source for siblings or co-investors, and is always Wave 4.
+  for (const firmId of input.profileFunds ?? []) {
+    const f = funds.get(firmId);
+    if (!f || (cands.get(firmId)?.ways.length ?? 0) > 0) continue;
+    const match = profileMatch(f, client, input.resolvers, c);
+    if (!match || excludedBy(f, input.exclusions)) continue;
+    const x = get(firmId);
+    x.ways.push({ how: "profile", score: match.score, fit: match.fit });
+    check(x);
+  }
+
   // Filters for funds first met as siblings or co-investors (they passed already; record the checks).
   cands.forEach((x) => {
     if (!x.filter) check(x);
@@ -532,6 +573,8 @@ export function build(input: BuildInput): BuildResult {
   cands.forEach((x) => {
     for (const w of x.ways) {
       if (w.how === "sibling") x.reasons.push(`Sibling of ${w.sourceName}`);
+      if (w.how === "profile")
+        x.reasons.push(`Profile match: invests at ${client.stageLabel ?? client.stage} in ${(w.fit ?? 0) >= c.verticalFit.vertical ? (client.vertical ?? "the client's vertical") : (client.sectorLabel ?? client.sector)}`);
       if (w.how === "coinvestor") x.reasons.push(`Co-invested with ${w.sourceName} in ${w.sharedRounds} round${w.sharedRounds === 1 ? "" : "s"}`);
       if (w.how === "mandate") x.reasons.push(`Mandate Match: ${(w.mandates ?? []).join(", ")} (${w.strength === "Exclusive" ? "invests only in them" : "a priority"})`);
     }
@@ -596,9 +639,12 @@ export function build(input: BuildInput): BuildResult {
 
   const byScore = (a: Candidate, b: Candidate) => b.score - a.score || a.firmId.localeCompare(b.firmId);
   const namedSection = list.filter((x) => named.has(x.firmId)).sort(byScore);
-  const ranked = list.filter((x) => !named.has(x.firmId)).sort(byScore);
+  // Profile matches (no other way onto the list) always come after everything else, as Wave 4.
+  const profileOnly = (x: Candidate) => x.ways.length > 0 && x.ways.every((w) => w.how === "profile");
+  const ranked = list.filter((x) => !named.has(x.firmId) && !profileOnly(x)).sort(byScore);
+  const tail = list.filter((x) => !named.has(x.firmId) && profileOnly(x)).sort(byScore);
   // Scaled to the run's top fund, the client-named section included, so no score passes 100.
-  const top = Math.max(0, ...namedSection.map((x) => x.score), ...ranked.map((x) => x.score));
+  const top = Math.max(0, ...namedSection.map((x) => x.score), ...ranked.map((x) => x.score), ...tail.map((x) => x.score));
   namedSection.forEach((x, i) => {
     x.rank = i + 1;
     x.wave = 1;
@@ -609,7 +655,15 @@ export function build(input: BuildInput): BuildResult {
     x.wave = waveOf(i, ranked.length, c);
     x.shown = shownScore(x.score, top);
   });
+  tail.forEach((x, i) => {
+    x.rank = namedSection.length + ranked.length + i + 1;
+    x.wave = 4;
+    x.shown = shownScore(x.score, top);
+  });
   [...removedConflicts, ...filteredOut, ...removedByClient].forEach((x) => (x.shown = shownScore(x.score, top)));
+  // How each fund on the list got there, one way per fund (the strongest kind of evidence it has).
+  const mainWay = (x: Candidate): FoundHow => (["deal", "sibling", "coinvestor", "mandate", "profile"] as FoundHow[]).find((how) => x.ways.some((w) => w.how === how)) ?? "client_named";
+  const via = (how: FoundHow) => [...namedSection, ...ranked, ...tail].filter((x) => mainWay(x) === how).length;
   for (const x of removedConflicts) {
     const conf = x.conflict as Extract<Conflict, { kind: "removed" }>;
     x.reasons.unshift(
@@ -620,7 +674,7 @@ export function build(input: BuildInput): BuildResult {
   }
 
   return {
-    list: [...namedSection, ...ranked],
+    list: [...namedSection, ...ranked, ...tail],
     removedConflicts: removedConflicts.sort(byScore),
     filteredOut: filteredOut.sort(byScore),
     removedByClient: removedByClient.sort(byScore),
@@ -629,7 +683,13 @@ export function build(input: BuildInput): BuildResult {
     counts: {
       megaList: mega.evidence.size,
       nameOnly: mega.nameOnly.length,
-      onList: namedSection.length + ranked.length,
+      onList: namedSection.length + ranked.length + tail.length,
+      viaDeal: via("deal"),
+      viaLookalike: via("sibling"),
+      viaCoinvestor: via("coinvestor"),
+      viaMandate: via("mandate"),
+      viaProfile: via("profile"),
+      viaNamedOnly: via("client_named"),
       clientNamed: namedSection.length,
       mandate: [...namedSection, ...ranked].filter((x) => x.ways.some((w) => w.how === "mandate")).length,
       mandateOnly: [...namedSection, ...ranked].filter((x) => x.ways.length > 0 && x.ways.every((w) => w.how === "mandate")).length,
@@ -639,6 +699,7 @@ export function build(input: BuildInput): BuildResult {
       wave1: ranked.filter((x) => x.wave === 1).length + namedSection.length,
       wave2: ranked.filter((x) => x.wave === 2).length,
       wave3: ranked.filter((x) => x.wave === 3).length,
+      wave4: tail.length,
     },
   };
 }
