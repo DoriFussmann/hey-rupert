@@ -71,6 +71,43 @@ export function cleanRules(input: unknown): Rules {
 }
 
 const norm = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+/** Words that say what kind of company it is, not which one. */
+const FORM_WORDS = new Set(["the", "group", "fund", "funds", "llc", "lp", "llp", "inc", "ltd", "limited", "co", "company", "holdings", "management", "vc"]);
+/** Words a firm's name often carries or drops (Sequoia / Sequoia Capital). */
+const KIND_WORDS = ["capital", "ventures", "venture", "partners", "investments", "advisors"];
+
+/** A firm's name without the words that say what kind of company it is: "Alumni Ventures Group" → "alumni ventures". */
+export function nameCore(name: string): string {
+  return norm(name).split(" ").filter((word) => word && !FORM_WORDS.has(word)).join(" ");
+}
+
+const bare = (core: string) => {
+  const words = core.split(" ");
+  return words.length > 1 && KIND_WORDS.includes(words[words.length - 1]) ? words.slice(0, -1).join(" ") : core;
+};
+
+/**
+ * True when two different names look like one firm: the same once company
+ * words are dropped (Alumni Ventures Group / Alumni Ventures), or one is the
+ * other plus Capital, Ventures or Partners (Sequoia / Sequoia Capital). Two
+ * names that each carry such a word are different firms (Atlas Venture /
+ * Atlas Capital).
+ */
+export function namesClose(a: string, b: string): boolean {
+  const [x, y] = [nameCore(a), nameCore(b)];
+  if (!x || !y || norm(a) === norm(b)) return false;
+  if (x === y) return true;
+  return bare(x) === bare(y) && (bare(x) === x || bare(y) === y);
+}
+
+/** Other spellings to ask the database for, so a close name can be found by an exact lookup. */
+export function nameVariants(name: string): string[] {
+  const core = nameCore(name);
+  if (!core) return [];
+  const root = bare(core);
+  return Array.from(new Set([core, root, ...["group", "fund", "management", ...KIND_WORDS].flatMap((word) => [`${core} ${word}`, `${root} ${word}`])])).filter((entry) => entry !== name.trim().toLowerCase());
+}
 const clean = (value: unknown) => (value == null ? "" : String(value).replace(/\s+/g, " ").trim());
 
 /** Header spellings read without AI. Checked in order: the first field whose alias fits wins. */
@@ -255,7 +292,8 @@ export function keysOf(records: Rec[]): Keys {
   return {
     firmIds: uniq(records.map((rec) => clean(rec.values.FirmID))),
     domains: uniq(records.map((rec) => (rec.values.Website ? domainOf(rec.values.Website) : ""))),
-    names: uniq([...records.map((rec) => lower(rec.values["Firm Name"])), ...investors.map(lower)]),
+    // With each firm's close spellings, so a likely duplicate under a slightly different name can be pointed out.
+    names: uniq([...records.flatMap((rec) => (rec.values["Firm Name"] ? [lower(rec.values["Firm Name"]), ...nameVariants(rec.values["Firm Name"])] : [])), ...investors.map(lower)]),
     emails: uniq(records.map((rec) => lower(rec.values["Work Email"]))),
     companyDomains: uniq(records.map((rec) => (rec.values["Company Website"] ? domainOf(rec.values["Company Website"]) : ""))),
     companyNames: uniq(records.map((rec) => lower(rec.values["Company Name"]))),
@@ -526,6 +564,11 @@ function auditFirms(
     // A new firm needs what Add a Firm needs.
     if (isNew) {
       anyNewFirm = true;
+      // A firm under a slightly different name may be this one: shown, never stopped (exact name and website are what decide).
+      const close = different ? [] : known.firms.filter((firm) => firm.name && namesClose(fields["Firm Name"], firm.name));
+      if (close.length) {
+        tasks.add(91, "possible_dup", first.row, label, { title: "New firms with a name close to one in the database", blocking: false, unit: "firms", how: "These go in as new firms unless you say otherwise. If one is the same fund under another name or an old website, add a FirmID column with the database firm's ID on its row: its empty fields are then filled instead. If it is a different fund, nothing to do.", removable: false }, `Close to ${close.slice(0, 3).map((firm) => `${firm.name} (${firm.id}${firm.domain ? `, ${firm.domain}` : ""})`).join("; ")}.`);
+      }
       const nameKey = lower(fields["Firm Name"]);
       if (newNames.has(nameKey) && !different) {
         flag(21, "name_repeat", `Same firm name as row ${newNames.get(nameKey)}, with another website.`, { title: "The same new firm name with different websites", blocking: true, unit: "rows", how: "If it is one fund, give its rows the same website. If they are different funds, add a Different Fund column and put Yes on the second.", removable: false });
