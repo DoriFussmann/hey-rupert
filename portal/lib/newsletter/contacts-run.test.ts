@@ -266,3 +266,16 @@ test("the sync reads every page of clients, prospects and contacts", async () =>
   assert.ok(!db.tables.newsletter_contacts.some((r) => r.email === "nofit@x.com"));
   assert.ok(db.tables.newsletter_contacts.every((r) => r.email === String(r.email).toLowerCase()));
 });
+
+test("the sync never adds the demo client", async () => {
+  const db = new FakeDb();
+  db.tables.clients = [
+    { id: "1", email: "demo@example.com", stage: "live", is_demo: true },
+    { id: "2", email: "real@example.com", stage: "live", is_demo: false },
+  ];
+  db.tables.prospects = [];
+  db.tables.newsletter_contacts = [];
+  const result = await syncContactsRun(db, newToken);
+  assert.ok(result.ok);
+  assert.deepEqual(db.tables.newsletter_contacts.map((r) => r.email), ["real@example.com"]);
+});

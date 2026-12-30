@@ -44,8 +44,8 @@ function matches(client: Client, needle: string) {
  * Setup Fee paid: the rule in lib/relationship.ts) come first, in parts: Live,
  * Rupert's Turn, Client's Turn and Matching Only. `children` (Prospects) come
  * next: a clients row not signed and paid is a prospect at Agreements and is
- * listed there, not here. Any left over (a test pilot) are listed as Not Signed
- * Yet. Archived is folded away at the bottom.
+ * listed there, not here. Any left over (a test pilot, the demo client) are
+ * listed as Not Signed Yet. Archived is folded away at the bottom.
  */
 export function ClientTable({
   clients,
@@ -99,7 +99,9 @@ export function ClientTable({
             <h2 className={panelTitle}>
               Not Signed Yet <span className="text-muted">({groups.prospects.length})</span>
             </h2>
-            <p className="text-body-sm text-muted">Not signed or paid, and not in Prospects: test pilots.</p>
+            <p className="text-body-sm text-muted">
+              {groups.prospects.some((client) => client.is_demo) ? "Not in Active Clients or Prospects: test pilots and the demo client." : "Not signed or paid, and not in Prospects: test pilots."}
+            </p>
           </div>
           <ClientRows clients={groups.prospects} nudgeable={nudgeable} paused={paused} />
         </section>

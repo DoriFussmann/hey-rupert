@@ -1,4 +1,6 @@
 import "server-only";
+import { DEMO_REFUSAL, isDemoCampaignRow } from "@/lib/demo";
+import { demoClients, demoRefusal } from "@/lib/demo-server";
 import { withSharedReads } from "@/lib/shared-reads";
 import { SAME_DAY_SWAP_BOUNCE_LIMIT } from "@/lib/outreach/bounce";
 import { timingSafeEqual } from "crypto";
@@ -527,6 +529,8 @@ export async function loadLiveState(
 // The client's inbox
 
 export async function startInboxConnect(supabase: ServiceClient, clientId: string, provider: OAuthProvider): Promise<Result<{ authUrl: string }>> {
+  const demo = await demoRefusal(supabase, clientId);
+  if (demo) return demo;
   if (!isInstantlyConfigured()) return { ok: false, error: "Sending isn't set up yet. Rupert has been told." };
   const row = await loadLiveRow(supabase, clientId);
   if (!row.ok) return row;
@@ -540,8 +544,10 @@ export async function startInboxConnect(supabase: ServiceClient, clientId: strin
   return { ok: true, value: { authUrl: init.value.auth_url } };
 }
 
-/** Checks the client's inbox with Instantly and saves its status. */
-export async function checkInbox(supabase: ServiceClient, clientId: string): Promise<Result<{ status: number | null }>> {
+/** Checks the client's inbox with Instantly and saves its status. `notDemo`: the caller has already left the demo client out. */
+export async function checkInbox(supabase: ServiceClient, clientId: string, options: { notDemo?: boolean } = {}): Promise<Result<{ status: number | null }>> {
+  const demo = options.notDemo ? null : await demoRefusal(supabase, clientId);
+  if (demo) return demo;
   const row = await loadLiveRow(supabase, clientId);
   if (!row.ok) return row;
   if (!row.value.inbox_email) return { ok: false, error: "No inbox is connected." };
@@ -601,6 +607,8 @@ export async function pollInboxConnect(
   /** The inbox the client said they want to send from. Another account signed in: refused. */
   wantedInbox?: string,
 ): Promise<Result<{ state: "pending" | "connected" | "failed"; message?: string; justConnected?: boolean }>> {
+  const demo = await demoRefusal(supabase, clientId);
+  if (demo) return demo;
   const row = await loadLiveRow(supabase, clientId);
   if (!row.ok) return row;
   const session = row.value.oauth_session_id;
@@ -664,6 +672,8 @@ export async function pollInboxConnect(
  * the sending platform; it is never saved or logged here.
  */
 export async function connectInboxWithAppPassword(supabase: ServiceClient, clientId: string, input: AppPasswordInput): Promise<Result<{ email: string }>> {
+  const demo = await demoRefusal(supabase, clientId);
+  if (demo) return demo;
   if (!isInstantlyConfigured()) return { ok: false, error: "Sending isn't set up yet. Rupert has been told." };
   const form = checkAppPasswordForm(input);
   if (!form.ok) return form;
@@ -709,6 +719,8 @@ async function applyWarmup(email: string, on: boolean) {
  * inbox is connected the choice is saved and applied when it connects.
  */
 export async function setInboxWarmup(supabase: ServiceClient, clientId: string, on: boolean): Promise<Result<{ warmup: boolean }>> {
+  const demo = await demoRefusal(supabase, clientId);
+  if (demo) return demo;
   const row = await loadLiveRow(supabase, clientId);
   if (!row.ok) return row;
   const email = row.value.inbox_email;
@@ -724,6 +736,8 @@ export async function setInboxWarmup(supabase: ServiceClient, clientId: string, 
 
 /** Rupert links an inbox that is already in the Instantly workspace. */
 export async function linkExistingInbox(supabase: ServiceClient, clientId: string, email: string): Promise<Result<null>> {
+  const demo = await demoRefusal(supabase, clientId);
+  if (demo) return demo;
   const clean = email.trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) return { ok: false, error: "Enter the inbox's email address." };
   const row = await loadLiveRow(supabase, clientId);
@@ -792,7 +806,10 @@ export async function recordCampaignInvoicePayment(
   if (invoice.kind === "setup_fee") return none("unmatched");
   const { data, error } = await supabase.from("outreach_campaigns").select("client_id, invoice_url, invoice_paid_at");
   if (error) return none("error");
-  const rows = (data ?? []) as { client_id: string; invoice_url: string | null; invoice_paid_at: string | null }[];
+  // The demo client's invoice is made up: no real payment is ever matched to it.
+  // Its flag unread: matched as before, a real payment is never held up (demoClients logs it).
+  const { ids: demo } = await demoClients(supabase);
+  const rows = ((data ?? []) as { client_id: string; invoice_url: string | null; invoice_paid_at: string | null }[]).filter((row) => !demo.has(row.client_id));
   const ids = rows.filter((row) => row.invoice_url).map((row) => row.client_id);
   const emails = new Map<string, string | null>();
   if (ids.length > 0) {
@@ -874,7 +891,7 @@ export function testRecipientOf(settings: LiveSettings) {
  * of tiers (dripQueue). `limit` 0 adds everyone eligible. In test mode every
  * address is replaced with a + address of the test inbox.
  */
-async function pushBatch(supabase: ServiceClient, clientId: string, options: { start: boolean; holds?: SendDayHolds | null }): Promise<Result<number>> {
+async function pushBatch(supabase: ServiceClient, clientId: string, options: { start: boolean; holds?: SendDayHolds | null; notDemo?: boolean }): Promise<Result<number>> {
   const outcome = await pushBatchDetailed(supabase, clientId, options);
   return outcome.ok ? { ok: true, value: outcome.pushed } : { ok: false, error: outcome.error };
 }
@@ -953,11 +970,15 @@ async function pushBatchDetailed(
      * next day's room, and the i-th contact added gets planned_send_day = days[i]. Absent: today's push.
      */
     explicit?: { ids: ReadonlySet<string>; limit: number; days: readonly string[] };
+    /** The caller has already left the demo client out (a job over every client): not asked again. */
+    notDemo?: boolean;
     /** The client's Send Day holds when the caller has just read them (the evening push, the same-day Swap). */
     holds?: SendDayHolds | null;
   },
 ): Promise<PushOutcome & { held?: string[] }> {
   const fail = (error: string, pushed = 0, touched = false): PushOutcome => ({ ok: false, error, pushed, touched });
+  const demo = options.notDemo ? null : await demoRefusal(supabase, clientId);
+  if (demo) return fail(demo.error);
   const backfilled = await ensureContactGroups(supabase, clientId);
   if (!backfilled.ok) return fail(backfilled.error);
   const [row, messages, testMode, groups] = await Promise.all([
@@ -1119,6 +1140,8 @@ async function campaignLeadEmails(campaignId: string): Promise<Result<Map<string
  * the others, for Activate or Resume.
  */
 export async function ensureAllGroupCampaigns(supabase: ServiceClient, clientId: string): Promise<Result<{ created: string[]; updated: string[] }>> {
+  const demo = await demoRefusal(supabase, clientId);
+  if (demo) return demo;
   if (!isInstantlyConfigured() || !process.env.INSTANTLY_WEBHOOK_SECRET) {
     return { ok: false, error: "Sending isn't set up yet (INSTANTLY_API_KEY, INSTANTLY_WEBHOOK_SECRET)." };
   }
@@ -1168,6 +1191,8 @@ export async function ensureAllGroupCampaigns(supabase: ServiceClient, clientId:
  * (copy-sync-server.ts). Stops at the first campaign Instantly refuses and says which were written.
  */
 export async function writeGroupSequences(supabase: ServiceClient, clientId: string): Promise<Result<{ updated: SourceBucket[] }>> {
+  const demo = await demoRefusal(supabase, clientId);
+  if (demo) return demo;
   if (!isInstantlyConfigured()) return { ok: false, error: "Sending isn't set up yet (INSTANTLY_API_KEY)." };
   const [row, messages, testMode, groups] = await Promise.all([
     loadLiveRow(supabase, clientId),
@@ -1450,6 +1475,8 @@ export async function addLeadsPaused(
   supabase: ServiceClient,
   clientId: string,
 ): Promise<Result<{ added: number; already: boolean; note: string | null; campaignId: string | null }>> {
+  const demo = await demoRefusal(supabase, clientId);
+  if (demo) return demo;
   if (!isInstantlyConfigured() || !process.env.INSTANTLY_WEBHOOK_SECRET) {
     return { ok: false, error: "Sending isn't set up yet (INSTANTLY_API_KEY, INSTANTLY_WEBHOOK_SECRET)." };
   }
@@ -1530,6 +1557,8 @@ export async function addLeadsPaused(
 
 /** Go Live step 2: starts the paused campaign. Adds no leads. */
 export async function activateLaunch(supabase: ServiceClient, clientId: string, actor: string | null): Promise<Result<{ already: boolean }>> {
+  const demo = await demoRefusal(supabase, clientId);
+  if (demo) return demo;
   const row = await loadLiveRow(supabase, clientId);
   if (!row.ok) return row;
   const ids = activeCampaignIdsOf(row.value);
@@ -1608,6 +1637,8 @@ export async function goLive(supabase: ServiceClient, clientId: string, actor: s
  * their fund's first contact, and adds the next batch.
  */
 export async function startWave2(supabase: ServiceClient, clientId: string): Promise<Result<number>> {
+  const demo = await demoRefusal(supabase, clientId);
+  if (demo) return demo;
   const row = await loadLiveRow(supabase, clientId);
   if (!row.ok) return row;
   if (!row.value.live_at || campaignIdsOf(row.value).length === 0) return { ok: false, error: "The campaign isn't live." };
@@ -1625,6 +1656,8 @@ export async function startWave2(supabase: ServiceClient, clientId: string): Pro
  * waits, first in line, for the evening push.
  */
 export async function pushSwapToday(supabase: ServiceClient, clientId: string): Promise<Result<{ pushed: number; reason: string }>> {
+  const demo = await demoRefusal(supabase, clientId);
+  if (demo) return demo;
   const row = await loadLiveRow(supabase, clientId);
   if (!row.ok) return row;
   if (!row.value.live_at || activeCampaignIdsOf(row.value).length === 0) return { ok: true, value: { pushed: 0, reason: "not live" } };
@@ -1678,6 +1711,8 @@ export async function pushSwapToday(supabase: ServiceClient, clientId: string): 
 
 /** Adds the next batch now, without waiting for tomorrow's (and any newly approved contacts). */
 export async function pushNewlyApproved(supabase: ServiceClient, clientId: string): Promise<Result<number>> {
+  const demo = await demoRefusal(supabase, clientId);
+  if (demo) return demo;
   const row = await loadLiveRow(supabase, clientId);
   if (!row.ok) return row;
   if (!row.value.live_at || campaignIdsOf(row.value).length === 0) return { ok: false, error: "The campaign isn't live." };
@@ -1691,11 +1726,13 @@ export async function runDueWaves(supabase: ServiceClient) {
     .select("client_id, live_at, send_start_day, settings, paused_at, holiday_paused_at, instantly_campaign_id, instantly_campaign_ids, group_campaigns, retired_campaign_ids, inbox_email")
     .not("live_at", "is", null);
   if (error) return { started: 0, added: 0, errors: [tableError(error.message, error.code)] };
+  // Test Pilots are pushed here (their own test inbox); the demo client never is.
+  const demo = await demoClients(supabase);
   let started = 0;
   let added = 0;
-  const errors: string[] = [];
+  const errors: string[] = demo.note ? [demo.note] : [];
   for (const row of data ?? []) {
-    if (row.paused_at || activeCampaignIdsOf(row).length === 0) continue;
+    if (demo.ids.has(String(row.client_id)) || isDemoCampaignRow(row) || row.paused_at || activeCampaignIdsOf(row).length === 0) continue;
     const settings = asLiveSettings(row.settings);
     // The evening push: these contacts first go out on the next weekday. Each day's room counts
     // what is already added for it, so a run on a weekend evening adds nothing twice. No new
@@ -1719,7 +1756,7 @@ export async function runDueWaves(supabase: ServiceClient) {
       const capped = await updateAccount(String(row.inbox_email), { daily_limit: Math.min(MAX_DAILY_EMAILS, cap) });
       if (!capped.ok) errors.push(`${row.client_id}: inbox daily limit not updated: ${capped.error}`);
     }
-    const result = await pushBatch(supabase, String(row.client_id), { start: true, holds });
+    const result = await pushBatch(supabase, String(row.client_id), { start: true, holds, notDemo: true });
     if (!result.ok) errors.push(`${row.client_id}: ${result.error}`);
     else if (result.value > 0) {
       started += 1;
@@ -1734,8 +1771,8 @@ export async function runDueWaves(supabase: ServiceClient) {
  * through the same push as every other (pushBatchDetailed), with each contact's planned day. Only
  * contacts that passed the check and aren't in Instantly yet go; nothing is added twice.
  */
-export async function pushWeek(supabase: ServiceClient, clientId: string, input: { ids: ReadonlySet<string>; limit: number; days: readonly string[]; start: boolean }) {
-  return pushBatchDetailed(supabase, clientId, { start: input.start, explicit: { ids: input.ids, limit: input.limit, days: input.days } });
+export async function pushWeek(supabase: ServiceClient, clientId: string, input: { ids: ReadonlySet<string>; limit: number; days: readonly string[]; start: boolean; notDemo?: boolean }) {
+  return pushBatchDetailed(supabase, clientId, { start: input.start, notDemo: input.notDemo, explicit: { ids: input.ids, limit: input.limit, days: input.days } });
 }
 
 /**
@@ -1752,14 +1789,15 @@ export async function runHolidayGuard(supabase: ServiceClient, now = Date.now())
     .select("client_id, live_at, send_start_day, settings, paused_at, holiday_paused_at, instantly_campaign_id, instantly_campaign_ids, group_campaigns, retired_campaign_ids, inbox_email")
     .not("live_at", "is", null);
   if (error) return { paused: [] as string[], resumed: [] as string[], capped: [] as string[], errors: [tableError(error.message, error.code)] };
+  const demo = await demoClients(supabase);
   const paused: string[] = [];
   const resumed: string[] = [];
   const capped: string[] = [];
-  const errors: string[] = [];
+  const errors: string[] = demo.note ? [demo.note] : [];
   for (const row of data ?? []) {
     const ids = activeCampaignIdsOf(row);
     const clientId = String(row.client_id);
-    if (ids.length === 0 || (await isTestPilot(supabase, clientId))) continue;
+    if (demo.ids.has(clientId) || isDemoCampaignRow(row) || ids.length === 0 || (await isTestPilot(supabase, clientId))) continue;
     const settings = asLiveSettings(row.settings);
     // A federal holiday pauses the client's campaigns for the day; so does a day turned off for this
     // client (Weekly Readiness step 3 or This Week), and a holiday turned on doesn't (offDayFor; no choice: the holiday rule).
@@ -1851,6 +1889,8 @@ async function limitOnResume(supabase: ServiceClient, clientId: string, row: Liv
 export async function setPaused(supabase: ServiceClient, clientId: string, paused: boolean): Promise<Result<null>> {
   const row = await loadLiveRow(supabase, clientId);
   if (!row.ok) return row;
+  // By the campaign's own ids: pausing never waits on, or fails over, another read.
+  if (isDemoCampaignRow(row.value)) return { ok: false, error: DEMO_REFUSAL };
   const ids = activeCampaignIdsOf(row.value);
   if (!row.value.live_at || ids.length === 0) return { ok: false, error: "The campaign isn't live." };
   if (!paused) {
@@ -1880,6 +1920,8 @@ export async function stopCampaign(
   if (!checked.ok) return checked;
   const row = await loadLiveRow(supabase, clientId);
   if (!row.ok) return row;
+  // By the campaign's own ids: stopping never waits on, or fails over, another read.
+  if (isDemoCampaignRow(row.value)) return { ok: false, error: DEMO_REFUSAL };
   const ids = activeCampaignIdsOf(row.value);
   if (!campaignRunning({ liveAt: row.value.live_at, pausedAt: row.value.paused_at }) || ids.length === 0) {
     return { ok: false, error: row.value.paused_at ? "The campaign is already stopped." : "The campaign isn't live." };
@@ -1919,6 +1961,8 @@ export async function loadStopState(
  * minutes apart, to check formatting and threading before Go Live.
  */
 export async function sendTest(supabase: ServiceClient, clientId: string, to: string): Promise<Result<{ fund: string }>> {
+  const demo = await demoRefusal(supabase, clientId);
+  if (demo) return demo;
   if (!isInstantlyConfigured()) return { ok: false, error: "Instantly is not configured (INSTANTLY_API_KEY)." };
   const row = await loadLiveRow(supabase, clientId);
   if (!row.ok) return row;

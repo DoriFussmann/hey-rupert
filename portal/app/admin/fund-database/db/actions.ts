@@ -1,5 +1,6 @@
 "use server";
 
+import { demoRefusal } from "@/lib/demo-server";
 import { revalidatePath } from "next/cache";
 import { getAuthContext } from "@/lib/auth";
 import { isServiceRoleConfigured } from "@/lib/env";
@@ -574,6 +575,8 @@ export async function rejectVertical(input: { id: number; into: string }): Promi
 /** The client must have a matching finalized since the v13 load: earlier runs are already in the database. */
 async function carryClient(access: Extract<Awaited<ReturnType<typeof admin>>, { ok: true }>, clientId: string): Promise<string | null> {
   if (!/^[0-9a-f-]{36}$/i.test(String(clientId ?? ""))) return "Unknown client.";
+  const demo = await demoRefusal(access.supabase, clientId);
+  if (demo) return "This is the demo client: nothing of it goes into the Funds Database.";
   const { data, error } = await access.supabase.from("match_finalizations").select("id").eq("client_id", clientId).is("cleared_at", null).gte("finalized_at", CARRY_SINCE).limit(1);
   if (error) return error.message;
   return data?.length ? null : "This client's matching isn't finalized (or was finalized before the v13 load, which already holds it).";

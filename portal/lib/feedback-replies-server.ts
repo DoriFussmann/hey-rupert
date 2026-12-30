@@ -1,4 +1,5 @@
 import "server-only";
+import { DEMO_REFUSAL, isDemoClient } from "@/lib/demo";
 import { sendClientEmail } from "@/lib/email-log";
 import { loadEmailSettings } from "@/lib/email-settings";
 import {
@@ -46,6 +47,7 @@ export async function loadReplyClient(supabase: Service, clientId: string) {
   if (error) return { ok: false as const, error: error.message };
   if (!data) return { ok: false as const, error: "Client not found." };
   const row = data as Record<string, unknown>;
+  if (isDemoClient(row)) return { ok: false as const, error: DEMO_REFUSAL };
   if (row.is_match_only === true) return { ok: false as const, error: MATCH_ONLY_NO_EMAIL };
   const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
   return {

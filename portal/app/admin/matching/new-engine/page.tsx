@@ -1,5 +1,7 @@
 import Link from "next/link";
 import { PageHeader } from "@/components/page-header";
+import { DEMO_LABEL } from "@/lib/demo";
+import { demoClients } from "@/lib/demo-server";
 import { requireAdmin } from "@/lib/auth";
 import { isServiceRoleConfigured } from "@/lib/env";
 import { createServiceClient } from "@/lib/supabase/admin";
@@ -116,8 +118,8 @@ export default async function NewEnginePage({ searchParams }: { searchParams: Pa
   if (!isServiceRoleConfigured()) return <p>Service role key is not configured.</p>;
   const supabase = createServiceClient();
   const clientId = typeof searchParams.client === "string" ? searchParams.client : null;
-  const { data: clients } = await supabase.from("clients").select("id, company_name").order("company_name");
-  const list = ((clients ?? []) as { id: string; company_name: string | null }[]).map((c) => ({ id: c.id, name: c.company_name ?? c.id }));
+  const [{ data: clients }, demo] = await Promise.all([supabase.from("clients").select("id, company_name").order("company_name"), demoClients(supabase)]);
+  const list = ((clients ?? []) as { id: string; company_name: string | null }[]).map((c) => ({ id: c.id, name: demo.ids.has(c.id) ? `${c.company_name ?? c.id} (${DEMO_LABEL})` : (c.company_name ?? c.id) }));
   const clientName = list.find((c) => c.id === clientId)?.name ?? "this client";
 
   const tState = await techeuState(supabase).catch(() => null);

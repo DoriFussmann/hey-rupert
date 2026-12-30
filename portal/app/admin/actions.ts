@@ -60,6 +60,7 @@ import {
 } from "@/lib/intake";
 import { callClaudeTool } from "@/lib/anthropic";
 import { loadIntakeSettings } from "@/lib/intake-server";
+import { demoClients, demoRefusal, notTheseClients } from "@/lib/demo-server";
 import { notifyClient, renderClientTurnEmail } from "@/lib/notify";
 import {
   DEFAULT_SERVICE_ORDER,
@@ -860,10 +861,10 @@ export async function listAdminNotifications(): Promise<AdminNotification[]> {
   const access = await requireAdminService();
   if (!access.ok) return [];
 
-  const { data: rows, error } = await access.supabase
-    .from("notifications")
-    .select("id, client_id, type, read, created_at")
-    .order("created_at", { ascending: false });
+  // The demo client's are left out here and in the count.
+  const { ids: demo } = await demoClients(access.supabase);
+  const all = access.supabase.from("notifications").select("id, client_id, type, read, created_at");
+  const { data: rows, error } = await (demo.size ? all.or(notTheseClients(demo)) : all).order("created_at", { ascending: false });
 
   if (error || !rows) return [];
 
@@ -907,10 +908,9 @@ export async function countUnreadNotifications(): Promise<number> {
   const access = await requireAdminService();
   if (!access.ok) return 0;
 
-  const { count, error } = await access.supabase
-    .from("notifications")
-    .select("id", { count: "exact", head: true })
-    .or("read.eq.false,read.is.null");
+  const { ids: demo } = await demoClients(access.supabase);
+  const unread = access.supabase.from("notifications").select("id", { count: "exact", head: true }).or("read.eq.false,read.is.null");
+  const { count, error } = await (demo.size ? unread.or(notTheseClients(demo)) : unread);
 
   if (error) {
     const notifications = await listAdminNotifications();
@@ -1866,6 +1866,8 @@ export async function listStripePricesAction(
 ): Promise<{ ok: true; prices: InvoicePrice[]; fee: string | null } | { ok: false; error: string }> {
   const access = await requireAdminService();
   if (!access.ok) return access;
+  const demo = await demoRefusal(access.supabase, String(clientId));
+  if (demo) return demo;
   if (!isStripeConfigured()) return { ok: false, error: "Stripe isn't connected (STRIPE_SECRET_KEY is not set in Vercel)." };
   const prices = await listInvoicePrices();
   if (!prices.ok) return prices;
@@ -1901,6 +1903,8 @@ export async function createStripeInvoiceAction(
 ): Promise<{ ok: true; url: string; label: string } | { ok: false; error: string }> {
   const access = await requireAdminService();
   if (!access.ok) return access;
+  const demo = await demoRefusal(access.supabase, String(clientId));
+  if (demo) return demo;
   if (!isStripeConfigured()) return { ok: false, error: "Stripe isn't connected (STRIPE_SECRET_KEY is not set in Vercel)." };
   const { data: client, error } = await access.supabase
     .from("clients")

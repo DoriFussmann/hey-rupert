@@ -1,4 +1,6 @@
 import "server-only";
+import { isDemoCampaignRow } from "@/lib/demo";
+import { demoClients } from "@/lib/demo-server";
 import type { createServiceClient } from "@/lib/supabase/admin";
 import { sendAdminEmail } from "@/lib/email";
 import { plainEmailHtml } from "@/lib/email-html";
@@ -590,11 +592,14 @@ export async function softLaunchFor(supabase: ServiceClient, clientId: string, n
 
 /** The Soft Launch run: every live client, one by one (errors per client, never stopping the others). */
 export async function runSoftLaunch(supabase: ServiceClient, now = Date.now()): Promise<{ clients: number; sent: string[]; errors: string[] }> {
-  const { data, error } = await supabase.from("outreach_campaigns").select("client_id").not("live_at", "is", null);
+  const { data, error } = await supabase.from("outreach_campaigns").select("client_id, instantly_campaign_id, instantly_campaign_ids, group_campaigns").not("live_at", "is", null);
   if (error) return { clients: 0, sent: [], errors: [error.message] };
   const sent: string[] = [];
   const errors: string[] = [];
-  const ids = ((data ?? []) as Row[]).map((r) => String(r.client_id));
+  // Test Pilots are filtered per client (softLaunchFor); the demo client never gets that far.
+  const demo = await demoClients(supabase);
+  if (demo.note) errors.push(demo.note);
+  const ids = ((data ?? []) as Row[]).filter((r) => !demo.ids.has(String(r.client_id)) && !isDemoCampaignRow(r)).map((r) => String(r.client_id));
   for (const id of ids) {
     try {
       const one = await softLaunchFor(supabase, id, now);

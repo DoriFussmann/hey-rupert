@@ -1,5 +1,7 @@
 import "server-only";
 import type { createServiceClient } from "@/lib/supabase/admin";
+import { isDemoCampaignRow } from "@/lib/demo";
+import { demoClients, demoRefusal } from "@/lib/demo-server";
 import { sendAdminEmail } from "@/lib/email";
 import { notifyAdmin, notifyClient } from "@/lib/notify";
 import { inboxDown, inboxState, inboxSummary, shouldEmailClient, type InboxLine } from "@/lib/outreach/inbox-health";
@@ -18,8 +20,10 @@ const CLIENT_KEY = "client:inbox_disconnected";
 export async function alertInboxDown(
   supabase: ServiceClient,
   clientId: string,
-  { adminEmail = true }: { adminEmail?: boolean } = {},
+  { adminEmail = true, notDemo = false }: { adminEmail?: boolean; /** The caller has already left the demo client out. */ notDemo?: boolean } = {},
 ): Promise<{ emailed: boolean; reason?: string }> {
+  const refused = notDemo ? null : await demoRefusal(supabase, clientId);
+  if (refused) return { emailed: false, reason: refused.error };
   const { data: row } = await supabase
     .from("outreach_campaigns")
     .select("inbox_email, inbox_status, inbox_connected_at, live_at")
@@ -74,20 +78,22 @@ async function summaryWentToday(supabase: ServiceClient) {
  * part of that summary, not a second email.
  */
 export async function runInboxCheck(supabase: ServiceClient) {
-  const { data, error } = await supabase.from("outreach_campaigns").select("client_id, inbox_email").not("inbox_email", "is", null);
+  const { data, error } = await supabase.from("outreach_campaigns").select("client_id, inbox_email, instantly_campaign_id, instantly_campaign_ids, group_campaigns").not("inbox_email", "is", null);
   if (error) return { checked: 0, down: [] as string[], emailed: [] as string[], errors: [error.message], adminEmailed: false };
+  const demo = await demoClients(supabase);
   const down: string[] = [];
   const emailed: string[] = [];
-  const errors: string[] = [];
+  const errors: string[] = demo.note ? [demo.note] : [];
   const lines: InboxLine[] = [];
   let checked = 0;
   for (const row of data ?? []) {
     const clientId = String(row.client_id);
+    if (demo.ids.has(clientId) || isDemoCampaignRow(row)) continue;
     const inbox = String(row.inbox_email);
     const { data: client } = await supabase.from("clients").select("is_test_pilot, archived_at, company_name").eq("id", clientId).maybeSingle();
     if (!client || client.is_test_pilot || client.archived_at) continue;
     const name = String(client.company_name ?? "").trim();
-    const result = await checkInbox(supabase, clientId);
+    const result = await checkInbox(supabase, clientId, { notDemo: true });
     if (!result.ok) {
       errors.push(`${inbox}: ${result.error}`);
       lines.push({ client: name, inbox, state: "unchecked", detail: result.error.slice(0, 200) });
@@ -100,7 +106,7 @@ export async function runInboxCheck(supabase: ServiceClient) {
       continue;
     }
     down.push(inbox);
-    const alerted = await alertInboxDown(supabase, clientId, { adminEmail: false });
+    const alerted = await alertInboxDown(supabase, clientId, { adminEmail: false, notDemo: true });
     if (alerted.emailed) emailed.push(inbox);
     lines.push({ client: name, inbox, state, clientEmailed: alerted.emailed });
   }

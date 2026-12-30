@@ -68,17 +68,18 @@ function campaignChecks(c: SummaryCampaign): string[] {
   return out;
 }
 
-export function summarySubject(campaigns: SummaryCampaign[], push?: PushSummary | null) {
+export function summarySubject(campaigns: SummaryCampaign[], push?: PushSummary | null, notes: string[] = []) {
   const day = campaigns[0]?.day;
   const ready = campaigns.reduce((n, c) => n + c.ready, 0);
   const room = campaigns.reduce((n, c) => n + c.room, 0);
   const looking = campaigns.filter((c) => campaignChecks(c).length > 0).map((c) => c.company);
   if (push?.problems.length) looking.push("push");
+  if (notes.length) looking.push("the run");
   const head = `Next send day · ${day ? dayText(day) : "not set"} · ${ready} of ${room} ready`;
   return `${head} · ${looking.length ? `Check: ${looking.join(", ")}` : "All clear"}`;
 }
 
-export function summaryText(campaigns: SummaryCampaign[], options: { portalUrl: string; push?: PushSummary | null }) {
+export function summaryText(campaigns: SummaryCampaign[], options: { portalUrl: string; push?: PushSummary | null; /** What went wrong for no client in particular. */ notes?: string[] }) {
   const { push, portalUrl } = options;
   const sections: string[] = [];
   if (push) sections.push(`Pushed to Instantly: ${plural(push.added, "contact")} for ${plural(push.clients, "client")}.`);
@@ -89,6 +90,7 @@ export function summaryText(campaigns: SummaryCampaign[], options: { portalUrl: 
     if (list.length) checks.push([`${c.company}`, ...list.map((l) => `- ${l}`), `Open: ${portalUrl}/admin/clients/${c.clientId}/setup`].join("\n"));
   }
   if (push?.problems.length) checks.push(["Push to Instantly", ...push.problems.map((p) => `- ${p}`)].join("\n"));
+  if (options.notes?.length) checks.push(["The run", ...options.notes.map((n) => `- ${n}`)].join("\n"));
   sections.push(checks.length ? `CHECK\n\n${checks.join("\n\n")}` : "Nothing to check.");
 
   const ready = campaigns.filter((c) => campaignChecks(c).length === 0);

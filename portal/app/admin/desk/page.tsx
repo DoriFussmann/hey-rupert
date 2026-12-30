@@ -18,9 +18,9 @@ export default async function AdminDeskInboxPage() {
     ? await listWaitingOnUs(createServiceClient())
     : { ok: false as const, error: "Service role key is not configured." };
   const now = new Date();
-  // Every client on the books (archived and Matching Only ones left out), for Message a Client.
+  // Every client on the books (archived, Matching Only and the demo client left out), for Message a Client.
   const clients = (await listClients())
-    .filter((client) => !client.archived_at && !client.is_match_only)
+    .filter((client) => !client.archived_at && !client.is_match_only && !client.is_demo)
     .map((client) => ({
       id: client.id,
       // A prospect at Agreements has a portal login too, but isn't a client yet (lib/relationship.ts).

@@ -5,6 +5,8 @@ import "server-only";
 // back, and anything not identical is named. Pure rules: copy-sync.ts, copy-diff.ts, email-html.ts.
 
 import { createHash } from "node:crypto";
+import { isDemoCampaignRow } from "@/lib/demo";
+import { demoClients, demoRefusal } from "@/lib/demo-server";
 import { getCampaign, isInstantlyConfigured } from "@/lib/instantly";
 import { loadGroupCopy } from "@/lib/outreach/campaign-server";
 import { compareCampaignCopy } from "@/lib/outreach/copy-diff";
@@ -25,7 +27,9 @@ type Result<T> = { ok: true; value: T } | { ok: false; error: string };
  * one in the client's portal (published), or `editor`: exactly what the admin has in the editor
  * (CEO, 2026-12-23: the comparison is of what you see in the portal's editor with Instantly).
  */
-export async function readCopySync(supabase: ServiceClient, clientId: string, editor?: SourceCopy): Promise<Result<CopySyncState>> {
+export async function readCopySync(supabase: ServiceClient, clientId: string, editor?: SourceCopy, options: { /** The caller has already left the demo client out. */ notDemo?: boolean } = {}): Promise<Result<CopySyncState>> {
+  const demo = options.notDemo ? null : await demoRefusal(supabase, clientId);
+  if (demo) return demo;
   if (!isInstantlyConfigured()) return { ok: false, error: "Instantly isn't set up (INSTANTLY_API_KEY)." };
   const step = await loadSetupStep(supabase, clientId, "email_copy");
   if (!step.ok) return step;
@@ -117,9 +121,9 @@ export async function checkCopySync(
   supabase: ServiceClient,
   clientId: string,
   actor: string | null,
-  options: { refresh?: boolean; editor?: SourceCopy } = {},
+  options: { refresh?: boolean; editor?: SourceCopy; notDemo?: boolean } = {},
 ): Promise<Result<{ state: CopySyncState; note: string | null; contacts: ContactRefresh | null }>> {
-  const state = await readCopySync(supabase, clientId, options.editor);
+  const state = await readCopySync(supabase, clientId, options.editor, { notDemo: options.notDemo });
   if (!state.ok) return state;
   // Emails still only in the editor say nothing about the client's state: shown, not stored, and no contact is touched.
   if (state.value.draftDiffers) return { ok: true, value: { state: state.value, note: null, contacts: null } };
@@ -204,6 +208,8 @@ export async function pushCopyToInstantly(supabase: ServiceClient, clientId: str
  * nothing changes in Instantly. The admin reviews it in the editor and saves it like any edit.
  */
 export async function importCopyFromInstantly(supabase: ServiceClient, clientId: string, actor: string | null): Promise<Result<ImportedCopy>> {
+  const demo = await demoRefusal(supabase, clientId);
+  if (demo) return demo;
   if (!isInstantlyConfigured()) return { ok: false, error: "Instantly isn't set up (INSTANTLY_API_KEY)." };
   const row = await loadLiveRow(supabase, clientId);
   if (!row.ok) return row;
@@ -232,14 +238,17 @@ export async function importCopyFromInstantly(supabase: ServiceClient, clientId:
 export async function runCopyChecks(supabase: ServiceClient): Promise<{ checked: number; differing: string[]; errors: string[] }> {
   const out = { checked: 0, differing: [] as string[], errors: [] as string[] };
   if (!isInstantlyConfigured()) return out;
-  const { data, error } = await supabase.from("outreach_campaigns").select("client_id, group_campaigns").not("live_at", "is", null);
+  const { data, error } = await supabase.from("outreach_campaigns").select("client_id, instantly_campaign_id, instantly_campaign_ids, group_campaigns").not("live_at", "is", null);
   if (error) return { ...out, errors: [error.message] };
+  const demo = await demoClients(supabase);
+  if (demo.note) out.errors.push(demo.note);
   for (const row of data ?? []) {
     if (!row.group_campaigns || typeof row.group_campaigns !== "object" || Object.keys(row.group_campaigns as object).length === 0) continue;
     const clientId = String(row.client_id);
+    if (demo.ids.has(clientId) || isDemoCampaignRow(row)) continue;
     const { data: client } = await supabase.from("clients").select("is_test_pilot, archived_at, company_name").eq("id", clientId).maybeSingle();
     if (!client || client.is_test_pilot || client.archived_at) continue;
-    const checked = await checkCopySync(supabase, clientId, "daily check");
+    const checked = await checkCopySync(supabase, clientId, "daily check", { notDemo: true });
     if (!checked.ok) {
       out.errors.push(`${client.company_name}: ${checked.error}`);
       continue;

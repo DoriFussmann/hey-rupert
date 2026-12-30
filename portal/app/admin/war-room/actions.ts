@@ -9,6 +9,7 @@ import { saveCalendar } from "@/lib/outreach/ops-calendar-server";
 import type { CalEdit } from "@/lib/outreach/ops-calendar";
 import { saveSendDays } from "@/lib/outreach/send-day-guard-server";
 import { clearAttention, restoreAttention } from "@/lib/outreach/war-room-cleared-server";
+import { demoRefusal } from "@/lib/demo-server";
 import { createServiceClient } from "@/lib/supabase/admin";
 
 type ActionResult = { ok: true } | { ok: false; error: string };
@@ -54,7 +55,10 @@ async function softLaunchAccess(clientId: unknown) {
   const { user } = await requireAdmin();
   if (!isServiceRoleConfigured()) return { ok: false as const, error: "The War Room needs the service role key." };
   if (!isClientId(clientId)) return { ok: false as const, error: "Unknown client." };
-  return { ok: true as const, supabase: createServiceClient(), by: user?.email ?? null, clientId };
+  const supabase = createServiceClient();
+  const demo = await demoRefusal(supabase, clientId);
+  if (demo) return demo;
+  return { ok: true as const, supabase, by: user?.email ?? null, clientId };
 }
 
 function done<T>(result: { ok: true; value: T } | { ok: false; error: string }) {

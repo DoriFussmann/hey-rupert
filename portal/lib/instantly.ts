@@ -1,4 +1,5 @@
 import "server-only";
+import { unlessDemoCampaign } from "@/lib/demo";
 
 // Instantly API v2: the calls the outreach campaign needs. Instantly only
 // delivers: every email is rendered in the portal and passed per lead as
@@ -7,6 +8,9 @@ import "server-only";
 // Not confirmed by the public docs, so the code is defensive about them:
 // account status codes (only 1 is treated as healthy), the warmup endpoint,
 // and the pause endpoint.
+//
+// Every function that takes a campaign id refuses the demo client's ("demo-…",
+// lib/demo.ts) before any network call.
 
 const BASE = "https://api.instantly.ai/api/v2";
 const TIMEOUT_MS = 30_000;
@@ -122,13 +126,13 @@ export function createCampaign(body: CampaignBody) {
   return call<{ id: string; status?: number }>("POST", "/campaigns", body);
 }
 
-export function activateCampaign(id: string) {
-  return call<unknown>("POST", `/campaigns/${encodeURIComponent(id)}/activate`, {});
+export function activateCampaign(id: string): Promise<InstantlyResult<unknown>> {
+  return unlessDemoCampaign([id], () => call<unknown>("POST", `/campaigns/${encodeURIComponent(id)}/activate`, {}));
 }
 
 /** Changes a campaign's settings, e.g. its daily limit as the weekly cap rises. */
-export function updateCampaign(id: string, body: Record<string, unknown>) {
-  return call<unknown>("PATCH", `/campaigns/${encodeURIComponent(id)}`, body);
+export function updateCampaign(id: string, body: Record<string, unknown>): Promise<InstantlyResult<unknown>> {
+  return unlessDemoCampaign([id], () => call<unknown>("PATCH", `/campaigns/${encodeURIComponent(id)}`, body));
 }
 
 /** Changes a sending account's settings: its daily limit applies across every campaign. */
@@ -136,8 +140,8 @@ export function updateAccount(email: string, body: Record<string, unknown>) {
   return call<unknown>("PATCH", `/accounts/${encodeURIComponent(email)}`, body);
 }
 
-export function pauseCampaign(id: string) {
-  return call<unknown>("POST", `/campaigns/${encodeURIComponent(id)}/pause`, {});
+export function pauseCampaign(id: string): Promise<InstantlyResult<unknown>> {
+  return unlessDemoCampaign([id], () => call<unknown>("POST", `/campaigns/${encodeURIComponent(id)}/pause`, {}));
 }
 
 export type LeadInput = {
@@ -162,8 +166,8 @@ export type AddLeadsResponse = {
  * that is in ANY campaign of the workspace (found 2026-12-06: investors shared between clients were left out).
  * No caller sets it any more; the pushes read the campaign's own leads instead.
  */
-export function addLeads(campaignId: string, leads: LeadInput[], options: { skipIfInCampaign?: boolean } = {}) {
-  return call<AddLeadsResponse>("POST", "/leads/add", { campaign_id: campaignId, leads, skip_if_in_campaign: Boolean(options.skipIfInCampaign) });
+export function addLeads(campaignId: string, leads: LeadInput[], options: { skipIfInCampaign?: boolean } = {}): Promise<InstantlyResult<AddLeadsResponse>> {
+  return unlessDemoCampaign([campaignId], () => call<AddLeadsResponse>("POST", "/leads/add", { campaign_id: campaignId, leads, skip_if_in_campaign: Boolean(options.skipIfInCampaign) }));
 }
 
 /**
@@ -177,8 +181,8 @@ export async function deleteLead(id: string): Promise<InstantlyResult<{ deleted:
   return result;
 }
 
-export function createWebhook(body: { target_hook_url: string; event_type: string; campaign: string; name: string; headers: Record<string, string> }) {
-  return call<{ id: string }>("POST", "/webhooks", body);
+export function createWebhook(body: { target_hook_url: string; event_type: string; campaign: string; name: string; headers: Record<string, string> }): Promise<InstantlyResult<{ id: string }>> {
+  return unlessDemoCampaign([body.campaign], () => call<{ id: string }>("POST", "/webhooks", body));
 }
 
 // ---------------------------------------------------------------------------
@@ -202,9 +206,9 @@ export type CampaignAnalytics = {
 };
 
 /** Instantly's own status and totals for the given campaigns. */
-export function getCampaignsAnalytics(ids: string[]) {
+export function getCampaignsAnalytics(ids: string[]): Promise<InstantlyResult<CampaignAnalytics[]>> {
   const query = ids.map((id) => `ids=${encodeURIComponent(id)}`).join("&");
-  return call<CampaignAnalytics[]>("GET", `/campaigns/analytics?${query}&exclude_total_leads_count=true`);
+  return unlessDemoCampaign(ids, () => call<CampaignAnalytics[]>("GET", `/campaigns/analytics?${query}&exclude_total_leads_count=true`));
 }
 
 // ---------------------------------------------------------------------------
@@ -214,13 +218,13 @@ export function getCampaignsAnalytics(ids: string[]) {
 // "couldn't read" watch, never "all good".
 
 /** One campaign with its sequences, schedule, daily limit and status: GET /campaigns/{id}. */
-export function getCampaign(id: string) {
-  return call<unknown>("GET", `/campaigns/${encodeURIComponent(id)}`);
+export function getCampaign(id: string): Promise<InstantlyResult<unknown>> {
+  return unlessDemoCampaign([id], () => call<unknown>("GET", `/campaigns/${encodeURIComponent(id)}`));
 }
 
 /** One page of a campaign's leads (at most 100): POST /leads/list with { campaign, limit, starting_after }. */
-export function listCampaignLeads(campaignId: string, startingAfter?: string | null) {
-  return call<unknown>("POST", "/leads/list", { campaign: campaignId, limit: 100, ...(startingAfter ? { starting_after: startingAfter } : {}) });
+export function listCampaignLeads(campaignId: string, startingAfter?: string | null): Promise<InstantlyResult<unknown>> {
+  return unlessDemoCampaign([campaignId], () => call<unknown>("POST", "/leads/list", { campaign: campaignId, limit: 100, ...(startingAfter ? { starting_after: startingAfter } : {}) }));
 }
 
 /** One email from the Unibox (a reply's email_id from the webhook): who actually sent it. Read by emailSender (lib/outreach/live.ts). */

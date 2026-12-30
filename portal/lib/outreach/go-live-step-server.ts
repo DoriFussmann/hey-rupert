@@ -1,4 +1,5 @@
 import "server-only";
+import { demoRefusal } from "@/lib/demo-server";
 import type { createServiceClient } from "@/lib/supabase/admin";
 import type { EmailResult } from "@/lib/email";
 import { sendClientEmail } from "@/lib/email-log";
@@ -75,6 +76,8 @@ export async function pushGoLive(
   clientId: string,
   input: { invoiceUrl: string; email: GoLiveEmail },
 ): Promise<Result<{ version: number; clientEmail: EmailResult }>> {
+  const demo = await demoRefusal(supabase, clientId);
+  if (demo) return demo;
   const invoiceUrl = String(input.invoiceUrl ?? "").trim();
   const subject = String(input.email?.subject ?? "").replace(/\s+/g, " ").trim();
   const body = String(input.email?.body ?? "").trim();

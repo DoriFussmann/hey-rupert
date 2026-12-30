@@ -1146,9 +1146,10 @@ export const INVESTMENTS_MIGRATION = "The investments table is missing. Run port
  * Records, company-wide, each matched investor's investment in each
  * competitor: the fund, the company, its sectors, the round, whether it led,
  * and the source. A fact about the fund's portfolio, never a change to its
- * sectors. Recording again updates the same rows.
+ * sectors. Recording again updates the same rows. For the demo client only
+ * new facts are added (`onlyNew`): a row already there keeps every column.
  */
-export async function recordInvestments(supabase: ServiceClient, clientId: string, actor: string | null, kind: LandscapeKind = "competitors"): Promise<Result<number>> {
+export async function recordInvestments(supabase: ServiceClient, clientId: string, actor: string | null, kind: LandscapeKind = "competitors", options: { onlyNew?: boolean } = {}): Promise<Result<number>> {
   const check = await checkAgainstDatabase(supabase, clientId, kind);
   if (!check.ok) return check;
   const current = await currentLandscape(supabase, clientId, kind);
@@ -1184,12 +1185,17 @@ export async function recordInvestments(supabase: ServiceClient, clientId: strin
   if (!rows.length) return { ok: true, value: 0 };
   // One row per fund, company and round.
   const unique = Array.from(new Map(rows.map((r) => [`${r.firm_id}|${r.company.toLowerCase()}|${r.round.toLowerCase()}`, r])).values());
-  const { error } = await supabase.from("fund_investments").upsert(unique, { onConflict: "firm_id,company_key,round_key", ignoreDuplicates: false });
+  const table = supabase.from("fund_investments");
+  const onConflict = "firm_id,company_key,round_key";
+  // Ignored duplicates are "on conflict do nothing": only the rows really added come back.
+  const { data: inserted, error }: { data: { id: unknown }[] | null; error: { message: string; code?: string } | null } = options.onlyNew
+    ? await table.upsert(unique, { onConflict, ignoreDuplicates: true }).select("id")
+    : await table.upsert(unique, { onConflict, ignoreDuplicates: false });
   if (error) {
     const missing = error.code === "42P01" || error.code === "PGRST205" || /fund_investments/.test(error.message);
     return { ok: false, error: missing ? INVESTMENTS_MIGRATION : error.message };
   }
-  return { ok: true, value: unique.length };
+  return { ok: true, value: options.onlyNew ? (inserted?.length ?? 0) : unique.length };
 }
 
 /** How many of this landscape's investments are already recorded. */

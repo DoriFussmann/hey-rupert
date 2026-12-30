@@ -35,6 +35,7 @@ test("the badge says Matching Only, not Test, for a Matching Only client", () =>
   assert.equal(clientBadge({ is_match_only: true, is_test_pilot: true }), "Matching Only");
   assert.equal(clientBadge({ is_test_pilot: true }), "Test");
   assert.equal(clientBadge({}), null);
+  assert.equal(clientBadge({ is_demo: true, is_test_pilot: true }), "Demo");
   assert.equal(isMatchOnly({ is_match_only: undefined }), false);
   assert.equal(isMatchOnly(null), false);
 });

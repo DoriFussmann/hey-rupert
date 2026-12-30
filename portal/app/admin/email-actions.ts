@@ -26,6 +26,7 @@ import {
 import { isServiceRoleConfigured } from "@/lib/env";
 import { clientAddress } from "@/lib/notify";
 import { PORTAL_URL } from "@/lib/portal-url";
+import { demoRefusal } from "@/lib/demo-server";
 import { createServiceClient } from "@/lib/supabase/admin";
 
 type ServiceClient = ReturnType<typeof createServiceClient>;
@@ -203,6 +204,9 @@ export async function setClientEmailsPaused(
   const access = await requireAdminService();
   if (!access.ok) return access;
 
+  // The demo client's emails stay paused, always (lib/demo.ts).
+  const demo = paused ? null : await demoRefusal(access.supabase, clientId);
+  if (demo) return demo;
   const { error } = await access.supabase
     .from("clients")
     .update({ emails_paused: Boolean(paused) })

@@ -1,4 +1,6 @@
 import "server-only";
+import { isDemoCampaignRow } from "@/lib/demo";
+import { demoClients, demoRefusal } from "@/lib/demo-server";
 import { callClaudeAgent, isClaudeConfigured, webSearchTool, type ClaudeUsage } from "@/lib/anthropic";
 import { isHunterConfigured, verifyEmail } from "@/lib/hunter";
 import { loadDecisions } from "@/lib/match/corrections-server";
@@ -749,7 +751,7 @@ export async function checkSwaps(supabase: ServiceClient, clientId: string): Pro
 export async function checkPresend(
   supabase: ServiceClient,
   options: { clientId?: string; now?: number } = {},
-): Promise<{ campaigns: CampaignOutcome[]; delivered: number; error: string | null }> {
+): Promise<{ campaigns: CampaignOutcome[]; delivered: number; error: string | null; /** For the summary: nothing here stopped the check. */ note?: string | null }> {
   const started = Date.now();
   const now = options.now ?? started;
   const delivered = await markDelivered(supabase, now);
@@ -769,13 +771,15 @@ export async function checkPresend(
   // whatever its state.
   let query = supabase
     .from("outreach_campaigns")
-    .select("client_id, live_at, leads_added_at, launch_requested_at, settings, paused_at, wave2_pushed_at, instantly_campaign_id, send_start_day");
+    .select("client_id, live_at, leads_added_at, launch_requested_at, settings, paused_at, wave2_pushed_at, instantly_campaign_id, instantly_campaign_ids, group_campaigns, send_start_day");
   if (options.clientId) query = query.eq("client_id", options.clientId);
   const { data, error } = await query;
   if (error) return { campaigns: [], delivered: delivered.marked, error: error.message };
 
+  const demo = await demoClients(supabase);
   const rows: Record<string, unknown>[] = [];
   for (const row of data ?? []) {
+    if (demo.ids.has(String(row.client_id)) || isDemoCampaignRow(row)) continue;
     if (!options.clientId && !row.live_at) continue;
     if (row.paused_at && !options.clientId) continue;
     if (await isTestPilot(supabase, String(row.client_id))) continue;
@@ -791,7 +795,7 @@ export async function checkPresend(
   const campaigns: CampaignOutcome[] = [];
   for (const row of rows) campaigns.push(await checkCampaign(supabase, row, prompt, started, now));
 
-  return { campaigns, delivered: delivered.marked, error: delivered.error };
+  return { campaigns, delivered: delivered.marked, error: delivered.error, note: demo.note };
 }
 
 /**
@@ -812,6 +816,8 @@ export async function checkPresendAhead(
     .maybeSingle();
   if (error) return { ok: false, error: error.message };
   if (!data) return { ok: false, error: "No campaign for this client." };
+  const refused = await demoRefusal(supabase, clientId);
+  if (refused) return refused;
   if (await isTestPilot(supabase, clientId)) return { ok: false, error: "Test Pilot clients aren't checked." };
   let prompt: ActivePrompt | null = null;
   if (isClaudeConfigured()) {

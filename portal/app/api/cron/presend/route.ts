@@ -4,6 +4,7 @@ import { runPresendChecks } from "@/lib/outreach/presend-report-server";
 import { pushSwapToday, runDueWaves } from "@/lib/outreach/live-server";
 import { checkSwaps, recoverPendingBounces } from "@/lib/outreach/presend-server";
 import { cronLogged } from "@/lib/cron-log";
+import { demoRefusal } from "@/lib/demo-server";
 
 // Vercel Cron, daily at 01:00 UTC (5pm Pacific in winter, 6pm in summer): the
 // evening run. 1) The pre-send email check for the next send day's batch:
@@ -29,6 +30,8 @@ export async function GET(request: NextRequest) {
   const clientId = client && /^[0-9a-f-]{36}$/i.test(client) ? client : undefined;
   if (clientId && request.nextUrl.searchParams.get("swap") === "1") {
     const swap = await cronLogged("presend-swap", async (supabase) => {
+      const refused = await demoRefusal(supabase, clientId);
+      if (refused) return { recovered: [], checked: 0, passed: 0, errors: [], pushed: { pushed: 0, reason: refused.error } };
       const { data: row } = await supabase.from("outreach_campaigns").select("settings, paused_at").eq("client_id", clientId).maybeSingle();
       const settings = (row?.settings ?? {}) as { redirect_to_test_inbox?: boolean };
       const recovered = settings.redirect_to_test_inbox ? [] : await recoverPendingBounces(supabase, clientId);

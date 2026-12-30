@@ -8,7 +8,7 @@
 // lists and links the person follows this rule.
 //
 // Test pilots, Matching Only companies and the Match Sandbox (all flagged
-// `is_test_pilot`) are not sales: they are left out of the rule and listed
+// `is_test_pilot`), and the demo client (`is_demo`), are not sales: they are left out of the rule and listed
 // exactly as before. Pure module, safe in the browser and in tests.
 
 import { isKickoffReady } from "./service-order.ts";
@@ -19,6 +19,7 @@ export type RelationshipSource = {
   archived_at?: string | null;
   is_test_pilot?: boolean | null;
   is_match_only?: boolean | null;
+  is_demo?: boolean | null;
   sow_confirmed_at?: string | null;
   statement_of_work_content?: string | null;
   service_order_content?: string | null;
@@ -30,8 +31,8 @@ export function isClient(row: RelationshipSource): boolean {
   return isKickoffReady(row);
 }
 
-/** Outside the rule: test pilots, Matching Only and the sandbox. Listed and labelled as before. */
-export const isOutsideRule = (row: RelationshipSource) => Boolean(row.is_test_pilot || row.is_match_only);
+/** Outside the rule: test pilots, Matching Only, the sandbox and the demo client. Listed and labelled as before. */
+export const isOutsideRule = (row: RelationshipSource) => Boolean(row.is_test_pilot || row.is_match_only || row.is_demo);
 
 /**
  * A prospect at the Agreements stage: has a `clients` row (the agreements went
@@ -99,7 +100,8 @@ export type AgreementsRow<T> = {
  * one list:
  * - active: clients by the rule (signed and paid), Matching Only left out (as before);
  * - agreements: prospects with a clients row, listed once under Prospects;
- * - notSignedYet: what is left that isn't signed and paid (test pilots, as before);
+ * - notSignedYet: what is left that isn't signed and paid (test pilots, as before),
+ *   and the demo client whatever it has signed: its fake campaign is never an active client;
  * - matchOnly, archived: as before.
  * `linked` maps a clients row's id to the id of the prospect it was made from.
  */
@@ -112,6 +114,7 @@ export function adminLists<T extends RelationshipSource & { id: string }>(client
   for (const client of clients) {
     if (client.archived_at) archived.push(client);
     else if (client.is_match_only) matchOnly.push(client);
+    else if (client.is_demo) notSignedYet.push(client);
     else if (isClient(client)) active.push(client);
     else if (inAgreements(client)) {
       const prospectId = linked[client.id] ?? null;

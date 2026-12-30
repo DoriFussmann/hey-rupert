@@ -2,6 +2,7 @@ import { requireAdmin } from "@/lib/auth";
 import { getAdminClient, listClients } from "@/lib/data";
 import { isServiceRoleConfigured } from "@/lib/env";
 import { findSandboxId } from "@/lib/match/sandbox-server";
+import { DEMO_LABEL } from "@/lib/demo";
 import { MATCH_ONLY_LABEL } from "@/lib/match-only";
 import { asMatchTab } from "@/lib/match/shared";
 import { createServiceClient } from "@/lib/supabase/admin";
@@ -38,7 +39,8 @@ export default async function MatchingPage({
     .map((client) => ({ id: client.id, name: client.company_name }))
     .sort((a, b) => a.name.localeCompare(b.name));
   const matchOnly = new Set(clients.filter((client) => client.is_match_only).map((client) => client.id));
-  const named = real.map((client) => (matchOnly.has(client.id) ? { ...client, name: `${client.name} (${MATCH_ONLY_LABEL})` } : client));
+  const demo = new Set(clients.filter((client) => client.is_demo).map((client) => client.id));
+  const named = real.map((client) => (demo.has(client.id) ? { ...client, name: `${client.name} (${DEMO_LABEL})` } : matchOnly.has(client.id) ? { ...client, name: `${client.name} (${MATCH_ONLY_LABEL})` } : client));
   const options = testClientId ? [...named, { id: testClientId, name: "Test client (Test Pilot)" }] : named;
 
   return (

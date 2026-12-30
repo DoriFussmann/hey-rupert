@@ -76,7 +76,10 @@ test("the nightly run's functions are unchanged (the staged check only adds code
     checkCampaign: "43fb7ee494f2f2e2925862c6c95962f4ffa63fcf439060cb26b851f2e440eadc",
     // Changed on purpose 2026-12-17 (bounce-firm-block): the nightly run (no client) enforces every
     // blocked domain first (unsent contacts set aside, loaded-but-unsent leads pulled from Instantly).
-    checkPresend: "9a058a1e0f93974674f9c84b45d1aedbb5e0ed5e2648373c724b3e8d3c225748",
+    // Changed on purpose 2026-12-29 (demo-client-flag): skips the demo client's row; nothing else in the body moved.
+    // Changed on purpose 2026-12-29 (demo-client-flag, second review): the demo row is also told apart by its
+    // campaign ids (two more columns read), and an unread demo flag is a note for the summary, never a stop.
+    checkPresend: "c1c1053c838ca10e13173ec456260517e2f655b85545e2ef0462809b3e792721",
     saveVerdict: "806d3579009e8444527c97f10f8c9000432155b28ec59c68f5be14dc954a93e3",
     // Changed on purpose 2026-12-17 (bounce-firm-block): the shared firm block replaces the per-client one.
     blockedCheck: "868168ba9525f3d6910fbd00cac763e587b8491a02a154e552a06985b4c9e2d6",

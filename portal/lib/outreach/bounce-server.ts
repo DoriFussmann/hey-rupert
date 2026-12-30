@@ -1,4 +1,5 @@
 import "server-only";
+import { demoClients, idList, isDemoClientId } from "@/lib/demo-server";
 import { sendAdminEmail } from "@/lib/email";
 import { findEmail, isHunterConfigured, verifyEmail } from "@/lib/hunter";
 import { emailKey, type CheckSteps } from "@/lib/match/verify";
@@ -59,11 +60,15 @@ export async function hunterAddress(person: { name: string; first_name?: string 
 /**
  * Puts the fund database's corrected addresses into unsent campaign contacts: one client's
  * (`clientId`) or every client's at the given funds (`firmIds`). Each one is checked again
- * before it goes out. Returns how many contacts changed.
+ * before it goes out. Returns how many contacts changed. The demo client's contacts are seeded
+ * and stay as they are: a one-client run is only ever asked for a real client (the pre-send
+ * check, which has left the demo client out), a by-fund run leaves them out here.
  */
 export async function applyAddressCorrections(supabase: ServiceClient, scope: { clientId?: string; firmIds?: string[] }): Promise<number> {
+  const demo = scope.clientId ? new Set<string>() : (await demoClients(supabase)).ids;
   const rows = await selectAll<Record<string, unknown>>((from, to) => {
     let query = supabase.from("outreach_messages").select("id, firm_id, person").is("pushed_at", null);
+    if (demo.size) query = query.not("client_id", "in", idList(demo));
     if (scope.clientId) query = query.eq("client_id", scope.clientId);
     if (scope.firmIds?.length) query = query.in("firm_id", scope.firmIds);
     return query.order("id").range(from, to);
@@ -203,6 +208,7 @@ export async function recoverBounce(
   at: string,
   options: { retryStale?: boolean } = {},
 ): Promise<BounceRecord | null> {
+  if (await isDemoClientId(supabase, clientId)) return null;
   if (!needsRecovery({ bounced_at: message.bounced_at ?? at, bounce: message.bounce, person: message.person }, options)) return null;
   const bounced = message.person.email.trim();
   const stale = message.bounce?.note === CLAIM_NOTE;

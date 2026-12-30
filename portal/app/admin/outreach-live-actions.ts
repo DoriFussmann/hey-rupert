@@ -39,6 +39,7 @@ import { confirmGoLiveStep, pushGoLive, renderGoLiveEmail, type GoLiveEmail } fr
 import { briefReply, prepareReply } from "@/lib/outreach/reply-brief-server";
 import { renderDigest } from "@/lib/outreach/reply-notify-server";
 import { REPLY_VISIBILITIES, type ReplyVisibility } from "@/lib/outreach/live";
+import { demoRefusal } from "@/lib/demo-server";
 import { createServiceClient } from "@/lib/supabase/admin";
 
 type Result<T> = ({ ok: true } & T) | { ok: false; error: string };
@@ -80,6 +81,8 @@ export async function saveLiveSettingsAction(clientId: string, settings: unknown
 export async function checkInboxAction(clientId: string) {
   const access = await requireAdmin(clientId);
   if (!access.ok) return access;
+  const demo = await demoRefusal(access.supabase, clientId);
+  if (demo) return demo;
   const checked = await checkInbox(access.supabase, clientId);
   if (!checked.ok) return checked;
   // Found disconnected: the client is emailed how to reconnect (once per outage).
@@ -186,6 +189,8 @@ export type BatchCheckSummary = {
 export async function checkNextBatchAction(clientId: string) {
   const access = await requireAdmin(clientId);
   if (!access.ok) return access;
+  const demo = await demoRefusal(access.supabase, clientId);
+  if (demo) return demo;
   const result = await runPresendChecks(access.supabase, { clientId, email: "always" });
   if (result.error && result.campaigns.length === 0) return { ok: false as const, error: result.error };
   const c = result.campaigns[0];
@@ -266,6 +271,8 @@ export async function decideReplyAction(
 async function requireTestPilot(clientId: string) {
   const access = await requireAdmin(clientId);
   if (!access.ok) return access;
+  const demo = await demoRefusal(access.supabase, clientId);
+  if (demo) return demo;
   if (!(await isTestPilot(access.supabase, clientId))) {
     return { ok: false as const, error: "Only for Test Pilot clients. A real client connects their own inbox and clicks Go Live." };
   }
@@ -311,6 +318,8 @@ function revalidateClient(clientId: string) {
 export async function addLeadsPausedAction(clientId: string) {
   const access = await requireAdmin(clientId);
   if (!access.ok) return access;
+  const demo = await demoRefusal(access.supabase, clientId);
+  if (demo) return demo;
   const added = await addLeadsPaused(access.supabase, clientId);
   if (!added.ok) {
     await alertInboxDown(access.supabase, clientId);
@@ -325,6 +334,8 @@ export async function addLeadsPausedAction(clientId: string) {
 export async function activateNowAction(clientId: string) {
   const access = await requireAdmin(clientId);
   if (!access.ok) return access;
+  const demo = await demoRefusal(access.supabase, clientId);
+  if (demo) return demo;
   const started = await activateLaunch(access.supabase, clientId, access.actor);
   if (!started.ok) {
     await alertInboxDown(access.supabase, clientId);
@@ -353,6 +364,8 @@ export async function resolveStuckLaunchAction(clientId: string, choice: "added"
 export async function sendSummaryNowAction(clientId: string) {
   const access = await requireAdmin(clientId);
   if (!access.ok) return access;
+  const demo = await demoRefusal(access.supabase, clientId);
+  if (demo) return demo;
   const result = await sendDailySummary(access.supabase, { force: true, resend: true });
   if (!result.sent) return { ok: false as const, error: `Not sent: ${result.reason ?? "unknown"}.` };
   return withState(clientId, access.supabase, { clients: 1 });
@@ -362,6 +375,8 @@ export async function sendSummaryNowAction(clientId: string) {
 export async function checkReplyTrackingAction(clientId: string) {
   const access = await requireAdmin(clientId);
   if (!access.ok) return access;
+  const demo = await demoRefusal(access.supabase, clientId);
+  if (demo) return demo;
   const checked = await checkWebhookReachable();
   if (!checked.ok) return checked;
   return withState(clientId, access.supabase);

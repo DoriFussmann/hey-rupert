@@ -3,6 +3,7 @@
 import { getAuthContext } from "@/lib/auth";
 import { isServiceRoleConfigured } from "@/lib/env";
 import { isClaudeConfigured } from "@/lib/anthropic";
+import { demoRefusal, isDemoClientId } from "@/lib/demo-server";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { asLandscapeKind } from "@/lib/match/landscape/kind";
 import { lockedError } from "@/lib/match/summary/server";
@@ -263,6 +264,8 @@ export async function fixFundFromLesson(
   if (!a.ok) return a;
   if (typeof investorId !== "string" || !investorId || investorId.length > 64) return { ok: false, error: "Unknown investor." };
   if (field !== "financing" && field !== "stage" && field !== "geography" && field !== "sector") return { ok: false, error: "Unknown field." };
+  const demo = await demoRefusal(a.supabase, a.clientId);
+  if (demo) return demo;
   const text = typeof note === "string" ? note : "";
   try {
     const k = asLandscapeKind(kind);
@@ -318,7 +321,9 @@ export async function recordInvestmentsInDb(clientId: string, kind?: unknown): P
   const a = await access(clientId);
   if (!a.ok) return a;
   try {
-    const done = await recordInvestments(a.supabase, a.clientId, a.email, asLandscapeKind(kind));
+    // The demo company's research adds true facts to the shared table, but never changes one already there.
+    const onlyNew = await isDemoClientId(a.supabase, a.clientId);
+    const done = await recordInvestments(a.supabase, a.clientId, a.email, asLandscapeKind(kind), { onlyNew });
     if (!done.ok) return { ok: false, error: done.error };
     const check = await runInvestorCheck(clientId, kind);
     return check.ok ? { ok: true, check: check.check, recorded: done.value } : check;
@@ -362,6 +367,9 @@ export async function addInvestorToDb(clientId: string, investorId: string, kind
   if (!a.ok) return a;
   if (!isClaudeConfigured()) return { ok: false, error: "ANTHROPIC_API_KEY is not configured." };
   if (typeof investorId !== "string" || !investorId || investorId.length > 64) return { ok: false, error: "Unknown investor." };
+  // Looks its contacts up with Hunter.
+  const demo = await demoRefusal(a.supabase, a.clientId);
+  if (demo) return demo;
   try {
     const done = await addMissingInvestor(a.supabase, a.clientId, investorId, a.email, asLandscapeKind(kind));
     if (!done.ok) return { ok: false, error: done.error };

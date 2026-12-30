@@ -80,6 +80,8 @@ export type Client = {
   is_test_pilot?: boolean;
   /** A prospect or partner Rupert only matches (lib/match-only.ts). Also a test pilot. */
   is_match_only?: boolean;
+  /** The demo client shown on sales calls: seeded, fake, never acted on (lib/demo.ts). Also a test pilot. */
+  is_demo?: boolean;
   /** Signal (email) or Signal+ (email and LinkedIn); sets the monthly fee (lib/package.ts). */
   package?: ClientPackage;
   /** The hidden Match Sandbox company (Fund Database → Match Sandbox). */

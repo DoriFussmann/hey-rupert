@@ -1,5 +1,6 @@
 import "server-only";
 import type { createServiceClient } from "@/lib/supabase/admin";
+import { demoRefusal } from "@/lib/demo-server";
 import { sendEmail, trackedSender, type EmailResult } from "@/lib/email";
 import { plainEmailHtml } from "@/lib/email-html";
 import { emailControlsTableError } from "@/lib/email-settings";
@@ -41,6 +42,7 @@ const when = (value: unknown) => (value != null && value !== "" ? String(value) 
  * emails never are (see isTrackedEmail).
  * A tracked email always carries an HTML part, and Rupert's own copy goes as
  * a separate untracked email, so opening it doesn't count as the client's.
+ * The demo client is never emailed, whoever asks.
  */
 export async function sendClientEmail(
   supabase: ServiceClient,
@@ -64,6 +66,8 @@ export async function sendClientEmail(
     html?: string;
   },
 ): Promise<EmailResult> {
+  const refused = await demoRefusal(supabase, clientId);
+  if (refused) return { ok: false, reason: refused.error };
   const tracked = Boolean(trackedSender()) && isTrackedEmail(templateKey);
   const copies = (bcc ?? []).filter((address) => address.trim());
   const result = await sendEmail({

@@ -170,6 +170,7 @@ function asClient(row: Record<string, unknown>): Client {
     emails_paused: row.emails_paused === true,
     is_test_pilot: row.is_test_pilot === true,
     is_match_only: row.is_match_only === true,
+    is_demo: row.is_demo === true,
     package: packageOf(row),
     is_match_sandbox: row.is_match_sandbox === true,
     live_at: row.live_at != null ? String(row.live_at) : null,

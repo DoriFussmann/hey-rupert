@@ -26,7 +26,7 @@ export default async function RepliesPage({ searchParams }: { searchParams: { sh
   const replyId = searchParams.reply && UUID.test(searchParams.reply) ? searchParams.reply : null;
   let queue: Awaited<ReturnType<typeof listAdminReplies>> = { ok: true, value: { replies: [], clients: [] } };
   let bounced: Awaited<ReturnType<typeof bouncedContacts>> = [];
-  let emails: Awaited<ReturnType<typeof digestOverview>> = { ok: true, value: { enabled: false, clients: [] } };
+  let emails: Awaited<ReturnType<typeof digestOverview>> = { ok: true, value: { enabled: false, clients: [], note: null } };
   if (isServiceRoleConfigured()) {
     await requireAdmin();
     const supabase = createServiceClient();

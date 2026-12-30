@@ -1,4 +1,6 @@
 import "server-only";
+import { isDemoCampaignRow } from "@/lib/demo";
+import { demoClients } from "@/lib/demo-server";
 import { adminAddresses } from "@/lib/email";
 import type { createServiceClient } from "@/lib/supabase/admin";
 import { sendAdminEmail } from "@/lib/email";
@@ -159,18 +161,19 @@ const s = (value: unknown) => (value == null || value === "" ? null : String(val
  * Pilot, activated). Activate sets the campaign's start day, so a campaign starting inside the
  * target week is live by then too.
  */
-export async function readinessScope(supabase: ServiceClient): Promise<{ clients: ScopeClient[]; error: string | null }> {
-  const [clientsRes, campaignsRes] = await Promise.all([
+export async function readinessScope(supabase: ServiceClient): Promise<{ clients: ScopeClient[]; error: string | null; /** Not a reason to stop: the demo client's flag wasn't read. */ note: string | null }> {
+  const [demo, clientsRes, campaignsRes] = await Promise.all([
+    demoClients(supabase),
     supabase.from("clients").select("id, company_name, archived_at, is_test_pilot").is("archived_at", null),
     supabase.from("outreach_campaigns").select("*"),
   ]);
   const error = clientsRes.error?.message ?? campaignsRes.error?.message ?? null;
   const campaigns = new Map(((campaignsRes.data ?? []) as Row[]).map((row) => [String(row.client_id), row]));
   const clients = ((clientsRes.data ?? []) as Row[])
-    .filter((c) => !c.is_test_pilot && campaigns.get(String(c.id))?.live_at)
+    .filter((c) => !demo.ids.has(String(c.id)) && !isDemoCampaignRow(campaigns.get(String(c.id))) && !c.is_test_pilot && campaigns.get(String(c.id))?.live_at)
     .map((c) => ({ id: String(c.id), company: String(c.company_name ?? "Client"), campaign: campaigns.get(String(c.id))! }))
     .sort((a, b) => a.company.localeCompare(b.company));
-  return { clients, error };
+  return { clients, error, note: demo.note };
 }
 
 
@@ -208,8 +211,8 @@ async function weekScopeOf(supabase: ServiceClient, weekStart: string, week: Pic
     });
   };
   const rows: ScopeRow[] = ((clientsRes.data ?? []) as Row[])
-    // Matching Only companies never send: they have no row at all.
-    .filter((c) => c.is_match_only !== true)
+    // Matching Only companies and the demo client never send: they have no row at all.
+    .filter((c) => c.is_match_only !== true && c.is_demo !== true)
     .map((c) => {
       const id = String(c.id);
       const testPilot = c.is_test_pilot === true;
@@ -223,7 +226,7 @@ async function weekScopeOf(supabase: ServiceClient, weekStart: string, week: Pic
   const outBeforeStep3 = scope.clients.filter((c) => !statusFor(c.id, false, thisWeek[c.id]).sending).map((c) => c.id);
   const error = clientsRes.error?.message ?? campaignsRes.error?.message ?? scope.error;
   const heldWith = (ids: string[]) => ({ ...week.flow, held: Array.from(new Set([...week.flow.held, ...ids])) }) as FlowState;
-  return { rows, scope: { clients: scope.clients, error }, out, outBeforeStep3, flow: heldWith(out), flowBeforeStep3: heldWith(outBeforeStep3) };
+  return { rows, scope: { clients: scope.clients, error, note: scope.note }, out, outBeforeStep3, flow: heldWith(out), flowBeforeStep3: heldWith(outBeforeStep3) };
 }
 
 // ---------------------------------------------------------------------------
@@ -1731,7 +1734,7 @@ export async function runStageChunk(supabase: ServiceClient, input: { weekStart:
   if (scope.error) return { ok: false as const, error: scope.error };
   let outOfTime = false;
   let changed = 0;
-  const errors: string[] = [];
+  const errors: string[] = scope.note ? [scope.note] : [];
   const startedAt = new Date().toISOString();
 
   // Clients that left scope (no longer live): their waiting leads are done, as gone.
@@ -1927,7 +1930,7 @@ async function pushStep(supabase: ServiceClient, ctx: Context, stored: Record<st
   try {
     const pick = await weekSelection(supabase, ctx, stored);
     const ids = new Set(pick.preview.map((p) => p.id));
-    const outcome = ids.size ? await pushWeek(supabase, ctx.client.id, { ids, limit: pick.limit, days: pick.days, start: !ctx.client.campaign.paused_at }) : { ok: true as const, pushed: 0, held: [] as string[] };
+    const outcome = ids.size ? await pushWeek(supabase, ctx.client.id, { ids, limit: pick.limit, days: pick.days, start: !ctx.client.campaign.paused_at, notDemo: true }) : { ok: true as const, pushed: 0, held: [] as string[] };
     // What went, read back: the week's planned leads of this client now in Instantly, per campaign.
     const reread = await loadOutreachMessages(supabase, ctx.client.id);
     const week = new Set(Array.from({ length: 5 }, (_, i) => addDays(ctx.weekStart, i)));
@@ -2044,7 +2047,7 @@ export async function loadGuidedView(supabase: ServiceClient, weekStart: string)
   // The week's scope: every client sending at least one day; the flow counts the others as held (read only).
   const scoped = await weekScopeOf(supabase, weekStart, week.ok ? week.value : { results: {}, flow: asFlow(null) });
   const scope = scoped.scope;
-  const errors = [week.ok ? null : week.error, scope.error, leads.error].filter((e): e is string => Boolean(e));
+  const errors = [week.ok ? null : week.error, scope.error, scope.note, leads.error].filter((e): e is string => Boolean(e));
   const flow = scoped.flow;
   const states: Record<number, CellState> = {};
   const clientStates: Record<number, ClientStates> = {};
