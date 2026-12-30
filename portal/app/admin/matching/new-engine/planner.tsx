@@ -153,7 +153,7 @@ export function Planner({ runId, built, saved, defaults, range }: { runId: strin
           </label>
         </div>
         <p className="mt-xs max-w-prose text-body-sm text-muted">
-          A profile match is a fund whose stated stage, sector and geography fit the client, with no link to a comparable. Always sent last.
+          A profile match is a fund whose stated stage, sector and geography fit the client, with no link to a comparable. Always sent last, after Waves 1 to 3.
         </p>
         <div className="mt-md flex flex-wrap items-center gap-sm">
           <button className={btn} disabled={working !== null} onClick={recalculate}>{working === "recalculate" ? "Calculating… up to a minute" : "Recalculate"}</button>
@@ -195,7 +195,7 @@ export function Planner({ runId, built, saved, defaults, range }: { runId: strin
             </table>
           </div>
           <p className="mt-xs max-w-prose text-body-sm text-muted">
-            The row shown above is exact. The others are estimates: they assume the same share of lookalikes passes the stage and geography filters, and they leave out co-investors the extra lookalikes would bring, so they lean low. Recalculate gives the exact figure.
+            The row shown above is exact. The others are estimates from this list: a lower setting adds the lookalikes not on the list already, at the share that passed the stage and geography filters here; a higher one drops the funds that are on the list only as lookalikes below it. Co-investors that come or go with them are not counted. Recalculate gives the exact figure.
           </p>
           <label className="mt-md flex flex-wrap items-center gap-sm text-body-sm text-heading">
             How many months should the client be live?

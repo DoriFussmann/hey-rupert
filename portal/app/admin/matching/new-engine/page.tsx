@@ -411,7 +411,6 @@ export default async function NewEnginePage({ searchParams }: { searchParams: Pa
           {/* Step 4 */}
           <StepCard step={step(4)}>
             <Planner
-              key={sig(run.steps["4"]?.summary ?? null)}
               runId={run.id}
               built={candidates.length > 0}
               saved={savedSummary}
@@ -422,7 +421,7 @@ export default async function NewEnginePage({ searchParams }: { searchParams: Pa
               <>
                 {!savedSummary && (
                   <p className="mt-md text-body-sm text-warning" role="status">
-                    This list was built before the planner. Press Rebuild the List to see its plan here: funds, sending days, weeks and months.
+                    This list was built before the planner, under the old rules (five lookalikes and five co-investors a fund, no profile matches). Press Rebuild the List to size it with the new ones. Removing or bringing back a fund also rebuilds it with the new rules.
                   </p>
                 )}
                 {onList.length === 0 && (

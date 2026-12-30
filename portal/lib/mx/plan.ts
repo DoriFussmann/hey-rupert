@@ -73,10 +73,14 @@ export function monthOfSendingDay(sendingDay: number) {
   return Math.floor((sendingDay - 1) / (DAYS_PER_WEEK * WEEKS_PER_MONTH)) + 1;
 }
 
-/** The send order: Soft Launch from the top of Wave 2 (Wave 1 after the rest); then from the top. */
+/**
+ * The send order: Soft Launch from the top of Wave 2, then Wave 3, then Wave 1;
+ * then from the top. Wave 4 (profile matches) is always last, in the Soft
+ * Launch too: a short list must not send it ahead of Wave 1.
+ */
 export function softLaunchOrder(funds: PlanFund[]) {
   const byRank = [...funds].sort((a, b) => a.rank - b.rank);
-  return [...byRank.filter((f) => f.wave !== 1), ...byRank.filter((f) => f.wave === 1)];
+  return [...byRank.filter((f) => f.wave === 2 || f.wave === 3), ...byRank.filter((f) => f.wave === 1), ...byRank.filter((f) => f.wave === 4)];
 }
 
 export function buildPlan(fundsIn: PlanFund[], s: PlanSettings, options: { contactsOnly?: boolean } = {}): Plan {

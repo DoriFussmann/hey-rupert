@@ -11,7 +11,7 @@ import { addDeal, companiesOf, findCompany, findFirm, firmsByIds, publishOwnBatc
 import { applyFofExceptions, taxonomyResolvers, toFund, toRound } from "@/lib/mx/adapt";
 import { assignContacts, build, profileMatch, type Candidate, type Comparable, type Fund } from "@/lib/mx/core";
 import { buildPlan, DEFAULT_PLAN, planSize, weekdays } from "@/lib/mx/plan";
-import type { BuildSettings, BuildSummary } from "@/lib/mx/planner";
+import { estimateAtCut, type BuildSettings, type BuildSummary } from "@/lib/mx/planner";
 import { similarityInputs } from "@/lib/fdb/publish";
 import { buildModel, lookalikesAbove } from "@/lib/fdb/similarity";
 import { engineProfile, nearestVerticals, snapshotFromCompanyProfile, type RunProfile } from "@/lib/mx/profile";
@@ -532,21 +532,16 @@ export async function buildRun(supabase: ServiceClient, runId: string, actor: st
   const ladderCuts = SCORING.lookalikeRange.ladder;
   const floor = Math.min(settings.lookalikeCut, ...ladderCuts);
   let lookalikes: Map<string, { firmId: string; score: number }[]>;
-  let ladder: BuildSummary["ladder"];
+  // Each lookalike fund (not a direct investor) with its best similarity to any source: what the planner sizes other settings from.
+  const bestSimilarity = new Map<string, number>();
   try {
     const inputs = await similarityInputs(rpc);
     const model = buildModel(inputs.firms, inputs.investments);
     const wide = new Map(directIds.map((id) => [id, lookalikesAbove(model, id, floor)]));
     lookalikes = new Map(Array.from(wide, ([id, list]) => [id, list.filter((s) => s.score >= settings.lookalikeCut)]));
-    ladder = Array.from(new Set([...ladderCuts, settings.lookalikeCut]))
-      .sort((a, b) => b - a)
-      .map((cut) => {
-        const seen = new Set<string>();
-        wide.forEach((list) => {
-          for (const s of list) if (s.score >= cut && !direct.has(s.firmId)) seen.add(s.firmId);
-        });
-        return { cut, funds: seen.size };
-      });
+    wide.forEach((list) => {
+      for (const s of list) if (!direct.has(s.firmId) && s.score > (bestSimilarity.get(s.firmId) ?? 0)) bestSimilarity.set(s.firmId, s.score);
+    });
   } catch (err) {
     return { ok: false, error: `Lookalikes could not be computed from the Funds Database (${(err as Error)?.message ?? err}).` };
   }
@@ -557,7 +552,8 @@ export async function buildRun(supabase: ServiceClient, runId: string, actor: st
   const taxonomy = await import("@/lib/taxonomy/server").then((m) => m.loadTaxonomy(supabase));
   if (!taxonomy.ok) return taxonomy;
   const fof = await loadFofExceptions(supabase);
-  if (fof.ok) applyFofExceptions(funds, new Set(Array.from(fof.value.values()).filter((f) => f.status === "approved").map((f) => f.firmId)));
+  const fofApproved = new Set(fof.ok ? Array.from(fof.value.values()).filter((f) => f.status === "approved").map((f) => f.firmId) : []);
+  applyFofExceptions(funds, fofApproved);
 
   // Funds the client named: found in the database by FirmID, website or name, and loaded.
   const namedIds: string[] = [];
@@ -583,9 +579,12 @@ export async function buildRun(supabase: ServiceClient, runId: string, actor: st
     if (!light.ok) return { ok: false, error: `Profile matches could not be read from the Funds Database (${light.error}).` };
     for (const row of light.rows) {
       const id = String(row.firm_id);
-      if (funds.has(id)) continue;
-      if (/^inactive$/i.test((row.activity_status ?? "").trim()) || /^Merged into /.test(row.status_note ?? "")) continue;
-      if (profileMatch(toFund({ firm: row, contacts: [], siblings: [] }), prof.value, taxonomyChecks, config)) profileFunds.push(id);
+      // A fund already loaded is still tried: being a co-investor in one round, say, is not a way onto the list,
+      // and must not keep out a fund that fits. The build skips the ones that are on the list another way.
+      const fund = funds.get(id) ?? toFund({ firm: row, contacts: [], siblings: [] });
+      // An approved fund-of-funds exception counts here as it does for loaded funds.
+      if (fofApproved.has(id)) fund.investsInFunds = false;
+      if (profileMatch(fund, prof.value, taxonomyChecks, config)) profileFunds.push(id);
     }
     await load(profileFunds);
   }
@@ -622,7 +621,7 @@ export async function buildRun(supabase: ServiceClient, runId: string, actor: st
   await load(boardSeats.map((b) => b.firmId));
 
   // Again, for the funds loaded after the first pass (client-named, mandate, board seats).
-  if (fof.ok) applyFofExceptions(funds, new Set(Array.from(fof.value.values()).filter((f) => f.status === "approved").map((f) => f.firmId)));
+  applyFofExceptions(funds, fofApproved);
 
   const result = build({
     boardSeats,
@@ -647,6 +646,28 @@ export async function buildRun(supabase: ServiceClient, runId: string, actor: st
   const planFunds = result.list.map((x) => ({ firmId: x.firmId, contactId: x.contact?.id ?? null, wave: x.wave ?? 3, rank: x.rank }));
   const planSettings = { start: options.start ?? nextWeekday(today()), ...DEFAULT_PLAN, isSendingDay: weekdays };
   const plan = buildPlan(planFunds, planSettings);
+  // The other settings, sized against this list (lib/mx/planner.ts estimateAtCut).
+  const onListIds = new Set(result.list.map((x) => x.firmId));
+  const atBuilt = Array.from(bestSimilarity).filter(([, score]) => score >= settings.lookalikeCut);
+  const passRate = atBuilt.length ? atBuilt.filter(([id]) => onListIds.has(id)).length / atBuilt.length : null;
+  const fallbackRate = result.counts.megaList ? Math.min(1, (result.counts.viaDeal ?? 0) / result.counts.megaList) : 0;
+  // Funds on the list only as lookalikes, with their best similarity: a higher setting drops the ones below it.
+  const lookalikeOnly = result.list.filter((x) => !x.clientNamed && x.ways.length > 0 && x.ways.every((w) => w.how === "sibling")).map((x) => Math.max(...x.ways.map((w) => w.similarity ?? 0)));
+  const ladder: BuildSummary["ladder"] = Array.from(new Set([...ladderCuts, settings.lookalikeCut]))
+    .sort((a, b) => b - a)
+    .map((cut) => ({
+      cut,
+      funds: Array.from(bestSimilarity.values()).filter((score) => score >= cut).length,
+      estimate: estimateAtCut({
+        cut,
+        builtCut: settings.lookalikeCut,
+        onList: result.counts.onList,
+        extra: Array.from(bestSimilarity).filter(([id, score]) => score >= cut && score < settings.lookalikeCut && !onListIds.has(id)).length,
+        dropped: lookalikeOnly.filter((score) => score < cut).length,
+        passRate,
+        fallbackRate,
+      }),
+    }));
   const summary: BuildSummary = {
     settings,
     counts: result.counts,
@@ -661,7 +682,12 @@ export async function buildRun(supabase: ServiceClient, runId: string, actor: st
     const saved = await saveBuilt(supabase, runId, result, plan);
     if (!saved.ok) return saved;
     // The settings and the numbers stay with the run: a rebuild (a fund removed or brought back) uses the same settings.
-    const kept = await saveSteps(supabase, runId, { ...run.value.steps, "4": { ...(run.value.steps["4"] ?? {}), status: "open", settings, summary } });
+    // The steps are read again first: a build takes up to a minute, and a step changed meanwhile (a profile
+    // saved in another tab reopens Step 1) must not be written back as it was when the build began.
+    const fresh = await loadRun(supabase, runId);
+    if (!fresh.ok) return fresh;
+    // The run now holds a list built under today's rules: its stored config says so.
+    const kept = await saveSteps(supabase, runId, { ...fresh.value.steps, "4": { ...(fresh.value.steps["4"] ?? {}), status: "open", settings, summary } }, { config, config_version: CONFIG_VERSION });
     if (!kept.ok) return kept;
     await log(supabase, runId, 4, "build", { ...result.counts, noContact: noContact.length, planEmails: plan.emails.length, months: plan.months.length, sendingDays: plan.sendingDays, lookalikeCut: settings.lookalikeCut, profile: settings.profile ? 1 : 0 }, actor);
   }
@@ -720,8 +746,17 @@ async function saveBuilt(supabase: ServiceClient, runId: string, result: ReturnT
     const { error } = await supabase.from("mx_candidates").upsert(all.slice(i, i + 500), { onConflict: "run_id,firm_id" });
     if (error) return { ok: false, error: error.message };
   }
-  const stale = await supabase.from("mx_candidates").delete().eq("run_id", runId).lt("updated_at", stamp);
+  // A fund this build did not reach (the similarity setting was raised, profile matches switched off) keeps its
+  // row when it carries a choice made by hand: lowering the setting again must not bring a removed fund back.
+  // It is kept off the list (no rank, wave or contact) until a build reaches it again.
+  const stale = await supabase.from("mx_candidates").delete().eq("run_id", runId).lt("updated_at", stamp).eq("removed_by_client", false).eq("brought_back", false);
   if (stale.error) return { ok: false, error: stale.error.message };
+  const parked = await supabase
+    .from("mx_candidates")
+    .update({ rank: null, wave: null, contact_id: null, contact_status: null, excluded_by: "Not reached with the current settings", updated_at: stamp })
+    .eq("run_id", runId)
+    .lt("updated_at", stamp);
+  if (parked.error) return { ok: false, error: parked.error.message };
   // The plan is derived from the list and rebuilt whole (no choices live in it).
   const rows = plan.emails.map((e) => ({ run_id: runId, firm_id: e.firmId, contact_id: e.contactId, kind: e.kind, planned_on: e.day, month: e.month, wave: e.wave }));
   const del = await supabase.from("mx_plan").delete().eq("run_id", runId);

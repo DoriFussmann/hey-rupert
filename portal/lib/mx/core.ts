@@ -85,6 +85,8 @@ export type Fund = {
   mandateStrength?: "Exclusive" | "Priority" | null;
   /** Sectors the fund limits its mandate to, in its own words. Empty = any industry. */
   mandateSectors?: string[];
+  /** Marked inactive, or merged into another firm: never on a list, whatever way it was found. */
+  inactive?: boolean;
 };
 
 export type Check = "pass" | "fail" | "unknown";
@@ -181,7 +183,7 @@ export function filterFund(fund: Fund, client: ClientProfile, r: Resolvers, opti
  * not a match. Returns the way's score (higher when the vertical fits too), or null.
  */
 export function profileMatch(fund: Fund, client: ClientProfile, r: Resolvers, c: ScoringConfig = SCORING): { score: number; fit: number } | null {
-  if (fund.geography.length === 0) return null;
+  if (fund.inactive || fund.geography.length === 0) return null;
   const filter = filterFund(fund, client, r);
   if (!filter.passed || filter.checks.stage !== "pass" || filter.checks.sector !== "pass" || filter.checks.geography !== "pass") return null;
   const fit = verticalFit({ verticals: fund.verticals, sectors: fund.sectors }, { vertical: client.vertical, sector: client.sectorLabel ?? client.sector }, c);
@@ -191,6 +193,7 @@ export function profileMatch(fund: Fund, client: ClientProfile, r: Resolvers, c:
 export function excludedBy(fund: Fund, ex: Exclusions): string | null {
   const reason = ex.firmIds.get(fund.firmId);
   if (reason) return reason;
+  if (fund.inactive) return "Inactive or merged fund";
   if (fund.domain && ex.blockedDomains.has(fund.domain.toLowerCase())) return "Email domain blocked after bounces";
   return null;
 }
@@ -556,7 +559,8 @@ export function build(input: BuildInput): BuildResult {
   // It is not a source for siblings or co-investors, and is always Wave 4.
   for (const firmId of input.profileFunds ?? []) {
     const f = funds.get(firmId);
-    if (!f || (cands.get(firmId)?.ways.length ?? 0) > 0) continue;
+    // A fund found any other way, or named by the client, keeps that reason and its wave.
+    if (!f || (cands.get(firmId)?.ways.length ?? 0) > 0 || input.clientNamed.includes(firmId)) continue;
     const match = profileMatch(f, client, input.resolvers, c);
     if (!match || excludedBy(f, input.exclusions)) continue;
     const x = get(firmId);

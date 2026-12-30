@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { assignContacts, build, conflictsOf, filterFund, megaList, profileMatch, type BuildInput, type Comparable, type DealRound, type Fund, type Resolvers } from "./core.ts";
 import { buildPlan, monthOfSendingDay, planSize, sizeForFunds, softLaunchOrder, weekdays } from "./plan.ts";
-import { cutForMonths, ladderRows, type BuildSummary } from "./planner.ts";
+import { cutForMonths, estimateAtCut, ladderRows, type BuildSummary } from "./planner.ts";
 import { SCORING } from "./scoring.ts";
 
 const client = { sector: "Fintech", vertical: "Payments", stage: "Seed", markets: ["United States"], financing: "equity" as const, roundSizeGbp: null, needsLead: null, startup: true };
@@ -253,21 +253,32 @@ test("profile matches: stated stage, sector and geography all fit; always Wave 4
   assert.ok(!build({ ...base, exclusions: { firmIds: new Map([["PM2", "Existing investor"]]), blockedDomains: new Set() } }).list.some((x) => x.firmId === "PM2"));
 });
 
-test("planner: other settings are sized from the built one; a target in months picks the tightest setting that reaches it", () => {
+test("planner: other settings are sized against the built list; a target in months picks the tightest setting that reaches it", () => {
+  const at = { builtCut: 0.5, onList: 300, extra: 0, dropped: 0, passRate: 0.5 as number | null, fallbackRate: 0.8 };
+  assert.equal(estimateAtCut({ ...at, cut: 0.5 }), 300); // the built setting is the list itself
+  // Lower: only lookalikes not on the list already are added (one there as a profile match just changes its reason), at the share that passed.
+  assert.equal(estimateAtCut({ ...at, cut: 0.4, extra: 700 }), 650);
+  assert.equal(estimateAtCut({ ...at, cut: 0.4, extra: 0 }), 300); // every extra lookalike was on the list already: nothing is added
+  // The built setting had no lookalikes at all: the share of direct funds that passed stands in, so lower settings still grow.
+  assert.equal(estimateAtCut({ ...at, cut: 0.4, extra: 700, passRate: null }), 860);
+  // Higher: funds on the list only as lookalikes below the setting drop out.
+  assert.equal(estimateAtCut({ ...at, cut: 0.7, dropped: 90 }), 210);
+  assert.equal(estimateAtCut({ ...at, cut: 0.7, dropped: 999 }), 0);
+
   const size = (funds: number) => sizeForFunds(funds, "2027-01-04");
   const summary: BuildSummary = {
-    settings: { lookalikeCut: 0.5, profile: false },
+    settings: { lookalikeCut: 0.5, profile: true },
     counts: { onList: 300, viaLookalike: 100 },
     size: { all: size(300), contactsOnly: size(200) },
     noContact: 100,
-    ladder: [{ cut: 0.7, funds: 20 }, { cut: 0.6, funds: 80 }, { cut: 0.5, funds: 200 }, { cut: 0.4, funds: 900 }],
+    ladder: [{ cut: 0.7, funds: 20, estimate: 210 }, { cut: 0.6, funds: 80, estimate: 240 }, { cut: 0.5, funds: 200, estimate: 300 }, { cut: 0.4, funds: 900, estimate: 650 }],
     start: "2027-01-04",
     at: "2026-12-30T00:00:00Z",
   };
   const rows = ladderRows(summary);
   assert.deepEqual(rows.map((r) => r.cut), [0.7, 0.6, 0.5, 0.4]);
-  // Half the lookalikes passed at 0.5, so 0.4 adds 450 to the 200 other funds.
   assert.deepEqual(rows.map((r) => r.funds), [210, 240, 300, 650]);
+  assert.deepEqual(rows.map((r) => r.lookalikes), [20, 80, 200, 900]);
   assert.deepEqual(rows.map((r) => r.built), [false, false, true, false]);
   assert.deepEqual(rows[2].size, summary.size.all);
   assert.deepEqual(rows[3].size, size(650));
@@ -276,6 +287,38 @@ test("planner: other settings are sized from the built one; a target in months p
   assert.equal(cutForMonths(rows, 0.1)!.cut, 0.7);
   assert.equal(cutForMonths(rows, 99), null);
   assert.equal(cutForMonths(rows, 0), null);
+});
+
+test("plan: Wave 4 is never sent ahead of Wave 1, even on a short list", () => {
+  // 20 ranked funds (4 in Wave 1) and 300 profile matches: the Soft Launch has room for 75 first emails.
+  const funds = [
+    ...Array.from({ length: 20 }, (_, i) => ({ firmId: `R${i}`, contactId: "x", wave: (i < 4 ? 1 : i < 10 ? 2 : 3) as 1 | 2 | 3, rank: i + 1 })),
+    ...Array.from({ length: 300 }, (_, i) => ({ firmId: `P${i}`, contactId: "x", wave: 4 as const, rank: 21 + i })),
+  ];
+  assert.deepEqual(softLaunchOrder(funds).slice(0, 21).map((f) => f.wave), [...Array(6).fill(2), ...Array(10).fill(3), ...Array(4).fill(1), 4]);
+  const firsts = buildPlan(funds, planOn).emails.filter((e) => e.kind === "first");
+  const firstWave4 = firsts.findIndex((e) => e.wave === 4);
+  assert.equal(firstWave4, 20);
+  assert.ok(firsts.slice(0, firstWave4).every((e) => e.wave !== 4));
+  assert.equal(firsts.length, 320);
+});
+
+test("inactive or merged funds are never on a list; a fund the client named is not a profile match", () => {
+  const base = input({ profileFunds: ["NAMED", "PM", "DEAD"] });
+  base.funds.set("PM", fund("PM"));
+  base.funds.set("DEAD", fund("DEAD", { inactive: true }));
+  base.funds.set("FOL", fund("FOL", { inactive: true })); // a direct investor, marked inactive since
+  base.funds.set("NAMED", fund("NAMED")); // named by the client and fits the profile
+  const r = build(base);
+  const ids = r.list.map((x) => x.firmId);
+  assert.ok(!ids.includes("DEAD") && !ids.includes("FOL"));
+  assert.equal(r.filteredOut.find((x) => x.firmId === "FOL")!.excludedBy, "Inactive or merged fund");
+  assert.equal(profileMatch(fund("X", { inactive: true }), client, resolvers), null);
+  const named = r.list.find((x) => x.firmId === "NAMED")!;
+  assert.equal(named.wave, 1);
+  assert.ok(!named.ways.some((w) => w.how === "profile"));
+  assert.equal(r.counts.viaNamedOnly, 1);
+  assert.equal(r.counts.viaProfile, 1);
 });
 
 test("shown scores never pass 100, the client-named section included", () => {

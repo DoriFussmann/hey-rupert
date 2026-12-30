@@ -24,8 +24,12 @@ export type BuildSummary = {
   size: { all: PlanSize; contactsOnly: PlanSize };
   /** Funds on the list with no usable contact yet. */
   noContact: number;
-  /** Lookalike funds (not already direct investors) at other settings, before the stage and geography filters. */
-  ladder: { cut: number; funds: number }[];
+  /**
+   * Other settings, sized against this build. `funds`: lookalike funds (not
+   * already direct investors) at that setting, before the filters. `estimate`:
+   * funds on the list at that setting (exact for the built one).
+   */
+  ladder: { cut: number; funds: number; estimate: number }[];
   /** The first sending day the plan assumed. */
   start: string;
   at: string;
@@ -43,22 +47,42 @@ export type LadderRow = {
 };
 
 /**
- * The other settings, sized. The built setting is exact. For another one, the
- * lookalikes that would join are scaled by the share that passed the filters
- * at the built setting; everything else on the list is taken as unchanged
- * (co-investors of the added lookalikes are not counted, so it leans low).
+ * How many funds another setting would put on the list, from what this build
+ * met (the server calls it with the build's own sets). A lower setting adds
+ * the lookalikes between the two settings that are not on the list already
+ * (a fund that is there as a profile match or a co-investor only changes its
+ * reason), scaled by the share of lookalikes that passed the filters. A higher
+ * setting drops the funds that are on the list only as lookalikes below it.
+ * Co-investors that added or dropped lookalikes would bring or take with them
+ * are not counted.
  */
+export function estimateAtCut(input: {
+  cut: number;
+  builtCut: number;
+  onList: number;
+  /** Lookalikes between this setting and the built one that are not on the list (a lower setting). */
+  extra: number;
+  /** Funds on the list only as lookalikes, all below this setting (a higher setting). */
+  dropped: number;
+  /** Share of the built setting's lookalikes that are on the list; null when it had none. */
+  passRate: number | null;
+  /** The share to use then: how many of the funds in the comparables' rounds passed the filters. */
+  fallbackRate: number;
+}): number {
+  if (input.cut === input.builtCut) return input.onList;
+  if (input.cut > input.builtCut) return Math.max(0, input.onList - input.dropped);
+  const rate = Math.min(1, Math.max(0, input.passRate ?? input.fallbackRate));
+  return input.onList + Math.round(input.extra * rate);
+}
+
+/** The other settings, with the length of the campaign each would give. The built setting is exact. */
 export function ladderRows(summary: BuildSummary): LadderRow[] {
   const builtCut = summary.settings.lookalikeCut;
-  const atBuilt = summary.ladder.find((row) => row.cut === builtCut)?.funds ?? 0;
-  const viaLookalike = summary.counts.viaLookalike ?? 0;
-  const passRate = atBuilt > 0 ? viaLookalike / atBuilt : 0;
-  const others = (summary.counts.onList ?? 0) - viaLookalike;
   return [...summary.ladder]
     .sort((a, b) => b.cut - a.cut)
     .map((row) => {
       const built = row.cut === builtCut;
-      const funds = built ? (summary.counts.onList ?? 0) : others + Math.round(row.funds * passRate);
+      const funds = built ? (summary.counts.onList ?? 0) : row.estimate;
       return { cut: row.cut, lookalikes: row.funds, funds, size: built ? summary.size.all : sizeForFunds(funds, summary.start), built };
     });
 }
