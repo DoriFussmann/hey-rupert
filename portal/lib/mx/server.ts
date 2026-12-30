@@ -511,11 +511,12 @@ async function legacyFor(supabase: ServiceClient, clientId: string): Promise<Res
     supabase.from("outreach_messages").select("firm_id, pushed_at, sent_at, first_sent_at").eq("client_id", clientId).order("id").range(from, to),
   );
   if (!sent.ok) return { ok: false, error: `The client's sent emails could not be read (${sent.error}).` };
-  // The plan's own order where it has one; else the order of its ids.
-  const ranked = (plan.data?.funds ?? []).filter((f): f is { firmId: string; rank?: number } => typeof f?.firmId === "string" && f.firmId !== "");
-  const planned = ranked.length
-    ? ranked.map((f, i) => ({ firmId: f.firmId, rank: Number.isFinite(Number(f.rank)) ? Number(f.rank) : i + 1 }))
-    : (plan.data?.fund_ids ?? []).map((firmId, i) => ({ firmId: String(firmId), rank: i + 1 }));
+  // The planned funds are `fund_ids` (the funds chosen for sending). `funds` describes the whole roster
+  // with its ranks, so it only supplies the order, never the membership.
+  const rankOf = new Map((plan.data?.funds ?? []).filter((f) => typeof f?.firmId === "string").map((f, i) => [String(f.firmId), Number.isFinite(Number(f.rank)) ? Number(f.rank) : i + 1]));
+  const planned = (plan.data?.fund_ids ?? [])
+    .map((firmId, i) => ({ firmId: String(firmId), rank: rankOf.get(String(firmId)) ?? 100000 + i }))
+    .sort((a, b) => a.rank - b.rank);
   const seen = new Set<string>();
   return {
     ok: true,
@@ -737,7 +738,11 @@ export async function buildRun(supabase: ServiceClient, runId: string, actor: st
   const passRate = atBuilt.length ? atBuilt.filter(([id]) => onListIds.has(id)).length / atBuilt.length : null;
   const fallbackRate = result.counts.megaList ? Math.min(1, (result.counts.viaDeal ?? 0) / result.counts.megaList) : 0;
   // Funds on the list only as lookalikes, with their best similarity: a higher setting drops the ones below it.
-  const lookalikeOnly = result.list.filter((x) => !x.clientNamed && x.ways.length > 0 && x.ways.every((w) => w.how === "sibling")).map((x) => Math.max(...x.ways.map((w) => w.similarity ?? 0)));
+  // One that is also on the current plan, or fits the profile, would stay on the list another way, so it is not counted.
+  const staysAnyway = new Set([...carried.map((f) => f.firmId), ...profileFunds]);
+  const lookalikeOnly = result.list
+    .filter((x) => !x.clientNamed && !staysAnyway.has(x.firmId) && x.ways.length > 0 && x.ways.every((w) => w.how === "sibling"))
+    .map((x) => Math.max(...x.ways.map((w) => w.similarity ?? 0)));
   const ladder: BuildSummary["ladder"] = Array.from(new Set([...ladderCuts, settings.lookalikeCut]))
     .sort((a, b) => b - a)
     .map((cut) => ({
