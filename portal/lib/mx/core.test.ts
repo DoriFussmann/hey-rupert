@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { assignContacts, build, conflictsOf, filterFund, megaList, type BuildInput, type Comparable, type DealRound, type Fund, type Resolvers } from "./core.ts";
-import { buildPlan, softLaunchOrder, weekdays } from "./plan.ts";
+import { ALREADY_EMAILED, CARRIED_OVER, assignContacts, build, conflictsOf, filterFund, megaList, profileMatch, type BuildInput, type Comparable, type DealRound, type Fund, type Resolvers } from "./core.ts";
+import { buildPlan, monthOfSendingDay, planSize, sizeForFunds, softLaunchOrder, weekdays } from "./plan.ts";
+import { cutForMonths, estimateAtCut, ladderRows, type BuildSummary } from "./planner.ts";
 import { SCORING } from "./scoring.ts";
 
 const client = { sector: "Fintech", vertical: "Payments", stage: "Seed", markets: ["United States"], financing: "equity" as const, roundSizeGbp: null, needsLead: null, startup: true };
@@ -57,16 +58,25 @@ function input(extra: Partial<BuildInput> = {}): BuildInput {
     ["A", fund("A", { geography: ["Europe"] })],
     ["SIB", fund("SIB")],
     ["CO", fund("CO")],
+    ["ONCE", fund("ONCE")],
     ["NAMED", fund("NAMED", { stages: ["Series B"] })],
   ]);
   return {
     client,
     comparables: comps,
     rounds,
-    coRounds: [{ roundId: "R9", companyId: "C9", roundType: "Seed", date: "2025-01-01", investors: [
-      { firmId: "FOL", name: "Follower", lead: false, boardSeat: false },
-      { firmId: "CO", name: "Co", lead: false, boardSeat: false },
-    ] }],
+    // CO shared two other rounds with FOL (a co-investor needs two); ONCE shared one.
+    coRounds: [
+      { roundId: "R9", companyId: "C9", roundType: "Seed", date: "2025-01-01", investors: [
+        { firmId: "FOL", name: "Follower", lead: false, boardSeat: false },
+        { firmId: "CO", name: "Co", lead: false, boardSeat: false },
+        { firmId: "ONCE", name: "Once", lead: false, boardSeat: false },
+      ] },
+      { roundId: "R10", companyId: "C10", roundType: "Seed", date: "2025-03-01", investors: [
+        { firmId: "FOL", name: "Follower", lead: false, boardSeat: false },
+        { firmId: "CO", name: "Co", lead: false, boardSeat: false },
+      ] },
+    ],
     funds,
     clientNamed: ["NAMED"],
     broughtBack: new Set(),
@@ -112,7 +122,8 @@ test("build: removed, filtered, siblings of a conflicted fund, co-investors, cli
   const ids = r.list.map((x) => x.firmId);
   assert.equal(ids[0], "NAMED"); // client-named section first, even though its stage doesn't fit
   assert.ok(ids.includes("SIB")); // sibling of a removed fund
-  assert.ok(ids.includes("CO")); // co-invested with FOL
+  assert.ok(ids.includes("CO")); // co-invested with FOL twice
+  assert.ok(!ids.includes("ONCE")); // one shared round is not enough
   const fol = r.list.find((x) => x.firmId === "FOL")!;
   assert.ok(fol.reasons.some((s) => s.startsWith("Follower of DirectCo")));
   assert.equal(r.list.find((x) => x.firmId !== "NAMED")!.shown, 100);
@@ -156,11 +167,207 @@ test("plan: 15 a day for 10 sending days then 30, follow-ups first, Soft Launch 
   assert.deepEqual(softLaunchOrder([{ firmId: "a", contactId: "x", wave: 1, rank: 1 }, { firmId: "b", contactId: "x", wave: 2, rank: 2 }]).map((f) => f.firmId), ["b", "a"]);
 });
 
-test("plan: a fund without a contact is left out", () => {
-  const plan = buildPlan([{ firmId: "A", contactId: null, wave: 1, rank: 1 }, { firmId: "B", contactId: "P", wave: 2, rank: 2 }], { start: "2027-01-04", ...{ softLaunchDays: 10, softLaunchCap: 15, fullCap: 30, followUpDays: 7 }, isSendingDay: weekdays });
-  assert.deepEqual(plan.leftOut, ["A"]);
-  assert.equal(plan.emails.length, 2);
-  assert.equal(plan.emails[1].day, "2027-01-11");
+const planOn = { start: "2027-01-04", softLaunchDays: 10, softLaunchCap: 15, fullCap: 30, followUpDays: 7, isSendingDay: weekdays };
+
+test("plan: a fund without a contact is planned (one is found before its day); contactsOnly leaves it out", () => {
+  const two = [{ firmId: "A", contactId: null, wave: 1 as const, rank: 1 }, { firmId: "B", contactId: "P", wave: 2 as const, rank: 2 }];
+  const plan = buildPlan(two, planOn);
+  assert.deepEqual(plan.toFind, ["A"]);
+  assert.equal(plan.emails.length, 4);
+  const only = buildPlan(two, planOn, { contactsOnly: true });
+  assert.deepEqual(only.toFind, []);
+  assert.equal(only.emails.length, 2);
+  assert.equal(only.emails[1].day, "2027-01-11");
+});
+
+test("plan size: sending days, weeks of 5 days, months of 4.3 weeks; months are months of service", () => {
+  // 150 emails fill the 10 Soft Launch days exactly: 75 funds, first emails and follow-ups.
+  const funds = Array.from({ length: 400 }, (_, i) => ({ firmId: `F${i}`, contactId: i % 3 ? `P${i}` : null, wave: (i < 300 ? 3 : 4) as 3 | 4, rank: i + 1 }));
+  const plan = buildPlan(funds, planOn);
+  const size = planSize(plan);
+  assert.equal(size.funds, 400);
+  assert.equal(size.emails, 800);
+  // 150 emails in the first 10 days, 650 at 30 a day = 22 more days at least.
+  assert.ok(size.sendingDays >= 32 && size.sendingDays <= 37, String(size.sendingDays)); // the last follow-ups go a week after the last first emails
+  assert.equal(size.weeks, Math.round((size.sendingDays / 5) * 10) / 10);
+  assert.equal(size.months, Math.round((size.sendingDays / 5 / 4.3) * 10) / 10);
+  assert.equal(size.lastDay, plan.emails[plan.emails.length - 1].day);
+  assert.deepEqual(sizeForFunds(400, planOn.start), size);
+  assert.deepEqual(sizeForFunds(0, planOn.start), { funds: 0, emails: 0, sendingDays: 0, weeks: 0, months: 0, lastDay: null });
+  // Month 1 is the first 21.5 sending days, whatever the calendar says.
+  assert.equal(monthOfSendingDay(1), 1);
+  assert.equal(monthOfSendingDay(22), 1);
+  assert.equal(monthOfSendingDay(23), 2);
+  assert.equal(monthOfSendingDay(44), 3);
+  assert.deepEqual(plan.months.map((m) => m.month), [1, 2]);
+  assert.equal(plan.months[0].from, "2027-01-04");
+  assert.equal(plan.months.reduce((sum, m) => sum + m.funds.wave4, 0), 100);
+});
+
+test("lookalikes come in by score, never by count; live lists replace the stored ones", () => {
+  // Twelve lookalikes of FOL at 0.5 or more, three below.
+  const many = Array.from({ length: 15 }, (_, i) => ({ firmId: `L${i}`, score: i < 4 ? 0.8 : i < 12 ? 0.5 : 0.45 }));
+  const base = input({ clientNamed: [] });
+  for (const s of many) base.funds.set(s.firmId, fund(s.firmId));
+  base.funds.set("FOL", fund("FOL", { siblings: many }));
+  const onList = (r: ReturnType<typeof build>) => r.list.filter((x) => x.firmId.startsWith("L")).map((x) => x.firmId);
+  assert.equal(onList(build(base)).length, 12); // default cut 0.5: more than any old cap of 5
+  assert.equal(onList(build({ ...base, lookalikeCut: 0.8 })).length, 4);
+  assert.equal(onList(build({ ...base, lookalikeCut: 0.4 })).length, 15);
+  // A live list for the source is used in place of its stored siblings.
+  const live = build({ ...base, lookalikes: new Map([["FOL", [{ firmId: "L14", score: 0.9 }]]]) });
+  assert.deepEqual(onList(live), ["L14"]);
+  // A lookalike that fails a filter stays out, whatever its score.
+  base.funds.set("L0", fund("L0", { geography: ["Europe"] }));
+  assert.ok(!onList(build(base)).includes("L0"));
+  assert.equal(build(base).counts.viaLookalike, 12); // 11 from FOL + SIB from LEAD
+});
+
+test("profile matches: stated stage, sector and geography all fit; always Wave 4, after everything else", () => {
+  assert.ok(profileMatch(fund("X"), client, resolvers));
+  assert.equal(profileMatch(fund("X", { stages: [] }), client, resolvers), null); // unknown stage is not a match
+  assert.equal(profileMatch(fund("X", { sectors: [], verticals: [] }), client, resolvers), null);
+  assert.equal(profileMatch(fund("X", { geography: [] }), client, resolvers), null); // blank geography is not positive evidence
+  assert.equal(profileMatch(fund("X", { geography: ["Europe"] }), client, resolvers), null);
+  assert.ok(profileMatch(fund("X"), client, resolvers)!.score > profileMatch(fund("X", { verticals: ["Lending"] }), client, resolvers)!.score); // vertical beats sector only
+
+  const base = input({ clientNamed: [], profileFunds: ["PM1", "PM2", "PMX", "SIB"] });
+  base.funds.set("PM1", fund("PM1", { verticals: ["Lending"] }));
+  base.funds.set("PM2", fund("PM2"));
+  base.funds.set("PMX", fund("PMX", { stages: ["Series B"] }));
+  const r = build(base);
+  const ids = r.list.map((x) => x.firmId);
+  assert.deepEqual(ids.slice(-2), ["PM2", "PM1"]); // last, the vertical fit first
+  assert.ok(!ids.includes("PMX"));
+  assert.deepEqual(r.list.filter((x) => x.wave === 4).map((x) => x.firmId), ["PM2", "PM1"]);
+  // A fund already on the list another way is not a profile match, and keeps its wave.
+  const sib = r.list.find((x) => x.firmId === "SIB")!;
+  assert.ok(sib.wave !== 4 && !sib.ways.some((w) => w.how === "profile"));
+  assert.equal(r.counts.viaProfile, 2);
+  assert.equal(r.counts.wave4, 2);
+  assert.equal(r.counts.onList, r.counts.viaDeal + r.counts.viaLookalike + r.counts.viaCoinvestor + r.counts.viaMandate + r.counts.viaProfile + r.counts.viaNamedOnly);
+  assert.ok(r.list.find((x) => x.firmId === "PM2")!.reasons[0].startsWith("Profile match: invests at Seed in Payments"));
+  // Without the pre-selection there is no Wave 4.
+  assert.equal(build(input()).counts.wave4, 0);
+  // Excluded funds are not profile matches.
+  assert.ok(!build({ ...base, exclusions: { firmIds: new Map([["PM2", "Existing investor"]]), blockedDomains: new Set() } }).list.some((x) => x.firmId === "PM2"));
+});
+
+test("planner: other settings are sized against the built list; a target in months picks the tightest setting that reaches it", () => {
+  const at = { builtCut: 0.5, onList: 300, extra: 0, dropped: 0, passRate: 0.5 as number | null, fallbackRate: 0.8 };
+  assert.equal(estimateAtCut({ ...at, cut: 0.5 }), 300); // the built setting is the list itself
+  // Lower: only lookalikes not on the list already are added (one there as a profile match just changes its reason), at the share that passed.
+  assert.equal(estimateAtCut({ ...at, cut: 0.4, extra: 700 }), 650);
+  assert.equal(estimateAtCut({ ...at, cut: 0.4, extra: 0 }), 300); // every extra lookalike was on the list already: nothing is added
+  // The built setting had no lookalikes at all: the share of direct funds that passed stands in, so lower settings still grow.
+  assert.equal(estimateAtCut({ ...at, cut: 0.4, extra: 700, passRate: null }), 860);
+  // Higher: funds on the list only as lookalikes below the setting drop out.
+  assert.equal(estimateAtCut({ ...at, cut: 0.7, dropped: 90 }), 210);
+  assert.equal(estimateAtCut({ ...at, cut: 0.7, dropped: 999 }), 0);
+
+  const size = (funds: number) => sizeForFunds(funds, "2027-01-04");
+  const summary: BuildSummary = {
+    settings: { lookalikeCut: 0.5, profile: true, legacy: true },
+    counts: { onList: 300, viaLookalike: 100 },
+    size: { all: size(300), contactsOnly: size(200) },
+    noContact: 100,
+    ladder: [{ cut: 0.7, funds: 20, estimate: 210 }, { cut: 0.6, funds: 80, estimate: 240 }, { cut: 0.5, funds: 200, estimate: 300 }, { cut: 0.4, funds: 900, estimate: 650 }],
+    legacy: null,
+    start: "2027-01-04",
+    at: "2026-12-30T00:00:00Z",
+  };
+  const rows = ladderRows(summary);
+  assert.deepEqual(rows.map((r) => r.cut), [0.7, 0.6, 0.5, 0.4]);
+  assert.deepEqual(rows.map((r) => r.funds), [210, 240, 300, 650]);
+  assert.deepEqual(rows.map((r) => r.lookalikes), [20, 80, 200, 900]);
+  assert.deepEqual(rows.map((r) => r.built), [false, false, true, false]);
+  assert.deepEqual(rows[2].size, summary.size.all);
+  assert.deepEqual(rows[3].size, size(650));
+  assert.equal(cutForMonths(rows, rows[2].size.months)!.cut, 0.5);
+  assert.equal(cutForMonths(rows, rows[2].size.months + 0.1)!.cut, 0.4);
+  assert.equal(cutForMonths(rows, 0.1)!.cut, 0.7);
+  assert.equal(cutForMonths(rows, 99), null);
+  assert.equal(cutForMonths(rows, 0), null);
+});
+
+test("plan: Wave 4 is never sent ahead of Wave 1, even on a short list", () => {
+  // 20 ranked funds (4 in Wave 1) and 300 profile matches: the Soft Launch has room for 75 first emails.
+  const funds = [
+    ...Array.from({ length: 20 }, (_, i) => ({ firmId: `R${i}`, contactId: "x", wave: (i < 4 ? 1 : i < 10 ? 2 : 3) as 1 | 2 | 3, rank: i + 1 })),
+    ...Array.from({ length: 300 }, (_, i) => ({ firmId: `P${i}`, contactId: "x", wave: 4 as const, rank: 21 + i })),
+  ];
+  assert.deepEqual(softLaunchOrder(funds).slice(0, 21).map((f) => f.wave), [...Array(6).fill(2), ...Array(10).fill(3), ...Array(4).fill(1), 4]);
+  const firsts = buildPlan(funds, planOn).emails.filter((e) => e.kind === "first");
+  const firstWave4 = firsts.findIndex((e) => e.wave === 4);
+  assert.equal(firstWave4, 20);
+  assert.ok(firsts.slice(0, firstWave4).every((e) => e.wave !== 4));
+  assert.equal(firsts.length, 320);
+});
+
+test("inactive or merged funds are never on a list; a fund the client named is not a profile match", () => {
+  const base = input({ profileFunds: ["NAMED", "PM", "DEAD"] });
+  base.funds.set("PM", fund("PM"));
+  base.funds.set("DEAD", fund("DEAD", { inactive: true }));
+  base.funds.set("FOL", fund("FOL", { inactive: true })); // a direct investor, marked inactive since
+  base.funds.set("NAMED", fund("NAMED")); // named by the client and fits the profile
+  const r = build(base);
+  const ids = r.list.map((x) => x.firmId);
+  assert.ok(!ids.includes("DEAD") && !ids.includes("FOL"));
+  assert.equal(r.filteredOut.find((x) => x.firmId === "FOL")!.excludedBy, "Inactive or merged fund");
+  assert.equal(profileMatch(fund("X", { inactive: true }), client, resolvers), null);
+  const named = r.list.find((x) => x.firmId === "NAMED")!;
+  assert.equal(named.wave, 1);
+  assert.ok(!named.ways.some((w) => w.how === "profile"));
+  assert.equal(r.counts.viaNamedOnly, 1);
+  assert.equal(r.counts.viaProfile, 1);
+});
+
+test("the live campaign: an emailed fund is kept off the list but stays a source; funds on the current plan are carried over", () => {
+  // FOL was emailed already. Its co-investor CO must still be found through it.
+  const emailed = build(input({ clientNamed: [], contacted: new Set(["FOL"]) }));
+  assert.ok(!emailed.list.some((x) => x.firmId === "FOL"));
+  assert.deepEqual(emailed.alreadyContacted.map((x) => x.firmId), ["FOL"]);
+  assert.equal(emailed.alreadyContacted[0].excludedBy, ALREADY_EMAILED);
+  assert.ok(emailed.list.some((x) => x.firmId === "CO"));
+  assert.equal(emailed.counts.alreadyContacted, 1);
+  // A fund the client named is not emailed twice either; one that fails a filter is reported as filtered, not as emailed.
+  assert.deepEqual(build(input({ contacted: new Set(["NAMED", "A"]) })).alreadyContacted.map((x) => x.firmId), ["NAMED"]);
+
+  // The current plan, in its own order: OLD2, CO (the engine finds it too), OLD1, OLDX (wrong stage), LEAD (conflict), GONE (emailed), PM.
+  const base = input({
+    clientNamed: [],
+    contacted: new Set(["GONE"]),
+    carried: [{ firmId: "OLD2", rank: 1 }, { firmId: "CO", rank: 2 }, { firmId: "OLD1", rank: 3 }, { firmId: "OLDX", rank: 4 }, { firmId: "LEAD", rank: 5 }, { firmId: "GONE", rank: 6 }, { firmId: "PM", rank: 7 }, { firmId: "NOTINDB", rank: 8 }],
+    profileFunds: ["PM", "PM2"],
+  });
+  for (const id of ["OLD1", "OLD2", "GONE", "PM", "PM2"]) base.funds.set(id, fund(id));
+  base.funds.set("OLDX", fund("OLDX", { stages: ["Series C"], geography: ["Europe"] }));
+  const r = build(base);
+  const ids = r.list.map((x) => x.firmId);
+  // Carried-only funds follow the ranked funds in the old plan's order, ahead of the profile matches; the old plan's
+  // choice stands where this engine's stage and geography filters would say no.
+  assert.deepEqual(ids.slice(-5), ["OLD2", "OLD1", "OLDX", "PM", "PM2"]);
+  assert.deepEqual(r.list.filter((x) => ["OLD2", "OLD1", "OLDX", "PM"].includes(x.firmId)).map((x) => x.wave), [3, 3, 3, 3]);
+  assert.equal(r.list.find((x) => x.firmId === "PM2")!.wave, 4);
+  // One the engine found too keeps its own rank and reason, and is marked.
+  const co = r.list.find((x) => x.firmId === "CO")!;
+  assert.ok(co.carried && co.ways.some((w) => w.how === "coinvestor") && !co.ways.some((w) => w.how === "legacy"));
+  assert.ok(co.rank < r.list.find((x) => x.firmId === "OLD2")!.rank);
+  assert.ok(co.reasons.includes(CARRIED_OVER));
+  // A conflict with a direct competitor still removes a carried fund; an emailed one is not carried; one missing from the database is skipped.
+  assert.ok(r.removedConflicts.some((x) => x.firmId === "LEAD"));
+  assert.ok(!ids.includes("GONE") && !ids.includes("NOTINDB"));
+  // A carried-only fund is not a source: nothing is found through OLD1 or OLD2.
+  assert.ok(r.list.every((x) => !x.ways.some((w) => w.sourceFirmId === "OLD1" || w.sourceFirmId === "OLD2")));
+  assert.equal(r.counts.viaLegacy, 4);
+  assert.equal(r.counts.carried, 5);
+  assert.equal(r.counts.wave4, 1);
+  assert.deepEqual(r.list.map((x) => x.rank), r.list.map((_, i) => i + 1));
+  assert.equal(r.counts.onList, r.counts.viaDeal + r.counts.viaLookalike + r.counts.viaCoinvestor + r.counts.viaMandate + r.counts.viaLegacy + r.counts.viaProfile + r.counts.viaNamedOnly);
+  // An exclusion still keeps a carried fund out.
+  assert.ok(!build({ ...base, exclusions: { firmIds: new Map([["OLD1", "Existing investor"]]), blockedDomains: new Set() } }).list.some((x) => x.firmId === "OLD1"));
+  // With no carry-over the old plan's funds are not added.
+  assert.equal(build({ ...base, carried: [] }).counts.viaLegacy, 0);
 });
 
 test("shown scores never pass 100, the client-named section included", () => {

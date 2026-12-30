@@ -144,6 +144,7 @@ export function toFund(row: BulkFirm): Fund {
     mandates: /^inactive$/i.test((f.activity_status ?? "").trim()) || /^Merged into /.test(f.status_note ?? "") ? [] : readMandates(f.mandate).labels,
     mandateStrength: readStrength(f.mandate_strength),
     mandateSectors: splitList(f.mandate_sectors),
+    inactive: /^inactive$/i.test((f.activity_status ?? "").trim()) || /^Merged into /.test(f.status_note ?? ""),
   };
 }
 

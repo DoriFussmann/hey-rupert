@@ -187,33 +187,56 @@ export function fmt(value: number): string {
   return String(Number(Math.min(1, Math.max(0, value)).toFixed(3)));
 }
 
-/** The firm's top lookalikes (at most TOP, score above MIN_SCORE). */
-export function lookalikesOf(model: SimModel, firmId: string, computedOn: string): SimRow[] {
-  const a = model.index.get(firmId);
-  if (a === undefined || !model.firms[a].active) return [];
+type Scored = { b: number; score: number; t: number; nw: number; p: number };
+
+/** Every active firm's score against `a`, above `floor` (exclusive), strongest first. No count limit. */
+function scoresOf(model: SimModel, a: number, floor: number): Scored[] {
   const size = model.firms.length;
   const thematic = dots(model.thematic[a], model.thematicPostings, size);
   const network = dots(model.network[a], model.networkPostings, size);
-  const scored: { b: number; score: number; t: number; nw: number; p: number }[] = [];
+  const scored: Scored[] = [];
   for (let b = 0; b < size; b += 1) {
     if (b === a || !model.firms[b].active) continue;
     const p = cosineSets(model.profile[a], model.profile[b]);
     const t = thematic[b];
     const nw = network[b];
     const score = WEIGHTS.thematic * t + WEIGHTS.network * nw + WEIGHTS.profile * p;
-    if (score > MIN_SCORE) scored.push({ b, score, t, nw, p });
+    if (score > floor) scored.push({ b, score, t, nw, p });
   }
   scored.sort((x, y) => y.score - x.score || model.firms[x.b].name.localeCompare(model.firms[y.b].name));
+  return scored;
+}
+
+/** The firm's top lookalikes (at most TOP, score above MIN_SCORE): what the Firm Similarity tab stores. */
+export function lookalikesOf(model: SimModel, firmId: string, computedOn: string): SimRow[] {
+  const a = model.index.get(firmId);
+  if (a === undefined || !model.firms[a].active) return [];
   const firm = model.firms[a];
-  return scored.slice(0, TOP).map((entry) => ({
-    firm_id_a: firm.id,
-    firm_a: firm.name,
-    firm_id_b: model.firms[entry.b].id,
-    firm_b: model.firms[entry.b].name,
-    score: fmt(entry.score),
-    thematic: fmt(entry.t),
-    network: fmt(entry.nw),
-    profile: fmt(entry.p),
-    computed_on: computedOn,
-  }));
+  return scoresOf(model, a, MIN_SCORE)
+    .slice(0, TOP)
+    .map((entry) => ({
+      firm_id_a: firm.id,
+      firm_a: firm.name,
+      firm_id_b: model.firms[entry.b].id,
+      firm_b: model.firms[entry.b].name,
+      score: fmt(entry.score),
+      thematic: fmt(entry.t),
+      network: fmt(entry.nw),
+      profile: fmt(entry.p),
+      computed_on: computedOn,
+    }));
+}
+
+/**
+ * Every lookalike of the firm at or above `minScore`, with no count limit
+ * (the matching engine, CEO 2026-12-30: a count cap cuts busy verticals short).
+ * Scores are rounded as the tab stores them, so a cut at 0.5 means the same
+ * here and there.
+ */
+export function lookalikesAbove(model: SimModel, firmId: string, minScore: number): { firmId: string; score: number }[] {
+  const a = model.index.get(firmId);
+  if (a === undefined || !model.firms[a].active) return [];
+  return scoresOf(model, a, Math.max(0, minScore - 0.001))
+    .map((entry) => ({ firmId: model.firms[entry.b].id, score: Number(fmt(entry.score)) }))
+    .filter((entry) => entry.score >= minScore);
 }

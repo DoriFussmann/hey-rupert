@@ -58,7 +58,7 @@ create table if not exists public.mx_comparables (
 );
 
 -- One row per run and fund (steps 4 to 8).
--- found: [{ how: 'deal'|'sibling'|'coinvestor'|'client_named'|'mandate', source_firm_ids[], round_ids[], score }]
+-- found: [{ how: 'deal'|'sibling'|'coinvestor'|'client_named'|'mandate'|'profile', source_firm_ids[], round_ids[], score }]
 -- parts: the score's parts (evidence per round, multipliers) so the score can be explained and re-run.
 -- filters: { geography, stage, sector, financing, fund_of_funds, cheque: 'pass'|'fail'|'unknown' }
 -- conflict: { kind: 'removed'|'follower', reason, competitor, company_id, round_id, role: 'lead'|'board', date }
@@ -77,7 +77,7 @@ create table if not exists public.mx_candidates (
   score numeric,
   shown_score smallint,
   rank integer,
-  wave smallint check (wave between 1 and 3),
+  wave smallint check (wave between 1 and 4),
   contact_id text,
   contact_status text check (contact_status in ('chosen', 'no_contact', 'pending')),
   reasons text[] not null default '{}',
@@ -94,7 +94,7 @@ create table if not exists public.mx_plan (
   kind text not null check (kind in ('first', 'follow_up')),
   planned_on date not null,
   month smallint not null,
-  wave smallint not null check (wave between 1 and 3),
+  wave smallint not null check (wave between 1 and 4),
   primary key (run_id, firm_id, kind)
 );
 create index if not exists mx_plan_day on public.mx_plan (run_id, planned_on);

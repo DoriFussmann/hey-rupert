@@ -5,10 +5,13 @@ import { demoClients } from "@/lib/demo-server";
 import { requireAdmin } from "@/lib/auth";
 import { isServiceRoleConfigured } from "@/lib/env";
 import { createServiceClient } from "@/lib/supabase/admin";
-import { engineFor, latestRun, type RunRow } from "@/lib/mx/server";
+import { buildSettings, engineFor, latestRun, type RunRow } from "@/lib/mx/server";
+import { SCORING } from "@/lib/mx/scoring";
+import { ALREADY_EMAILED } from "@/lib/mx/core";
+import { Planner } from "./planner";
 import { missingRequired } from "@/lib/mx/profile";
 import { flow, type FlowStep } from "@/lib/mx/flow";
-import { BuildButton, ChoiceButton, ComparablesJson, EngineControls, FindComparables, ProfileJson, RunClientPicker, SourcesControls, StartRunButton } from "./controls";
+import { ChoiceButton, ComparablesJson, EngineControls, FindComparables, ProfileJson, RunClientPicker, SourcesControls, StartRunButton } from "./controls";
 import { techeuState } from "@/lib/mx/sources/techeu-server";
 import { loadTaxonomy } from "@/lib/taxonomy/server";
 import { sectorLists } from "@/lib/fdb/matching";
@@ -138,7 +141,7 @@ export default async function NewEnginePage({ searchParams }: { searchParams: Pa
   }
 
   const candidates: CandidateRow[] = [];
-  let months: { month: number; first: number; follow: number; w1: number; w2: number; w3: number }[] = [];
+  let months: { month: number; from: string; to: string; first: number; follow: number; w1: number; w2: number; w3: number; w4: number }[] = [];
   const names = new Map<string, string>();
   const contacts = new Map<string, string>();
   let comparableIds: string[] = [];
@@ -164,19 +167,22 @@ export default async function NewEnginePage({ searchParams }: { searchParams: Pa
         if (name) contacts.set(p.contact_id, p.title ? `${name}, ${p.title}` : name);
       }
     }
-    const plan: { month: number; kind: string; wave: number }[] = [];
+    const plan: { month: number; kind: string; wave: number; planned_on: string }[] = [];
     for (let from = 0; ; from += 1000) {
-      const { data } = await supabase.from("mx_plan").select("month, kind, wave").eq("run_id", run.id).order("firm_id").order("kind").range(from, from + 999);
+      const { data } = await supabase.from("mx_plan").select("month, kind, wave, planned_on").eq("run_id", run.id).order("firm_id").order("kind").range(from, from + 999);
       plan.push(...((data ?? []) as typeof plan));
       if (!data || data.length < 1000) break;
     }
-    const byMonth = new Map<number, { month: number; first: number; follow: number; w1: number; w2: number; w3: number }>();
+    const byMonth = new Map<number, (typeof months)[number]>();
     for (const p of plan) {
-      const m = byMonth.get(p.month) ?? { month: p.month, first: 0, follow: 0, w1: 0, w2: 0, w3: 0 };
+      const m = byMonth.get(p.month) ?? { month: p.month, from: p.planned_on, to: p.planned_on, first: 0, follow: 0, w1: 0, w2: 0, w3: 0, w4: 0 };
+      if (p.planned_on < m.from) m.from = p.planned_on;
+      if (p.planned_on > m.to) m.to = p.planned_on;
       if (p.kind === "first") {
         m.first += 1;
         if (p.wave === 1) m.w1 += 1;
         else if (p.wave === 2) m.w2 += 1;
+        else if (p.wave === 4) m.w4 += 1;
         else m.w3 += 1;
       } else m.follow += 1;
       byMonth.set(p.month, m);
@@ -199,7 +205,9 @@ export default async function NewEnginePage({ searchParams }: { searchParams: Pa
   const onList = candidates.filter((c) => c.rank);
   // Removed for a conflict = passed the filters and exclusions (bring back would put it on the list).
   const removed = candidates.filter((c) => !c.rank && c.conflict?.kind === "removed" && !c.excluded_by && !c.brought_back && !c.removed_by_client);
-  const filtered = candidates.filter((c) => !c.rank && !c.removed_by_client && !removed.includes(c));
+  // Would be on the list, but the client's live campaign has emailed or queued them already.
+  const emailed = candidates.filter((c) => !c.rank && !c.removed_by_client && c.excluded_by === ALREADY_EMAILED);
+  const filtered = candidates.filter((c) => !c.rank && !c.removed_by_client && !removed.includes(c) && !emailed.includes(c));
   const byClient = candidates.filter((c) => c.removed_by_client);
 
   const s1 = run?.steps["1"];
@@ -217,10 +225,13 @@ export default async function NewEnginePage({ searchParams }: { searchParams: Pa
   const p = run?.profile;
   const tierCounts = [1, 2, 3, 4].map((t) => comps.filter((c) => c.tier === t).length);
   const noContact = onList.filter((c) => c.contact_status === "no_contact").length;
+  // The numbers of the saved build (absent for a list built before the planner).
+  const savedSummary = run && candidates.length > 0 ? (run.steps["4"]?.summary ?? null) : null;
+  const shortDay = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", month: "short", day: "numeric" });
   const flagText = (c: CandidateRow) =>
     [
       c.conflict?.kind === "follower" ? "invested in a competitor (not as lead)" : c.conflict?.kind === "removed" ? "led / board at a competitor" : null,
-      ...c.flags.map((x) => (x === "mandate_mismatch" ? "mandate: check" : x.startsWith("unknown_") ? `${x.slice(8)} unknown` : x)),
+      ...c.flags.map((x) => (x === "mandate_mismatch" ? "mandate: check" : x === "carried_over" ? "from the current plan" : x.startsWith("unknown_") ? `${x.slice(8)} unknown` : x)),
     ]
       .filter(Boolean)
       .join(", ");
@@ -402,18 +413,56 @@ export default async function NewEnginePage({ searchParams }: { searchParams: Pa
 
           {/* Step 4 */}
           <StepCard step={step(4)}>
-            <BuildButton runId={run.id} built={candidates.length > 0} />
+            <Planner
+              runId={run.id}
+              built={candidates.length > 0}
+              saved={savedSummary}
+              defaults={buildSettings(run)}
+              range={{ min: SCORING.lookalikeRange.min, max: SCORING.lookalikeRange.max }}
+            />
             {candidates.length > 0 && (
               <>
+                {!savedSummary && (
+                  <p className="mt-md text-body-sm text-warning" role="status">
+                    This list was built before the planner, under the old rules (five lookalikes and five co-investors a fund, no profile matches). Press Rebuild the List to size it with the new ones. Removing or bringing back a fund also rebuilds it with the new rules.
+                  </p>
+                )}
+                {onList.length === 0 && (
+                  <p className="mt-sm text-body-sm text-error">
+                    No fund made the list. Usual causes: the comparables have no rounds with investors in the Funds Database, or the stage, market or round-size filters removed them all. See what was left out below, then widen the profile or the comparables.
+                  </p>
+                )}
+
+                {months.length > 0 && (
+                  <>
+                    <h3 className="mt-lg text-body font-medium text-heading">Month by Month</h3>
+                    <div className="overflow-x-auto">
+                      <table className="mt-sm w-full">
+                        <thead><tr><th className={th}>Month</th><th className={th}>Dates</th><th className={th}>First Emails</th><th className={th}>Follow-Ups</th><th className={th}>Wave 1</th><th className={th}>Wave 2</th><th className={th}>Wave 3</th><th className={th}>Wave 4</th></tr></thead>
+                        <tbody>
+                          {months.map((m) => (
+                            <tr key={m.month} className="border-t border-border">
+                              <td className={td}>Month {m.month}</td><td className={td}>{shortDay(m.from)} to {shortDay(m.to)}</td><td className={td}>{m.first}</td><td className={td}>{m.follow}</td><td className={td}>{m.w1}</td><td className={td}>{m.w2}</td><td className={td}>{m.w3}</td><td className={td}>{m.w4}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    <p className="mt-xs max-w-prose text-body-sm text-muted">
+                      A month here is a month of the service (4.3 weeks of sending days), counted from the first email, not a calendar month. The wave columns count first emails. A plan only: nothing is scheduled, and the list is not handed to copywriting or outreach yet.
+                    </p>
+                  </>
+                )}
+
                 <div className="mt-lg grid gap-sm sm:grid-cols-3 lg:grid-cols-6">
                   {(
                     [
                       ["On the list", onList.length],
                       ["Wave 1", onList.filter((c) => c.wave === 1).length],
                       ["Wave 2", onList.filter((c) => c.wave === 2).length],
-                      ["Wave 3", onList.filter((c) => c.wave !== 1 && c.wave !== 2).length],
-                      ["No contact yet", noContact],
-                      ["Left out", removed.length + filtered.length + byClient.length],
+                      ["Wave 3", onList.filter((c) => c.wave === 3).length],
+                      ["Wave 4", onList.filter((c) => c.wave === 4).length],
+                      ["Left out", removed.length + filtered.length + byClient.length + emailed.length],
                     ] as [string, number][]
                   ).map(([label, n]) => (
                     <div key={label} className="rounded-md border border-border p-sm">
@@ -423,17 +472,12 @@ export default async function NewEnginePage({ searchParams }: { searchParams: Pa
                   ))}
                 </div>
                 <p className="mt-sm max-w-prose text-body-sm text-secondary">
-                  Wave 1 is the strongest fifth of the list (plus any fund the client named), Wave 2 the next 30%, Wave 3 the rest. This is where the new engine stops for now: the list is not handed to copywriting or outreach, and the client can&apos;t see it.
+                  Wave 1 is the strongest fifth of the funds found through comparables (plus any fund the client named), Wave 2 the next 30%, Wave 3 the rest. Wave 4 is the profile matches, always sent last. {noContact} of the funds on the list have no contact yet: they stay in the plan, and a contact is found before their sending day.
                 </p>
-                {onList.length === 0 && (
-                  <p className="mt-sm text-body-sm text-error">
-                    No fund made the list. Usual causes: the comparables have no rounds with investors in the Funds Database, or the stage, market or round-size filters removed them all. See what was left out below, then widen the profile or the comparables.
-                  </p>
-                )}
 
                 {onList.length > 0 && (
-                  <>
-                    <h3 className="mt-lg text-body font-medium text-heading">The List</h3>
+                  <details className="mt-lg">
+                    <summary className={fold}>The list ({onList.length} funds)</summary>
                     <div className="overflow-x-auto">
                       <table className="mt-sm w-full">
                         <thead><tr><th className={th}>#</th><th className={th}>Fund</th><th className={th}>Score</th><th className={th}>Wave</th><th className={th}>Why It&apos;s Here</th><th className={th}>Check</th><th className={th}>Contact</th><th className={th} /></tr></thead>
@@ -447,10 +491,10 @@ export default async function NewEnginePage({ searchParams }: { searchParams: Pa
                                 {c.brought_back && <span className="ml-xs text-body-sm text-muted">brought back</span>}
                               </td>
                               <td className={td}>{c.shown_score}</td>
-                              <td className={td}>{c.wave === 1 ? "1" : c.wave === 2 ? "2" : "3"}</td>
+                              <td className={td}>{c.wave ?? ""}</td>
                               <td className={td}>{c.reasons.join(" · ")}</td>
                               <td className={td}>{flagText(c)}</td>
-                              <td className={td}>{c.contact_status === "no_contact" ? <span className="text-warning">no contact</span> : (c.contact_id && contacts.get(c.contact_id)) ?? c.contact_id}</td>
+                              <td className={td}>{c.contact_status === "no_contact" ? <span className="text-warning">contact to find</span> : (c.contact_id && contacts.get(c.contact_id)) ?? c.contact_id}</td>
                               <td className={td}>
                                 {c.brought_back ? <ChoiceButton runId={run!.id} firmId={c.firm_id} choice="undo_bring_back" label="undo bring back" /> : <ChoiceButton runId={run!.id} firmId={c.firm_id} choice="remove" label="remove" />}
                               </td>
@@ -459,21 +503,6 @@ export default async function NewEnginePage({ searchParams }: { searchParams: Pa
                         </tbody>
                       </table>
                     </div>
-                  </>
-                )}
-
-                {months.length > 0 && (
-                  <details className="mt-lg">
-                    <summary className={fold}>The sending plan, by month ({months.length} {months.length === 1 ? "month" : "months"})</summary>
-                    <table className="mt-sm w-full">
-                      <thead><tr><th className={th}>Month</th><th className={th}>First Emails</th><th className={th}>Follow-Ups</th><th className={th}>Wave 1</th><th className={th}>Wave 2</th><th className={th}>Wave 3</th></tr></thead>
-                      <tbody>
-                        {months.map((m) => (
-                          <tr key={m.month} className="border-t border-border"><td className={td}>{m.month}</td><td className={td}>{m.first}</td><td className={td}>{m.follow}</td><td className={td}>{m.w1}</td><td className={td}>{m.w2}</td><td className={td}>{m.w3}</td></tr>
-                        ))}
-                      </tbody>
-                    </table>
-                    <p className="mt-xs text-body-sm text-muted">A plan only (weekdays, starting the next working day). Nothing is scheduled.</p>
                   </details>
                 )}
 
@@ -494,6 +523,23 @@ export default async function NewEnginePage({ searchParams }: { searchParams: Pa
                             <td className={td}><Link className="underline" href={`/admin/fund-database/db/firm/${c.firm_id}`}>{names.get(c.firm_id) ?? c.firm_id}</Link></td>
                             <td className={td}>Removed by hand</td>
                             <td className={td}><ChoiceButton runId={run!.id} firmId={c.firm_id} choice="undo_remove" label="put back" /></td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </details>
+                )}
+
+                {emailed.length > 0 && (
+                  <details className="mt-md">
+                    <summary className={fold}>Already emailed ({emailed.length}): kept off this list, the live campaign has emailed them or has them queued</summary>
+                    <table className="mt-sm w-full">
+                      <thead><tr><th className={th}>Fund</th><th className={th}>Why the New Engine Found It</th></tr></thead>
+                      <tbody>
+                        {emailed.map((c) => (
+                          <tr key={c.firm_id} className="border-t border-border">
+                            <td className={td}><Link className="underline" href={`/admin/fund-database/db/firm/${c.firm_id}`}>{names.get(c.firm_id) ?? c.firm_id}</Link></td>
+                            <td className={td}>{c.reasons.join(" · ")}</td>
                           </tr>
                         ))}
                       </tbody>
