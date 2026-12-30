@@ -1,5 +1,5 @@
 import "server-only";
-import { demoClientIds, idList, notTheseClients } from "@/lib/demo-server";
+import { demoClients, idList, notTheseClients } from "@/lib/demo-server";
 import { deleteLead, isInstantlyConfigured } from "@/lib/instantly";
 import { selectAll } from "@/lib/match/db-server";
 import { domainOf } from "@/lib/outreach/bounce";
@@ -163,8 +163,7 @@ export async function loadFirmBlocks(
 ): Promise<Result<Map<string, FirmBlock>>> {
   if (!options.fresh && !options.extra?.length && cache && Date.now() - cache.at < CACHE_MS) return { ok: true, value: cache.value };
   // The demo client's made-up bounces are no evidence about a real domain.
-  const demoIds = await demoClientIds(supabase).catch(() => null);
-  if (!demoIds) return { ok: false, error: "the demo client not read" };
+  const { ids: demoIds } = await demoClients(supabase);
   const bounced = await bouncedRows(supabase);
   if (!bounced.ok) return bounced;
   const rows = bounced.value;
@@ -212,7 +211,8 @@ export async function loadBlockedDomains(supabase: ServiceClient, options: { fre
  * (their leads are not real sends). Throws when it can't be read: then nothing is acted on.
  */
 async function excludedClients(supabase: ServiceClient): Promise<Set<string>> {
-  const out = await demoClientIds(supabase);
+  // The demo client is a Test Pilot too: with its flag unread, the read below still leaves it out.
+  const { ids: out } = await demoClients(supabase);
   const [pilots, campaigns] = await Promise.all([
     supabase.from("clients").select("id").eq("is_test_pilot", true),
     supabase.from("outreach_campaigns").select("client_id, settings"),

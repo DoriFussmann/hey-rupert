@@ -1,5 +1,6 @@
 import "server-only";
-import { demoClientIds, demoRefusal } from "@/lib/demo-server";
+import { isDemoCampaignRow } from "@/lib/demo";
+import { demoClients, demoRefusal } from "@/lib/demo-server";
 import { withSharedReads } from "@/lib/shared-reads";
 import { SAME_DAY_SWAP_BOUNCE_LIMIT } from "@/lib/outreach/bounce";
 import { timingSafeEqual } from "crypto";
@@ -543,9 +544,9 @@ export async function startInboxConnect(supabase: ServiceClient, clientId: strin
   return { ok: true, value: { authUrl: init.value.auth_url } };
 }
 
-/** Checks the client's inbox with Instantly and saves its status. */
-export async function checkInbox(supabase: ServiceClient, clientId: string): Promise<Result<{ status: number | null }>> {
-  const demo = await demoRefusal(supabase, clientId);
+/** Checks the client's inbox with Instantly and saves its status. `notDemo`: the caller has already left the demo client out. */
+export async function checkInbox(supabase: ServiceClient, clientId: string, options: { notDemo?: boolean } = {}): Promise<Result<{ status: number | null }>> {
+  const demo = options.notDemo ? null : await demoRefusal(supabase, clientId);
   if (demo) return demo;
   const row = await loadLiveRow(supabase, clientId);
   if (!row.ok) return row;
@@ -806,8 +807,8 @@ export async function recordCampaignInvoicePayment(
   const { data, error } = await supabase.from("outreach_campaigns").select("client_id, invoice_url, invoice_paid_at");
   if (error) return none("error");
   // The demo client's invoice is made up: no real payment is ever matched to it.
-  const demo = await demoClientIds(supabase).catch(() => null);
-  if (!demo) return none("error");
+  // Its flag unread: matched as before, a real payment is never held up (demoClients logs it).
+  const { ids: demo } = await demoClients(supabase);
   const rows = ((data ?? []) as { client_id: string; invoice_url: string | null; invoice_paid_at: string | null }[]).filter((row) => !demo.has(row.client_id));
   const ids = rows.filter((row) => row.invoice_url).map((row) => row.client_id);
   const emails = new Map<string, string | null>();
@@ -890,7 +891,7 @@ export function testRecipientOf(settings: LiveSettings) {
  * of tiers (dripQueue). `limit` 0 adds everyone eligible. In test mode every
  * address is replaced with a + address of the test inbox.
  */
-async function pushBatch(supabase: ServiceClient, clientId: string, options: { start: boolean; holds?: SendDayHolds | null }): Promise<Result<number>> {
+async function pushBatch(supabase: ServiceClient, clientId: string, options: { start: boolean; holds?: SendDayHolds | null; notDemo?: boolean }): Promise<Result<number>> {
   const outcome = await pushBatchDetailed(supabase, clientId, options);
   return outcome.ok ? { ok: true, value: outcome.pushed } : { ok: false, error: outcome.error };
 }
@@ -969,12 +970,14 @@ async function pushBatchDetailed(
      * next day's room, and the i-th contact added gets planned_send_day = days[i]. Absent: today's push.
      */
     explicit?: { ids: ReadonlySet<string>; limit: number; days: readonly string[] };
+    /** The caller has already left the demo client out (a job over every client): not asked again. */
+    notDemo?: boolean;
     /** The client's Send Day holds when the caller has just read them (the evening push, the same-day Swap). */
     holds?: SendDayHolds | null;
   },
 ): Promise<PushOutcome & { held?: string[] }> {
   const fail = (error: string, pushed = 0, touched = false): PushOutcome => ({ ok: false, error, pushed, touched });
-  const demo = await demoRefusal(supabase, clientId);
+  const demo = options.notDemo ? null : await demoRefusal(supabase, clientId);
   if (demo) return fail(demo.error);
   const backfilled = await ensureContactGroups(supabase, clientId);
   if (!backfilled.ok) return fail(backfilled.error);
@@ -1724,12 +1727,12 @@ export async function runDueWaves(supabase: ServiceClient) {
     .not("live_at", "is", null);
   if (error) return { started: 0, added: 0, errors: [tableError(error.message, error.code)] };
   // Test Pilots are pushed here (their own test inbox); the demo client never is.
-  const demo = await demoClientIds(supabase);
+  const demo = await demoClients(supabase);
   let started = 0;
   let added = 0;
-  const errors: string[] = [];
+  const errors: string[] = demo.note ? [demo.note] : [];
   for (const row of data ?? []) {
-    if (demo.has(String(row.client_id)) || row.paused_at || activeCampaignIdsOf(row).length === 0) continue;
+    if (demo.ids.has(String(row.client_id)) || isDemoCampaignRow(row) || row.paused_at || activeCampaignIdsOf(row).length === 0) continue;
     const settings = asLiveSettings(row.settings);
     // The evening push: these contacts first go out on the next weekday. Each day's room counts
     // what is already added for it, so a run on a weekend evening adds nothing twice. No new
@@ -1753,7 +1756,7 @@ export async function runDueWaves(supabase: ServiceClient) {
       const capped = await updateAccount(String(row.inbox_email), { daily_limit: Math.min(MAX_DAILY_EMAILS, cap) });
       if (!capped.ok) errors.push(`${row.client_id}: inbox daily limit not updated: ${capped.error}`);
     }
-    const result = await pushBatch(supabase, String(row.client_id), { start: true, holds });
+    const result = await pushBatch(supabase, String(row.client_id), { start: true, holds, notDemo: true });
     if (!result.ok) errors.push(`${row.client_id}: ${result.error}`);
     else if (result.value > 0) {
       started += 1;
@@ -1768,8 +1771,8 @@ export async function runDueWaves(supabase: ServiceClient) {
  * through the same push as every other (pushBatchDetailed), with each contact's planned day. Only
  * contacts that passed the check and aren't in Instantly yet go; nothing is added twice.
  */
-export async function pushWeek(supabase: ServiceClient, clientId: string, input: { ids: ReadonlySet<string>; limit: number; days: readonly string[]; start: boolean }) {
-  return pushBatchDetailed(supabase, clientId, { start: input.start, explicit: { ids: input.ids, limit: input.limit, days: input.days } });
+export async function pushWeek(supabase: ServiceClient, clientId: string, input: { ids: ReadonlySet<string>; limit: number; days: readonly string[]; start: boolean; notDemo?: boolean }) {
+  return pushBatchDetailed(supabase, clientId, { start: input.start, notDemo: input.notDemo, explicit: { ids: input.ids, limit: input.limit, days: input.days } });
 }
 
 /**
@@ -1786,15 +1789,15 @@ export async function runHolidayGuard(supabase: ServiceClient, now = Date.now())
     .select("client_id, live_at, send_start_day, settings, paused_at, holiday_paused_at, instantly_campaign_id, instantly_campaign_ids, group_campaigns, retired_campaign_ids, inbox_email")
     .not("live_at", "is", null);
   if (error) return { paused: [] as string[], resumed: [] as string[], capped: [] as string[], errors: [tableError(error.message, error.code)] };
-  const demo = await demoClientIds(supabase);
+  const demo = await demoClients(supabase);
   const paused: string[] = [];
   const resumed: string[] = [];
   const capped: string[] = [];
-  const errors: string[] = [];
+  const errors: string[] = demo.note ? [demo.note] : [];
   for (const row of data ?? []) {
     const ids = activeCampaignIdsOf(row);
     const clientId = String(row.client_id);
-    if (demo.has(clientId) || ids.length === 0 || (await isTestPilot(supabase, clientId))) continue;
+    if (demo.ids.has(clientId) || isDemoCampaignRow(row) || ids.length === 0 || (await isTestPilot(supabase, clientId))) continue;
     const settings = asLiveSettings(row.settings);
     // A federal holiday pauses the client's campaigns for the day; so does a day turned off for this
     // client (Weekly Readiness step 3 or This Week), and a holiday turned on doesn't (offDayFor; no choice: the holiday rule).

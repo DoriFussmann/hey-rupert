@@ -3,6 +3,7 @@ import { BackLink } from "@/components/back-link";
 import { PageHeader } from "@/components/page-header";
 import { PromptEditor } from "@/app/admin/forms/agents/[key]/prompt-editor";
 import { requireAdmin } from "@/lib/auth";
+import { DEMO_LABEL } from "@/lib/demo";
 import { listClients } from "@/lib/data";
 import { isServiceRoleConfigured } from "@/lib/env";
 import { findSandboxId } from "@/lib/match/sandbox-server";
@@ -37,7 +38,7 @@ export default async function PromptPage({ params }: { params: { key: string } }
     if (loadedUses.ok) uses = loadedUses.value;
     clients = listed
       .filter((client) => !client.archived_at)
-      .map((client) => ({ id: client.id, name: client.company_name }))
+      .map((client) => ({ id: client.id, name: client.is_demo ? `${client.company_name} (${DEMO_LABEL})` : client.company_name }))
       .sort((a, b) => a.name.localeCompare(b.name));
     if (sandbox.ok && sandbox.value) clients.push({ id: sandbox.value, name: "Test client (Test Pilot)" });
   } else {

@@ -1,6 +1,5 @@
 import "server-only";
-import { DEMO_REFUSAL } from "@/lib/demo";
-import { demoClientIds } from "@/lib/demo-server";
+import { demoClients, demoRefusal } from "@/lib/demo-server";
 import { selectAll } from "@/lib/match/db-server";
 import { isApproved } from "@/lib/outreach/core";
 import { loadOutreachMessages } from "@/lib/outreach/core-server";
@@ -136,13 +135,16 @@ export async function runLinkedinLookup(supabase: ServiceClient, options: { clie
   const outOfTime = () => Date.now() - started > (options.budgetMs ?? JOB_BUDGET_MS);
   const run: LookupRun = { clients: 0, results: {}, checked: 0, held: 0, sites: 0, pages: 0, waiting: 0, changed: 0, errors: [] };
 
-  const demo = await demoClientIds(supabase);
-  if (options.clientId && demo.has(options.clientId)) return { ...run, errors: [DEMO_REFUSAL] };
+  // One client (the button): refused with the reason. Every client (the nightly job): the others go on.
+  const refused = options.clientId ? await demoRefusal(supabase, options.clientId) : null;
+  if (refused) return { ...run, errors: [refused.error] };
+  const demo = options.clientId ? { ids: new Set<string>(), note: null } : await demoClients(supabase);
+  if (demo.note) run.errors.push(demo.note);
   let query = supabase.from("clients").select("id").eq("package", "signal_plus").is("archived_at", null).order("id");
   if (options.clientId) query = query.eq("id", options.clientId);
   const clients = await query;
-  if (clients.error) return { ...run, errors: [`The clients could not be read: ${clients.error.message}`] };
-  const signalPlus = (clients.data ?? []).filter(({ id }) => !demo.has(String(id)));
+  if (clients.error) return { ...run, errors: [...run.errors, `The clients could not be read: ${clients.error.message}`] };
+  const signalPlus = (clients.data ?? []).filter(({ id }) => !demo.ids.has(String(id)));
   run.clients = signalPlus.length;
   if (!run.clients) return run;
 

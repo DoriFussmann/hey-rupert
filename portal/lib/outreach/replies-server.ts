@@ -1,5 +1,5 @@
 import "server-only";
-import { demoClientIds, idList } from "@/lib/demo-server";
+import { demoClients, idList } from "@/lib/demo-server";
 import { recordDeliveryEvent } from "@/lib/outreach/presend-server";
 import { recoverBounce } from "@/lib/outreach/bounce-server";
 import { needsRecovery } from "@/lib/outreach/bounce";
@@ -365,7 +365,7 @@ export async function listAdminReplies(
   supabase: ServiceClient,
   options: { filter: ReplyFilter; clientId?: string | null; replyId?: string | null },
 ): Promise<Result<ReplyQueue>> {
-  const demo = await demoClientIds(supabase);
+  const { ids: demo } = await demoClients(supabase);
   let query = supabase.from("outreach_replies").select("*").order("received_at", { ascending: false }).limit(300);
   if (options.replyId) query = query.eq("id", options.replyId);
   else {
@@ -414,8 +414,7 @@ export async function listAdminReplies(
 
 /** How many replies wait for Rupert, across clients (not the demo client). 0 when they can't be read. */
 export async function countPendingReplies(supabase: ServiceClient): Promise<number> {
-  const demo = await demoClientIds(supabase).catch(() => null);
-  if (!demo) return 0;
+  const { ids: demo } = await demoClients(supabase);
   const pending = supabase.from("outreach_replies").select("id", { count: "exact", head: true }).eq("visibility", "pending");
   const { count, error } = await (demo.size ? pending.not("client_id", "in", idList(demo)) : pending);
   return error ? 0 : (count ?? 0);
@@ -477,7 +476,7 @@ export async function decideReply(
 
 /** Contacts that bounced or said they left, per client: candidates for a reserve. */
 export async function bouncedContacts(supabase: ServiceClient) {
-  const demo = await demoClientIds(supabase);
+  const { ids: demo } = await demoClients(supabase);
   const bounced = supabase.from("outreach_messages").select("client_id, fund_name, firm_id, person, bounced_at").not("bounced_at", "is", null);
   const { data } = await (demo.size ? bounced.not("client_id", "in", idList(demo)) : bounced)
     .order("bounced_at", { ascending: false })

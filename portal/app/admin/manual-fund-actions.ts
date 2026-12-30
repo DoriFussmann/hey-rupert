@@ -61,6 +61,8 @@ export async function loadManualFunds(clientId: string): Promise<Result<{ funds:
 export async function saveManualFund(clientId: string, id: string | null, input: ManualFundInput): Promise<Result<{ fund: AddedFund }>> {
   const a = await access(clientId);
   if (!a.ok) return a;
+  const demo = await demoRefusal(a.supabase, a.clientId);
+  if (demo) return demo;
   try {
     const taxonomy = await loadTaxonomy(a.supabase);
     if (!taxonomy.ok) return { ok: false, error: taxonomy.error };

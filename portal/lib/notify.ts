@@ -93,7 +93,12 @@ export async function notifyAdmin(
   type: string,
   { email, details, link }: { email: boolean; details?: string; link?: string },
 ) {
-  if (await isDemoClientId(supabase, clientId).catch(() => false)) return;
+  const demo = await isDemoClientId(supabase, clientId).catch((err: unknown) => {
+    // Unread: a real client's news is never lost over it.
+    console.error(`Notification (${type}): ${err instanceof Error ? err.message : String(err)}`);
+    return false;
+  });
+  if (demo) return;
   const { error } = await supabase
     .from("notifications")
     .insert({ client_id: clientId, type });

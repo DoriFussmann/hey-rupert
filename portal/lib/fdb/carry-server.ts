@@ -1,5 +1,5 @@
 import "server-only";
-import { demoClientIds } from "@/lib/demo-server";
+import { demoClients } from "@/lib/demo-server";
 
 import { suggestDeal, suggestFirm, valueLists } from "@/lib/fdb/ai-server";
 import {
@@ -455,7 +455,7 @@ export type CarryClient = { clientId: string; name: string; finalizedAt: string;
 export async function loadCarryClients(supabase: ServiceClient): Promise<Result<CarryClient[]>> {
   const finals = await supabase.from("match_finalizations").select("client_id, finalized_at").is("cleared_at", null).gte("finalized_at", CARRY_SINCE).order("finalized_at", { ascending: false });
   if (finals.error) return { ok: false, error: finals.error.message };
-  const demo = await demoClientIds(supabase);
+  const { ids: demo } = await demoClients(supabase);
   const real = (finals.data ?? []).filter((row) => !demo.has(String(row.client_id)));
   const ids = Array.from(new Set(real.map((row) => String(row.client_id))));
   if (!ids.length) return { ok: true, value: [] };

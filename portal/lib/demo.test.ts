@@ -3,7 +3,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { DEMO_CAMPAIGN_REFUSAL, DEMO_REFUSAL, isDemoCampaignId, isDemoClient, isDemoColumnError, unlessDemoCampaign } from "./demo.ts";
+import { DEMO_CAMPAIGN_REFUSAL, DEMO_REFUSAL, isDemoCampaignId, isDemoCampaignRow, isDemoClient, isDemoColumnError, unlessDemoCampaign } from "./demo.ts";
 import { demoClientIds, demoRefusal, idList, isDemoClientId, notTheseClients } from "./demo-server.ts";
 
 const portal = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -16,6 +16,15 @@ test("a demo campaign id starts with demo-; an Instantly one never does", () => 
   assert.equal(isDemoCampaignId("demo"), false);
   assert.equal(isDemoCampaignId(null), false);
   assert.equal(isDemoCampaignId(undefined), false);
+});
+
+test("the demo campaign row is told apart by any id it holds", () => {
+  assert.equal(isDemoCampaignRow({ instantly_campaign_id: "demo-1" }), true);
+  assert.equal(isDemoCampaignRow({ instantly_campaign_ids: ["demo-1", "demo-2"] }), true);
+  assert.equal(isDemoCampaignRow({ group_campaigns: { sphere: { id: "demo-3", webhook_id: null } } }), true);
+  assert.equal(isDemoCampaignRow({ instantly_campaign_id: "0b7a", instantly_campaign_ids: ["0b7a"], group_campaigns: { sphere: { id: "0b7a" } } }), false);
+  assert.equal(isDemoCampaignRow({}), false);
+  assert.equal(isDemoCampaignRow(null), false);
 });
 
 test("only is_demo = true is the demo client", () => {
@@ -98,30 +107,30 @@ test("the query filters leave the demo client out and keep rows of no client", (
 
 const CRON_JOBS: Record<string, { file: string; code: string }[] | string> = {
   "daily-summary": [
-    { file: "lib/outreach/war-room-server.ts", code: "!demo.has(String(c.id)) && (options.testPilots" },
+    { file: "lib/outreach/war-room-server.ts", code: "!demoIds.has(String(c.id)) && (options.testPilots" },
     { file: "lib/outreach/daily-summary-server.ts", code: ".filter((id) => !demo.has(id))" },
   ],
-  holidays: [{ file: "lib/outreach/live-server.ts", code: "if (demo.has(clientId) || ids.length === 0 ||" }],
+  holidays: [{ file: "lib/outreach/live-server.ts", code: "if (demo.ids.has(clientId) || isDemoCampaignRow(row) || ids.length === 0 ||" }],
   "inbox-check": [
-    { file: "lib/outreach/inbox-health-server.ts", code: "if (demo.has(clientId)) continue;" },
-    { file: "lib/outreach/copy-sync-server.ts", code: "if (demo.has(clientId)) continue;" },
+    { file: "lib/outreach/inbox-health-server.ts", code: "if (demo.ids.has(clientId) || isDemoCampaignRow(row)) continue;" },
+    { file: "lib/outreach/copy-sync-server.ts", code: "if (demo.ids.has(clientId) || isDemoCampaignRow(row)) continue;" },
   ],
-  "linkedin-lookup": [{ file: "lib/linkedin/lookup-server.ts", code: ".filter(({ id }) => !demo.has(String(id)))" }],
+  "linkedin-lookup": [{ file: "lib/linkedin/lookup-server.ts", code: ".filter(({ id }) => !demo.ids.has(String(id)))" }],
   "meet-transcripts": "reads Rupert's calls with prospects (prospect_calls), never a clients row",
   presend: [
     { file: "lib/outreach/presend-server.ts", code: "if (demo.has(String(row.client_id))) continue;" },
     { file: "lib/outreach/presend-report-server.ts", code: "await demoRefusal(supabase, options.clientId)" },
-    { file: "lib/outreach/live-server.ts", code: "if (demo.has(String(row.client_id)) || row.paused_at ||" },
-    { file: "lib/outreach/firm-block-server.ts", code: "const out = await demoClientIds(supabase);" },
+    { file: "lib/outreach/live-server.ts", code: "if (demo.ids.has(String(row.client_id)) || isDemoCampaignRow(row) || row.paused_at ||" },
+    { file: "lib/outreach/firm-block-server.ts", code: "const { ids: out } = await demoClients(supabase);" },
     { file: "app/api/cron/presend/route.ts", code: "await demoRefusal(supabase, clientId)" },
   ],
   prospects: "works on prospects with no clients row (client_id is null)",
-  readiness: [{ file: "lib/outreach/readiness-server.ts", code: "!demo.has(String(c.id)) && !c.is_test_pilot" }],
+  readiness: [{ file: "lib/outreach/readiness-server.ts", code: "!demo.ids.has(String(c.id)) && !isDemoCampaignRow(campaigns.get(String(c.id))) && !c.is_test_pilot" }],
   reminders: [{ file: "lib/reminders.ts", code: "client.is_demo !== true" }],
   "reply-brief": [{ file: "lib/outreach/reply-brief-server.ts", code: "await demoRefusal(supabase, String(reply.client_id))" }],
-  "reply-digest": [{ file: "lib/outreach/reply-notify-server.ts", code: "if (!demo.has(row.client_id)) byClient.set(" }],
-  "reply-reminder": [{ file: "lib/outreach/reply-notify-server.ts", code: "if (!demo.has(row.client_id)) byClient.set(" }],
-  "soft-launch": [{ file: "lib/outreach/soft-launch-server.ts", code: ".filter((id) => !demo.has(id))" }],
+  "reply-digest": [{ file: "lib/outreach/reply-notify-server.ts", code: "if (!demo.ids.has(row.client_id)) byClient.set(" }],
+  "reply-reminder": [{ file: "lib/outreach/reply-notify-server.ts", code: "if (!demo.ids.has(row.client_id)) byClient.set(" }],
+  "soft-launch": [{ file: "lib/outreach/soft-launch-server.ts", code: "!demo.ids.has(String(r.client_id)) && !isDemoCampaignRow(r)" }],
 };
 
 test("every scheduled job has decided about the demo client", () => {
@@ -140,7 +149,14 @@ test("no email to a client leaves without asking whether it is the demo client",
   assert.ok(source.indexOf("await demoRefusal(supabase, clientId)") < source.indexOf("await sendEmail("));
 });
 
-test("the column is additive and off by default", () => {
+test("the demo company's research only adds rounds not recorded yet; a real client's updates them as before", () => {
+  const server = read("lib/match/landscape/server.ts");
+  assert.match(server, /options\.onlyNew\s*\? await table\.upsert\(unique, \{ onConflict, ignoreDuplicates: true \}\)\.select\("id"\)\s*: await table\.upsert\(unique, \{ onConflict, ignoreDuplicates: false \}\);/);
+  assert.match(read("app/admin/landscape-actions.ts"), /const onlyNew = await isDemoClientId\(a\.supabase, a\.clientId\);/);
+});
+
+test("the column is additive and off by default, and only for a paused test pilot", () => {
   const sql = read("supabase/demo_client.sql");
   assert.match(sql, /add column if not exists is_demo boolean not null default false;/);
+  assert.match(sql, /check \(not is_demo or \(is_test_pilot and emails_paused\)\)/);
 });

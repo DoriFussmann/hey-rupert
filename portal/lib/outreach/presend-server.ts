@@ -775,7 +775,13 @@ export async function checkPresend(
   const { data, error } = await query;
   if (error) return { campaigns: [], delivered: delivered.marked, error: error.message };
 
-  const demo = await demoClientIds(supabase);
+  // Unread: no check tonight, like any other failed read here; the push after it still runs.
+  let demo: Set<string>;
+  try {
+    demo = await demoClientIds(supabase);
+  } catch (err) {
+    return { campaigns: [], delivered: delivered.marked, error: err instanceof Error ? err.message : String(err) };
+  }
   const rows: Record<string, unknown>[] = [];
   for (const row of data ?? []) {
     if (demo.has(String(row.client_id))) continue;

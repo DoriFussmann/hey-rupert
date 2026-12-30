@@ -77,7 +77,9 @@ test("the nightly run's functions are unchanged (the staged check only adds code
     // Changed on purpose 2026-12-17 (bounce-firm-block): the nightly run (no client) enforces every
     // blocked domain first (unsent contacts set aside, loaded-but-unsent leads pulled from Instantly).
     // Changed on purpose 2026-12-29 (demo-client-flag): skips the demo client's row; nothing else in the body moved.
-    checkPresend: "57ec034038dcaba9f5a49f416ac51eb32b42ea79bede3f7adb6b680b95c2ca5b",
+    // Changed on purpose 2026-12-29 (demo-client-flag, review): a failed demo read returns this function's
+    // error shape instead of throwing, so the push after the check still runs.
+    checkPresend: "3d81853d7f25c322d54866938bda561cdb3468beaaa7e3e39052ceb4db8ad580",
     saveVerdict: "806d3579009e8444527c97f10f8c9000432155b28ec59c68f5be14dc954a93e3",
     // Changed on purpose 2026-12-17 (bounce-firm-block): the shared firm block replaces the per-client one.
     blockedCheck: "868168ba9525f3d6910fbd00cac763e587b8491a02a154e552a06985b4c9e2d6",

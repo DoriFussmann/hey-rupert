@@ -19,6 +19,21 @@ export function isDemoCampaignId(id: unknown): boolean {
   return typeof id === "string" && id.trim().toLowerCase().startsWith(DEMO_CAMPAIGN_PREFIX);
 }
 
+/**
+ * True for the demo client's campaign row, by the ids it holds: tells it apart
+ * when the client's own flag can't be read.
+ */
+export function isDemoCampaignRow(row: { instantly_campaign_id?: unknown; instantly_campaign_ids?: unknown; group_campaigns?: unknown } | null | undefined): boolean {
+  if (!row) return false;
+  const groups = row.group_campaigns && typeof row.group_campaigns === "object" ? Object.values(row.group_campaigns as Record<string, unknown>) : [];
+  const ids = [
+    row.instantly_campaign_id,
+    ...(Array.isArray(row.instantly_campaign_ids) ? row.instantly_campaign_ids : []),
+    ...groups.map((group) => (group && typeof group === "object" ? (group as { id?: unknown }).id : group)),
+  ];
+  return ids.some(isDemoCampaignId);
+}
+
 export function isDemoClient(row: { is_demo?: unknown } | null | undefined): boolean {
   return row?.is_demo === true;
 }

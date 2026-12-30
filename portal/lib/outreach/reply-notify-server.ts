@@ -1,5 +1,6 @@
 import "server-only";
-import { demoClientIds, demoRefusal } from "@/lib/demo-server";
+import { DEMO_REFUSAL } from "@/lib/demo";
+import { demoClients, demoRefusal } from "@/lib/demo-server";
 import type { createServiceClient } from "@/lib/supabase/admin";
 import { sendAdminEmail } from "@/lib/email";
 import { sendClientEmail } from "@/lib/email-log";
@@ -72,11 +73,11 @@ export async function isDigestEnabled(supabase: ServiceClient) {
 }
 
 /** Every client with something waiting or something to tell (never the demo client): what Rupert sees on Replies, and what both daily emails go by. */
-export async function digestOverview(supabase: ServiceClient): Promise<Result<{ enabled: boolean; clients: ClientDigest[] }>> {
-  const [rows, enabled, demo] = await Promise.all([loadRows(supabase), isDigestEnabled(supabase), demoClientIds(supabase)]);
+export async function digestOverview(supabase: ServiceClient): Promise<Result<{ enabled: boolean; clients: ClientDigest[]; /** Something the daily emails should report. */ note: string | null }>> {
+  const [rows, enabled, demo] = await Promise.all([loadRows(supabase), isDigestEnabled(supabase), demoClients(supabase)]);
   if (!rows.ok) return rows;
   const byClient = new Map<string, ReplyRow[]>();
-  for (const row of rows.value) if (!demo.has(row.client_id)) byClient.set(row.client_id, [...(byClient.get(row.client_id) ?? []), row]);
+  for (const row of rows.value) if (!demo.ids.has(row.client_id)) byClient.set(row.client_id, [...(byClient.get(row.client_id) ?? []), row]);
   const ids = Array.from(byClient.keys());
   const names = new Map<string, string>();
   const lastSent = new Map<string, string>();
@@ -98,7 +99,7 @@ export async function digestOverview(supabase: ServiceClient): Promise<Result<{ 
     })
     .filter((c) => c.pending > 0 || c.toSend > 0)
     .sort((a, b) => a.clientName.localeCompare(b.clientName));
-  return { ok: true, value: { enabled, clients } };
+  return { ok: true, value: { enabled, clients, note: demo.note } };
 }
 
 type Rendered = { to: string; subject: string; body: string; paused: boolean };
@@ -146,7 +147,8 @@ export async function renderDigest(supabase: ServiceClient, clientId: string): P
  */
 export async function sendDigest(supabase: ServiceClient, clientId: string): Promise<Result<{ sent: boolean; reason?: string }>> {
   const refused = await demoRefusal(supabase, clientId);
-  if (refused) return { ok: true, value: { sent: false, reason: refused.error } };
+  // Unread is a failure to report, not a quiet "nothing sent".
+  if (refused) return refused.error === DEMO_REFUSAL ? { ok: true, value: { sent: false, reason: refused.error } } : refused;
   if (!(await isDigestEnabled(supabase))) return { ok: true, value: { sent: false, reason: "The client email is switched off (Forms → Emails, New in Your Investor Inbox)." } };
   const { data: client } = await supabase.from("clients").select("emails_paused").eq("id", clientId).maybeSingle();
   if (client?.emails_paused === true) return { ok: true, value: { sent: false, reason: PAUSED_REASON } };
@@ -206,7 +208,7 @@ export async function sendDueDigests(supabase: ServiceClient) {
   if (!overview.ok) return overview;
   if (!overview.value.enabled) return { ok: true as const, value: { off: true, sent: [] as string[], failed: [] as string[] } };
   const sent: string[] = [];
-  const failed: string[] = [];
+  const failed: string[] = overview.value.note ? [overview.value.note] : [];
   for (const client of overview.value.clients) {
     if (client.toSend === 0) continue;
     const result = await sendDigest(supabase, client.clientId);
@@ -221,7 +223,8 @@ export async function sendPendingReminder(supabase: ServiceClient) {
   const overview = await digestOverview(supabase);
   if (!overview.ok) return overview;
   const waiting = overview.value.clients.filter((c) => c.pending > 0);
-  if (waiting.length === 0) return { ok: true as const, value: { sent: false } };
+  const note = overview.value.note;
+  if (waiting.length === 0) return { ok: true as const, value: { sent: false, ...(note ? { note } : {}) } };
   const total = waiting.reduce((sum, c) => sum + c.pending, 0);
   const lines = waiting.map((c) => `- ${c.clientName || "Unnamed client"}: ${c.pending} waiting${c.toSend ? `, ${c.toSend} already passed` : ""}`);
   await sendAdminEmail(
@@ -234,6 +237,7 @@ export async function sendPendingReminder(supabase: ServiceClient) {
         ? "Clients' emails go at 5pm Pacific with what you have passed by then; replies still waiting go in the next day's."
         : "Client emails are switched off: passing a reply puts it in the client's portal without emailing them.",
       `Review them: ${PORTAL_URL}/admin/replies`,
+      ...(note ? ["", note] : []),
     ].join("\n"),
   );
   return { ok: true as const, value: { sent: true, total } };

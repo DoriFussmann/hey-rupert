@@ -1,6 +1,6 @@
 import "server-only";
 import { isDemoClient } from "@/lib/demo";
-import { demoClientIds, idList } from "@/lib/demo-server";
+import { demoClients, idList } from "@/lib/demo-server";
 import type { createServiceClient } from "@/lib/supabase/admin";
 import {
   asAttachments,
@@ -187,7 +187,7 @@ export async function countWaitingOnClient(supabase: ServiceClient, clientId: st
 /** How many items wait on us, across clients (not the demo client). 0 when the Desk can't be read. */
 export async function countWaitingOnUs(supabase: ServiceClient) {
   try {
-    const demo = await demoClientIds(supabase);
+    const { ids: demo } = await demoClients(supabase);
     const waiting = supabase.from("desk_items").select("id", { count: "exact", head: true }).eq("status", "waiting_us");
     const { count, error } = await (demo.size ? waiting.not("client_id", "in", idList(demo)) : waiting);
     return error ? 0 : (count ?? 0);

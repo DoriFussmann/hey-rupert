@@ -1,5 +1,6 @@
 import { revalidatePath } from "next/cache";
 import { NextResponse, type NextRequest } from "next/server";
+import { demoClients } from "@/lib/demo-server";
 import { sendAdminEmail } from "@/lib/email";
 import { isServiceRoleConfigured } from "@/lib/env";
 import { advanceToKickoff } from "@/lib/kickoff";
@@ -53,7 +54,10 @@ async function recordSetupFeePayment(
     return "error";
   }
 
-  const match = matchClient((data ?? []) as CandidateClient[], invoice);
+  // The demo client's invoice is made up: no real payment is ever matched to it. Its flag unread:
+  // matched as before, so a real payment is never held up (demoClients logs it).
+  const { ids: demo } = await demoClients(supabase);
+  const match = matchClient(((data ?? []) as CandidateClient[]).filter((client) => !demo.has(String(client.id))), invoice);
 
   if (!match) {
     await sendAdminEmail(

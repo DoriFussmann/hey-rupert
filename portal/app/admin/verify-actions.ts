@@ -139,6 +139,8 @@ export async function applyVerifyActions(
 ): Promise<Result<{ updated: { id: string; decision: "keep" | "remove" | null; corrected: boolean }[] }>> {
   const access = await requireAdmin();
   if (!access.ok) return access;
+  const demo = await demoRefusal(access.supabase, String(clientId));
+  if (demo) return demo;
   if (!Array.isArray(items) || items.length === 0) return { ok: false, error: "Choose at least one action." };
   try {
     const done = await applyVerificationActions(access.supabase, String(clientId), items.slice(0, 5000), access.email);

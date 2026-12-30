@@ -60,7 +60,7 @@ import {
 } from "@/lib/intake";
 import { callClaudeTool } from "@/lib/anthropic";
 import { loadIntakeSettings } from "@/lib/intake-server";
-import { demoClientIds, demoRefusal, notTheseClients } from "@/lib/demo-server";
+import { demoClients, demoRefusal, notTheseClients } from "@/lib/demo-server";
 import { notifyClient, renderClientTurnEmail } from "@/lib/notify";
 import {
   DEFAULT_SERVICE_ORDER,
@@ -861,9 +861,8 @@ export async function listAdminNotifications(): Promise<AdminNotification[]> {
   const access = await requireAdminService();
   if (!access.ok) return [];
 
-  // The demo client's are left out here and in the count (null: it couldn't be read).
-  const demo = await demoClientIds(access.supabase).catch(() => null);
-  if (!demo) return [];
+  // The demo client's are left out here and in the count.
+  const { ids: demo } = await demoClients(access.supabase);
   const all = access.supabase.from("notifications").select("id, client_id, type, read, created_at");
   const { data: rows, error } = await (demo.size ? all.or(notTheseClients(demo)) : all).order("created_at", { ascending: false });
 
@@ -909,8 +908,7 @@ export async function countUnreadNotifications(): Promise<number> {
   const access = await requireAdminService();
   if (!access.ok) return 0;
 
-  const demo = await demoClientIds(access.supabase).catch(() => null);
-  if (!demo) return 0;
+  const { ids: demo } = await demoClients(access.supabase);
   const unread = access.supabase.from("notifications").select("id", { count: "exact", head: true }).or("read.eq.false,read.is.null");
   const { count, error } = await (demo.size ? unread.or(notTheseClients(demo)) : unread);
 
