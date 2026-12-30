@@ -60,6 +60,7 @@ import {
 } from "@/lib/intake";
 import { callClaudeTool } from "@/lib/anthropic";
 import { loadIntakeSettings } from "@/lib/intake-server";
+import { createDemoCampaignRow, freeDemoLogin } from "@/lib/demo-create-server";
 import { demoClients, demoRefusal, notTheseClients } from "@/lib/demo-server";
 import { notifyClient, renderClientTurnEmail } from "@/lib/notify";
 import {
@@ -112,6 +113,12 @@ export type CreateClientInput = {
    * of Work, no link and no email, and is never linked to its prospect.
    */
   is_match_only?: boolean;
+  /**
+   * The demo client for sales calls (lib/demo.ts), one at a time: a test pilot (is_test_pilot
+   * must be true, is_match_only not) whose login is always a placeholder and whose campaign
+   * row gets its "demo-" id here.
+   */
+  is_demo?: boolean;
   /** Signal when left out. Ignored for a Matching Only client. */
   package?: ClientPackage;
   /** Push the Forms SoW template into the portal right after the client is created. */
@@ -251,6 +258,10 @@ export async function createClientRecord(
   if (!access.ok) return access;
 
   const matchOnly = input.is_match_only === true;
+  const demo = input.is_demo === true;
+  if (demo && (matchOnly || input.is_test_pilot !== true)) {
+    return { ok: false, error: "The demo client must be a test pilot, and not Matching Only." };
+  }
   const testPilot = matchOnly || input.is_test_pilot === true;
   // A test pilot only needs a company name; the rest gets placeholders.
   const names = matchOnly ? matchOnlyNames(input.first_name, input.last_name) : null;
@@ -258,7 +269,7 @@ export async function createClientRecord(
   const lastName = names?.lastName ?? (input.last_name.trim() || (testPilot ? "Pilot" : ""));
   const typedEmail = input.email.trim().toLowerCase();
   // Matching Only always gets the placeholder login; a typed email is kept in the notes (matchOnlyNotes says why).
-  const email =
+  let email =
     (matchOnly ? "" : typedEmail) ||
     (testPilot ? testPilotEmail(randomUUID().slice(0, 8)) : "");
   const companyName = input.company_name.trim();
@@ -291,6 +302,13 @@ export async function createClientRecord(
   if (!cleanedTeam.ok) return cleanedTeam;
 
   const { supabase } = access;
+
+  // One demo client at a time; its login's address is the demo's own, never a typed one.
+  if (demo) {
+    const free = await freeDemoLogin(supabase);
+    if (!free.ok) return free;
+    email = free.email;
+  }
 
   const existingByEmail = await findClientIdByEmail(supabase, email);
   if (existingByEmail.error) {
@@ -396,6 +414,7 @@ export async function createClientRecord(
     stage: matchOnly ? "setup" : "sow",
     ...(testPilot ? { is_test_pilot: true, emails_paused: true } : {}),
     ...(matchOnly ? { is_match_only: true } : {}),
+    ...(demo ? { is_demo: true } : {}),
     // Signal is the column's default: left out, so this works before client_package.sql is run.
     ...(!matchOnly && input.package === "signal_plus" ? { package: "signal_plus" } : {}),
   });
@@ -414,6 +433,15 @@ export async function createClientRecord(
             ? PACKAGE_MIGRATION_MISSING
             : insertError.message,
     };
+  }
+
+  // Before anything else can happen to it: when the flag can't be read, only the
+  // "demo-" campaign id tells the demo client from a real one (lib/demo-server.ts).
+  if (demo) {
+    const campaign = await createDemoCampaignRow(supabase, userId);
+    if (!campaign.ok) {
+      return rollback(`The demo client's campaign row could not be created, so the client was not kept: ${campaign.error}`);
+    }
   }
 
   if (existingUser) {
