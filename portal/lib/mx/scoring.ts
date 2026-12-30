@@ -33,7 +33,7 @@ export const SCORING = {
    */
   lookalikeCut: 0.5,
   /** The slider's range, and the settings the build step sizes in advance. */
-  lookalikeRange: { min: 0.3, max: 0.8, ladder: [0.7, 0.6, 0.5, 0.4] },
+  lookalikeRange: { min: 0.3, max: 0.8, ladder: [0.8, 0.75, 0.7, 0.65, 0.6, 0.55, 0.5, 0.45, 0.4, 0.35, 0.3] },
   /** Co-investors: every fund that shared at least this many other rounds with a source fund (no count cap). */
   coinvestorMinShared: 2,
   /**

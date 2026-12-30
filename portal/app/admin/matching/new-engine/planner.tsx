@@ -4,7 +4,8 @@ import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { cutForMonths, ladderRows, type BuildSettings, type BuildSummary, type LegacyComparison } from "@/lib/mx/planner";
 import type { PlanSize } from "@/lib/mx/plan";
-import { buildAction, previewBuildAction } from "./actions";
+import { planFileName, planMarkdown } from "@/lib/mx/plan-md";
+import { buildAction, planMarkdownAction, previewBuildAction } from "./actions";
 import { btn, primary, Note } from "./controls";
 
 // Step 4's planner: the list is sized against the service before it is saved.
@@ -128,7 +129,19 @@ function Summary({ summary }: { summary: BuildSummary }) {
   );
 }
 
-export function Planner({ runId, built, saved, defaults, range }: { runId: string; built: boolean; saved: BuildSummary | null; defaults: BuildSettings; range: { min: number; max: number } }) {
+/** Hands the browser a text file. */
+function download(fileName: string, text: string) {
+  const url = URL.createObjectURL(new Blob([text], { type: "text/markdown;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
+export function Planner({ runId, client, built, saved, defaults, range }: { runId: string; client: string; built: boolean; saved: BuildSummary | null; defaults: BuildSettings; range: { min: number; max: number } }) {
   const router = useRouter();
   const start = saved?.settings ?? defaults;
   const [cut, setCut] = useState(start.lookalikeCut);
@@ -137,7 +150,7 @@ export function Planner({ runId, built, saved, defaults, range }: { runId: strin
   const [target, setTarget] = useState("");
   const [preview, setPreview] = useState<BuildSummary | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const [working, setWorking] = useState<"recalculate" | "build" | null>(null);
+  const [working, setWorking] = useState<"recalculate" | "build" | "find" | "download" | null>(null);
   const [, startTransition] = useTransition();
 
   const shown = preview ?? saved;
@@ -146,7 +159,7 @@ export function Planner({ runId, built, saved, defaults, range }: { runId: strin
   const hasLegacy = !shown || shown.legacy !== null;
   const rows = useMemo(() => (shown ? ladderRows(shown) : []), [shown]);
   const months = Number(target);
-  const suggestion = shown && months > 0 ? cutForMonths(rows, months) : null;
+  const suggestion = shown && months > 0 ? cutForMonths(rows, months) : null; // highlighted in the table below
   const settings = { lookalikeCut: cut, profile, legacy };
 
   const stopped = "The request stopped before it answered. Reload the page to see what was saved, then press again if needed.";
@@ -157,6 +170,67 @@ export function Planner({ runId, built, saved, defaults, range }: { runId: strin
       const r = await previewBuildAction(runId, settings);
       if (r.ok) setPreview(r.summary);
       else setMsg({ ok: false, text: r.error });
+    } catch {
+      setMsg({ ok: false, text: stopped });
+    }
+    setWorking(null);
+  };
+  // "How many months live?": pick the tightest setting whose estimate reaches the target, run it for the exact
+  // figure, and step one setting wider while the exact figure falls short (estimates lean either way).
+  const findSetting = async () => {
+    if (!(months > 0)) return;
+    setWorking("find");
+    setMsg(null);
+    try {
+      let base = shown;
+      if (!base) {
+        const first = await previewBuildAction(runId, settings);
+        if (!first.ok) {
+          setMsg({ ok: false, text: first.error });
+          setWorking(null);
+          return;
+        }
+        base = first.summary;
+      }
+      const sized = ladderRows(base).sort((a, b) => b.cut - a.cut);
+      let at = Math.max(0, sized.findIndex((row) => row.cut === (cutForMonths(sized, months)?.cut ?? sized[sized.length - 1].cut)));
+      let exact: BuildSummary | null = null;
+      for (let tries = 0; tries < 4; tries += 1) {
+        const r = await previewBuildAction(runId, { ...settings, lookalikeCut: sized[at].cut });
+        if (!r.ok) {
+          setMsg({ ok: false, text: r.error });
+          break;
+        }
+        exact = r.summary;
+        if (exact.size.all.months >= months || at === sized.length - 1) break;
+        at += 1;
+      }
+      if (exact) {
+        setCut(exact.settings.lookalikeCut);
+        setPreview(exact);
+        const reached = exact.size.all.months >= months;
+        setMsg({
+          ok: reached,
+          text: reached
+            ? `Similarity ${cutText(exact.settings.lookalikeCut)} or more gives ${exact.size.all.months} months (${n(exact.size.all.funds)} funds). Not saved yet.`
+            : `Even at similarity ${cutText(exact.settings.lookalikeCut)} the list lasts ${exact.size.all.months} months (${n(exact.size.all.funds)} funds), short of ${months}.${exact.settings.profile ? "" : " Adding profile matches would lengthen it."}`,
+        });
+      }
+    } catch {
+      setMsg({ ok: false, text: stopped });
+    }
+    setWorking(null);
+  };
+  // The saved list with every fund, or (while a calculation is shown) that calculation's numbers.
+  const downloadPlan = async () => {
+    setWorking("download");
+    try {
+      if (preview) download(planFileName(client, preview.at, false), planMarkdown({ client, saved: false, summary: preview }));
+      else {
+        const r = await planMarkdownAction(runId);
+        if (r.ok) download(r.fileName, r.markdown);
+        else setMsg({ ok: false, text: r.error });
+      }
     } catch {
       setMsg({ ok: false, text: stopped });
     }
@@ -220,12 +294,23 @@ export function Planner({ runId, built, saved, defaults, range }: { runId: strin
           <button className={primary} disabled={working !== null} onClick={build}>{working === "build" ? "Building… up to a minute" : built ? "Rebuild the List" : "Build the List"}</button>
           <span className="text-body-sm text-muted">Recalculate saves nothing. {built ? "Rebuild" : "Build"} saves the list and the plan with this setting{built ? "; removals and bring-backs are kept" : ""}.</span>
         </div>
+        <div className="mt-md flex flex-wrap items-center gap-sm border-t border-border pt-md">
+          <label className="flex flex-wrap items-center gap-sm text-body-sm text-heading">
+            Or start from the campaign: months the client should be live
+            <input type="number" min={0.5} step={0.5} inputMode="decimal" className="w-24 rounded-md border border-border bg-surface px-sm py-xs" value={target} onChange={(e) => setTarget(e.target.value)} aria-label="Months the client should be live" />
+          </label>
+          <button className={btn} disabled={working !== null || !(months > 0)} onClick={findSetting}>{working === "find" ? "Finding… up to two minutes" : "Find the Setting"}</button>
+          <span className="text-body-sm text-muted">Sets the similarity to the tightest list that lasts that long, and shows it. Saves nothing.</span>
+        </div>
         <Note msg={msg} />
       </div>
 
       {shown && (
         <div className="mt-lg">
-          <h3 className="text-body font-medium text-heading">{preview ? "What This Setting Would Give" : "The Plan"}</h3>
+          <div className="flex flex-wrap items-center justify-between gap-sm">
+            <h3 className="text-body font-medium text-heading">{preview ? "What This Setting Would Give" : "The Plan"}</h3>
+            <button className={btn} disabled={working !== null} onClick={downloadPlan}>{working === "download" ? "Preparing…" : preview ? "Download This Calculation (.md)" : "Download Plan (.md)"}</button>
+          </div>
           <p className="mt-xs text-body-sm text-secondary">
             Lookalikes at similarity {cutText(shown.settings.lookalikeCut)} or more{shown.settings.profile ? ", with profile matches" : ", without profile matches"}{shown.legacy ? (shown.settings.legacy ? ", current plan carried over" : ", current plan not carried over") : ""}.
           </p>
@@ -257,17 +342,6 @@ export function Planner({ runId, built, saved, defaults, range }: { runId: strin
           <p className="mt-xs max-w-prose text-body-sm text-muted">
             The row shown above is exact. The others are estimates from this list: a lower setting adds the lookalikes not on the list already, at the share that passed the stage and geography filters here; a higher one drops the funds that are on the list only as lookalikes below it. Co-investors that come or go with them are not counted. Recalculate gives the exact figure.
           </p>
-          <label className="mt-md flex flex-wrap items-center gap-sm text-body-sm text-heading">
-            How many months should the client be live?
-            <input type="number" min={0.5} step={0.5} inputMode="decimal" className="w-24 rounded-md border border-border bg-surface px-sm py-xs" value={target} onChange={(e) => setTarget(e.target.value)} aria-label="Months the client should be live" />
-            {months > 0 && suggestion && (
-              <span className="text-secondary">
-                Similarity {cutText(suggestion.cut)} or more reaches it ({suggestion.built ? "" : "about "}{suggestion.size.months} months).{" "}
-                {suggestion.cut !== cut && <button className="underline" onClick={() => setCut(suggestion.cut)}>Set the slider there</button>}
-              </span>
-            )}
-            {months > 0 && !suggestion && <span className="text-secondary">No setting sized here reaches {months} months{shown.settings.profile ? "" : "; adding profile matches would lengthen it"}. Try a lower similarity and Recalculate.</span>}
-          </label>
         </div>
       )}
     </div>

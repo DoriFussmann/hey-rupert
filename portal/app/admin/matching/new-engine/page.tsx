@@ -415,6 +415,7 @@ export default async function NewEnginePage({ searchParams }: { searchParams: Pa
           <StepCard step={step(4)}>
             <Planner
               runId={run.id}
+              client={run.profile?.company?.name?.trim() || "Client"}
               built={candidates.length > 0}
               saved={savedSummary}
               defaults={buildSettings(run)}
