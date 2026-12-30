@@ -1,5 +1,7 @@
 "use server";
 
+import { planFileName, planMarkdown, type FundLine, type LeftOutLine, type MonthLine } from "@/lib/mx/plan-md";
+import { ALREADY_EMAILED } from "@/lib/mx/core";
 import { revalidatePath } from "next/cache";
 import { getAuthContext } from "@/lib/auth";
 import { isServiceRoleConfigured } from "@/lib/env";
@@ -163,6 +165,94 @@ export async function previewBuildAction(runId: string, settings: Partial<BuildS
   if (refused && !refused.ok) return refused;
   const r = await buildRun(a.supabase, runId, a.actor, { save: false, settings });
   return r.ok ? { ok: true, summary: r.value.summary } : r;
+}
+
+/** The saved list and its plan as Markdown, for the Download Plan button. Reads only. */
+export async function planMarkdownAction(runId: string): Promise<{ ok: true; markdown: string; fileName: string } | { ok: false; error: string }> {
+  const a = await admin();
+  if (!a.ok) return a;
+  const run = await loadRun(a.supabase, runId);
+  if (!run.ok) return run;
+  const summary = run.value.steps["4"]?.summary;
+  if (!summary) return { ok: false, error: "This list was built before the planner. Press Rebuild the List, then download." };
+  type Row = { firm_id: string; rank: number | null; wave: number | null; shown_score: number | null; reasons: string[] | null; flags: string[] | null; conflict: { kind?: string } | null; excluded_by: string | null; filters: Record<string, string> | null; removed_by_client: boolean; contact_id: string | null; contact_status: string | null };
+  const rows: Row[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await a.supabase.from("mx_candidates").select("firm_id, rank, wave, shown_score, reasons, flags, conflict, excluded_by, filters, removed_by_client, contact_id, contact_status").eq("run_id", runId).order("firm_id").range(from, from + 999);
+    if (error) return { ok: false, error: error.message };
+    rows.push(...((data ?? []) as Row[]));
+    if (!data || data.length < 1000) break;
+  }
+  const names = new Map<string, string>();
+  const ids = rows.map((r) => r.firm_id);
+  for (let i = 0; i < ids.length; i += 500) {
+    const { data } = await a.supabase.from("fdb_firms").select("firm_id, firm_name").in("firm_id", ids.slice(i, i + 500));
+    for (const f of (data ?? []) as { firm_id: string; firm_name: string }[]) names.set(f.firm_id, f.firm_name);
+  }
+  const people = new Map<string, string>();
+  const contactIds = rows.map((r) => r.contact_id).filter((v): v is string => Boolean(v));
+  for (let i = 0; i < contactIds.length; i += 500) {
+    const { data } = await a.supabase.from("fdb_contacts").select("contact_id, first_name, last_name, title").in("contact_id", contactIds.slice(i, i + 500));
+    for (const p of (data ?? []) as { contact_id: string; first_name: string | null; last_name: string | null; title: string | null }[]) {
+      const name = [p.first_name, p.last_name].filter(Boolean).join(" ").trim();
+      if (name) people.set(p.contact_id, p.title ? `${name}, ${p.title}` : name);
+    }
+  }
+  const byMonth = new Map<number, MonthLine>();
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await a.supabase.from("mx_plan").select("month, kind, wave, planned_on").eq("run_id", runId).order("firm_id").order("kind").range(from, from + 999);
+    if (error) return { ok: false, error: error.message };
+    for (const p of (data ?? []) as { month: number; kind: string; wave: number; planned_on: string }[]) {
+      const m = byMonth.get(p.month) ?? { month: p.month, from: p.planned_on, to: p.planned_on, first: 0, follow: 0, w1: 0, w2: 0, w3: 0, w4: 0 };
+      if (p.planned_on < m.from) m.from = p.planned_on;
+      if (p.planned_on > m.to) m.to = p.planned_on;
+      if (p.kind === "first") {
+        m.first += 1;
+        m[`w${Math.min(4, Math.max(1, p.wave))}` as "w1" | "w2" | "w3" | "w4"] += 1;
+      } else m.follow += 1;
+      byMonth.set(p.month, m);
+    }
+    if (!data || data.length < 1000) break;
+  }
+  const onList = rows.filter((r) => r.rank !== null).sort((x, y) => (x.rank ?? 0) - (y.rank ?? 0));
+  const flag = (x: string) => (x === "mandate_mismatch" ? "mandate: check" : x === "carried_over" ? "from the current plan" : x.startsWith("unknown_") ? `${x.slice(8)} unknown` : x);
+  const funds: FundLine[] = onList.map((r) => ({
+    rank: r.rank ?? 0,
+    firmId: r.firm_id,
+    name: names.get(r.firm_id) ?? r.firm_id,
+    wave: r.wave,
+    score: r.shown_score,
+    reasons: r.reasons ?? [],
+    notes: [...(r.conflict?.kind === "follower" ? ["invested in a competitor (not as lead)"] : []), ...(r.flags ?? []).map(flag)],
+    contact: r.contact_status === "no_contact" ? "contact to find" : ((r.contact_id && people.get(r.contact_id)) ?? r.contact_id ?? ""),
+  }));
+  // Everything a build met and kept off the list, grouped by why.
+  const left = new Map<string, LeftOutLine>();
+  for (const r of rows) {
+    if (r.rank !== null) continue;
+    const failed = Object.entries(r.filters ?? {}).find(([, v]) => v === "fail")?.[0];
+    const [group, reason] = r.removed_by_client
+      ? ["Removed by hand", "Removed on the review screen"]
+      : r.excluded_by === ALREADY_EMAILED
+        ? ["Already emailed", ALREADY_EMAILED]
+        : r.excluded_by
+          ? ["Excluded", r.excluded_by]
+          : failed
+            ? ["Filtered out", `Filter: ${failed.replace(/_/g, " ")}`]
+            : r.conflict?.kind === "removed"
+              ? ["Conflict", "Led a round or sits on the board at a direct competitor"]
+              : ["Left out", "Other"];
+    const key = `${group}|${reason}`;
+    const line = left.get(key) ?? { group, reason, funds: 0 };
+    line.funds += 1;
+    left.set(key, line);
+  }
+  const client = (run.value.profile as { company?: { name?: string } } | null)?.company?.name?.trim() || "Client";
+  return {
+    ok: true,
+    markdown: planMarkdown({ client, saved: true, summary, months: Array.from(byMonth.values()).sort((x, y) => x.month - y.month), funds, leftOut: Array.from(left.values()).sort((x, y) => x.group.localeCompare(y.group) || y.funds - x.funds) }),
+    fileName: planFileName(client, summary.at, true),
+  };
 }
 
 export async function clientChoiceAction(runId: string, firmId: string, choice: "bring_back" | "undo_bring_back" | "remove" | "undo_remove"): Promise<Out> {
