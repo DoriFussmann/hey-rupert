@@ -10,7 +10,7 @@ test("the top bar is five buttons; every other page is in the Admin menu, once",
     adminNavGroups.map((g) => g.label),
     ["Legal", "Newsletter", "Agents", "Emails", "Matching"],
   );
-  assert.deepEqual(adminNavLinks.map((link) => link.label), ["Company Materials", "Call Guide"]);
+  assert.deepEqual(adminNavLinks.map((link) => link.label), ["Company Materials", "Call Guide", "Demo"]);
   assert.deepEqual(group("legal").items.map((entry) => entry.label), ["Statement of Work", "NDA", "Service Order", "Launch Confirmation"]);
   const links = [...adminNavGroups.flatMap((g) => g.items), ...adminNavLinks];
   const paths = new Set(links.map((i) => i.href));
@@ -35,6 +35,7 @@ test("the top bar is five buttons; every other page is in the Admin menu, once",
     "/admin/forms/outreach-styles",
     "/admin/newsletter",
     "/admin/call-guide",
+    "/admin/demo",
   ]) {
     assert.ok(paths.has(href), href);
   }
@@ -66,7 +67,7 @@ test("the current page lights its button in the bar, and its sub-menu under Admi
   assert.ok(isNotifyPath("/admin/notifications"));
   // Nudge (the tool, under Emails) is not Notify & Nudge.
   assert.ok(!isNotifyPath("/admin/nudge"));
-  for (const path of ["/admin/call-guide", "/admin/forms/materials", "/admin/forms/nda", "/admin/nudge", "/admin/fund-database/db", "/admin/newsletter/issues/abc"]) assert.ok(isAdminMenuPath(path), path);
+  for (const path of ["/admin/call-guide", "/admin/demo", "/admin/forms/materials", "/admin/forms/nda", "/admin/nudge", "/admin/fund-database/db", "/admin/newsletter/issues/abc"]) assert.ok(isAdminMenuPath(path), path);
   for (const path of ["/admin", "/admin/desk", "/admin/war-room/replies", "/admin/notifications", "/admin/clients/abc"]) assert.ok(!isAdminMenuPath(path), path);
 });
 

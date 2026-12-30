@@ -71,6 +71,7 @@ export const adminNavGroups: readonly AdminNavGroup[] = [
 export const adminNavLinks: readonly AdminNavItem[] = [
   { href: "/admin/forms/materials", label: "Company Materials" },
   { href: "/admin/call-guide", label: "Call Guide" },
+  { href: "/admin/demo", label: "Demo" },
 ];
 
 /** The War Room and its tabs: its own link in the top bar. */
