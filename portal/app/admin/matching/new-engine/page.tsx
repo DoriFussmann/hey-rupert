@@ -32,7 +32,6 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
 type Params = Record<string, string | string[] | undefined>;
-const card = "rounded-card border border-border bg-surface p-lg";
 const th = "px-sm py-xs text-left text-label uppercase text-secondary";
 const td = "px-sm py-xs align-top text-body-sm";
 const TIERS = ["Direct", "Adjacent", "Analog", "Up/downstream"];
@@ -53,9 +52,6 @@ type CandidateRow = {
   contact_id: string | null;
   contact_status: string | null;
 };
-
-const when = (iso?: string | null) =>
-  iso ? new Date(iso).toLocaleString("en-US", { timeZone: "America/Los_Angeles", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
 
 /**
  * A short signature of a value, for React keys: a form that starts from saved
@@ -80,13 +76,13 @@ function Progress({ steps }: { steps: FlowStep[] }) {
           <a
             href={`#step-${s.id}`}
             aria-current={s.state === "now" ? "step" : undefined}
-            className={`block h-full rounded-card border p-md ${s.state === "now" ? "border-primary bg-primary-tint" : "border-border bg-surface"} ${s.state === "locked" ? "opacity-60" : ""}`}
+            className={`block h-full rounded-card border px-md py-sm ${s.state === "now" ? "border-primary bg-primary-tint" : "border-border bg-surface"} ${s.state === "locked" ? "opacity-60" : ""}`}
           >
-            <span className={`text-label uppercase ${s.state === "done" ? "text-success" : s.state === "now" ? "text-primary" : "text-secondary"}`}>
-              Step {s.id} · {STATE_LABEL[s.state]}
+            <span className="flex items-baseline justify-between gap-sm">
+              <span className="text-body font-medium text-heading">{s.id} · {s.title}</span>
+              <span className={`text-label uppercase ${s.state === "done" ? "text-success" : s.state === "now" ? "text-primary" : "text-secondary"}`}>{STATE_LABEL[s.state]}</span>
             </span>
-            <span className="mt-xs block text-body text-heading">{s.title}</span>
-            <span className="mt-xs block text-body-sm text-muted">{s.summary}</span>
+            <span className="block text-body-sm text-muted">{s.summary}</span>
           </a>
         </li>
       ))}
@@ -94,19 +90,45 @@ function Progress({ steps }: { steps: FlowStep[] }) {
   );
 }
 
-/** One step's card: its number, what it is for, its state, and its content (none while locked). */
-function StepCard({ step, note, children }: { step: FlowStep; note?: string; children?: React.ReactNode }) {
+/** A data point on a step's line: a small label and its value. */
+function Pill({ label, value }: { label?: string; value: React.ReactNode }) {
   return (
-    <section id={`step-${step.id}`} className={`${card} scroll-mt-lg ${step.state === "now" ? "border-primary" : ""} ${step.state === "locked" ? "opacity-70" : ""}`}>
-      <div className="flex flex-wrap items-baseline justify-between gap-sm">
+    <span className="inline-flex items-baseline gap-xs rounded-md border border-border bg-surface px-sm py-[2px] text-body-sm text-heading">
+      {label && <span className="text-label uppercase text-muted">{label}</span>}
+      {value}
+    </span>
+  );
+}
+
+/**
+ * One step's card. A finished step folds into a single line (its title and its
+ * data points as pills) and opens on a click; `open` keeps it open (Step 4,
+ * where the work on a built list happens). A locked step shows no content.
+ */
+function StepCard({ step, pills, open, children }: { step: FlowStep; pills?: React.ReactNode; open?: boolean; children?: React.ReactNode }) {
+  const compact = "rounded-card border border-border bg-surface px-lg py-md scroll-mt-lg";
+  if (step.state === "done" && !open) {
+    return (
+      <details id={`step-${step.id}`} className={compact}>
+        <summary className="cursor-pointer">
+          <span className="inline-flex flex-wrap items-center gap-sm align-middle">
+            <h2 className="text-h3 text-heading">Step {step.id} · {step.title}</h2>
+            {pills}
+          </span>
+        </summary>
+        <div className="mt-md">{children}</div>
+      </details>
+    );
+  }
+  return (
+    <section id={`step-${step.id}`} className={`${compact} ${step.state === "now" ? "border-primary" : ""} ${step.state === "locked" ? "opacity-70" : ""}`}>
+      <div className="flex flex-wrap items-center gap-sm">
         <h2 className="text-h3 text-heading">Step {step.id} · {step.title}</h2>
-        <span className={`text-body-sm ${step.state === "done" ? "text-success" : step.state === "now" ? "text-primary" : "text-secondary"}`}>
-          {STATE_LABEL[step.state]}{note ? ` · ${note}` : ""}
-        </span>
+        {pills}
       </div>
-      <p className="mt-xs text-body-sm text-secondary">{step.purpose}</p>
+      {step.state !== "done" && <p className="mt-xs text-body-sm text-secondary">{step.purpose}</p>}
       {step.state === "locked" ? (
-        <p className="mt-md text-body-sm text-secondary">Opens when Step {step.id - 1} is confirmed.</p>
+        <p className="mt-sm text-body-sm text-secondary">Opens when Step {step.id - 1} is confirmed.</p>
       ) : (
         <div className="mt-md">{children}</div>
       )}
@@ -221,7 +243,6 @@ export default async function NewEnginePage({ searchParams }: { searchParams: Pa
     ? flow({ steps: run.steps, missing, proposed: comps.length, comparables: comparableIds.length, left, rounds: deals.length, built: candidates.length > 0, onList: onList.length })
     : null;
   const step = (id: 1 | 2 | 3 | 4) => f!.steps[id - 1];
-  const spent = (s2?.usd ?? 0) + (s3?.usd ?? 0);
   const p = run?.profile;
   const tierCounts = [1, 2, 3, 4].map((t) => comps.filter((c) => c.tier === t).length);
   const noContact = onList.filter((c) => c.contact_status === "no_contact").length;
@@ -240,13 +261,13 @@ export default async function NewEnginePage({ searchParams }: { searchParams: Pa
     <div className="space-y-lg">
       <PageHeader title="New Matching Engine" description="Builds a client's fund list in four steps. Internal only: the client doesn't see it and nothing is sent." />
 
-      <div className={card}>
+      <div className="rounded-card border border-border bg-surface px-lg py-md">
         <div className="flex flex-wrap items-center justify-between gap-md">
           <RunClientPicker clients={list} selectedId={clientId} />
-          <Link href={clientId ? `/admin/matching?client=${clientId}` : "/admin/matching"} className="text-body-sm text-secondary underline">Legacy matching</Link>
+          {clientId && run && <StartRunButton key={clientId} clientId={clientId} clientName={clientName} hasRun />}
         </div>
         {error && <p className="mt-sm text-body-sm text-error">{error}</p>}
-        {!clientId && <p className="mt-md text-body-sm text-secondary">Choose a client to start a run or carry on with one.</p>}
+        {!clientId && <p className="mt-sm text-body-sm text-secondary">Choose a client to start a run or carry on with one.</p>}
         {clientId && !run && !error && (
           <div className="mt-md">
             <p className="text-body-sm text-heading">No run yet for {clientName}.</p>
@@ -256,21 +277,6 @@ export default async function NewEnginePage({ searchParams }: { searchParams: Pa
             <div className="mt-md"><StartRunButton key={clientId} clientId={clientId} clientName={clientName} hasRun={false} /></div>
           </div>
         )}
-        {clientId && run && (
-          <div className="mt-md flex flex-wrap items-start justify-between gap-md">
-            <p className="text-body-sm text-secondary">
-              Run started {when(run.created_at)} PT · Funds Database v{run.fdb_version ?? "?"} · AI research so far ${spent.toFixed(2)}
-            </p>
-            <StartRunButton key={clientId} clientId={clientId} clientName={clientName} hasRun />
-          </div>
-        )}
-        <details className="mt-md">
-          <summary className={fold}>Settings and data sources</summary>
-          <div className="mt-sm space-y-md">
-            {clientId && <EngineControls key={clientId} clientId={clientId} engine={engine} />}
-            <SourcesControls techeu={techeu} />
-          </div>
-        </details>
       </div>
 
       {run && f && p && (
@@ -278,14 +284,35 @@ export default async function NewEnginePage({ searchParams }: { searchParams: Pa
         <div key={run.id} className="space-y-lg">
           <Progress steps={f.steps} />
 
-          <div className="rounded-card border border-primary bg-primary-tint p-md" role="status">
-            <span className="text-label uppercase text-primary">{f.current ? `Do this next · Step ${f.current}` : "All four steps done"}</span>
-            <p className="mt-xs text-body text-heading">{f.next}</p>
-            {f.current && <a href={`#step-${f.current}`} className="mt-xs inline-block text-body-sm text-primary underline">Go to Step {f.current}</a>}
-          </div>
+          {f.current && (
+            <div className="rounded-card border border-primary bg-primary-tint px-md py-sm" role="status">
+              <span className="text-label uppercase text-primary">Do this next · Step {f.current}</span>
+              <p className="text-body text-heading">
+                {f.next} <a href={`#step-${f.current}`} className="text-body-sm text-primary underline">Go to Step {f.current}</a>
+              </p>
+            </div>
+          )}
 
           {/* Step 1 */}
-          <StepCard step={step(1)} note={s1?.status === "confirmed" ? `${s1.confirmedBy ?? ""} · ${when(s1.confirmedAt)}` : undefined}>
+          <StepCard
+            step={step(1)}
+            pills={
+              step(1).state === "done" && (
+                <>
+                  {p.sector?.label && <Pill label="Sector" value={p.sector.label} />}
+                  {p.vertical?.label && <Pill label="Vertical" value={p.vertical.label} />}
+                  {p.stage?.label && <Pill label="Stage" value={p.stage.label} />}
+                  {p.markets.length > 0 && <Pill label="Markets" value={p.markets.map((m) => m.label).join(", ")} />}
+                  <Pill label="Round" value={p.roundSize.text || "not set"} />
+                  <Pill value={p.financing === "debt" ? "Debt" : "Equity"} />
+                  <Pill label="Competitors" value={p.competitors.length} />
+                  <Pill label="Funds named" value={p.namedFunds.length} />
+                  <Pill label="Exclusions" value={p.exclusions.existingInvestors.length + p.exclusions.noGo.length + p.exclusions.alreadyPitched.length} />
+                  <Pill label="Mandate boxes" value={(p.mandates ?? []).length} />
+                </>
+              )
+            }
+          >
             {(() => {
               const body = (
                 <>
@@ -304,24 +331,25 @@ export default async function NewEnginePage({ searchParams }: { searchParams: Pa
               if (step(1).state !== "done") return body;
               return (
                 <>
-                  <p className="text-body-sm text-heading">
-                    {[p.sector?.label, p.vertical?.label, p.stage?.label, p.markets.map((m) => m.label).join(", "), p.roundSize.text || "no round size", p.financing === "debt" ? "Debt" : "Equity"].filter(Boolean).join(" · ")}
-                  </p>
-                  <p className="mt-xs max-w-prose text-body-sm text-secondary">{p.description}</p>
-                  <p className="mt-xs text-body-sm text-muted">
-                    {p.competitors.length} competitors named · {p.namedFunds.length} funds named · {p.exclusions.existingInvestors.length + p.exclusions.noGo.length + p.exclusions.alreadyPitched.length} exclusions · {(p.mandates ?? []).length} Mandate Match boxes
-                  </p>
-                  <details className="mt-md">
-                    <summary className={fold}>Show or change the profile</summary>
-                    <div className="mt-md">{body}</div>
-                  </details>
+                  {p.description && <p className="mb-md max-w-prose text-body-sm text-secondary">{p.description}</p>}
+                  {body}
                 </>
               );
             })()}
           </StepCard>
 
           {/* Step 2 */}
-          <StepCard step={step(2)} note={s2?.status === "confirmed" ? `${s2.confirmedBy ?? ""} · ${when(s2.confirmedAt)}` : undefined}>
+          <StepCard
+            step={step(2)}
+            pills={
+              step(2).state === "done" && (
+                <>
+                  <Pill label="Comparables" value={comps.length} />
+                  {tierCounts.map((count, i) => (count > 0 ? <Pill key={TIERS[i]} label={TIERS[i]} value={count} /> : null))}
+                </>
+              )
+            }
+          >
             {(() => {
               if (comps.length === 0) return <FindComparables runId={run.id} hasProposal={false} />;
               const fixed = s3?.status === "confirmed";
@@ -344,25 +372,23 @@ export default async function NewEnginePage({ searchParams }: { searchParams: Pa
                   )}
                 </>
               );
-              if (step(2).state !== "done") return body;
-              return (
-                <>
-                  <p className="text-body-sm text-heading">{comps.length} comparables: {tierCounts.map((n, i) => `${TIERS[i]} ${n}`).join(" · ")}</p>
-                  <p className="mt-xs max-w-prose text-body-sm text-secondary">
-                    {comps.filter((c) => c.tier === 1).map((c) => c.name).slice(0, 8).join(", ")}
-                    {tierCounts[0] > 8 ? "…" : ""}
-                  </p>
-                  <details className="mt-md">
-                    <summary className={fold}>{fixed ? "Show the comparables" : "Show or change the comparables"}</summary>
-                    <div className="mt-md">{body}</div>
-                  </details>
-                </>
-              );
+              return body;
             })()}
           </StepCard>
 
           {/* Step 3 */}
-          <StepCard step={step(3)} note={s3?.status === "confirmed" ? `${s3.confirmedBy ?? ""} · ${when(s3.confirmedAt)}` : undefined}>
+          <StepCard
+            step={step(3)}
+            pills={
+              step(3).state === "done" && (
+                <>
+                  <Pill label="Rounds added" value={(s3?.batchIds ?? []).length} />
+                  {s3?.publishedVersion && <Pill label="Funds Database" value={`v${s3.publishedVersion}`} />}
+                  {(s3?.boards ?? []).length > 0 && <Pill label="Board seats found" value={(s3?.boards ?? []).filter((b) => b.seats.length).length} />}
+                </>
+              )
+            }
+          >
             {(() => {
               const boards = s3?.boards ?? [];
               const boardList = boards.length > 0 && (
@@ -381,11 +407,8 @@ export default async function NewEnginePage({ searchParams }: { searchParams: Pa
               if (step(3).state === "done") {
                 return (
                   <>
-                    <p className="text-body-sm text-heading">
-                      {(s3?.batchIds ?? []).length} rounds added to the Funds Database{s3?.publishedVersion ? ` · published as v${s3.publishedVersion}` : ""}
-                    </p>
                     {step3Notes.length > 0 && (
-                      <details className="mt-md">
+                      <details>
                         <summary className={fold}>What happened to each round ({step3Notes.length} notes)</summary>
                         <ul className="mt-sm list-disc space-y-xs pl-lg text-body-sm text-secondary">
                           {step3Notes.map((n, i) => <li key={i}>{n}</li>)}
@@ -412,7 +435,7 @@ export default async function NewEnginePage({ searchParams }: { searchParams: Pa
           </StepCard>
 
           {/* Step 4 */}
-          <StepCard step={step(4)}>
+          <StepCard step={step(4)} open>
             <Planner
               runId={run.id}
               client={run.profile?.company?.name?.trim() || "Client"}
@@ -569,6 +592,15 @@ export default async function NewEnginePage({ searchParams }: { searchParams: Pa
           </StepCard>
         </div>
       )}
+
+      {/* Rarely needed: kept at the foot of the page, out of the way of the run. */}
+      <details className="text-body-sm">
+        <summary className={`${fold} text-muted`}>Settings and data sources</summary>
+        <div className="mt-sm space-y-md rounded-card border border-border bg-surface p-md">
+          {clientId && <EngineControls key={clientId} clientId={clientId} engine={engine} />}
+          <SourcesControls techeu={techeu} />
+        </div>
+      </details>
     </div>
   );
 }
