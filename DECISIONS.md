@@ -892,3 +892,10 @@ The entry above was a misread. CEO: remove the filter; "action is the proof". A 
 - **Rejected:** a second sector on the client (the vertical rule covers the case without a new field); removing busy sources' co-investors (weight never removes).
 - **Open (needs CEO, costs money):** researching the recent deals of specialist funds that have none on record (about $0.13 a fund), so that a fund like Bonfire reaches Wave 1 on evidence.
 
+## 2026-12-31 · New engine: tightening after the first rebuilds on mx-4 (CEO)
+- **Method (CEO):** one case at a time: a fund that should be on the list and is not (or sits too low), the reason, the rule change, a rebuild, then a fund-by-fund comparison with the list before: is the case fixed by this change, and is every fund that arrived or moved up a good one. The CEO's lists of ten funds for Argentl and for Dex World are the answer keys ("not what they expect, what is correct"). Aegis360 is left alone: its list was shaped by hand with the founder.
+- **Decided (CEO yes):** only a stated vertical passes the sector check; a co-investor way is capped; no specialists for a broad vertical. Merge, then stop for the day.
+- **Decided (Claude):** the cap at 0.6 and the list of broad verticals, as first values. Lookalike ways left uncapped: capping them reorders the top of Argentl's list, which the CEO has not looked at.
+- **Corrected:** on 30 Dec Claude let a deal on record in the vertical pass the sector check, against the reviewer's note. The rebuild showed 25 wrong arrivals; reversed.
+- **Open:** the customer's industry on the client profile (the fundamental change for Dex World); researching the deals of specialist funds with none on record (about $47 for Argentl's 359; CEO: wait); adding RezTechFund, Cultivate Next, Wedbush Ventures, ScOp Venture Capital and Aventura Capital to the Funds Database.
+

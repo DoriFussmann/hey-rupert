@@ -6,7 +6,7 @@
 // Rules fixed by the brief: weight only ranks, it never removes a fund; a
 // fund's evidence is the sum over its distinct rounds; adjustments multiply.
 
-export const CONFIG_VERSION = "mx-4";
+export const CONFIG_VERSION = "mx-5";
 
 export const SCORING = {
   /** Comparable tier → weight (1 direct, 2 adjacent, 3 analog, 4 up/downstream). */
@@ -43,6 +43,15 @@ export const SCORING = {
    */
   coinvestorBusy: 6,
   /**
+   * An indirect link is worth less than solid direct evidence (CEO, 2026-12-31): what a co-investor
+   * takes from its source (shared rounds × the source's score) stops at this, before the busy discount
+   * and the fit, so those two still tell co-investors apart. 0.6 is one recent, same-stage round of an
+   * analog (tier 3) comparable; a fund found through several sources still adds 0.1 × each further way. Found on Argentl: a fund with no deal in any comparable was rank 1 for sharing three
+   * rounds with Y Combinator, because the database holds too few of a busy fund's rounds for
+   * `coinvestorBusy` alone to tell. First value, to be tuned.
+   */
+  coinvestorCap: 0.6,
+  /**
    * Profile match (CEO, 2026-12-30): a fund whose stage, sector and geography
    * fit the client, with no link to a comparable. Always the last wave (4).
    * Scored by vertical fit only, so the order inside the wave is meaningful.
@@ -52,7 +61,17 @@ export const SCORING = {
    * over from the old plan, the most focused first before adjustments (the vertical score shrinks
    * towards `sectorOnly` with the square root of the verticals stated). `focusMax` is a first value, to be tuned.
    */
-  profile: { vertical: 0.05, sectorOnly: 0.03, focusMax: 4 },
+  profile: {
+    vertical: 0.05,
+    sectorOnly: 0.03,
+    focusMax: 4,
+    /**
+     * Verticals that name a technology or a business model, not an industry: stating one says little
+     * about what a fund backs, so nobody is a specialist in them (CEO, 2026-12-31; on Dex World "SaaS"
+     * promoted a medical-devices fund). Their funds stay Wave 4 until the client's customer industry is matched.
+     */
+    broadVerticals: ["SaaS", "AI/ML", "Marketplace", "Data", "Cloud Computing", "Infrastructure"] as readonly string[],
+  },
   /** Wave cuts as shares of the ranked list (after the client-named section). */
   waves: { first: 0.2, second: 0.3 },
   /**
@@ -189,21 +208,26 @@ export function profileScore(verticalFits: boolean, c: ScoringConfig = SCORING, 
   return p.sectorOnly + (p.vertical - p.sectorOnly) / Math.sqrt(Math.max(1, verticalsStated));
 }
 
-/** Stated specialist: states the client's vertical among at most `focusMax` verticals. */
-export function isSpecialist(verticalFits: boolean, verticalsStated: number, c: ScoringConfig = SCORING): boolean {
-  return verticalFits && verticalsStated >= 1 && verticalsStated <= profileConfig(c).focusMax;
+/** Stated specialist: states the client's vertical among at most `focusMax` verticals. Never for a broad vertical (`broadVerticals`). */
+export function isSpecialist(verticalFits: boolean, verticalsStated: number, c: ScoringConfig = SCORING, vertical?: string | null): boolean {
+  const p = profileConfig(c);
+  const wanted = (vertical ?? "").trim().toLowerCase();
+  if (wanted && p.broadVerticals.some((v) => v.toLowerCase() === wanted)) return false;
+  return verticalFits && verticalsStated >= 1 && verticalsStated <= p.focusMax;
 }
 
 /**
  * Co-investor strength: shared rounds (full at `coinvestorShared`), times the source's score and the
  * fit. `sourceRounds` = the source fund's other rounds on record: above `coinvestorBusy` the strength
  * shrinks in proportion, so sharing two rounds with a fund that is in everything is worth little.
- * Absent = no discount.
+ * Absent = no discount. What comes from the source is capped at `coinvestorCap` first, so a very
+ * strong source cannot lift a co-investor above funds with a solid deal of their own.
  */
 export function coinvestorScore(sharedRounds: number, sourceScore: number, fit: number, c: ScoringConfig = SCORING, sourceRounds?: number) {
   const busyAt = (c as Partial<ScoringConfig>).coinvestorBusy ?? SCORING.coinvestorBusy;
   const busy = sourceRounds && sourceRounds > busyAt ? busyAt / sourceRounds : 1;
-  return Math.min(1, sharedRounds / c.coinvestorShared) * busy * sourceScore * fit;
+  const cap = (c as Partial<ScoringConfig>).coinvestorCap ?? SCORING.coinvestorCap;
+  return Math.min(cap, Math.min(1, sharedRounds / c.coinvestorShared) * sourceScore) * busy * fit;
 }
 
 // ---------------------------------------------------------------------------

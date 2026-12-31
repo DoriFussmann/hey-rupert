@@ -288,7 +288,7 @@ export function Planner({ runId, client, built, saved, defaults, range }: { runI
           )}
         </div>
         <p className="mt-xs max-w-prose text-body-sm text-muted">
-          A profile match is a fund whose stated stage, sector and geography fit the client, with no link to a comparable. One that states the client&apos;s vertical among at most four is a stated specialist: it closes Wave 3 and is never sent ahead of Wave 1. The rest are Wave 4, always sent last.
+          A profile match is a fund whose stated stage, sector and geography fit the client, with no link to a comparable. One that itself states the client&apos;s vertical among at most four is a stated specialist: it closes Wave 3 and is never sent ahead of Wave 1 (not for a broad vertical such as SaaS or AI/ML). The rest are Wave 4, always sent last.
         </p>
         <div className="mt-md flex flex-wrap items-center gap-sm">
           <button className={btn} disabled={working !== null} onClick={recalculate}>{working === "recalculate" ? "Calculating… up to a minute" : "Recalculate"}</button>

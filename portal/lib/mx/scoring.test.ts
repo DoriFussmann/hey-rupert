@@ -71,12 +71,20 @@ test("vertical fit", () => {
 
 test("siblings and co-investors", () => {
   close(siblingScore(0.5, 2, 0.7), 0.7);
-  close(coinvestorScore(1, 3, 1), 1);
-  close(coinvestorScore(6, 3, 1), 3);
+  const uncapped = { ...SCORING, coinvestorCap: Infinity };
+  close(coinvestorScore(1, 3, 1, uncapped), 1);
+  close(coinvestorScore(6, 3, 1, uncapped), 3);
   // A source in more other rounds than coinvestorBusy (6): its co-investors count in proportion.
-  close(coinvestorScore(6, 3, 1, SCORING, 6), 3);
-  close(coinvestorScore(6, 3, 1, SCORING, 27), 3 * (6 / 27));
-  close(coinvestorScore(6, 3, 1, { ...SCORING, coinvestorBusy: undefined } as unknown as typeof SCORING, 12), 1.5); // a stored config without the value
+  close(coinvestorScore(6, 3, 1, uncapped, 6), 3);
+  close(coinvestorScore(6, 3, 1, uncapped, 27), 3 * (6 / 27));
+  close(coinvestorScore(6, 3, 1, { ...uncapped, coinvestorBusy: undefined } as unknown as typeof SCORING, 12), 1.5); // a stored config without the value
+  // What comes from the source is capped; the busy discount and the fit still apply after it. Below the cap nothing changes.
+  close(coinvestorScore(6, 3, 1), SCORING.coinvestorCap);
+  close(coinvestorScore(6, 30, 0.4, SCORING, 12), SCORING.coinvestorCap * 0.5 * 0.4);
+  assert.ok(coinvestorScore(3, 5, 1, SCORING, 11) > coinvestorScore(3, 5, 1, SCORING, 40));
+  assert.ok(coinvestorScore(3, 5, 1) > coinvestorScore(3, 5, 0.4));
+  close(coinvestorScore(1, 0.9, 1), 0.3);
+  close(coinvestorScore(6, 3, 1, { ...SCORING, coinvestorCap: undefined } as unknown as typeof SCORING), 0.6); // a stored config without the cap
   // Profile score: a vertical fit is always above sector only, and higher the fewer verticals the fund states.
   close(profileScore(false), 0.03);
   close(profileScore(true), 0.05);
@@ -86,6 +94,9 @@ test("siblings and co-investors", () => {
   assert.equal(isSpecialist(true, 5), false);
   assert.equal(isSpecialist(false, 1), false);
   assert.equal(isSpecialist(true, 0), false);
+  assert.equal(isSpecialist(true, 1, SCORING, "Fintech"), true);
+  assert.equal(isSpecialist(true, 1, SCORING, " saas "), false); // a broad vertical
+  assert.equal(isSpecialist(true, 1, { ...SCORING, profile: { vertical: 0.05, sectorOnly: 0.03 } } as unknown as typeof SCORING, "AI/ML"), false); // a stored config without the list
   // Lookalikes and co-investors come in by strength, never by count (CEO, 2026-12-30).
   assert.equal(SCORING.lookalikeCut, 0.5);
   assert.equal(SCORING.coinvestorMinShared, 2);
