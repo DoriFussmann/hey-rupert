@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { decideReplyAction, prepareReplyAction } from "@/app/admin/outreach-live-actions";
-import { REPLY_LABELS, clientReplyStatusText, replyLabelText, suggestsRelease, type ReplyVisibility } from "@/lib/outreach/live";
+import { DISMISSED_REASON, REPLY_LABELS, clientReplyStatusText, replyLabelText, suggestsRelease, type ReplyVisibility } from "@/lib/outreach/live";
 import type { AdminReply, ReplyNoteField } from "@/lib/outreach/replies-server";
 import { formatDateTime } from "@/lib/format";
 
@@ -41,11 +41,13 @@ function ReplyCard({
   drafting,
   claudeReady,
   onChange,
+  onDismiss,
 }: {
   reply: AdminReply;
   drafting: boolean;
   claudeReady: boolean;
   onChange: (next: AdminReply) => void;
+  onDismiss: (next: AdminReply) => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [reason, setReason] = useState(reply.withheld_reason);
@@ -103,6 +105,23 @@ function ReplyCard({
     return run({ ...edits, visibility, reason }, { ...edited, visibility, withheld_reason: visibility === "withheld" ? reason : "" });
   }
 
+  // Not a reply to act on (a newsletter the fund signed the client up to): one click, nothing saved
+  // from the fields, nothing reaches the client. Take Back under All replies undoes it.
+  async function dismiss() {
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await decideReplyAction(reply.id, { dismiss: true });
+      if (!result.ok) setError(result.error);
+      else {
+        setReason(DISMISSED_REASON);
+        onDismiss({ ...reply, visibility: "withheld", withheld_reason: DISMISSED_REASON, not_investor: true });
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function redraft() {
     const typed = NOTES.some((item) => notes[item.key].trim());
     if ((reply.briefed_at || typed) && !window.confirm("Write the briefs, the recommendation and the suggested answer again? What is in the fields now is replaced.")) return;
@@ -151,6 +170,11 @@ function ReplyCard({
                 : " · Not read yet"
             : ""}
         </span>
+        {reply.visibility === "withheld" ? null : (
+          <button type="button" className={button} disabled={locked} onClick={dismiss} title="Not a reply (a newsletter, say). The client never sees it and it isn't counted.">
+            Dismiss
+          </button>
+        )}
       </div>
       <p className="mt-xs text-body-sm text-body">
         From {reply.sender_name ? `${reply.sender_name} · ` : ""}
@@ -293,7 +317,18 @@ function ReplyCard({
   );
 }
 
-export function ReplyTriage({ replies, claudeReady, autoPrepare }: { replies: AdminReply[]; claudeReady: boolean; autoPrepare: boolean }) {
+export function ReplyTriage({
+  replies,
+  claudeReady,
+  autoPrepare,
+  hideDismissed,
+}: {
+  replies: AdminReply[];
+  claudeReady: boolean;
+  autoPrepare: boolean;
+  /** On the lists a dismissed reply leaves the page; under All replies, and opened by itself, it stays and shows as withheld. */
+  hideDismissed: boolean;
+}) {
   const [items, setItems] = useState(replies);
   const [drafting, setDrafting] = useState<string | null>(null);
   const started = useRef(false);
@@ -334,6 +369,7 @@ export function ReplyTriage({ replies, claudeReady, autoPrepare }: { replies: Ad
           drafting={drafting === reply.id}
           claudeReady={claudeReady}
           onChange={(next) => setItems((current) => current.map((item) => (item.id === next.id ? next : item)))}
+          onDismiss={(next) => setItems((current) => (hideDismissed ? current.filter((item) => item.id !== next.id) : current.map((item) => (item.id === next.id ? next : item))))}
         />
       ))}
     </ul>
