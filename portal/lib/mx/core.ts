@@ -5,8 +5,9 @@
 // Funds Database and the live profile, and saves the result in mx_*.
 //
 // Words: "tier" = a comparable's tier (1 direct … 4 up/downstream) only.
-// "wave" = the list's Wave 1 / 2 / 3 (shares of the ranked list) and Wave 4
-// (profile matches, always last), not outreach's first/second contact.
+// "wave" = the list's Wave 1 / 2 / 3 (shares of the ranked list; stated
+// specialists and carried-over funds close Wave 3) and Wave 4 (the other
+// profile matches, always last), not outreach's first/second contact.
 
 import {
   SCORING,
@@ -208,7 +209,8 @@ export function statesVertical(fund: Pick<Fund, "verticals" | "statedVerticals">
  * geography all fit the client, and it fits the client's vertical or sector.
  * Positive evidence only: an unknown stage or sector, or a blank geography, is
  * not a match. Returns the way's score (higher when the vertical fits too, and
- * the fewer verticals the fund states), whether it is a stated specialist, or null.
+ * the fewer verticals the fund states; the usual adjustments, such as the lead
+ * boost, still apply on top), whether it is a stated specialist, or null.
  */
 export function profileMatch(fund: Fund, client: ClientProfile, r: Resolvers, c: ScoringConfig = SCORING): { score: number; fit: number; specialist: boolean } | null {
   if (fund.inactive || fund.geography.length === 0) return null;
@@ -217,8 +219,12 @@ export function profileMatch(fund: Fund, client: ClientProfile, r: Resolvers, c:
   // A stated vertical counts as a fit here too, though the fund's deals on record are elsewhere.
   const verticalFits = statesVertical(fund, client);
   const fit = verticalFits ? c.verticalFit.vertical : verticalFit({ verticals: fund.verticals, sectors: fund.sectors }, { vertical: client.vertical, sector: client.sectorLabel ?? client.sector }, c);
-  const stated = knownVerticals(fund).length;
-  return { score: profileScore(verticalFits, c, stated), fit, specialist: isSpecialist(verticalFits, stated, c) };
+  // A specialist is a fund that says so itself: the vertical is among the few it states. One deal on
+  // record in the vertical is a fit, but thin data is not focus.
+  const stated = fund.statedVerticals ?? fund.verticals;
+  const wanted = (client.vertical ?? "").trim().toLowerCase();
+  const statesIt = wanted !== "" && stated.some((v) => v.trim().toLowerCase() === wanted);
+  return { score: profileScore(verticalFits, c, statesIt ? stated.length : knownVerticals(fund).length), fit, specialist: isSpecialist(statesIt, stated.length, c) };
 }
 
 export function excludedBy(fund: Fund, ex: Exclusions): string | null {

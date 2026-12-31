@@ -12,7 +12,7 @@ import { sizeForFunds, type PlanSize } from "./plan.ts";
 export type BuildSettings = {
   /** A lookalike comes in at or above this similarity (0 to 1). */
   lookalikeCut: number;
-  /** Add funds that fit the client's profile with no link to a comparable, as Wave 4. */
+  /** Add funds that fit the client's profile with no link to a comparable: stated specialists close Wave 3, the rest are Wave 4. */
   profile: boolean;
   /** Keep the funds on the client's current (legacy) plan that were not emailed yet. */
   legacy: boolean;

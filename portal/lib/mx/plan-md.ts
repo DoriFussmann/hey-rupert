@@ -34,7 +34,7 @@ export function planMarkdown(input: {
   if (input.databaseVersion) out.push(`Funds Database v${input.databaseVersion}.`);
   out.push("", "## Settings", "");
   out.push(`- Lookalike similarity: ${s.settings.lookalikeCut.toFixed(2)} or more`);
-  out.push(`- Profile matches (Wave 4): ${s.settings.profile ? "included" : "not included"}`);
+  out.push(`- Profile matches (stated specialists in Wave 3, the rest Wave 4): ${s.settings.profile ? "included" : "not included"}`);
   if (s.legacy) out.push(`- Funds on the current plan not emailed yet: ${s.settings.legacy ? "carried over" : "not carried over"}`);
   out.push(`- Sending: 15 emails a day for the first 10 sending days, then 30. Monday to Friday. One follow-up a fund, 7 days after the first email. A month is 4.3 weeks. First email ${s.start}.`);
 

@@ -277,7 +277,12 @@ test("a fund that states the client's vertical fits the sector, whatever its sec
   const m = profileMatch(oneDeal, client, resolvers)!;
   assert.equal(m.fit, SCORING.verticalFit.vertical);
   assert.equal(m.specialist, true);
-  assert.equal(profileMatch({ ...oneDeal, statedVerticals: ["Payments", "A", "B", "C"] }, client, resolvers)!.specialist, false); // five known
+  assert.equal(profileMatch({ ...oneDeal, statedVerticals: ["Payments", "A", "B", "C", "D"] }, client, resolvers)!.specialist, false); // states five
+  // A deal in the vertical is a fit, but a fund that states nothing (or states others) is no specialist.
+  const thin = fund("THIN", { sectors: ["Software"], verticals: ["Payments"], statedVerticals: [] });
+  assert.equal(filterFund(thin, client, resolvers).checks.sector, "pass");
+  assert.equal(profileMatch(thin, client, resolvers)!.specialist, false);
+  assert.equal(profileMatch({ ...thin, statedVerticals: ["SaaS"] }, client, resolvers)!.specialist, false);
 });
 
 test("stated specialists: Wave 3 after the ranked funds, ahead of the carried-over funds, the most focused first", () => {
@@ -320,6 +325,9 @@ test("co-investors of a fund that is in everything count for less (CEO, 2026-12-
   const busyWay = busy.list.find((x) => x.firmId === "CO")!.ways.find((w) => w.how === "coinvestor")!;
   assert.equal(busyWay.sourceRounds, 30);
   assert.ok(Math.abs(busyWay.score - quietWay.score * (SCORING.coinvestorBusy / 30)) < 1e-9);
+  // A comparable's own round is not one of the source's other rounds: R1 and R2 (FOL is in both) add nothing.
+  const withComparables = build(input({ clientNamed: [], coRounds: [...rounds, co("Q1", ["CO"]), co("Q2", ["CO"])] }));
+  assert.equal(withComparables.list.find((x) => x.firmId === "CO")!.ways.find((w) => w.how === "coinvestor")!.sourceRounds, 2);
   // Discounted, never removed; a round listed twice is counted once.
   assert.ok(busy.list.some((x) => x.firmId === "CO"));
   const twice = build(input({ clientNamed: [], coRounds: [co("Q1", ["CO"]), co("Q2", ["CO"]), co("Q2", ["CO"])] }));
@@ -361,6 +369,17 @@ test("planner: other settings are sized against the built list; a target in mont
   assert.equal(cutForMonths(rows, 0.1)!.cut, 0.7);
   assert.equal(cutForMonths(rows, 99), null);
   assert.equal(cutForMonths(rows, 0), null);
+});
+
+test("plan: stated specialists are never sent ahead of Wave 1 either", () => {
+  // 20 ranked funds (4 in Wave 1) and 100 specialists in Wave 3: the Soft Launch would reach the specialists first.
+  const funds = [
+    ...Array.from({ length: 20 }, (_, i) => ({ firmId: `R${i}`, contactId: "x", wave: (i < 4 ? 1 : i < 10 ? 2 : 3) as 1 | 2 | 3, rank: i + 1 })),
+    ...Array.from({ length: 100 }, (_, i) => ({ firmId: `S${i}`, contactId: "x", wave: 3 as const, rank: 21 + i, late: true })),
+  ];
+  const order = softLaunchOrder(funds).map((f) => f.firmId);
+  assert.deepEqual(order.slice(0, 21), [...Array.from({ length: 16 }, (_, i) => `R${i + 4}`), "R0", "R1", "R2", "R3", "S0"]);
+  assert.equal(order.length, 120);
 });
 
 test("plan: Wave 4 is never sent ahead of Wave 1, even on a short list", () => {

@@ -67,7 +67,7 @@ function Compared({ legacy, carrying }: { legacy: LegacyComparison; carrying: bo
       )}
       <p className="mt-xs max-w-prose text-body-sm text-muted">
         {carrying
-          ? `${n(legacy.carriedOnly)} of the funds not emailed yet are on the new list only because they are carried over from the current plan (after Wave 3, before the profile matches).`
+          ? `${n(legacy.carriedOnly)} of the funds not emailed yet are on the new list only because they are carried over from the current plan (at the end of Wave 3, after the stated specialists and before Wave 4).`
           : `The funds not emailed yet that the new engine did not put on its list (${n(legacy.leftOut.notEmailed + legacy.notFound.notEmailed)}) are dropped: tick the box above to keep them.`}
         {legacy.roster ? ` Of the ${n(legacy.roster.total)} funds on the wider legacy roster, the new engine found ${n(legacy.roster.found)}.` : ""}
       </p>
@@ -278,7 +278,7 @@ export function Planner({ runId, client, built, saved, defaults, range }: { runI
           </label>
           <label className="flex items-center gap-xs text-body-sm text-heading">
             <input type="checkbox" checked={profile} onChange={(e) => setProfile(e.target.checked)} />
-            Add profile matches as Wave 4
+            Add profile matches
           </label>
           {hasLegacy && (
             <label className="flex items-center gap-xs text-body-sm text-heading">
@@ -288,7 +288,7 @@ export function Planner({ runId, client, built, saved, defaults, range }: { runI
           )}
         </div>
         <p className="mt-xs max-w-prose text-body-sm text-muted">
-          A profile match is a fund whose stated stage, sector and geography fit the client, with no link to a comparable. Always sent last, after Waves 1 to 3.
+          A profile match is a fund whose stated stage, sector and geography fit the client, with no link to a comparable. One that states the client&apos;s vertical among at most four is a stated specialist: it closes Wave 3 and is never sent ahead of Wave 1. The rest are Wave 4, always sent last.
         </p>
         <div className="mt-md flex flex-wrap items-center gap-sm">
           <button className={btn} disabled={working !== null} onClick={recalculate}>{working === "recalculate" ? "Calculating… up to a minute" : "Recalculate"}</button>

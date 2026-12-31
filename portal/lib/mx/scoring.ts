@@ -49,8 +49,8 @@ export const SCORING = {
    *
    * Stated specialists (CEO, 2026-12-30): a profile match that states the client's vertical among
    * at most `focusMax` verticals. They go after the ranked funds as Wave 3, ahead of the funds carried
-   * over from the old plan, the most focused first (the vertical score shrinks towards `sectorOnly`
-   * with the square root of the verticals stated). `focusMax` is a first value, to be tuned.
+   * over from the old plan, the most focused first before adjustments (the vertical score shrinks
+   * towards `sectorOnly` with the square root of the verticals stated). `focusMax` is a first value, to be tuned.
    */
   profile: { vertical: 0.05, sectorOnly: 0.03, focusMax: 4 },
   /** Wave cuts as shares of the ranked list (after the client-named section). */
@@ -181,7 +181,7 @@ export function profileConfig(c: ScoringConfig = SCORING): ScoringConfig["profil
 /**
  * Profile match: its sector fits already (a filter); a fit on the client's vertical too scores higher,
  * and the fewer verticals the fund states the higher (a fund that states two is more of a specialist
- * than one that states ten). Always above a sector-only match. `verticalsStated` absent = one.
+ * than one that states ten). Never below a sector-only match before adjustments. `verticalsStated` absent = one.
  */
 export function profileScore(verticalFits: boolean, c: ScoringConfig = SCORING, verticalsStated = 1): number {
   const p = profileConfig(c);
