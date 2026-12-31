@@ -250,7 +250,7 @@ export async function prepareReplyAction(replyId: string, options: { redraft?: b
 
 export async function decideReplyAction(
   replyId: string,
-  decision: { visibility?: ReplyVisibility; reason?: string; label?: string; sender_name?: string; notes?: Partial<Record<ReplyNoteField, string>> },
+  decision: { visibility?: ReplyVisibility; reason?: string; label?: string; sender_name?: string; notes?: Partial<Record<ReplyNoteField, string>>; dismiss?: boolean },
 ) {
   const access = await requireAdmin(replyId);
   if (!access.ok) return access;

@@ -29,6 +29,7 @@ import {
   fundStage,
   replyLabelText,
   replyText,
+  DISMISSED_REASON,
   type PipelineStage,
   type ReplyLabel,
   type ReplyVisibility,
@@ -430,13 +431,16 @@ export async function loadAdminReply(supabase: ServiceClient, id: string): Promi
 /**
  * Rupert passes a reply to the client (released: Investor Inbox; other: Other Replies), withholds it,
  * puts it back, changes its label, or edits who wrote it and the texts the client will read.
+ * `dismiss`: not a reply at all (a newsletter the fund signed the sender up to): withheld, never counted
+ * as the investor's, the contact no longer marked replied, the fund's other contacts free to go out.
  */
 export async function decideReply(
   supabase: ServiceClient,
   id: string,
-  decision: { visibility?: ReplyVisibility; reason?: string; label?: string; sender_name?: string; notes?: Partial<Record<ReplyNoteField, string>> },
+  decision: { visibility?: ReplyVisibility; reason?: string; label?: string; sender_name?: string; notes?: Partial<Record<ReplyNoteField, string>>; dismiss?: boolean },
   actor: string | null,
 ): Promise<Result<null>> {
+  if (decision.dismiss) return dismissReply(supabase, id, actor);
   const patch: Record<string, unknown> = {};
   if (decision.label !== undefined) {
     const label = asReplyLabel(decision.label);
@@ -471,6 +475,33 @@ export async function decideReply(
   // A changed label, or withholding the reply as someone else's mail, may stop the fund's other
   // contacts or let them go again.
   if ((patch.label || patch.visibility) && row?.firm_id) await syncFundStop(supabase, String(row.client_id), String(row.firm_id));
+  return { ok: true, value: null };
+}
+
+async function dismissReply(supabase: ServiceClient, id: string, actor: string | null): Promise<Result<null>> {
+  const { data: row, error } = await supabase
+    .from("outreach_replies")
+    .update({ visibility: "withheld", withheld_reason: DISMISSED_REASON, not_investor: true, decided_by: actor, decided_at: new Date().toISOString() })
+    .eq("id", id)
+    .select("client_id, firm_id, message_id, auto_reply")
+    .maybeSingle();
+  if (error) return { ok: false, error: error.message };
+  if (!row) return { ok: false, error: "Reply not found." };
+  // The contact didn't reply after all, unless another reply of theirs still counts. (Passing the
+  // reply on later marks the contact replied again: see decideReply.)
+  if (row.message_id && !row.auto_reply) {
+    const { count, error: counted } = await supabase
+      .from("outreach_replies")
+      .select("id", { count: "exact", head: true })
+      .eq("message_id", row.message_id)
+      .eq("auto_reply", false)
+      .eq("not_investor", false);
+    if (!counted && !count) {
+      const { error: cleared } = await supabase.from("outreach_messages").update({ replied_at: null }).eq("id", row.message_id);
+      if (cleared) console.error(`Reply ${id}: the contact couldn't be unmarked as replied: ${cleared.message}`);
+    }
+  }
+  if (row.firm_id) await syncFundStop(supabase, String(row.client_id), String(row.firm_id));
   return { ok: true, value: null };
 }
 

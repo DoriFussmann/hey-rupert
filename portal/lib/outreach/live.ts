@@ -1307,6 +1307,13 @@ export type ReplyLabel = (typeof REPLY_LABELS)[number]["value"];
 export type ReplyVisibility = "pending" | "released" | "other" | "withheld";
 export const REPLY_VISIBILITIES: ReplyVisibility[] = ["pending", "released", "other", "withheld"];
 
+/**
+ * Dismissed by Rupert in one click: mail in an investor's thread that is not a reply to act on (the
+ * fund added the sender to its newsletter, say). Stored as withheld and not an investor's: the client
+ * never sees it, it isn't counted as a reply and it doesn't stop the fund's other contacts.
+ */
+export const DISMISSED_REASON = "Dismissed: not a reply.";
+
 export function asReplyVisibility(value: unknown): ReplyVisibility {
   return REPLY_VISIBILITIES.includes(value as ReplyVisibility) ? (value as ReplyVisibility) : "pending";
 }

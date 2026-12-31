@@ -47,7 +47,7 @@ export default async function RepliesPage({ searchParams }: { searchParams: { sh
     <>
       <PageHeader
         title="Replies"
-        description="Every investor reply comes here first. Pass each one to the client's Investor Inbox, with your recommendation, or to their Other Replies. Automatic replies file themselves under Other Replies."
+        description="Every investor reply comes here first. Pass each one to the client's Investor Inbox, with your recommendation, or to their Other Replies. Automatic replies file themselves under Other Replies. Dismiss removes mail that isn't a reply (a newsletter, say): the client never sees it."
       />
       {!replyId && emails.ok ? <ClientEmails enabled={emails.value.enabled} rows={emails.value.clients} /> : null}
       {replyId ? (
@@ -82,7 +82,7 @@ export default async function RepliesPage({ searchParams }: { searchParams: { sh
         </>
       )}
       {queue.ok ? (
-        <ReplyTriage key={`${filter}-${clientId}-${replyId}`} replies={queue.value.replies} claudeReady={isClaudeConfigured()} autoPrepare={Boolean(replyId)} />
+        <ReplyTriage key={`${filter}-${clientId}-${replyId}`} replies={queue.value.replies} claudeReady={isClaudeConfigured()} autoPrepare={Boolean(replyId)} hideDismissed={!replyId && filter !== "all"} />
       ) : (
         <p role="alert" className="rounded-card border border-error/30 bg-surface px-lg py-md text-body-sm text-error">
           {queue.error}

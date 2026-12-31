@@ -899,3 +899,9 @@ The entry above was a misread. CEO: remove the filter; "action is the proof". A 
 - **Corrected:** on 30 Dec Claude let a deal on record in the vertical pass the sector check, against the reviewer's note. The rebuild showed 25 wrong arrivals; reversed.
 - **Open:** the customer's industry on the client profile (the fundamental change for Dex World); researching the deals of specialist funds with none on record (about $47 for Argentl's 359; CEO: wait); adding RezTechFund, Cultivate Next, Wedbush Ventures, ScOp Venture Capital and Aventura Capital to the Funds Database.
 
+
+## 2026-12-31 · Replies: Dismiss (CEO)
+- **Trigger (CEO):** 97212 Ventures answered Dex World's email by adding the sender to its newsletter; the newsletter landed in Replies as a reply waiting for review. Nothing to label, tell the client or put in the portal.
+- **Decided (CEO):** a one-click Dismiss on the reply; a dismissed reply leaves Replies.
+- **Decided (Claude):** a button at the top right of the card, not a label in the dropdown (a label would still leave the reply waiting and counted). Dismiss reuses `withheld` + `not_investor`, so no migration; it also un-counts the reply and frees the fund's other contacts, since a newsletter is not the fund answering. No confirmation box; Take Back under All replies is the undo.
+- **Rejected:** deleting the row (a retried webhook delivery would save and alert again; the unique email id is what stops that).
