@@ -288,6 +288,7 @@ test("a fund that states the client's vertical fits the sector, whatever its sec
   const dealt = profileMatch({ ...thin, sectors: ["Fintech"] }, client, resolvers)!;
   assert.equal(dealt.fit, SCORING.verticalFit.vertical);
   assert.equal(dealt.specialist, false);
+  assert.equal(dealt.score, SCORING.profile.vertical); // scored as a vertical fit (one vertical known), not as sector only
   // Nobody is a specialist in a broad vertical: stating "SaaS" says little about what a fund backs.
   const saasClient = { ...client, sector: "Software", vertical: "SaaS" };
   const saasFund = fund("SAAS", { sectors: ["Health"], verticals: ["SaaS"] });
@@ -337,7 +338,7 @@ test("co-investors of a fund that is in everything count for less (CEO, 2026-12-
   const busyWay = busy.list.find((x) => x.firmId === "CO")!.ways.find((w) => w.how === "coinvestor")!;
   assert.equal(busyWay.sourceRounds, 30);
   assert.ok(Math.abs(busyWay.score - quietWay.score * (SCORING.coinvestorBusy / 30)) < 1e-9);
-  // An indirect link never outranks direct evidence: however strong the source, a co-investor way stops at the cap.
+  // However strong the source, what a co-investor takes from it stops at the cap.
   const strong = build(input({ clientNamed: [], coRounds: [co("Q1", ["CO"]), co("Q2", ["CO"]), co("Q3", ["CO"])], rounds: [...rounds, ...Array.from({ length: 8 }, (_, i) => ({ roundId: `X${i}`, companyId: "C1", roundType: "Seed", date: "2026-06-01", investors: [{ firmId: "FOL", name: "Follower", lead: false, boardSeat: false }] }))] }));
   const fol = [...strong.list, ...strong.removedConflicts].find((x) => x.firmId === "FOL")!;
   assert.ok(fol.ways.find((w) => w.how === "deal")!.score > 5);

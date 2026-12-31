@@ -78,8 +78,11 @@ test("siblings and co-investors", () => {
   close(coinvestorScore(6, 3, 1, uncapped, 6), 3);
   close(coinvestorScore(6, 3, 1, uncapped, 27), 3 * (6 / 27));
   close(coinvestorScore(6, 3, 1, { ...uncapped, coinvestorBusy: undefined } as unknown as typeof SCORING, 12), 1.5); // a stored config without the value
-  // Capped: an indirect link never outranks direct evidence. Below the cap nothing changes.
+  // What comes from the source is capped; the busy discount and the fit still apply after it. Below the cap nothing changes.
   close(coinvestorScore(6, 3, 1), SCORING.coinvestorCap);
+  close(coinvestorScore(6, 30, 0.4, SCORING, 12), SCORING.coinvestorCap * 0.5 * 0.4);
+  assert.ok(coinvestorScore(3, 5, 1, SCORING, 11) > coinvestorScore(3, 5, 1, SCORING, 40));
+  assert.ok(coinvestorScore(3, 5, 1) > coinvestorScore(3, 5, 0.4));
   close(coinvestorScore(1, 0.9, 1), 0.3);
   close(coinvestorScore(6, 3, 1, { ...SCORING, coinvestorCap: undefined } as unknown as typeof SCORING), 0.6); // a stored config without the cap
   // Profile score: a vertical fit is always above sector only, and higher the fewer verticals the fund states.

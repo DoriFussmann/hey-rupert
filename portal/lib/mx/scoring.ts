@@ -43,9 +43,10 @@ export const SCORING = {
    */
   coinvestorBusy: 6,
   /**
-   * An indirect link never outranks direct evidence (CEO, 2026-12-31): a co-investor way scores at
-   * most this, whatever its source's score. 0.6 is one recent, same-stage round of an analog (tier 3)
-   * comparable. Found on Argentl: a fund with no deal in any comparable was rank 1 for sharing three
+   * An indirect link is worth less than solid direct evidence (CEO, 2026-12-31): what a co-investor
+   * takes from its source (shared rounds × the source's score) stops at this, before the busy discount
+   * and the fit, so those two still tell co-investors apart. 0.6 is one recent, same-stage round of an
+   * analog (tier 3) comparable; a fund found through several sources still adds 0.1 × each further way. Found on Argentl: a fund with no deal in any comparable was rank 1 for sharing three
    * rounds with Y Combinator, because the database holds too few of a busy fund's rounds for
    * `coinvestorBusy` alone to tell. First value, to be tuned.
    */
@@ -219,13 +220,14 @@ export function isSpecialist(verticalFits: boolean, verticalsStated: number, c: 
  * Co-investor strength: shared rounds (full at `coinvestorShared`), times the source's score and the
  * fit. `sourceRounds` = the source fund's other rounds on record: above `coinvestorBusy` the strength
  * shrinks in proportion, so sharing two rounds with a fund that is in everything is worth little.
- * Absent = no discount. Capped at `coinvestorCap`: an indirect link never outranks direct evidence.
+ * Absent = no discount. What comes from the source is capped at `coinvestorCap` first, so a very
+ * strong source cannot lift a co-investor above funds with a solid deal of their own.
  */
 export function coinvestorScore(sharedRounds: number, sourceScore: number, fit: number, c: ScoringConfig = SCORING, sourceRounds?: number) {
   const busyAt = (c as Partial<ScoringConfig>).coinvestorBusy ?? SCORING.coinvestorBusy;
   const busy = sourceRounds && sourceRounds > busyAt ? busyAt / sourceRounds : 1;
   const cap = (c as Partial<ScoringConfig>).coinvestorCap ?? SCORING.coinvestorCap;
-  return Math.min(cap, Math.min(1, sharedRounds / c.coinvestorShared) * busy * sourceScore * fit);
+  return Math.min(cap, Math.min(1, sharedRounds / c.coinvestorShared) * sourceScore) * busy * fit;
 }
 
 // ---------------------------------------------------------------------------
