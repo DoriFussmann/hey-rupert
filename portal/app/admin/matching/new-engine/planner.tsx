@@ -12,7 +12,7 @@ import { btn, primary, Note } from "./controls";
 // The slider sets the similarity a lookalike needs; Recalculate runs the same
 // build with that setting and saves nothing; Build the List saves it.
 
-const th = "px-sm py-xs text-left text-label uppercase text-secondary";
+const th = "px-sm py-xs text-left text-label font-normal uppercase text-secondary";
 const td = "px-sm py-xs align-top text-body-sm";
 const n = (value: number) => value.toLocaleString("en-US");
 const day = (iso: string | null) => (iso ? new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" }) : "");
@@ -21,12 +21,12 @@ const cutText = (cut: number) => cut.toFixed(2);
 function SizeLine({ label, size, strong }: { label: string; size: PlanSize; strong?: boolean }) {
   return (
     <tr className="border-t border-border">
-      <td className={`${td} ${strong ? "font-medium text-heading" : "text-secondary"}`}>{label}</td>
-      <td className={`${td} ${strong ? "font-medium text-heading" : ""}`}>{n(size.funds)}</td>
+      <td className={`${td} ${strong ? " text-heading" : "text-secondary"}`}>{label}</td>
+      <td className={`${td} ${strong ? " text-heading" : ""}`}>{n(size.funds)}</td>
       <td className={td}>{n(size.emails)}</td>
       <td className={td}>{n(size.sendingDays)}</td>
       <td className={td}>{size.weeks}</td>
-      <td className={`${td} ${strong ? "font-medium text-heading" : ""}`}>{size.months}</td>
+      <td className={`${td} ${strong ? " text-heading" : ""}`}>{size.months}</td>
       <td className={td}>{day(size.lastDay)}</td>
     </tr>
   );
@@ -43,7 +43,7 @@ function Compared({ legacy, carrying }: { legacy: LegacyComparison; carrying: bo
   const share = legacy.planned ? Math.round(((legacy.found.emailed + legacy.found.notEmailed) / legacy.planned) * 100) : 0;
   return (
     <div className="mt-lg">
-      <h3 className="text-body font-medium text-heading">Compared With the Current Plan</h3>
+      <h3 className="text-body text-heading">Compared With the Current Plan</h3>
       <p className="mt-xs max-w-prose text-body-sm text-secondary">
         The current plan is the list legacy matching chose for sending{legacy.planAt ? `, confirmed ${day(legacy.planAt.slice(0, 10))}` : ""}. The new engine found {share}% of it by itself. Funds already emailed (or queued to send) are always kept off the new list.
       </p>
@@ -53,7 +53,7 @@ function Compared({ legacy, carrying }: { legacy: LegacyComparison; carrying: bo
           <tbody>
             {rows.map(([label, split], i) => (
               <tr key={label} className="border-t border-border">
-                <td className={`${td} ${i === 0 ? "font-medium text-heading" : "text-secondary"}`}>{label}</td>
+                <td className={`${td} ${i === 0 ? " text-heading" : "text-secondary"}`}>{label}</td>
                 <td className={td}>{n(split.emailed + split.notEmailed)}</td>
                 <td className={td}>{n(split.emailed)}</td>
                 <td className={td}>{n(split.notEmailed)}</td>
@@ -108,18 +108,18 @@ function Summary({ summary }: { summary: BuildSummary }) {
       <div className="mt-md grid gap-sm sm:grid-cols-3 lg:grid-cols-6">
         {ways.filter(([, count]) => count > 0).map(([label, count]) => (
           <div key={label} className="rounded-md border border-border p-sm">
-            <div className="text-h3 text-heading">{n(count)}</div>
-            <div className="text-label uppercase text-secondary">{label}</div>
+            <div className="text-h3 font-normal text-heading">{n(count)}</div>
+            <div className="text-label font-normal uppercase text-secondary">{label}</div>
           </div>
         ))}
         <div className="rounded-md border border-border p-sm">
-          <div className="text-h3 text-heading">{n(summary.noContact)}</div>
-          <div className="text-label uppercase text-secondary">Contact to find</div>
+          <div className="text-h3 font-normal text-heading">{n(summary.noContact)}</div>
+          <div className="text-label font-normal uppercase text-secondary">Contact to find</div>
         </div>
         {(c.alreadyContacted ?? 0) > 0 && (
           <div className="rounded-md border border-border p-sm">
-            <div className="text-h3 text-heading">{n(c.alreadyContacted)}</div>
-            <div className="text-label uppercase text-secondary">Already emailed, kept off</div>
+            <div className="text-h3 font-normal text-heading">{n(c.alreadyContacted)}</div>
+            <div className="text-label font-normal uppercase text-secondary">Already emailed, kept off</div>
           </div>
         )}
       </div>
@@ -255,14 +255,14 @@ export function Planner({ runId, client, built, saved, defaults, range }: { runI
   return (
     <div>
       <div className="rounded-card border border-border p-md">
-        <h3 className="text-body font-medium text-heading">Size the List</h3>
+        <h3 className="text-body text-heading">Size the List</h3>
         <p className="mt-xs max-w-prose text-body-sm text-secondary">
           A fund that invested in a comparable is always on the list. Its lookalikes come in when their similarity is at or above the setting below, however many there are. Lower it for a longer campaign, raise it for a tighter list.
         </p>
         <div className="mt-md flex flex-wrap items-end gap-lg">
           <label className="block w-full sm:w-80">
-            <span className="text-label uppercase text-secondary">Lookalike similarity, at or above</span>
-            <span className="ml-sm text-body font-medium text-heading">{cutText(cut)}</span>
+            <span className="text-label font-normal uppercase text-secondary">Lookalike similarity, at or above</span>
+            <span className="ml-sm text-body text-heading">{cutText(cut)}</span>
             <input
               type="range"
               className="mt-xs block w-full"
@@ -308,7 +308,7 @@ export function Planner({ runId, client, built, saved, defaults, range }: { runI
       {shown && (
         <div className="mt-lg">
           <div className="flex flex-wrap items-center justify-between gap-sm">
-            <h3 className="text-body font-medium text-heading">{preview ? "What This Setting Would Give" : "The Plan"}</h3>
+            <h3 className="text-body text-heading">{preview ? "What This Setting Would Give" : "The Plan"}</h3>
             <button className={btn} disabled={working !== null} onClick={downloadPlan}>{working === "download" ? "Preparing…" : preview ? "Download This Calculation (.md)" : "Download Plan (.md)"}</button>
           </div>
           <p className="mt-xs text-body-sm text-secondary">
@@ -318,7 +318,7 @@ export function Planner({ runId, client, built, saved, defaults, range }: { runI
           {!preview && !sameAsShown && <p className="mt-xs text-body-sm text-warning" role="status">The setting above differs from the saved list. Press Recalculate to see what it would give.</p>}
           <div className="mt-sm"><Summary summary={shown} /></div>
 
-          <h3 className="mt-lg text-body font-medium text-heading">Other Settings</h3>
+          <h3 className="mt-lg text-body text-heading">Other Settings</h3>
           <div className="overflow-x-auto">
             <table className="mt-sm w-full">
               <thead>

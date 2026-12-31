@@ -16,7 +16,7 @@ import { btn, primary, ResearchRounds, useAction as useRun } from "./controls";
 type Opt = { id: string; label: string; group?: string };
 
 const field = "w-full rounded-md border border-border bg-surface px-sm py-xs text-body-sm";
-const lab = "text-label uppercase text-secondary";
+const lab = "text-label font-normal uppercase text-secondary";
 const TIERS: Record<number, string> = { 1: "Direct", 2: "Adjacent", 3: "Analog", 4: "Up/downstream" };
 
 const lines = (s: string) => s.split("\n").map((x) => x.trim()).filter(Boolean);
@@ -161,7 +161,7 @@ export function ProfileForm({
         </label>
       </div>
       <details>
-        <summary className="cursor-pointer text-body-sm text-secondary">Exclusions: no-go ({p.exclusions.noGo.length}) and already pitched ({p.exclusions.alreadyPitched.length})</summary>
+        <summary className="cursor-pointer list-none text-body-sm text-secondary underline [&::-webkit-details-marker]:hidden">Exclusions: no-go ({p.exclusions.noGo.length}) and already pitched ({p.exclusions.alreadyPitched.length})</summary>
         <div className="mt-sm grid gap-md md:grid-cols-2">
           <textarea className={field} rows={6} value={p.exclusions.noGo.join("\n")} onChange={(e) => set("exclusions", { ...p.exclusions, noGo: lines(e.target.value) })} />
           <textarea className={field} rows={6} value={p.exclusions.alreadyPitched.join("\n")} onChange={(e) => set("exclusions", { ...p.exclusions, alreadyPitched: lines(e.target.value) })} />
@@ -261,7 +261,7 @@ export function ComparablesTable({
       <div className="overflow-x-auto">
         <table className="w-full">
           <thead>
-            <tr className="text-left text-label uppercase text-secondary">
+            <tr className="text-left text-label font-normal uppercase text-secondary">
               <th className="px-xs py-xs">Keep</th><th className="px-xs">Company</th><th className="px-xs">Tier</th><th className="px-xs">Vertical</th><th className="px-xs">Status</th><th className="px-xs">Why</th><th className="px-xs">From</th>
             </tr>
           </thead>
@@ -364,7 +364,7 @@ export function DealsReview({
       )}
       {byCompany.map(([company, idx]) => (
         <div key={company} className="rounded-md border border-border p-sm">
-          <div className="text-body-sm font-semibold text-heading">
+          <div className="text-body-sm text-heading">
             {company} <span className="font-normal text-secondary">· {TIERS[deals[idx[0]].tier]}</span>
           </div>
           <ul className="mt-xs space-y-xs">
@@ -474,7 +474,7 @@ export function ComparablesMap({ client, comparables, deals }: { client: string;
         {!hover && <p className="text-secondary">Hover a company to see its rounds and investors.</p>}
         {hover && (
           <div>
-            <p className="font-semibold text-heading">{hover}</p>
+            <p className=" text-heading">{hover}</p>
             <p className="text-secondary">{comparables.find((x) => x.name === hover)?.why}</p>
             {info.length === 0 && <p className="mt-xs text-secondary">No rounds found yet.</p>}
             <ul className="mt-xs space-y-xs">

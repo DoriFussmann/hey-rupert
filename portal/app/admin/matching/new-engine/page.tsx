@@ -32,7 +32,7 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
 type Params = Record<string, string | string[] | undefined>;
-const th = "px-sm py-xs text-left text-label uppercase text-secondary";
+const th = "px-sm py-xs text-left text-label font-normal uppercase text-secondary";
 const td = "px-sm py-xs align-top text-body-sm";
 const TIERS = ["Direct", "Adjacent", "Analog", "Up/downstream"];
 
@@ -79,8 +79,8 @@ function Progress({ steps }: { steps: FlowStep[] }) {
             className={`block h-full rounded-card border px-md py-sm ${s.state === "now" ? "border-primary bg-primary-tint" : "border-border bg-surface"} ${s.state === "locked" ? "opacity-60" : ""}`}
           >
             <span className="flex items-baseline justify-between gap-sm">
-              <span className="text-body font-medium text-heading">{s.id} · {s.title}</span>
-              <span className={`text-label uppercase ${s.state === "done" ? "text-success" : s.state === "now" ? "text-primary" : "text-secondary"}`}>{STATE_LABEL[s.state]}</span>
+              <span className="text-body text-heading">{s.id} · {s.title}</span>
+              <span className={`text-label font-normal uppercase ${s.state === "done" ? "text-success" : s.state === "now" ? "text-primary" : "text-secondary"}`}>{STATE_LABEL[s.state]}</span>
             </span>
             <span className="block text-body-sm text-muted">{s.summary}</span>
           </a>
@@ -94,7 +94,7 @@ function Progress({ steps }: { steps: FlowStep[] }) {
 function Pill({ label, value }: { label?: string; value: React.ReactNode }) {
   return (
     <span className="inline-flex items-baseline gap-xs rounded-md border border-border bg-surface px-sm py-[2px] text-body-sm text-heading">
-      {label && <span className="text-label uppercase text-muted">{label}</span>}
+      {label && <span className="text-label font-normal uppercase text-muted">{label}</span>}
       {value}
     </span>
   );
@@ -109,12 +109,13 @@ function StepCard({ step, pills, open, children }: { step: FlowStep; pills?: Rea
   const compact = "rounded-card border border-border bg-surface px-lg py-md scroll-mt-lg";
   if (step.state === "done" && !open) {
     return (
-      <details id={`step-${step.id}`} className={compact}>
-        <summary className="cursor-pointer">
-          <span className="inline-flex flex-wrap items-center gap-sm align-middle">
-            <h2 className="text-h3 text-heading">Step {step.id} · {step.title}</h2>
-            {pills}
-          </span>
+      <details id={`step-${step.id}`} className={`${compact} group`}>
+        {/* No disclosure triangle: the whole line opens the step, and says so at its end. */}
+        <summary className="flex cursor-pointer list-none flex-wrap items-center gap-sm [&::-webkit-details-marker]:hidden">
+          <h2 className="text-h3 font-normal text-heading">Step {step.id} · {step.title}</h2>
+          {pills}
+          <span className="ml-auto text-body-sm text-muted underline group-open:hidden">Open</span>
+          <span className="ml-auto hidden text-body-sm text-muted underline group-open:inline">Close</span>
         </summary>
         <div className="mt-md">{children}</div>
       </details>
@@ -123,7 +124,7 @@ function StepCard({ step, pills, open, children }: { step: FlowStep; pills?: Rea
   return (
     <section id={`step-${step.id}`} className={`${compact} ${step.state === "now" ? "border-primary" : ""} ${step.state === "locked" ? "opacity-70" : ""}`}>
       <div className="flex flex-wrap items-center gap-sm">
-        <h2 className="text-h3 text-heading">Step {step.id} · {step.title}</h2>
+        <h2 className="text-h3 font-normal text-heading">Step {step.id} · {step.title}</h2>
         {pills}
       </div>
       {step.state !== "done" && <p className="mt-xs text-body-sm text-secondary">{step.purpose}</p>}
@@ -136,7 +137,8 @@ function StepCard({ step, pills, open, children }: { step: FlowStep; pills?: Rea
   );
 }
 
-const fold = "cursor-pointer text-body-sm text-secondary underline";
+// A link that opens a panel: underlined text, no disclosure triangle.
+const fold = "cursor-pointer list-none text-body-sm text-secondary underline [&::-webkit-details-marker]:hidden";
 
 export default async function NewEnginePage({ searchParams }: { searchParams: Params }) {
   await requireAdmin();
@@ -286,7 +288,7 @@ export default async function NewEnginePage({ searchParams }: { searchParams: Pa
 
           {f.current && (
             <div className="rounded-card border border-primary bg-primary-tint px-md py-sm" role="status">
-              <span className="text-label uppercase text-primary">Do this next · Step {f.current}</span>
+              <span className="text-label font-normal uppercase text-primary">Do this next · Step {f.current}</span>
               <p className="text-body text-heading">
                 {f.next} <a href={`#step-${f.current}`} className="text-body-sm text-primary underline">Go to Step {f.current}</a>
               </p>
@@ -397,7 +399,7 @@ export default async function NewEnginePage({ searchParams }: { searchParams: Pa
                   <ul className="mt-sm space-y-xs text-body-sm">
                     {boards.map((b) => (
                       <li key={b.companyKey}>
-                        <span className="font-medium text-heading">{b.company}</span>:{" "}
+                        <span className=" text-heading">{b.company}</span>:{" "}
                         {b.note ?? (b.seats.length ? b.seats.map((seat) => `${seat.firmName} (${seat.person}, filed ${seat.filed})`).join("; ") : b.filing ? "no fund partner among its directors" : "no filing found")}
                       </li>
                     ))}
@@ -459,7 +461,7 @@ export default async function NewEnginePage({ searchParams }: { searchParams: Pa
 
                 {months.length > 0 && (
                   <>
-                    <h3 className="mt-lg text-body font-medium text-heading">Month by Month</h3>
+                    <h3 className="mt-lg text-body text-heading">Month by Month</h3>
                     <div className="overflow-x-auto">
                       <table className="mt-sm w-full">
                         <thead><tr><th className={th}>Month</th><th className={th}>Dates</th><th className={th}>First Emails</th><th className={th}>Follow-Ups</th><th className={th}>Wave 1</th><th className={th}>Wave 2</th><th className={th}>Wave 3</th><th className={th}>Wave 4</th></tr></thead>
@@ -490,8 +492,8 @@ export default async function NewEnginePage({ searchParams }: { searchParams: Pa
                     ] as [string, number][]
                   ).map(([label, n]) => (
                     <div key={label} className="rounded-md border border-border p-sm">
-                      <div className="text-h3 text-heading">{n}</div>
-                      <div className="text-label uppercase text-secondary">{label}</div>
+                      <div className="text-h3 font-normal text-heading">{n}</div>
+                      <div className="text-label font-normal uppercase text-secondary">{label}</div>
                     </div>
                   ))}
                 </div>
