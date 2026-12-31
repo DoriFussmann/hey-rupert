@@ -52,7 +52,7 @@ export function useAction() {
 export function RunClientPicker({ clients, selectedId }: { clients: { id: string; name: string }[]; selectedId: string | null }) {
   const router = useRouter();
   return (
-    <label className="flex w-full items-center gap-sm text-label uppercase tracking-label text-muted sm:w-96">
+    <label className="flex w-full items-center gap-sm text-label font-normal uppercase tracking-label text-muted sm:w-96">
       Client
       <Select
         value={selectedId && clients.some((c) => c.id === selectedId) ? selectedId : ""}
@@ -91,7 +91,7 @@ export function EngineControls({ clientId, engine }: { clientId: string; engine:
   return (
     <div>
       <div className="flex flex-wrap items-center gap-sm">
-        <span className="text-body-sm text-secondary">Engine flag for this client: <span className="font-medium text-heading">{engine}</span></span>
+        <span className="text-body-sm text-secondary">Engine flag for this client: <span className=" text-heading">{engine}</span></span>
         {engine !== "shadow" && (
           <button className={btn} disabled={a.pending} onClick={() => a.run(() => setEngineAction(clientId, "shadow"))}>Set to Shadow</button>
         )}
