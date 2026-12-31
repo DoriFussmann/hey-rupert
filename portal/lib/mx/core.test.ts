@@ -278,11 +278,22 @@ test("a fund that states the client's vertical fits the sector, whatever its sec
   assert.equal(m.fit, SCORING.verticalFit.vertical);
   assert.equal(m.specialist, true);
   assert.equal(profileMatch({ ...oneDeal, statedVerticals: ["Payments", "A", "B", "C", "D"] }, client, resolvers)!.specialist, false); // states five
-  // A deal in the vertical is a fit, but a fund that states nothing (or states others) is no specialist.
+  // One deal on record in the vertical is not the fund stating it (CEO, 2026-12-31): no sector pass, no match.
   const thin = fund("THIN", { sectors: ["Software"], verticals: ["Payments"], statedVerticals: [] });
-  assert.equal(filterFund(thin, client, resolvers).checks.sector, "pass");
-  assert.equal(profileMatch(thin, client, resolvers)!.specialist, false);
-  assert.equal(profileMatch({ ...thin, statedVerticals: ["SaaS"] }, client, resolvers)!.specialist, false);
+  assert.equal(statesVertical(thin, client), false);
+  assert.equal(filterFund(thin, client, resolvers).checks.sector, "fail");
+  assert.equal(profileMatch(thin, client, resolvers), null);
+  assert.equal(filterFund({ ...thin, statedVerticals: ["SaaS"] }, client, resolvers).checks.sector, "fail");
+  // With a sector that fits, the deal's vertical is still a fit, but the fund is no specialist.
+  const dealt = profileMatch({ ...thin, sectors: ["Fintech"] }, client, resolvers)!;
+  assert.equal(dealt.fit, SCORING.verticalFit.vertical);
+  assert.equal(dealt.specialist, false);
+  // Nobody is a specialist in a broad vertical: stating "SaaS" says little about what a fund backs.
+  const saasClient = { ...client, sector: "Software", vertical: "SaaS" };
+  const saasFund = fund("SAAS", { sectors: ["Health"], verticals: ["SaaS"] });
+  assert.equal(filterFund(saasFund, saasClient, resolvers).checks.sector, "pass");
+  assert.equal(profileMatch(saasFund, saasClient, resolvers)!.specialist, false);
+  assert.ok(SCORING.profile.broadVerticals.includes("SaaS") && !SCORING.profile.broadVerticals.includes("Fintech"));
 });
 
 test("stated specialists: Wave 3 after the ranked funds, ahead of the carried-over funds, the most focused first", () => {
@@ -316,15 +327,21 @@ test("stated specialists: Wave 3 after the ranked funds, ahead of the carried-ov
 test("co-investors of a fund that is in everything count for less (CEO, 2026-12-30)", () => {
   const co = (id: string, others: string[]) => ({ roundId: id, companyId: `X${id}`, roundType: "Seed", date: "2025-01-01", investors: ["FOL", ...others].map((f) => ({ firmId: f, name: f, lead: false, boardSeat: false })) });
   // FOL shared two other rounds with CO. With only those two on record there is no discount.
-  const quiet = build(input({ clientNamed: [], coRounds: [co("Q1", ["CO"]), co("Q2", ["CO"])] }));
+  const uncapped = { ...SCORING, coinvestorCap: Infinity }; // the discount alone, without the cap
+  const quiet = build(input({ clientNamed: [], config: uncapped, coRounds: [co("Q1", ["CO"]), co("Q2", ["CO"])] }));
   const quietWay = quiet.list.find((x) => x.firmId === "CO")!.ways.find((w) => w.how === "coinvestor")!;
   assert.equal(quietWay.sourceRounds, 2);
   // The same two shared rounds, but FOL is in 30 other rounds: 6 ÷ 30 of the strength.
   const busyRounds = [co("Q1", ["CO"]), co("Q2", ["CO"]), ...Array.from({ length: 28 }, (_, i) => co(`B${i}`, []))];
-  const busy = build(input({ clientNamed: [], coRounds: busyRounds }));
+  const busy = build(input({ clientNamed: [], config: uncapped, coRounds: busyRounds }));
   const busyWay = busy.list.find((x) => x.firmId === "CO")!.ways.find((w) => w.how === "coinvestor")!;
   assert.equal(busyWay.sourceRounds, 30);
   assert.ok(Math.abs(busyWay.score - quietWay.score * (SCORING.coinvestorBusy / 30)) < 1e-9);
+  // An indirect link never outranks direct evidence: however strong the source, a co-investor way stops at the cap.
+  const strong = build(input({ clientNamed: [], coRounds: [co("Q1", ["CO"]), co("Q2", ["CO"]), co("Q3", ["CO"])], rounds: [...rounds, ...Array.from({ length: 8 }, (_, i) => ({ roundId: `X${i}`, companyId: "C1", roundType: "Seed", date: "2026-06-01", investors: [{ firmId: "FOL", name: "Follower", lead: false, boardSeat: false }] }))] }));
+  const fol = [...strong.list, ...strong.removedConflicts].find((x) => x.firmId === "FOL")!;
+  assert.ok(fol.ways.find((w) => w.how === "deal")!.score > 5);
+  assert.equal(strong.list.find((x) => x.firmId === "CO")!.ways.find((w) => w.how === "coinvestor")!.score, SCORING.coinvestorCap);
   // A comparable's own round is not one of the source's other rounds: R1 and R2 (FOL is in both) add nothing.
   const withComparables = build(input({ clientNamed: [], coRounds: [...rounds, co("Q1", ["CO"]), co("Q2", ["CO"])] }));
   assert.equal(withComparables.list.find((x) => x.firmId === "CO")!.ways.find((w) => w.how === "coinvestor")!.sourceRounds, 2);

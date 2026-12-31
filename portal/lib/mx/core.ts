@@ -146,7 +146,9 @@ export function isDebtRound(roundType: string | null) {
  *
  * A fund that states the client's vertical fits the sector, whatever its sector
  * list says (CEO, 2026-12-30): "Fintech" among its verticals is the fund saying
- * it invests there, though its sectors read Software and IT Services.
+ * it invests there, though its sectors read Software and IT Services. Only what
+ * the fund states itself counts (CEO, 2026-12-31): one deal on record in the
+ * vertical let a restaurateur angel in as a Fintech fund.
  */
 export function filterFund(fund: Fund, client: ClientProfile, r: Resolvers, options: { dealProof?: boolean; mandate?: boolean } = {}): FilterResult {
   const checks: Record<string, Check> = {};
@@ -198,10 +200,15 @@ export function knownVerticals(fund: Pick<Fund, "verticals" | "statedVerticals">
   return Array.from(seen.values());
 }
 
-/** Does the fund list the client's vertical among its own (from its deals, or stated)? */
+/** The verticals the fund states itself. A fund built without them (tests, older callers) is read as stating what it has. */
+export function statedVerticals(fund: Pick<Fund, "verticals" | "statedVerticals">): string[] {
+  return fund.statedVerticals ?? fund.verticals;
+}
+
+/** Does the fund itself state the client's vertical? A deal on record in the vertical is not the fund saying so. */
 export function statesVertical(fund: Pick<Fund, "verticals" | "statedVerticals">, client: Pick<ClientProfile, "vertical">): boolean {
   const wanted = (client.vertical ?? "").trim().toLowerCase();
-  return wanted !== "" && knownVerticals(fund).some((v) => v.toLowerCase() === wanted);
+  return wanted !== "" && statedVerticals(fund).some((v) => v.trim().toLowerCase() === wanted);
 }
 
 /**
@@ -217,14 +224,13 @@ export function profileMatch(fund: Fund, client: ClientProfile, r: Resolvers, c:
   const filter = filterFund(fund, client, r);
   if (!filter.passed || filter.checks.stage !== "pass" || filter.checks.sector !== "pass" || filter.checks.geography !== "pass") return null;
   // A stated vertical counts as a fit here too, though the fund's deals on record are elsewhere.
-  const verticalFits = statesVertical(fund, client);
-  const fit = verticalFits ? c.verticalFit.vertical : verticalFit({ verticals: fund.verticals, sectors: fund.sectors }, { vertical: client.vertical, sector: client.sectorLabel ?? client.sector }, c);
+  const statesIt = statesVertical(fund, client);
+  const fit = statesIt ? c.verticalFit.vertical : verticalFit({ verticals: fund.verticals, sectors: fund.sectors }, { vertical: client.vertical, sector: client.sectorLabel ?? client.sector }, c);
+  const verticalFits = fit >= c.verticalFit.vertical;
   // A specialist is a fund that says so itself: the vertical is among the few it states. One deal on
-  // record in the vertical is a fit, but thin data is not focus.
-  const stated = fund.statedVerticals ?? fund.verticals;
-  const wanted = (client.vertical ?? "").trim().toLowerCase();
-  const statesIt = wanted !== "" && stated.some((v) => v.trim().toLowerCase() === wanted);
-  return { score: profileScore(verticalFits, c, statesIt ? stated.length : knownVerticals(fund).length), fit, specialist: isSpecialist(statesIt, stated.length, c) };
+  // record in the vertical is a fit (when its sector passes), but thin data is not focus.
+  const stated = statedVerticals(fund).length;
+  return { score: profileScore(verticalFits, c, statesIt ? stated : knownVerticals(fund).length), fit, specialist: isSpecialist(statesIt, stated, c, client.vertical) };
 }
 
 export function excludedBy(fund: Fund, ex: Exclusions): string | null {
