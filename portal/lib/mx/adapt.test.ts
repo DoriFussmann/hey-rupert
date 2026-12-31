@@ -68,6 +68,9 @@ test("rows to funds", () => {
   assert.deepEqual(f.geography, []);
   assert.deepEqual(f.sectors, ["Financial Services"]);
   assert.deepEqual(f.verticals, ["Payments"]);
+  assert.deepEqual(f.statedVerticals, []);
+  const stated = toFund({ firm: { firm_id: "F3", firm_name: "Three", verticals_from_deals: "AI/ML (1)", vertical_self_declared: "Fintech; SaaS" }, contacts: [], siblings: [] });
+  assert.deepEqual([stated.verticals, stated.statedVerticals], [["AI/ML"], ["Fintech", "SaaS"]]); // what it states is kept beside what its deals show
   assert.equal(f.financingType, "Equity & Debt");
   assert.equal(f.investsInFunds, true);
   assert.equal(f.chequeMinGbp, 250000);

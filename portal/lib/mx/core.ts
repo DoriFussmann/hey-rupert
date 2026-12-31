@@ -5,8 +5,9 @@
 // Funds Database and the live profile, and saves the result in mx_*.
 //
 // Words: "tier" = a comparable's tier (1 direct … 4 up/downstream) only.
-// "wave" = the list's Wave 1 / 2 / 3 (shares of the ranked list) and Wave 4
-// (profile matches, always last), not outreach's first/second contact.
+// "wave" = the list's Wave 1 / 2 / 3 (shares of the ranked list; stated
+// specialists and carried-over funds close Wave 3) and Wave 4 (the other
+// profile matches, always last), not outreach's first/second contact.
 
 import {
   SCORING,
@@ -15,6 +16,7 @@ import {
   coinvestorScore,
   fundEvidence,
   fundLeads,
+  isSpecialist,
   mandateScore,
   profileScore,
   shownScore,
@@ -71,6 +73,11 @@ export type Fund = {
   /** From deals first, else stated industry/vertical. Empty = unknown. */
   sectors: string[];
   verticals: string[];
+  /**
+   * The verticals the fund states itself, whether or not it has deals on record. `verticals` reads
+   * deals first, so one recorded deal would otherwise hide what the fund says it invests in.
+   */
+  statedVerticals?: string[];
   financingType: "Equity" | "Debt" | "Equity & Debt" | null;
   investsInFunds: boolean;
   chequeMinGbp: number | null;
@@ -136,6 +143,10 @@ export function isDebtRound(roundType: string | null) {
  * industry-agnostic: sector passes unless the fund states a sector limit
  * (Mandate Sectors), which is then what is checked (CEO, 2026-12-22). Every
  * other filter applies as usual.
+ *
+ * A fund that states the client's vertical fits the sector, whatever its sector
+ * list says (CEO, 2026-12-30): "Fintech" among its verticals is the fund saying
+ * it invests there, though its sectors read Software and IT Services.
  */
 export function filterFund(fund: Fund, client: ClientProfile, r: Resolvers, options: { dealProof?: boolean; mandate?: boolean } = {}): FilterResult {
   const checks: Record<string, Check> = {};
@@ -150,6 +161,7 @@ export function filterFund(fund: Fund, client: ClientProfile, r: Resolvers, opti
   checks.stage = fund.stages.length === 0 ? "unknown" : r.stageIncludes(fund.stages, client.stage);
   if (options.dealProof) checks.sector = "pass";
   else if (options.mandate) checks.sector = (fund.mandateSectors ?? []).length === 0 ? "pass" : r.sectorIncludes(fund.mandateSectors ?? [], client.sector);
+  else if (statesVertical(fund, client)) checks.sector = "pass";
   else checks.sector = fund.sectors.length === 0 ? "unknown" : r.sectorIncludes(fund.sectors, client.sector);
 
   // Financing: equity client drops Debt-only; debt client keeps Debt and Equity & Debt.
@@ -176,18 +188,43 @@ export function filterFund(fund: Fund, client: ClientProfile, r: Resolvers, opti
   return { passed: failedBy === null, failedBy, checks, unknown };
 }
 
+/** The verticals a fund is known for: those of its deals on record and those it states, each once. */
+export function knownVerticals(fund: Pick<Fund, "verticals" | "statedVerticals">): string[] {
+  const seen = new Map<string, string>();
+  for (const v of [...fund.verticals, ...(fund.statedVerticals ?? [])]) {
+    const key = v.trim().toLowerCase();
+    if (key && !seen.has(key)) seen.set(key, v.trim());
+  }
+  return Array.from(seen.values());
+}
+
+/** Does the fund list the client's vertical among its own (from its deals, or stated)? */
+export function statesVertical(fund: Pick<Fund, "verticals" | "statedVerticals">, client: Pick<ClientProfile, "vertical">): boolean {
+  const wanted = (client.vertical ?? "").trim().toLowerCase();
+  return wanted !== "" && knownVerticals(fund).some((v) => v.toLowerCase() === wanted);
+}
+
 /**
  * Profile match (CEO, 2026-12-30): the fund's stated stage, sector and
  * geography all fit the client, and it fits the client's vertical or sector.
  * Positive evidence only: an unknown stage or sector, or a blank geography, is
- * not a match. Returns the way's score (higher when the vertical fits too), or null.
+ * not a match. Returns the way's score (higher when the vertical fits too, and
+ * the fewer verticals the fund states; the usual adjustments, such as the lead
+ * boost, still apply on top), whether it is a stated specialist, or null.
  */
-export function profileMatch(fund: Fund, client: ClientProfile, r: Resolvers, c: ScoringConfig = SCORING): { score: number; fit: number } | null {
+export function profileMatch(fund: Fund, client: ClientProfile, r: Resolvers, c: ScoringConfig = SCORING): { score: number; fit: number; specialist: boolean } | null {
   if (fund.inactive || fund.geography.length === 0) return null;
   const filter = filterFund(fund, client, r);
   if (!filter.passed || filter.checks.stage !== "pass" || filter.checks.sector !== "pass" || filter.checks.geography !== "pass") return null;
-  const fit = verticalFit({ verticals: fund.verticals, sectors: fund.sectors }, { vertical: client.vertical, sector: client.sectorLabel ?? client.sector }, c);
-  return { score: profileScore(fit >= c.verticalFit.vertical, c), fit };
+  // A stated vertical counts as a fit here too, though the fund's deals on record are elsewhere.
+  const verticalFits = statesVertical(fund, client);
+  const fit = verticalFits ? c.verticalFit.vertical : verticalFit({ verticals: fund.verticals, sectors: fund.sectors }, { vertical: client.vertical, sector: client.sectorLabel ?? client.sector }, c);
+  // A specialist is a fund that says so itself: the vertical is among the few it states. One deal on
+  // record in the vertical is a fit, but thin data is not focus.
+  const stated = fund.statedVerticals ?? fund.verticals;
+  const wanted = (client.vertical ?? "").trim().toLowerCase();
+  const statesIt = wanted !== "" && stated.some((v) => v.trim().toLowerCase() === wanted);
+  return { score: profileScore(verticalFits, c, statesIt ? stated.length : knownVerticals(fund).length), fit, specialist: isSpecialist(statesIt, stated.length, c) };
 }
 
 export function excludedBy(fund: Fund, ex: Exclusions): string | null {
@@ -221,6 +258,10 @@ export type Way = {
   /** Mandate: the fund's mandates the client meets, and how firm the mandate is. */
   mandates?: string[];
   strength?: "Exclusive" | "Priority" | null;
+  /** Profile: a stated specialist (the client's vertical among the few it states): Wave 3, not Wave 4. */
+  specialist?: boolean;
+  /** Co-investor: the source fund's other rounds on record (many = each shared round says less). */
+  sourceRounds?: number;
 };
 
 export type Conflict =
@@ -519,11 +560,15 @@ export function build(input: BuildInput): BuildResult {
   const sources = Array.from(cands.values()).filter((x) => x.ways.length > 0 && (x.ways.some((w) => w.how === "sibling") || passes(x)));
   const sourceIds = new Set(sources.map((s) => s.firmId));
   const shared = new Map<string, Map<string, number>>(); // source → co-investor → shared rounds
+  const otherRounds = new Map<string, number>(); // source → its other rounds on record
+  const seenRounds = new Set<string>();
   for (const r of input.coRounds) {
-    if (comparableRounds.has(r.roundId)) continue;
+    if (comparableRounds.has(r.roundId) || seenRounds.has(r.roundId)) continue;
+    seenRounds.add(r.roundId);
     const ids = Array.from(new Set(r.investors.map((i) => i.firmId).filter((v): v is string => Boolean(v))));
     for (const s of ids) {
       if (!sourceIds.has(s)) continue;
+      otherRounds.set(s, (otherRounds.get(s) ?? 0) + 1);
       for (const o of ids) {
         if (o === s) continue;
         const m = shared.get(s) ?? new Map<string, number>();
@@ -540,7 +585,7 @@ export function build(input: BuildInput): BuildResult {
     const scored = Array.from(m.entries()).map(([firmId, n]) => {
       const fit = fitOf(funds.get(firmId));
       if (!funds.get(firmId)) missing.add(firmId);
-      return { firmId, sharedRounds: n, fit, score: coinvestorScore(n, srcScore, fit, c) };
+      return { firmId, sharedRounds: n, fit, score: coinvestorScore(n, srcScore, fit, c, otherRounds.get(src.firmId)) };
     });
     // Co-investors by strength (shared rounds), never by count.
     const minShared = c.coinvestorMinShared ?? SCORING.coinvestorMinShared;
@@ -549,7 +594,7 @@ export function build(input: BuildInput): BuildResult {
       return s.sharedRounds >= minShared && sf && filterFund(sf, client, input.resolvers).passed && !excludedBy(sf, input.exclusions);
     });
     for (const s of eligible) {
-      coWays.push({ firmId: s.firmId, way: { how: "coinvestor", score: s.score, sourceFirmId: src.firmId, sourceName: src.name, sharedRounds: s.sharedRounds, fit: s.fit } });
+      coWays.push({ firmId: s.firmId, way: { how: "coinvestor", score: s.score, sourceFirmId: src.firmId, sourceName: src.name, sharedRounds: s.sharedRounds, fit: s.fit, sourceRounds: otherRounds.get(src.firmId) } });
     }
   }
   for (const { firmId, way } of coWays) get(firmId).ways.push(way);
@@ -592,7 +637,9 @@ export function build(input: BuildInput): BuildResult {
   // Profile match (CEO, 2026-12-30): a fund with no link to a comparable whose
   // stated stage, sector and geography all fit the client. Positive evidence
   // only: an unknown stage or sector, or a blank geography, is not a match.
-  // It is not a source for siblings or co-investors, and is always Wave 4.
+  // It is not a source for siblings or co-investors. A stated specialist (the
+  // client's vertical among the few it states) is Wave 3, after the ranked
+  // funds; every other profile match is Wave 4.
   for (const firmId of input.profileFunds ?? []) {
     const f = funds.get(firmId);
     // A fund found any other way, or named by the client, keeps that reason and its wave.
@@ -600,7 +647,7 @@ export function build(input: BuildInput): BuildResult {
     const match = profileMatch(f, client, input.resolvers, c);
     if (!match || excludedBy(f, input.exclusions)) continue;
     const x = get(firmId);
-    x.ways.push({ how: "profile", score: match.score, fit: match.fit });
+    x.ways.push({ how: "profile", score: match.score, fit: match.fit, specialist: match.specialist });
     check(x);
   }
 
@@ -613,7 +660,8 @@ export function build(input: BuildInput): BuildResult {
   cands.forEach((x) => {
     for (const w of x.ways) {
       if (w.how === "sibling") x.reasons.push(`Sibling of ${w.sourceName}`);
-      if (w.how === "profile")
+      if (w.how === "profile" && w.specialist) x.reasons.push(`Stated specialist: invests at ${client.stageLabel ?? client.stage} in ${client.vertical}`);
+      else if (w.how === "profile")
         x.reasons.push(`Profile match: invests at ${client.stageLabel ?? client.stage} in ${(w.fit ?? 0) >= c.verticalFit.vertical ? (client.vertical ?? "the client's vertical") : (client.sectorLabel ?? client.sector)}`);
       if (w.how === "coinvestor") x.reasons.push(`Co-invested with ${w.sourceName} in ${w.sharedRounds} round${w.sharedRounds === 1 ? "" : "s"}`);
       if (w.how === "mandate") x.reasons.push(`Mandate Match: ${(w.mandates ?? []).join(", ")} (${w.strength === "Exclusive" ? "invests only in them" : "a priority"})`);
@@ -691,14 +739,17 @@ export function build(input: BuildInput): BuildResult {
 
   const byScore = (a: Candidate, b: Candidate) => b.score - a.score || a.firmId.localeCompare(b.firmId);
   const namedSection = list.filter((x) => named.has(x.firmId)).sort(byScore);
-  // Profile matches (no other way onto the list) always come after everything else, as Wave 4.
+  // Profile matches (no other way onto the list): stated specialists follow the ranked funds as Wave 3;
+  // the rest always come after everything else, as Wave 4.
   const profileOnly = (x: Candidate) => x.ways.length > 0 && x.ways.every((w) => w.how === "profile");
+  const specialistOnly = (x: Candidate) => profileOnly(x) && x.ways.some((w) => w.specialist);
   const ranked = list.filter((x) => !named.has(x.firmId) && !profileOnly(x) && !legacyOnly(x)).sort(byScore);
   // Carried over and found no other way: after Wave 3's ranked funds, in the old plan's order.
   const carriedTail = list.filter((x) => !named.has(x.firmId) && legacyOnly(x)).sort((a, b) => (carriedRank.get(a.firmId) ?? 0) - (carriedRank.get(b.firmId) ?? 0) || a.firmId.localeCompare(b.firmId));
-  const tail = list.filter((x) => !named.has(x.firmId) && profileOnly(x)).sort(byScore);
+  const specialists = list.filter((x) => !named.has(x.firmId) && specialistOnly(x)).sort(byScore);
+  const tail = list.filter((x) => !named.has(x.firmId) && profileOnly(x) && !specialistOnly(x)).sort(byScore);
   // Scaled to the run's top fund, the client-named section included, so no score passes 100.
-  const top = Math.max(0, ...namedSection.map((x) => x.score), ...ranked.map((x) => x.score), ...tail.map((x) => x.score));
+  const top = [...namedSection, ...ranked, ...specialists, ...tail].reduce((max, x) => Math.max(max, x.score), 0);
   namedSection.forEach((x, i) => {
     x.rank = i + 1;
     x.wave = 1;
@@ -709,20 +760,25 @@ export function build(input: BuildInput): BuildResult {
     x.wave = waveOf(i, ranked.length, c);
     x.shown = shownScore(x.score, top);
   });
-  carriedTail.forEach((x, i) => {
+  specialists.forEach((x, i) => {
     x.rank = namedSection.length + ranked.length + i + 1;
+    x.wave = 3;
+    x.shown = shownScore(x.score, top);
+  });
+  carriedTail.forEach((x, i) => {
+    x.rank = namedSection.length + ranked.length + specialists.length + i + 1;
     x.wave = 3;
     x.shown = 0;
   });
   tail.forEach((x, i) => {
-    x.rank = namedSection.length + ranked.length + carriedTail.length + i + 1;
+    x.rank = namedSection.length + ranked.length + specialists.length + carriedTail.length + i + 1;
     x.wave = 4;
     x.shown = shownScore(x.score, top);
   });
   [...removedConflicts, ...filteredOut, ...removedByClient, ...alreadyContacted].forEach((x) => (x.shown = shownScore(x.score, top)));
   // How each fund on the list got there, one way per fund (the strongest kind of evidence it has).
   const mainWay = (x: Candidate): FoundHow => (["deal", "sibling", "coinvestor", "mandate", "legacy", "profile"] as FoundHow[]).find((how) => x.ways.some((w) => w.how === how)) ?? "client_named";
-  const onList = [...namedSection, ...ranked, ...carriedTail, ...tail];
+  const onList = [...namedSection, ...ranked, ...specialists, ...carriedTail, ...tail];
   const via = (how: FoundHow) => onList.filter((x) => mainWay(x) === how).length;
   for (const x of removedConflicts) {
     const conf = x.conflict as Extract<Conflict, { kind: "removed" }>;
@@ -753,6 +809,7 @@ export function build(input: BuildInput): BuildResult {
       viaCoinvestor: via("coinvestor"),
       viaMandate: via("mandate"),
       viaProfile: via("profile"),
+      specialists: specialists.length,
       viaNamedOnly: via("client_named"),
       clientNamed: namedSection.length,
       mandate: [...namedSection, ...ranked].filter((x) => x.ways.some((w) => w.how === "mandate")).length,
@@ -762,7 +819,7 @@ export function build(input: BuildInput): BuildResult {
       removedByClient: removedByClient.length,
       wave1: ranked.filter((x) => x.wave === 1).length + namedSection.length,
       wave2: ranked.filter((x) => x.wave === 2).length,
-      wave3: ranked.filter((x) => x.wave === 3).length + carriedTail.length,
+      wave3: ranked.filter((x) => x.wave === 3).length + specialists.length + carriedTail.length,
       wave4: tail.length,
     },
   };

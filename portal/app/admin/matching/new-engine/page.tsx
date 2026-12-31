@@ -498,7 +498,7 @@ export default async function NewEnginePage({ searchParams }: { searchParams: Pa
                   ))}
                 </div>
                 <p className="mt-sm max-w-prose text-body-sm text-secondary">
-                  Wave 1 is the strongest fifth of the funds found through comparables (plus any fund the client named), Wave 2 the next 30%, Wave 3 the rest. Wave 4 is the profile matches, always sent last. {noContact} of the funds on the list have no contact yet: they stay in the plan, and a contact is found before their sending day.
+                  Wave 1 is the strongest fifth of the funds found through comparables (plus any fund the client named), Wave 2 the next 30%, Wave 3 the rest, then the stated specialists and the funds carried over from the current plan. Wave 4 is the other profile matches, always sent last. {noContact} of the funds on the list have no contact yet: they stay in the plan, and a contact is found before their sending day.
                 </p>
 
                 {onList.length > 0 && (

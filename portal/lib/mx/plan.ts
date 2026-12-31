@@ -17,7 +17,8 @@
 
 export type Wave = 1 | 2 | 3 | 4;
 
-export type PlanFund = { firmId: string; contactId: string | null; wave: Wave; rank: number };
+/** `late`: on the list with no link to a comparable (a stated specialist): never ahead of Wave 1 in the Soft Launch. */
+export type PlanFund = { firmId: string; contactId: string | null; wave: Wave; rank: number; late?: boolean };
 
 export type PlanSettings = {
   start: string; // YYYY-MM-DD, the first possible sending day
@@ -76,11 +77,14 @@ export function monthOfSendingDay(sendingDay: number) {
 /**
  * The send order: Soft Launch from the top of Wave 2, then Wave 3, then Wave 1;
  * then from the top. Wave 4 (profile matches) is always last, in the Soft
- * Launch too: a short list must not send it ahead of Wave 1.
+ * Launch too: a short list must not send it ahead of Wave 1. The same holds
+ * for the stated specialists in Wave 3 (`late`): they have no link to a
+ * comparable either, so they wait for Wave 1.
  */
 export function softLaunchOrder(funds: PlanFund[]) {
   const byRank = [...funds].sort((a, b) => a.rank - b.rank);
-  return [...byRank.filter((f) => f.wave === 2 || f.wave === 3), ...byRank.filter((f) => f.wave === 1), ...byRank.filter((f) => f.wave === 4)];
+  const early = (f: PlanFund) => (f.wave === 2 || f.wave === 3) && !f.late;
+  return [...byRank.filter(early), ...byRank.filter((f) => f.wave === 1), ...byRank.filter((f) => (f.wave === 2 || f.wave === 3) && f.late), ...byRank.filter((f) => f.wave === 4)];
 }
 
 export function buildPlan(fundsIn: PlanFund[], s: PlanSettings, options: { contactsOnly?: boolean } = {}): Plan {

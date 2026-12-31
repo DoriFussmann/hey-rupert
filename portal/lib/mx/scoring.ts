@@ -6,7 +6,7 @@
 // Rules fixed by the brief: weight only ranks, it never removes a fund; a
 // fund's evidence is the sum over its distinct rounds; adjustments multiply.
 
-export const CONFIG_VERSION = "mx-3";
+export const CONFIG_VERSION = "mx-4";
 
 export const SCORING = {
   /** Comparable tier → weight (1 direct, 2 adjacent, 3 analog, 4 up/downstream). */
@@ -37,11 +37,22 @@ export const SCORING = {
   /** Co-investors: every fund that shared at least this many other rounds with a source fund (no count cap). */
   coinvestorMinShared: 2,
   /**
+   * A source fund with more other rounds on record than this is in so many deals that sharing a few
+   * says little (CEO, 2026-12-30): its co-investors' strength is multiplied by this ÷ its other rounds.
+   * 6 is the 90th percentile of rounds per fund in the Funds Database on that day. First value, to be tuned.
+   */
+  coinvestorBusy: 6,
+  /**
    * Profile match (CEO, 2026-12-30): a fund whose stage, sector and geography
    * fit the client, with no link to a comparable. Always the last wave (4).
    * Scored by vertical fit only, so the order inside the wave is meaningful.
+   *
+   * Stated specialists (CEO, 2026-12-30): a profile match that states the client's vertical among
+   * at most `focusMax` verticals. They go after the ranked funds as Wave 3, ahead of the funds carried
+   * over from the old plan, the most focused first before adjustments (the vertical score shrinks
+   * towards `sectorOnly` with the square root of the verticals stated). `focusMax` is a first value, to be tuned.
    */
-  profile: { vertical: 0.05, sectorOnly: 0.03 },
+  profile: { vertical: 0.05, sectorOnly: 0.03, focusMax: 4 },
   /** Wave cuts as shares of the ranked list (after the client-named section). */
   waves: { first: 0.2, second: 0.3 },
   /**
@@ -162,14 +173,37 @@ export function siblingScore(similarity: number, sourceScore: number, fit: numbe
   return Math.max(0, similarity) * sourceScore * fit;
 }
 
-/** Profile match: its sector fits already (a filter); a fit on the client's vertical too scores higher. */
-export function profileScore(verticalFits: boolean, c: ScoringConfig = SCORING): number {
-  const p = c.profile ?? SCORING.profile;
-  return verticalFits ? p.vertical : p.sectorOnly;
+/** A run stores the config it used; one stored before the stated specialists has no `focusMax`. */
+export function profileConfig(c: ScoringConfig = SCORING): ScoringConfig["profile"] {
+  return { ...SCORING.profile, ...((c as Partial<ScoringConfig>).profile ?? {}) };
 }
 
-export function coinvestorScore(sharedRounds: number, sourceScore: number, fit: number, c: ScoringConfig = SCORING) {
-  return Math.min(1, sharedRounds / c.coinvestorShared) * sourceScore * fit;
+/**
+ * Profile match: its sector fits already (a filter); a fit on the client's vertical too scores higher,
+ * and the fewer verticals the fund states the higher (a fund that states two is more of a specialist
+ * than one that states ten). Never below a sector-only match before adjustments. `verticalsStated` absent = one.
+ */
+export function profileScore(verticalFits: boolean, c: ScoringConfig = SCORING, verticalsStated = 1): number {
+  const p = profileConfig(c);
+  if (!verticalFits) return p.sectorOnly;
+  return p.sectorOnly + (p.vertical - p.sectorOnly) / Math.sqrt(Math.max(1, verticalsStated));
+}
+
+/** Stated specialist: states the client's vertical among at most `focusMax` verticals. */
+export function isSpecialist(verticalFits: boolean, verticalsStated: number, c: ScoringConfig = SCORING): boolean {
+  return verticalFits && verticalsStated >= 1 && verticalsStated <= profileConfig(c).focusMax;
+}
+
+/**
+ * Co-investor strength: shared rounds (full at `coinvestorShared`), times the source's score and the
+ * fit. `sourceRounds` = the source fund's other rounds on record: above `coinvestorBusy` the strength
+ * shrinks in proportion, so sharing two rounds with a fund that is in everything is worth little.
+ * Absent = no discount.
+ */
+export function coinvestorScore(sharedRounds: number, sourceScore: number, fit: number, c: ScoringConfig = SCORING, sourceRounds?: number) {
+  const busyAt = (c as Partial<ScoringConfig>).coinvestorBusy ?? SCORING.coinvestorBusy;
+  const busy = sourceRounds && sourceRounds > busyAt ? busyAt / sourceRounds : 1;
+  return Math.min(1, sharedRounds / c.coinvestorShared) * busy * sourceScore * fit;
 }
 
 // ---------------------------------------------------------------------------

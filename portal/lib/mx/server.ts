@@ -580,7 +580,8 @@ export async function buildRun(supabase: ServiceClient, runId: string, actor: st
   const run = await loadRun(supabase, runId);
   if (!run.ok) return run;
   const settings = buildSettings(run.value, options.settings);
-  const config = { ...SCORING, ...(run.value.config ?? {}) };
+  // A stored config may predate a value: today's fills the gap, one level down for `profile` too, so what is saved back is complete.
+  const config = { ...SCORING, ...(run.value.config ?? {}), profile: { ...SCORING.profile, ...(run.value.config?.profile ?? {}) } };
   const prof = engineProfile(run.value.profile);
   if (!prof.ok) return prof;
   const comps = await loadComparables(supabase, runId);
@@ -729,7 +730,8 @@ export async function buildRun(supabase: ServiceClient, runId: string, actor: st
   });
   const { noContact } = assignContacts(result.list, funds);
   // The plan counts every fund on the list: one with no contact yet gets one found before its sending day.
-  const planFunds = result.list.map((x) => ({ firmId: x.firmId, contactId: x.contact?.id ?? null, wave: x.wave ?? 3, rank: x.rank }));
+  // A stated specialist is Wave 3 with no link to a comparable: the Soft Launch must not send it ahead of Wave 1.
+  const planFunds = result.list.map((x) => ({ firmId: x.firmId, contactId: x.contact?.id ?? null, wave: x.wave ?? 3, rank: x.rank, late: x.ways.length > 0 && x.ways.every((w) => w.how === "profile") }));
   const planSettings = { start: options.start ?? nextWeekday(today()), ...DEFAULT_PLAN, isSendingDay: weekdays };
   const plan = buildPlan(planFunds, planSettings);
   // The other settings, sized against this list (lib/mx/planner.ts estimateAtCut).
