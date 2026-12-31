@@ -124,6 +124,8 @@ export function toFund(row: BulkFirm): Fund {
     sectors: fromDealsSectors.length ? fromDealsSectors : splitList(f.industry_self_declared),
     // Verticals from deals, else stated; a stated vertical is never overwritten in the database.
     verticals: fromDealsVerticals.length ? fromDealsVerticals : splitList(f.vertical_self_declared),
+    // What the fund states, kept beside what its deals show: one recorded deal must not hide it.
+    statedVerticals: splitList(f.vertical_self_declared),
     financingType: financing === "Equity" || financing === "Debt" || financing === "Equity & Debt" ? financing : null,
     investsInFunds: /^y(es)?$/i.test((f.invests_in_funds ?? "").trim()),
     chequeMinGbp: num(f.cheque_min_gbp),

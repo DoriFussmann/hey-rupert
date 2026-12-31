@@ -84,7 +84,8 @@ function Summary({ summary }: { summary: BuildSummary }) {
     ["Co-investors", c.viaCoinvestor ?? 0],
     ["Mandate match", c.viaMandate ?? 0],
     ["Carried over only", c.viaLegacy ?? 0],
-    ["Profile matches (Wave 4)", c.viaProfile ?? 0],
+    ["Stated specialists (Wave 3)", c.specialists ?? 0],
+    ["Other profile matches (Wave 4)", (c.viaProfile ?? 0) - (c.specialists ?? 0)],
     ["Named by the client only", c.viaNamedOnly ?? 0],
   ];
   return (

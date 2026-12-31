@@ -52,7 +52,8 @@ export function planMarkdown(input: {
           ["Co-investor of a fund on the list", c.viaCoinvestor],
           ["Mandate match", c.viaMandate],
           ["Carried over from the current plan only", c.viaLegacy],
-          ["Profile match (Wave 4)", c.viaProfile],
+          ["Stated specialist (Wave 3)", c.specialists ?? 0],
+          ["Other profile match (Wave 4)", c.viaProfile === undefined ? undefined : c.viaProfile - (c.specialists ?? 0)],
           ["Named by the client only", c.viaNamedOnly],
           ["**On the list**", c.onList],
         ] as [string, number | undefined][]

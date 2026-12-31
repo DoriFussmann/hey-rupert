@@ -5,6 +5,8 @@ import {
   adjust,
   combineWays,
   coinvestorScore,
+  isSpecialist,
+  profileScore,
   fundEvidence,
   fundLeads,
   monthsBetween,
@@ -71,6 +73,19 @@ test("siblings and co-investors", () => {
   close(siblingScore(0.5, 2, 0.7), 0.7);
   close(coinvestorScore(1, 3, 1), 1);
   close(coinvestorScore(6, 3, 1), 3);
+  // A source in more other rounds than coinvestorBusy (6): its co-investors count in proportion.
+  close(coinvestorScore(6, 3, 1, SCORING, 6), 3);
+  close(coinvestorScore(6, 3, 1, SCORING, 27), 3 * (6 / 27));
+  close(coinvestorScore(6, 3, 1, { ...SCORING, coinvestorBusy: undefined } as unknown as typeof SCORING, 12), 1.5); // a stored config without the value
+  // Profile score: a vertical fit is always above sector only, and higher the fewer verticals the fund states.
+  close(profileScore(false), 0.03);
+  close(profileScore(true), 0.05);
+  close(profileScore(true, SCORING, 4), 0.04);
+  assert.ok(profileScore(true, SCORING, 40) > profileScore(false));
+  assert.equal(isSpecialist(true, 4), true);
+  assert.equal(isSpecialist(true, 5), false);
+  assert.equal(isSpecialist(false, 1), false);
+  assert.equal(isSpecialist(true, 0), false);
   // Lookalikes and co-investors come in by strength, never by count (CEO, 2026-12-30).
   assert.equal(SCORING.lookalikeCut, 0.5);
   assert.equal(SCORING.coinvestorMinShared, 2);

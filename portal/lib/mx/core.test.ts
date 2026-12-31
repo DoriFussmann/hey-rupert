@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ALREADY_EMAILED, CARRIED_OVER, assignContacts, build, conflictsOf, filterFund, megaList, profileMatch, type BuildInput, type Comparable, type DealRound, type Fund, type Resolvers } from "./core.ts";
+import { ALREADY_EMAILED, CARRIED_OVER, assignContacts, build, conflictsOf, filterFund, knownVerticals, megaList, profileMatch, statesVertical, type BuildInput, type Comparable, type DealRound, type Fund, type Resolvers } from "./core.ts";
 import { buildPlan, monthOfSendingDay, planSize, sizeForFunds, softLaunchOrder, weekdays } from "./plan.ts";
 import { cutForMonths, estimateAtCut, ladderRows, type BuildSummary } from "./planner.ts";
 import { SCORING } from "./scoring.ts";
@@ -223,7 +223,7 @@ test("lookalikes come in by score, never by count; live lists replace the stored
   assert.equal(build(base).counts.viaLookalike, 12); // 11 from FOL + SIB from LEAD
 });
 
-test("profile matches: stated stage, sector and geography all fit; always Wave 4, after everything else", () => {
+test("profile matches: stated stage, sector and geography all fit; Wave 4, after everything else, unless a stated specialist", () => {
   assert.ok(profileMatch(fund("X"), client, resolvers));
   assert.equal(profileMatch(fund("X", { stages: [] }), client, resolvers), null); // unknown stage is not a match
   assert.equal(profileMatch(fund("X", { sectors: [], verticals: [] }), client, resolvers), null);
@@ -231,9 +231,10 @@ test("profile matches: stated stage, sector and geography all fit; always Wave 4
   assert.equal(profileMatch(fund("X", { geography: ["Europe"] }), client, resolvers), null);
   assert.ok(profileMatch(fund("X"), client, resolvers)!.score > profileMatch(fund("X", { verticals: ["Lending"] }), client, resolvers)!.score); // vertical beats sector only
 
+  const wide = ["Payments", "Lending", "Insurtech", "Regtech", "Wealth"]; // states the vertical among five: fits, but no specialist
   const base = input({ clientNamed: [], profileFunds: ["PM1", "PM2", "PMX", "SIB"] });
   base.funds.set("PM1", fund("PM1", { verticals: ["Lending"] }));
-  base.funds.set("PM2", fund("PM2"));
+  base.funds.set("PM2", fund("PM2", { verticals: wide }));
   base.funds.set("PMX", fund("PMX", { stages: ["Series B"] }));
   const r = build(base);
   const ids = r.list.map((x) => x.firmId);
@@ -244,6 +245,7 @@ test("profile matches: stated stage, sector and geography all fit; always Wave 4
   const sib = r.list.find((x) => x.firmId === "SIB")!;
   assert.ok(sib.wave !== 4 && !sib.ways.some((w) => w.how === "profile"));
   assert.equal(r.counts.viaProfile, 2);
+  assert.equal(r.counts.specialists, 0);
   assert.equal(r.counts.wave4, 2);
   assert.equal(r.counts.onList, r.counts.viaDeal + r.counts.viaLookalike + r.counts.viaCoinvestor + r.counts.viaMandate + r.counts.viaProfile + r.counts.viaNamedOnly);
   assert.ok(r.list.find((x) => x.firmId === "PM2")!.reasons[0].startsWith("Profile match: invests at Seed in Payments"));
@@ -251,6 +253,77 @@ test("profile matches: stated stage, sector and geography all fit; always Wave 4
   assert.equal(build(input()).counts.wave4, 0);
   // Excluded funds are not profile matches.
   assert.ok(!build({ ...base, exclusions: { firmIds: new Map([["PM2", "Existing investor"]]), blockedDomains: new Set() } }).list.some((x) => x.firmId === "PM2"));
+});
+
+test("a fund that states the client's vertical fits the sector, whatever its sector list says (CEO, 2026-12-30)", () => {
+  // Bonfire Ventures for a Fintech client: sectors Software and IT Services, verticals E-commerce, Fintech, SaaS, Web3.
+  const bonfire = fund("BON", { sectors: ["Software", "IT Services"], verticals: ["E-commerce", "payments ", "SaaS", "Web3"] });
+  assert.equal(statesVertical(bonfire, client), true);
+  assert.equal(filterFund(bonfire, client, resolvers).checks.sector, "pass");
+  assert.ok(profileMatch(bonfire, client, resolvers)?.specialist);
+  // No sectors on record at all, but the vertical is stated: a pass, not an unknown.
+  assert.equal(filterFund(fund("X", { sectors: [], verticals: ["Payments"] }), client, resolvers).checks.sector, "pass");
+  // Another vertical, another sector: still fails; no vertical on the client: nothing changes.
+  assert.equal(filterFund(fund("X", { sectors: ["Software"], verticals: ["SaaS"] }), client, resolvers).checks.sector, "fail");
+  assert.equal(filterFund(bonfire, { ...client, vertical: "" }, resolvers).checks.sector, "fail");
+  // A mandate fund with a stated sector limit is still judged on that limit.
+  assert.equal(filterFund({ ...bonfire, mandateSectors: ["Health"] }, client, resolvers, { mandate: true }).checks.sector, "fail");
+  // Stage and geography are not loosened.
+  assert.equal(profileMatch({ ...bonfire, stages: ["Series B"] }, client, resolvers), null);
+  // One deal on record in another vertical must not hide the vertical the fund states.
+  const oneDeal = fund("WB", { sectors: ["Software & IT"], verticals: ["AI/ML"], statedVerticals: ["Payments", "AI/ML", "SaaS"] });
+  assert.deepEqual(knownVerticals(oneDeal), ["AI/ML", "Payments", "SaaS"]);
+  assert.equal(filterFund(oneDeal, client, resolvers).checks.sector, "pass");
+  const m = profileMatch(oneDeal, client, resolvers)!;
+  assert.equal(m.fit, SCORING.verticalFit.vertical);
+  assert.equal(m.specialist, true);
+  assert.equal(profileMatch({ ...oneDeal, statedVerticals: ["Payments", "A", "B", "C"] }, client, resolvers)!.specialist, false); // five known
+});
+
+test("stated specialists: Wave 3 after the ranked funds, ahead of the carried-over funds, the most focused first", () => {
+  const base = input({ clientNamed: [], profileFunds: ["S1", "S4", "S5", "BROAD", "BON"], carried: [{ firmId: "OLD", rank: 1 }] });
+  base.funds.set("S1", fund("S1", { verticals: ["Payments"] }));
+  base.funds.set("S4", fund("S4", { verticals: ["Payments", "Lending", "Insurtech", "Regtech"] }));
+  base.funds.set("S5", fund("S5", { verticals: ["Payments", "Lending", "Insurtech", "Regtech", "Wealth"] })); // five: past focusMax
+  base.funds.set("BROAD", fund("BROAD", { verticals: ["Lending"] })); // sector only
+  base.funds.set("BON", fund("BON", { sectors: ["Software"], verticals: ["Payments", "SaaS"] })); // in through its vertical
+  base.funds.set("OLD", fund("OLD", { sectors: ["Health"], verticals: [] }));
+  const r = build(base);
+  const ids = r.list.map((x) => x.firmId);
+  assert.equal(SCORING.profile.focusMax, 4);
+  assert.deepEqual(ids.slice(-6), ["S1", "BON", "S4", "OLD", "S5", "BROAD"]);
+  assert.deepEqual(["S1", "BON", "S4", "OLD", "S5", "BROAD"].map((id) => r.list.find((x) => x.firmId === id)!.wave), [3, 3, 3, 3, 4, 4]);
+  // Every fund found through a comparable stays ahead of them.
+  const firstSpecialist = ids.indexOf("S1");
+  assert.ok(r.list.slice(0, firstSpecialist).every((x) => x.ways.some((w) => w.how !== "profile" && w.how !== "legacy")));
+  assert.deepEqual(r.list.map((x) => x.rank), r.list.map((_, i) => i + 1));
+  assert.equal(r.counts.specialists, 3);
+  assert.equal(r.counts.viaProfile, 5);
+  assert.equal(r.counts.wave4, 2);
+  assert.equal(r.counts.wave1 + r.counts.wave2 + r.counts.wave3 + r.counts.wave4, r.counts.onList);
+  assert.equal(r.list.find((x) => x.firmId === "BON")!.reasons[0], "Stated specialist: invests at Seed in Payments");
+  assert.ok(r.list.find((x) => x.firmId === "S5")!.reasons[0].startsWith("Profile match: invests at Seed in Payments"));
+  // A run whose stored config predates the specialists still gets them (focusMax falls back).
+  const old = build({ ...base, config: { ...SCORING, profile: { vertical: 0.05, sectorOnly: 0.03 } } as unknown as typeof SCORING });
+  assert.equal(old.counts.specialists, 3);
+});
+
+test("co-investors of a fund that is in everything count for less (CEO, 2026-12-30)", () => {
+  const co = (id: string, others: string[]) => ({ roundId: id, companyId: `X${id}`, roundType: "Seed", date: "2025-01-01", investors: ["FOL", ...others].map((f) => ({ firmId: f, name: f, lead: false, boardSeat: false })) });
+  // FOL shared two other rounds with CO. With only those two on record there is no discount.
+  const quiet = build(input({ clientNamed: [], coRounds: [co("Q1", ["CO"]), co("Q2", ["CO"])] }));
+  const quietWay = quiet.list.find((x) => x.firmId === "CO")!.ways.find((w) => w.how === "coinvestor")!;
+  assert.equal(quietWay.sourceRounds, 2);
+  // The same two shared rounds, but FOL is in 30 other rounds: 6 ÷ 30 of the strength.
+  const busyRounds = [co("Q1", ["CO"]), co("Q2", ["CO"]), ...Array.from({ length: 28 }, (_, i) => co(`B${i}`, []))];
+  const busy = build(input({ clientNamed: [], coRounds: busyRounds }));
+  const busyWay = busy.list.find((x) => x.firmId === "CO")!.ways.find((w) => w.how === "coinvestor")!;
+  assert.equal(busyWay.sourceRounds, 30);
+  assert.ok(Math.abs(busyWay.score - quietWay.score * (SCORING.coinvestorBusy / 30)) < 1e-9);
+  // Discounted, never removed; a round listed twice is counted once.
+  assert.ok(busy.list.some((x) => x.firmId === "CO"));
+  const twice = build(input({ clientNamed: [], coRounds: [co("Q1", ["CO"]), co("Q2", ["CO"]), co("Q2", ["CO"])] }));
+  assert.equal(twice.list.find((x) => x.firmId === "CO")!.ways.find((w) => w.how === "coinvestor")!.sharedRounds, 2);
 });
 
 test("planner: other settings are sized against the built list; a target in months picks the tightest setting that reaches it", () => {
@@ -346,9 +419,10 @@ test("the live campaign: an emailed fund is kept off the list but stays a source
   const ids = r.list.map((x) => x.firmId);
   // Carried-only funds follow the ranked funds in the old plan's order, ahead of the profile matches; the old plan's
   // choice stands where this engine's stage and geography filters would say no.
-  assert.deepEqual(ids.slice(-5), ["OLD2", "OLD1", "OLDX", "PM", "PM2"]);
+  // PM2, a stated specialist (the client's vertical is the one it states), goes ahead of them, also in Wave 3.
+  assert.deepEqual(ids.slice(-5), ["PM2", "OLD2", "OLD1", "OLDX", "PM"]);
   assert.deepEqual(r.list.filter((x) => ["OLD2", "OLD1", "OLDX", "PM"].includes(x.firmId)).map((x) => x.wave), [3, 3, 3, 3]);
-  assert.equal(r.list.find((x) => x.firmId === "PM2")!.wave, 4);
+  assert.equal(r.list.find((x) => x.firmId === "PM2")!.wave, 3);
   // One the engine found too keeps its own rank and reason, and is marked.
   const co = r.list.find((x) => x.firmId === "CO")!;
   assert.ok(co.carried && co.ways.some((w) => w.how === "coinvestor") && !co.ways.some((w) => w.how === "legacy"));
@@ -361,7 +435,8 @@ test("the live campaign: an emailed fund is kept off the list but stays a source
   assert.ok(r.list.every((x) => !x.ways.some((w) => w.sourceFirmId === "OLD1" || w.sourceFirmId === "OLD2")));
   assert.equal(r.counts.viaLegacy, 4);
   assert.equal(r.counts.carried, 5);
-  assert.equal(r.counts.wave4, 1);
+  assert.equal(r.counts.wave4, 0);
+  assert.equal(r.counts.specialists, 1);
   assert.deepEqual(r.list.map((x) => x.rank), r.list.map((_, i) => i + 1));
   assert.equal(r.counts.onList, r.counts.viaDeal + r.counts.viaLookalike + r.counts.viaCoinvestor + r.counts.viaMandate + r.counts.viaLegacy + r.counts.viaProfile + r.counts.viaNamedOnly);
   // An exclusion still keeps a carried fund out.
